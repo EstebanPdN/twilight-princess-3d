@@ -4,7 +4,7 @@ What was measured, where, and with which result. Sections are newest first.
 **Console** means a real New Nintendo 3DS; **emulator** means Azahar, whose times are
 not those of a console.
 
-## v1.0 (unreleased) — 2026-12-23
+## v1.0 — 2026-12-23
 
 Native PICA200 renderer (`DUSK_PICA_GAME_DRAW=ON`), built with
 `DUSK_GAME_DIAGNOSTICS=OFF` and the counts of a profiled run. The figures come
