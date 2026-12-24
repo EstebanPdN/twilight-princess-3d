@@ -60,7 +60,7 @@ def sections(data):
 
 class Arrays:
     def __init__(self,data):
-        self.data=data;span(data,0,64);self.formats={}
+        self.data=data;span(data,0,64);self.formats={};self.known={}
         at=u32(data,8)
         need(64<=at<=len(data)-16,'Vertex format offset outside data region')
         for _ in range(32):
@@ -111,6 +111,10 @@ class Arrays:
         return result+[0.]*(3-len(result) if attr==9 else 2-len(result) if attr>=13 else 0)
 
     def fetch(self,attr,index):
+        if (attr,index) not in self.known:self.known[attr,index]=self.read(attr,index)
+        return self.known[attr,index][:] # Some change their vertices.
+
+    def read(self,attr,index):
         size=self.layout(attr);offset=self.offsets.get(attr,0)
         need(offset>0 and offset in self.ends,'Missing used vertex array')
         start=offset+index*size;need(start+size<=self.ends[offset],'Vertex array index outside bounded array')
@@ -150,12 +154,16 @@ def packets(data,desc,arrays,matrixSlots,keep=()):
     """keep: attributes whose array index stays with each vertex (native_deform_map.py)."""
     need(all(dict(desc).get(attr,0)>1 for attr in keep),'Deformed attribute without an array index')
     vertices=[];indices=[];palette=[];lookup={};at=0;packetCount=0
+    size=sum(1 if attr<=8 else arrays.layout(attr) if kind==1 else kind-1 for attr,kind in desc);same={}
     while at<len(data):
         op=data[at];at+=1
         if op==0:continue
         if op&7:raise Unsupported('Nonzero source vertex format slot')
         count=u16(data,at);at+=2;triangles=topology(op,count);remap=[]
         for _ in range(count):
+            # The same bytes are the same vertex.
+            raw=data[at:at+size]
+            if raw in same:remap.append(same[raw]);at+=size;continue
             value={'position':[0,0,0],'normal':[0,0,1],'uv':[[0,0] for _ in range(3)],'color':[255]*4};selector=0;source={}
             for attr,kind in desc:
                 if attr==0:selector=span(data,at,1)[0];at+=1;continue
@@ -178,7 +186,7 @@ def packets(data,desc,arrays,matrixSlots,keep=()):
             # Equal in the file, but the game moves each array element on its own.
             if keep:value['source']=tuple(source[attr] for attr in keep);key+=struct.pack('<%dH'%len(keep),*value['source'])
             if key not in lookup:lookup[key]=len(vertices);vertices.append(value)
-            remap.append(lookup[key])
+            remap.append(lookup[key]);same[raw]=lookup[key]
         indices.extend(remap[i] for triangle in triangles for i in triangle);packetCount+=1
         # One source group may exceed one native chunk; bounded_batches splits it.
         need(len(vertices)<=1<<20 and len(indices)<=3<<20,'Native mesh chunk exceeds bounds')
@@ -228,8 +236,11 @@ def palette_batches(groups, limit=PALETTE):
         fresh = iter([m for m in matrices if m not in kept])
         before = [next(fresh) if m is None else m for m in kept]
         slots = {matrix: slot for slot, matrix in enumerate(before)}
-        lookup, points, triangles = {}, [], []
+        lookup, points, triangles, same = {}, [], [], {}
         for vertex, matrix in corners:
+            if id(vertex) in same: # one of its group, and so with the same matrix
+                triangles.append(same[id(vertex)])
+                continue
             # Equal vertices of two groups become one, by the same bytes as in
             # `packets`.
             source = vertex.get('source', ())
@@ -239,13 +250,14 @@ def palette_batches(groups, limit=PALETTE):
                 lookup[key] = len(points)
                 points.append(dict(vertex, bones=[slots[matrix],0,0,0]))
             triangles.append(lookup[key])
+            same[id(vertex)] = lookup[key]
         return first, points, triangles, before
     first, corners, matrices = None, [], {}
     for group, vertices, indices, palette in groups:
         need(len(indices) % 3 == 0, 'Incomplete native triangle')
         for start in range(0, len(indices), 3):
             triangle = [(vertices[index], palette[vertices[index]['bones'][0]]) for index in indices[start:start+3]]
-            wanted = matrices | dict.fromkeys(matrix for _, matrix in triangle)
+            wanted = matrices if all(matrix in matrices for _, matrix in triangle) else matrices | dict.fromkeys(matrix for _, matrix in triangle)
             if len(wanted) > limit:
                 yield piece(first, corners, matrices)
                 corners, wanted = [], dict.fromkeys(matrix for _, matrix in triangle)
