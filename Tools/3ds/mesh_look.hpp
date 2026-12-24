@@ -475,10 +475,13 @@ public:
     }
     // The means of both; empty: there is nothing in them.
     std::array<Wide, 2> means(const Places& p) const {
-        const auto mean = [&](const std::array<std::size_t, 4>& at, double side) {
-            return __builtin_convertvector(sums[at[3]] - sums[at[2]] - sums[at[1]] + sums[at[0]], Wide) / (4096. * side * side);
+        std::array<Wide, 2> made;
+        const auto mean = [&](Wide& to, const std::array<std::size_t, 4>& at, double side) {
+            to = __builtin_convertvector(sums[at[3]] - sums[at[2]] - sums[at[1]] + sums[at[0]], Wide) / (4096. * side * side);
         };
-        return {mean(p.one, p.side), mean(p.around, 3 * p.side)};
+        mean(made[0], p.one, p.side);
+        mean(made[1], p.around, 3 * p.side);
+        return made;
     }
     bool empty(const Places& p) const {
         const Sum all = sums[p.around[3]] - sums[p.around[2]] - sums[p.around[1]] + sums[p.around[0]];
@@ -494,7 +497,7 @@ private:
 struct Change { double all{}, pixel{}, near{}; }; // the sum over the picture, the most in a pixel, the most in 3x3 of them
 using Changes = std::array<Change, 2>;            // in colours, in what is covered
 // What there is between two pictures in a square, over a ground of a colour: in colours, in what is covered.
-inline std::array<double, 2> gap(Wide p, Wide q, Wide ground) {
+inline std::array<double, 2> gap(const Wide& p, const Wide& q, const Wide& ground) {
     Wide d = p - p.w * ground - q + q.w * ground;
     d = d < 0 ? -d : d;
     return {std::max(std::max(d.x, d.y), d.z), d.w};
