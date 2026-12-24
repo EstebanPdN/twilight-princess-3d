@@ -1,5 +1,7 @@
 #include "material_equivalence.hpp"
 #include "../runtime/gx_material_liveness.hpp"
+#include "../runtime/gx_spirit_masks.hpp"
+#include "../runtime/gx_sun_mask.hpp"
 #include "../runtime/gx_fog.hpp"
 #include "raster_carrier_fixture.hpp"
 #include "color_lookup_test.hpp"
@@ -67,6 +69,362 @@ static Samples randomSamples(std::uint32_t& seed,unsigned n){
     for(auto& c:in.secondary)c=v();
     for(auto& map:in.texture)for(auto& uv:map)for(auto& c:uv)c=v();
     return in;
+}
+static void saturatedProjectorCases(){
+    auto m=baseline();m.stageCount=3;m.texgenCount=2;
+    auto& a=m.stages[0];auto& b=m.stages[1];auto& c=m.stages[2];
+    a.color={15,8,10,15};a.alpha={7,5,4,7};
+    b.texture=b.coordinate=1;b.color={15,12,14,8};b.alpha={7,7,7,0};b.alphaOp.clamp=0;
+    b.colorOp.output=3;b.konstColor=17;
+    c.textureEnabled=false;c.color={14,6,0,2};c.alpha={7,6,0,7};c.alphaOp.clamp=0;
+    c.colorOp.scale=2;c.konstAlpha=31;
+    m.colors[1]={0,0,0,-1};m.konst[0]={0,0,0,255};m.konst[1][0]=200;
+    assert(sunmask::matches(m));
+    sunmask::Scan scan;
+    std::array<std::uint8_t,21505> data;data.fill(0xf4);
+    Texture t{};t.image=std::span(data).subspan(1);t.width=t.height=128;
+    t.format=2;t.mipCount=3;t.maxLod=2;t.wrapS=t.wrapT=1;t.minFilter=5;t.magFilter=1;
+    t.handle=112;
+    assert(scan.saturated(t,188)&&!scan.saturated(t,187));
+    // Check all four byte lanes, both nibbles, tile and mip boundaries,
+    // and an unaligned image. Writable images cannot inherit old proofs.
+    for(unsigned i:{0u,1u,2u,3u,31u,32u,16383u,16384u,20479u,20480u,21503u}){
+        for(unsigned v=0;v<256;++v){
+            data[1+i]=std::uint8_t(v);
+            assert(scan.saturated(t,200)==((v&15)>=4));
+        }
+        data[1+i]=4;
+    }
+    t.immutablePixels=true;
+    assert(scan.saturated(t,188));
+    assert(scan.saturated(t,254));
+    t.handle++;data[20481]=0xf3;
+    assert(!scan.saturated(t,200));
+    t.handle++;data[20481]=0x04;
+    assert(scan.saturated(t,200));
+    t.immutablePixels=false;t.handle++;data[20481]=3;
+    assert(!scan.saturated(t,200)&&scan.saturated(t,255));
+    data[20481]=4;
+    auto truncated=t;truncated.image=t.image.first(21503);assert(!scan.saturated(truncated,200));
+    auto bad=t;bad.format=14;assert(!scan.saturated(bad,200)&&scan.saturated(bad,255));
+    for(unsigned i=0;i<3;++i){
+        auto no=m;no.stages[i].color[0]^=1;assert(!sunmask::reduce(no,scan,t));
+        no=m;no.stages[i].alphaOp.output=2;assert(!sunmask::reduce(no,scan,t));
+        no=m;no.stages[i].indirect=1;assert(!sunmask::reduce(no,scan,t));
+        no=m;no.stages[i].textureSwap=1;assert(!sunmask::reduce(no,scan,t));
+    }
+    auto no=m;no.stages[1].konstColor=16;assert(!sunmask::reduce(no,scan,t));
+    no=m;no.stages[1].colorOp.clamp=false;assert(!sunmask::reduce(no,scan,t));
+    no=m;no.stages[2].textureEnabled=true;assert(!sunmask::reduce(no,scan,t));
+    std::uint32_t seed=138;unsigned count=0;
+    for(unsigned v=0;v<256;++v){
+        m.konst[1][0]=(v%3==0?188:v%3==1?200:255);
+        m.konst[3][3]=v;
+        auto simple=m;
+        assert(sunmask::reduce(simple,scan,t)&&simple.stageCount==2);
+        PicaMaterialPlan p;
+        assert(planPicaMaterial(simple,p)&&p.textureCount==1&&p.textures[0].map==0);
+        for(unsigned j=0;j<128;++j){
+            auto in=randomSamples(seed,j);
+            double low=(v%3==2?0:4./15);
+            const double shade=low+in.texture[1][1][0]*(1-low);
+            for(unsigned k=0;k<3;++k)in.texture[1][1][k]=shade;
+            const auto before=gxEvaluate(m,in),after=picaEvaluate(p,in);
+            for(unsigned k=0;k<4;++k)assert(std::abs(before[k]-after[k])<1e-9);
+            ++count;
+        }
+    }
+    std::printf("PASS saturated projectors: %u RGBA samples and 2816 IA4 boundary controls\n",count);
+}
+static void spiritMaskCases(){
+    // I4 test images include both levels of the first predicate. All
+    // texels below the half threshold, including those outside the box.
+    std::array<std::uint8_t,40960> red;red.fill(0x77);
+    std::array<std::uint8_t,32768> second;second.fill(0x77);
+    Texture f{},g{};f.image=red;g.image=second;f.width=g.width=f.height=g.height=256;
+    f.mipCount=2;f.maxLod=1;f.minFilter=5;f.magFilter=g.minFilter=g.magFilter=1;
+    spirit::Bounds region{{.125f,.25f},{.25f,.5f}};
+    std::uint32_t seed=18;
+    unsigned checks=0;
+    for(unsigned mode=0;mode<3;++mode){
+        MaterialState m=baseline();
+        m.stageCount=mode?6:5;m.texgenCount=mode?7:5;m.indirectCount=mode?1:0;
+        constexpr unsigned maps[]{0,3,1,4,2,5};
+        constexpr std::array<std::uint8_t,4> colors[]={{4,14,8,15},{8,13,12,15},{6,8,0,15},
+                                                        {15,14,8,15},{8,13,0,6},{0,15,15,15}};
+        for(unsigned i=0;i<m.stageCount;++i){
+            auto& t=m.stages[i];t.texture=t.coordinate=maps[i];t.color=colors[i];
+            if(i==0||i==2)t.colorOp.output=3;
+            if(i==1||i==4)t.colorOp.operation=8;
+            t.alpha=mode==2?std::array<std::uint8_t,4>{0,7,7,7}:std::array<std::uint8_t,4>{7,7,7,7};
+            t.konstAlpha=31;
+        }
+        m.stages[0].konstColor=13;m.stages[3].konstColor=15;
+        if(mode!=2)m.stages[4].alpha={6,7,7,7};
+        if(mode){
+            m.stages[0].alpha={4,7,6,7};m.stages[5].indirect=0x270;m.stages[5].alpha={7,0,4,7};
+        }
+        assert(spirit::matches(m));
+        for(unsigned k=0;k<256;++k){
+            m.konst[3][3]=std::uint8_t(k);
+            for(unsigned c=0;c<3;++c){
+                m.colors[2][c]=randomWord(seed)&255;m.konst[1][c]=randomWord(seed)&255;
+            }
+            PicaMaterialPlan plan{};
+            assert(spirit::plan(m,region,f,g,plan));
+            assert(plan.stageCount==2&&plan.textureCount==(mode?2:1));
+            for(unsigned i=0;i<32;++i){
+                auto in=randomSamples(seed,i);
+                // Includes the interpolation endpoints on either mask.
+                in.texture[3][3].fill(double((i*7)%8)/15);
+                in.texture[2][2].fill(double(i%8)/15);
+                const auto expected=gxEvaluate(m,in),actual=picaEvaluate(plan,in);
+                for(unsigned j=0;j<4;++j)assert(std::abs(expected[j]-actual[j])<1e-9);
+                ++checks;
+            }
+        }
+        for(unsigned stage=0;stage<m.stageCount;++stage){
+            auto bad=m;bad.stages[stage].color[0]^=1;assert(!spirit::matches(bad));
+            bad=m;bad.stages[stage].alpha[3]^=1;assert(!spirit::matches(bad));
+            bad=m;bad.stages[stage].textureSwap=1;assert(!spirit::matches(bad));
+            bad=m;bad.stages[stage].coordinate^=1;assert(!spirit::matches(bad));
+        }
+        PicaMaterialPlan old{};old.stageCount=6;
+        auto bad=m;bad.colors[2][2]=-1;assert(!spirit::plan(bad,region,f,g,old)&&old.stageCount==6);
+    }
+    // Independent, pixel-by-pixel footprint classification. Exercise all
+    // mip levels, edge tiles, high and low nibbles, and the padded margins.
+    for(unsigned i=0;i<4096;++i){
+        const unsigned lev=i&1,dim=256>>lev;
+        const unsigned x=randomWord(seed)%dim,y=randomWord(seed)%dim;
+        const unsigned off=(lev?32768:0)+32*((y/8)*(dim/8)+x/8)+(y%8)*4+x%8/2;
+        red[off]|=x%2?8:128;
+        bool covers=x+2>=dim/8&&x<=dim/4+2&&y+2>=dim/4&&y<=dim/2+2;
+        assert(spirit::low(f,region)==!covers);
+        red[off]=0x77;
+    }
+    auto bad=f;bad.image=f.image.first(f.image.size()-1);assert(!spirit::low(bad,region));
+    bad=f;bad.wrapS=1;assert(!spirit::low(bad,region));
+    bad=f;bad.format=1;assert(!spirit::low(bad,region));
+    bad=f;bad.maxLod=2;assert(!spirit::low(bad,region));
+    auto uv=region;uv.high[1]=std::numeric_limits<float>::quiet_NaN();assert(!spirit::low(f,uv));
+    std::printf("PASS spirit low masks: %u RGBA comparisons and 4096 footprint controls\n",checks);
+}
+static void towerHighlightCases(){
+    auto s=baseline();s.stageCount=3;s.texgenCount=2;
+    auto& a=s.stages[0];auto& b=s.stages[1];auto& c=s.stages[2];
+    a.color={14,8,10,2};a.colorOp.scale=2;a.konstAlpha=31;a.alpha={7,6,4,7};
+    b.texture=b.coordinate=1;b.color={15,4,8,15};b.colorOp.output=3;b.alpha={0,7,7,7};
+    c.texture=c.coordinate=1;c.color={8,13,6,0};c.colorOp.operation=8;c.alpha={0,7,7,7};c.alphaOp.clamp=0;
+    std::uint32_t seed=41;unsigned checked=0;
+    for(unsigned phase=0;phase<256;++phase){
+        for(unsigned i=0;i<3;++i){
+            s.colors[1][i]=phase?std::int16_t(randomWord(seed)%96):0;
+            s.colors[2][i]=phase?std::int16_t(randomWord(seed)%256):std::array<int,3>{16,16,11}[i];
+            s.konst[0][i]=phase?std::uint8_t(randomWord(seed)%256):0;
+        }
+        s.konst[3][3]=std::uint8_t(255-phase);
+        PicaMaterialPlan plan;MaterialPlanError error;
+        assert(planPicaMaterial(s,plan,&error,MaterialPolicy::quantizedConstants));
+        assert(plan.stageCount==4&&plan.textureCount==2&&plan.bufferUpdateRgb==2&&!plan.quantizedConstants);
+        assert(plan.stages[0].alpha.inputs[0].operand==MaterialOperand::red);
+        assert(plan.stages[0].constant[3]==128);
+        for(unsigned red=0;red<256;++red){
+            auto sample=randomSamples(seed,red);
+            sample.texture[1][1][0]=double(red)/255;
+            const auto expected=gxEvaluate(s,sample);
+            const auto actual=picaEvaluate(plan,sample);
+            for(unsigned k=0;k<4;++k)assert(std::abs(expected[k]-actual[k])<1e-9);
+            ++checked;
+        }
+        VertexFogPlan fog{};fog.enabled=true;fog.function=2;fog.color={61,52,39,255};
+        assert(appendVertexFog(plan,fog,true)&&plan.stageCount==5&&plan.textureCount==2);
+    }
+    for(unsigned i=0;i<10;++i){
+        auto bad=s;PicaMaterialPlan trial;
+        switch(i){
+            case 0:bad.stages[2].texture=0;break;
+            case 1:bad.stages[1].textureSwap=1;break;
+            case 2:bad.stages[2].colorOp.operation=9;break;
+            case 3:bad.stages[1].colorOp.clamp=false;break;
+            case 4:bad.konstValid=7;break;
+            case 5:bad.stages[0].konstAlpha=29;break;
+            case 6:bad.colors[1][0]=-10;break;
+            case 7:bad.stages[2].alpha[2]=5;break;
+            case 8:bad.stages[2].indirect=1;break;
+            case 9:bad.stages[0].colorOp.scale=0;break;
+        }
+        if(planPicaMaterial(bad,trial,nullptr,MaterialPolicy::quantizedConstants))
+            assert(trial.stageCount!=4||trial.bufferUpdateRgb!=2||trial.stages[0].alpha.function!=MaterialFunction::subtract);
+    }
+    std::printf("PASS tower highlight: %u RGBA samples, including red 128 and 129, and 10 control layouts\n",checked);
+}
+static void volcanicFogCases(){
+    // F_SP110 r3. The glow over the volcanic bomb adds a second
+    // intensity and uses independent vertex alpha, then applies fog.
+    auto m=baseline();m.stageCount=3;
+    for(unsigned i=0;i<3;++i)m.stages[i].texture=m.stages[i].coordinate=(i+1)%3;
+    m.stages[0].color={15,10,8,15};m.stages[0].alpha={7,5,4,7};
+    m.stages[1].color={8,15,15,0};m.stages[1].alpha={7,6,4,0};
+    m.stages[1].konstAlpha=31;m.konst[3][3]=223;
+    m.stages[2].color={15,8,0,15};m.stages[2].alpha={7,7,7,0};
+    PicaMaterialPlan base{};
+    assert(planPicaMaterial(m,base)&&base.textureCount==3&&base.stageCount==3);
+    auto plan=base;
+    VertexFogPlan fog{};fog.enabled=true;fog.function=2;fog.color={28,36,37,255};
+    assert(carryFogInConstantRed(plan)&&appendVertexFog(plan,fog,false,true)&&plan.stageCount==5);
+    constexpr std::array<std::array<unsigned,3>,6> colors{{{82,2,172},{42,5,85},{121,0,255},{3,7,0},{255,255,255},{237,0,255}}};
+    std::uint32_t seed=138;unsigned checked=0;
+    for(auto color:colors)for(unsigned k=0;k<256;++k)for(unsigned n=0;n<16;++n){
+        auto in=randomSamples(seed,n);
+        in.raster={1.,double(color[0])/255,double(color[1])/255,double(color[2])/255};
+        const double factor=double(k)/255;
+        auto expected=gxEvaluate(m,in);
+        for(unsigned c=0;c<3;++c)expected[c]=expected[c]*(1-factor)+factor*fog.color[c]/255;
+        in.raster[0]=factor;
+        const auto actual=picaEvaluate(plan,in);
+        for(unsigned c=0;c<4;++c)assert(std::abs(expected[c]-actual[c])<1e-9);
+        ++checked;
+    }
+    for(unsigned i=0;i<7;++i){
+        auto bad=base;
+        switch(i){
+            case 0:bad.textureCount=2;break;case 1:bad.stageCount=5;break;
+            case 2:bad.bufferUpdateRgb=1;break;case 3:bad.bufferUpdateAlpha=2;break;
+            case 4:bad.stages[1].rgb.inputs[0]={MaterialSource::primary,MaterialOperand::color};break;
+            case 5:bad.stages[2].alpha.inputs[0]={MaterialSource::primary,MaterialOperand::red};break;
+            case 6:bad.stages[0].alpha.inputs[0]={MaterialSource::previous,MaterialOperand::alpha};break;
+        }
+        const auto before=bad;
+        assert(!carryFogInConstantRed(bad)&&!std::memcmp(&before,&bad,sizeof(bad)));
+    }
+    std::printf("PASS volcanic glow: %u full RGBA comparisons and seven refusals\n",checked);
+}
+static void unconditionalDepthCases(){
+    // Five-map spirit, early depth and all colour channels masked. After
+    // planRaster the alpha test no longer gates the depth update.
+    MaterialState m=baseline();m.stageCount=m.texgenCount=5;
+    for(unsigned i=0;i<5;++i)m.stages[i].texture=m.stages[i].coordinate=i;
+    m.stages[1].colorOp.operation=m.stages[4].colorOp.operation=8;
+    m.stages[4].alpha={6,7,7,7};m.stages[4].konstAlpha=31;
+    RasterPlan raster{};raster.alpha={7,0};raster.depth={true,3,true};
+    PicaMaterialPlan out;
+    for(unsigned v=0;v<256;++v){
+        m.konst[3][3]=std::uint8_t(v);
+        assert(planUnconditionalDepth(m,raster,out));
+        assert(out.stageCount==1&&!out.textureCount&&!out.rasterReadMask[0]&&!out.rasterReadMask[1]);
+        assert((picaEvaluate(out,{})==std::array<double,4>{0,0,0,1}));
+        for(unsigned q=0;q<7;++q){
+            auto r=raster;r.alpha={std::uint8_t(q),std::uint8_t(v)};
+            assert(!planUnconditionalDepth(m,r,out));
+        }
+    }
+    for(unsigned i=0;i<16;++i){
+        auto r=raster;auto s=m;
+        switch(i){
+            case 0:r.writeRgb=true;break;case 1:r.writeAlpha=true;break;
+            case 2:r.depth.enabled=false;break;case 3:r.depth.write=false;break;
+            case 4:r.blend.mode=1;break;case 5:r.earlyDepthAlpha=true;break;
+            case 6:r.alphaUnion=true;break;case 7:r.alphaBand=true;break;
+            case 8:r.alphaInterval.enabled=true;break;case 9:r.alphaRelaxed=true;break;
+            case 10:r.subtractBlend=true;break;case 11:r.clipDisabled=true;break;
+            case 12:s.indirectCount=1;break;case 13:s.stages[2].indirect=1;break;
+            case 14:s.stageCount=0;break;case 15:s.stageCount=17;break;
+        }
+        out.stageCount=6;
+        assert(!planUnconditionalDepth(s,r,out)&&out.stageCount==6);
+    }
+    std::puts("PASS unconditional depth: all 256 constant alpha values and 1808 refusal controls");
+}
+static void depthMaskCases(){
+    // Both depth passes from F_SP109, Kakariko light spirit, case 18.
+    // The indirect source for map 5 was resolved by the adapter, so T5
+    // below represents its actual sample after the warp.
+    RasterPlan raster{};raster.alpha={4,0};raster.depth={true,3,true};
+    unsigned samples=0;
+    for(bool independent:{false,true}){
+        MaterialState m=baseline();m.stageCount=6;m.texgenCount=7;
+        constexpr unsigned maps[]={0,3,1,4,2,5};
+        for(unsigned i=0;i<6;++i){
+            auto& t=m.stages[i];t.texture=t.coordinate=maps[i];
+            t.alpha=independent?std::array<std::uint8_t,4>{7,7,7,7}:std::array<std::uint8_t,4>{0,7,7,7};
+        }
+        m.stages[0].alpha={4,7,6,7};m.stages[0].konstAlpha=31;
+        m.stages[0].color={4,14,8,15};m.stages[0].colorOp.output=3;
+        m.stages[1].color={8,13,12,15};m.stages[1].colorOp.operation=8;
+        m.stages[2].color={6,8,0,15};m.stages[2].colorOp.output=3;
+        m.stages[3].color={15,14,8,15};
+        m.stages[4].color={8,13,0,6};m.stages[4].colorOp.operation=8;
+        m.stages[4].konstAlpha=31;
+        if(independent)m.stages[4].alpha={6,7,7,7};
+        m.stages[5].color={0,15,15,15};m.stages[5].alpha={7,0,4,7};
+        PicaMaterialPlan plan;MaterialPlanError error;
+        assert(!planPicaMaterial(m,plan,&error,MaterialPolicy::quantizedConstants));
+        std::uint32_t seed=18;
+        for(unsigned k=0;k<256;++k){
+            m.konst[3][3]=std::uint8_t(k);
+            assert(planDepthAlpha(m,raster,plan)&&!plan.quantizedConstants&&plan.stageCount<=2);
+            for(unsigned i=0;i<64;++i){
+                auto in=randomSamples(seed,i);
+                if(i<4){in.texture[0][0][3]=(i&1)?1:0;in.texture[5][5][3]=(i&2)?1:0;}
+                const auto expected=gxEvaluate(m,in)[3],actual=picaEvaluate(plan,in)[3];
+                assert(std::abs(expected-actual)<1e-9);
+                assert((expected>0)==(actual>0));
+                ++samples;
+            }
+        }
+        for(unsigned i=0;i<12;++i){
+            auto r=raster;
+            switch(i){
+                case 0:r.writeRgb=true;break;case 1:r.writeAlpha=true;break;
+                case 2:r.depth.enabled=false;break;case 3:r.depth.write=false;break;
+                case 4:r.blend.mode=1;break;case 5:r.earlyDepthAlpha=true;break;
+                case 6:r.alphaUnion=true;break;case 7:r.alphaBand=true;break;
+                case 8:r.alphaInterval.enabled=true;break;case 9:r.alphaRelaxed=true;break;
+                case 10:r.alpha.comparison=7;break;case 11:r.clipDisabled=true;break;
+            }
+            assert(!planDepthAlpha(m,r,plan));
+        }
+        for(unsigned i=0;i<6;++i){
+            auto bad=m;bad.stages[i].alphaOp.operation=8;assert(!planDepthAlpha(bad,raster,plan));
+            bad=m;bad.stages[i].alphaOp.output=1;assert(!planDepthAlpha(bad,raster,plan));
+            bad=m;bad.stages[i].alphaOp.clamp=0;assert(!planDepthAlpha(bad,raster,plan));
+        }
+        m.stages[5].textureEnabled=false;assert(!planDepthAlpha(m,raster,plan));
+    }
+    std::printf("PASS light spirit depth mask, %u alpha samples and both depth tests\n",samples);
+}
+static void pairedIntensityCases(){
+    MaterialState m=baseline();m.stageCount=m.texgenCount=4;
+    m.colors[1]={0,28,20,255};m.colors[3]={177,0,0,255};
+    m.konst[0]={25,25,25,255};m.konst[1]={0,76,67,255};m.konst[2]={0,42,55,255};
+    for(unsigned i=0;i<4;++i)m.stages[i].texture=m.stages[i].coordinate=i;
+    m.stages[0].color={14,8,10,2};m.stages[0].colorOp.scale=2;
+    m.stages[1].color={14,0,8,15};m.stages[1].konstColor=14;
+    m.stages[2].color={15,14,8,0};m.stages[2].konstColor=13;
+    m.stages[3].color={15,6,8,0};m.stages[3].alpha={5,7,7,7};
+    PicaMaterialPlan plan;MaterialPlanError e;
+    assert(!planPicaMaterial(m,plan,&e)&&e==MaterialPlanError::textureUnits);
+    assert(planPairedIntensity(m,plan,MaterialPolicy::exactConstants));
+    assert(routeProjectiveTexture(plan,6)&&plan.projectiveTexture0);
+    const std::array<MaterialTextureBinding,3> routed{{{1,1},{0,0},{3,3}}};
+    assert(plan.textures==routed);
+    std::uint32_t seed=297;
+    for(unsigned n=0;n<8192;++n){
+        auto in=randomSamples(seed,n);
+        for(unsigned i=1;i<=2;++i)in.texture[i][i].fill(in.texture[i][i][0]);
+        const auto expected=gxEvaluate(m,in);
+        in.texture[1][1][3]=in.texture[2][2][0];
+        const auto actual=picaEvaluate(plan,in);
+        for(unsigned c=0;c<3;++c)assert(std::abs(expected[c]-actual[c])<1e-9);
+    }
+    for(unsigned i=0;i<4;++i){
+        auto bad=m;bad.stages[i].coordinate=5;
+        assert(!planPairedIntensity(bad,plan,MaterialPolicy::exactConstants));
+        bad=m;bad.stages[i].color[2]=1;
+        assert(!planPairedIntensity(bad,plan,MaterialPolicy::exactConstants));
+    }
+    std::puts("PASS paired I4 maps: all four source textures, 8192 RGB comparisons");
 }
 static void additiveTextureSplitCases(){
     // The four-texture GX draw uses a normal-generated highlight in the
@@ -963,7 +1321,7 @@ static void operationRuleCases(std::uint32_t& seed){
 }
 // Alpha 13 register chain (operation rule): the Ordon spring floor material
 // aa_MA04_IzumiJimen_v_x of F_SP104 room 1 (disc MAT3; K1 red = the fog
-// density dKy_bg_MAxx_proc writes each frame, 100 in the owner's dump 003).
+// density dKy_bg_MAxx_proc writes each frame, 100 in a console dump).
 // REG2 = T1 + K1R, REG2 = REG2 + RASA, out = (C0 + lerp(K0, REG2, PREV)) x4.
 // Alpha 12 refused it whenever K1R was not zero (register-value) and drew the
 // one-stage stand-in T0 x RAS: the floor four times too dark.
@@ -1052,8 +1410,49 @@ static void checkWrappedWaterAlpha() {
     std::puts("PASS Zora water highlight: 256 wrapped alpha values with RGB preserved");
 }
 
+static void checkHairHighlight(){
+    // The main hair uses a normal map coordinate for its light. The
+    // separate tip adds an intensity mask from the original base UV.
+    // The GX map order is 0,2,1. A swap to 0,1,2 loses the tip.
+    for(bool tip:{false,true})for(bool dark:{false,true}){
+        auto s=baseline();s.stageCount=tip?4:3;s.texgenCount=2;
+        s.colors={};s.konst={};s.colors[2]={80,0,0,0};
+        s.konst[1]={255,220,0,0};s.konst[2]={0,195,235,0};s.konst[3]={255,255,255,255};
+        if(dark){s.konst[1]={180,135,0,0};s.konst[2]={0,195,195,0};}
+        auto& st=s.stages;
+        for(auto& stage:st){stage.konstColor=13;stage.alpha={5,7,7,7};}
+        st[0].color={14,8,12,2};st[0].alpha={7,6,4,7};st[0].konstColor=12;st[0].konstAlpha=31;
+        st[1].texture=tip?2:1;st[1].coordinate=1;st[1].color={15,0,8,15};st[1].colorOp.scale=2;
+        st[2].color={4,14,0,15};
+        st[3].color={6,14,8,0};st[3].texture=1;st[3].konstColor=14;
+        PicaMaterialPlan plan;
+        assert(planPicaMaterial(s,plan,nullptr,MaterialPolicy::quantizedConstants));
+        assert(plan.textureCount==(tip?3:2));
+        compare(s,plan,32768);
+        if(tip){
+            Samples input{};
+            input.texture[0][0]={.5,.5,.5,.5};
+            input.texture[2][1]={.25,.25,.25,.25};
+            const auto plain=picaEvaluate(plan,input);
+            input.texture[1][0]={.6,.6,.6,.6};
+            const auto glow=picaEvaluate(plan,input);
+            assert(glow[0]==plain[0]&&glow[1]>plain[1]&&glow[2]>plain[2]&&glow[3]==plain[3]);
+            input.texture[1][1]={1,1,1,1};
+            assert(glow==picaEvaluate(plan,input));
+        }
+    }
+    std::puts("PASS hair highlight: 131072 algebra samples and separate tip UV");
+}
 int main(){
+    checkHairHighlight();
     checkWrappedWaterAlpha();
+    saturatedProjectorCases();
+    spiritMaskCases();
+    towerHighlightCases();
+    volcanicFogCases();
+    unconditionalDepthCases();
+    depthMaskCases();
+    pairedIntensityCases();
     additiveTextureSplitCases();
     registerChainCases();
     fullRasterCases();

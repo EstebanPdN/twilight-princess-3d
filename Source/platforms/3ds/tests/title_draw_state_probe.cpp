@@ -1,5 +1,6 @@
+#include "host_geometry_hint.hpp"
 // Private, read-only compatibility probe. Saves technical metadata only, never model or texture bytes.
-#include "../runtime/disc.hpp"
+#include "../../../../Tools/3ds/disc_image.hpp"
 #include "../runtime/resource_archive.hpp"
 #include <aurora/dl.hpp>
 #include "../runtime/gx_vertex_decode.hpp"
@@ -31,8 +32,8 @@ static u32 word(Span b, size_t at) {
 }
 static u16 half(Span b, size_t at) { auto s=range(b,at,2); return (u16(s[0])<<8)|s[1]; }
 int main(int argc,char** argv) {
-  assert(argc==2); Disc disc; assert(disc.open(argv[1])==DiscStatus::ready);
-  DiscFile file; assert(disc.findFile("/res/Object/Title.arc",file)==DiscFileStatus::ready);
+  assert(argc==2); DiscImage disc; assert(disc.open(argv[1])==DiscImageStatus::ready);
+  DiscImageFile file; assert(disc.findFile("/res/Object/Title.arc",file)==DiscImageFileStatus::ready);
   constexpr size_t budget=32*1024*1024;
   assert(file.size()<=budget); Bytes encoded(file.size());
   assert(disc.readFile(file,0,encoded.data(),encoded.size()));

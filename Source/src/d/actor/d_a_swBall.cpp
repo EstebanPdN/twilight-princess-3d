@@ -10,6 +10,7 @@
 #include "d/d_com_inf_game.h"
 #include "d/d_lib.h"
 #include "d/d_s_play.h"
+#include "f_pc/f_pc_named_search.h"
 
 static fopAc_ac_c* l_target_info[8];
 
@@ -73,7 +74,7 @@ void daSwBall_c::search_ball() {
         l_target_info[i] = NULL;
     }
 
-    fpcM_Search(s_ball_sub, this);
+    fpcM_SearchNamed(s_ball_sub, this, fpcNm_Obj_Carry_e);
 
     for (int i = 0; i < l_target_info_count; i++) {
         if (l_target_info[i] != NULL) {

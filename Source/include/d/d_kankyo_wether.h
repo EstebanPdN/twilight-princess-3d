@@ -340,11 +340,18 @@ struct EF_EVIL_EFF {
     /* 0x00 */ s8 mStatus;
     /* 0x04 */ cXyz mPosition;
     /* 0x10 */ cXyz mBasePos;
+#if defined(DUSK_TARGET_3DS)
+    // Without the three fields that nothing uses, each of the 2000 records the
+    // game walks on every tick is 48 bytes and not 68.
+    /* 0x24 */ f32 field_0x24;
+    /* 0x2C */ f32 field_0x2c;
+#else
     /* 0x1C */ csXyz field_0x1c;
     /* 0x24 */ f32 field_0x24;
     /* 0x28 */ f32 field_0x28;
     /* 0x2C */ f32 field_0x2c;
     /* 0x30 */ u8 field_0x30[0x38 - 0x30];
+#endif
     /* 0x38 */ f32 field_0x38;
     /* 0x3C */ u16 field_0x3c;
     /* 0x3E */ u16 field_0x3e;

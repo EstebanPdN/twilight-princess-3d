@@ -9,6 +9,9 @@
 #include "../../platforms/3ds/runtime/tour_load_cost.hpp"
 #include "../../platforms/3ds/runtime/gx_profile.hpp"
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../../platforms/3ds/native/model_requests.hpp"
+#endif
 #include "SSystem/SComponent/c_malloc.h"
 #include "SSystem/SComponent/c_phase.h"
 #include "SSystem/SStandard/s_basic.h"
@@ -57,9 +60,11 @@ int fpcBs_MakeOfType(int* i_type) {
     return *i_type;
 }
 
+// Not a static of the function: a test sets it where it starts (story_seeds.hpp).
+int fpcBs_NextId = 1;
+
 int fpcBs_MakeOfId() {
-    static int process_id = 1;
-    return process_id++;
+    return fpcBs_NextId++;
 }
 
 int fpcBs_Execute(base_process_class* i_proc) {
@@ -188,7 +193,12 @@ int fpcBs_SubCreate(base_process_class* i_proc) {
 #if defined(DUSK_TARGET_3DS)
     const auto start = dusk::native::measureTourLoads ? dusk::native::gxProfileTick() : 0;
 #endif
-    const auto result = fpcMtd_Create(i_proc->methods, i_proc);
+    const auto result = [&] {
+#if defined(DUSK_PICA_GAME_DRAW)
+        const dusk::pica::models::CreationStep step;
+#endif
+        return fpcMtd_Create(i_proc->methods, i_proc);
+    }();
 #if defined(DUSK_TARGET_3DS)
     if (start) {
         const auto elapsed = dusk::native::gxProfileTick() - start;
@@ -202,6 +212,10 @@ int fpcBs_SubCreate(base_process_class* i_proc) {
     switch (result) {
     case cPhs_NEXT_e:
     case cPhs_COMPLEATE_e:
+#if defined(DUSK_TARGET_3DS)
+        if (dusk::native::harnessCountersOn)
+            dusk::native::harnessCounters.creates.fetch_add(1, std::memory_order_relaxed);
+#endif
         fpcBs_DeleteAppend(i_proc);
         i_proc->state.create_phase = cPhs_NEXT_e;
         return cPhs_NEXT_e;

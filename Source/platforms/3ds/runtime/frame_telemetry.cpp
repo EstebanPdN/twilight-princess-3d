@@ -19,7 +19,7 @@
 
 namespace dusk::native {
 namespace {
-// 10 us units keep a sample at 60 bytes; 655 ms saturates (counted).
+// 10 us units. Only diagnostic native builds need long per-component clocks.
 using Sample=FrameTelemetryRow;
 constexpr unsigned sampleCapacity=4096;
 Sample* samples{};
@@ -29,6 +29,11 @@ struct ZoneFrameCsv {
     std::unique_ptr<Sample[]> rows;
 };
 std::atomic<ZoneFrameCsv*> pendingZoneCsv{};
+// Zones whose rows went to a file of their own through the writer thread (story steps): the
+// history at the exit leaves them out. Both files at once took the card from about 3 MB/s to
+// 43 KB/s, and the exit of two long story runs passed its 50 s.
+std::uint32_t ownFile[32]{};
+bool hasOwnFile(std::uint16_t zone){return zone<sizeof(ownFile)*8&&(ownFile[zone/32]>>(zone%32)&1u);}
 unsigned sampleHead{},sampleCount{};
 std::uint16_t tagZone{};std::uint8_t tagPhase{},pendingFlags{};
 // Render owner accumulates whole submission intervals in their ending second.
@@ -76,7 +81,7 @@ bool drainSeconds(){
         int fd;
         unsigned suffix = 0;
         do {
-            std::snprintf(path,sizeof(path),"sdmc:/3ds/DuskLight/frame-seconds-%lld-%u.csv",stamp,suffix++);
+            std::snprintf(path,sizeof(path),"sdmc:/3ds/zeldatp/frame-seconds-%lld-%u.csv",stamp,suffix++);
             fd = ::open(path,O_CREAT|O_EXCL|O_WRONLY,0600);
         } while (fd < 0 && errno == EEXIST);
         if (fd >= 0) {
@@ -197,10 +202,12 @@ constexpr unsigned summaryCapacity=352;
 RoomSummary* summaries{};
 unsigned summaryCount{};
 bool saturating{};
-std::uint16_t units(std::uint64_t ticks){
+Sample::Duration units(std::uint64_t ticks){
+    if(ticks>=(std::uint64_t(Sample::limit)*nativeTickFrequency+99999u)/100000u){
+        saturating=true;return Sample::limit;
+    }
     const auto value=ticks*100000u/nativeTickFrequency;
-    if(value>65535){saturating=true;return 65535;}
-    return std::uint16_t(value);
+    return static_cast<Sample::Duration>(value);
 }
 RoomSummary* summaryFor(const char (&key)[8],int room){
     for(unsigned n=summaryCount;n--;) // the current room is almost always the newest entry
@@ -239,12 +246,17 @@ void recordFrameTelemetry(const FrameTelemetryInput& in){
     if(!samples){pendingFlags=0;return;}
     Sample s{};saturating=false;
     s.frame=std::uint32_t(in.frame);
+#if defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
+    s.native=in.native;
+    s.harness=in.harness;
+#endif
     s.loop=units(in.loopTicks);s.execution=units(in.executionTicks);s.paint=units(in.paintTicks);
     s.update=units(in.updateTicks);s.draw=units(in.drawTicks);s.pace=units(in.paceTicks);
     s.gpuBegin=units(in.gpu.beginWaitTicks);s.gpuEnd=units(in.gpu.endWaitTicks);
     s.gpuComplete=units(in.gpu.completeWaitTicks);s.present=units(in.gpu.presentWaitTicks);
     const float tail=in.gpuTailMilliseconds<0?0:in.gpuTailMilliseconds*100;
-    s.gpuTail=tail>65535?std::uint16_t(65535):std::uint16_t(tail);
+    if(!(tail<float(Sample::limit))){s.gpuTail=Sample::limit;saturating=true;}
+    else s.gpuTail=static_cast<Sample::Duration>(tail);
     s.audio=units(in.audioMixTicks);
     s.gpuLists=units(in.gpu.gpuListTicks);s.gpuCopies=units(in.gpu.gpuCopyTicks+in.gpu.gpuFillTicks);
     s.gpuIdle=units(in.gpu.gpuIdleTicks);s.gpuLongest=units(in.gpu.gpuLongestListTicks);
@@ -276,14 +288,14 @@ void recordFrameTelemetry(const FrameTelemetryInput& in){
 bool frameTelemetryStats(std::uint16_t zone,int phase,TelemetryStats& out,std::uint32_t excluded,std::uint8_t excludedFlags){
     out={};
     if(!samples)return false;
-    static std::uint16_t loops[sampleCapacity],executions[sampleCapacity];
+    static Sample::Duration loops[sampleCapacity],executions[sampleCapacity];
     std::uint64_t loop=0,execution=0,paint=0,update=0,draw=0,pace=0,wait=0,tail=0,audio=0,draws=0,gpuBusy=0,gpuIdle=0;
     unsigned count=0;
     eachSample([&](const Sample& s){
         if(s.zone!=zone||(phase>=0&&s.phase!=phase)||(phase<=-2&&s.phase==-2-phase)||
            (phase==-1&&s.phase<32&&(excluded>>s.phase&1)))return;
         if(s.flags&excludedFlags){++out.flagged;return;}
-        if(s.loop==65535)++out.saturated;
+        if(s.loop==Sample::limit)++out.saturated;
         loops[count]=s.loop;executions[count]=s.execution;++count;
         loop+=s.loop;execution+=s.execution;paint+=s.paint;update+=s.update;draw+=s.draw;pace+=s.pace;
         wait+=std::uint32_t(s.gpuBegin)+s.gpuEnd+s.gpuComplete+s.present;tail+=s.gpuTail;audio+=s.audio;draws+=s.draws;
@@ -295,7 +307,7 @@ bool frameTelemetryStats(std::uint16_t zone,int phase,TelemetryStats& out,std::u
     out.frames=count;
     if(!count)return false;
     std::sort(loops,loops+count);std::sort(executions,executions+count);
-    auto at=[&](const std::uint16_t* values,unsigned percent){return values[std::min(count-1,count*percent/100)]*0.01f;};
+    auto at=[&](const Sample::Duration* values,unsigned percent){return values[std::min(count-1,count*percent/100)]*0.01f;};
     const float scale=0.01f/count;
     out.loopMean=loop*scale;out.loopP50=at(loops,50);out.loopP95=at(loops,95);out.loopP99=at(loops,99);out.loopMax=loops[count-1]*0.01f;
     out.execMean=execution*scale;out.execP95=at(executions,95);out.execMax=executions[count-1]*0.01f;
@@ -305,15 +317,25 @@ bool frameTelemetryStats(std::uint16_t zone,int phase,TelemetryStats& out,std::u
     return true;
 }
 namespace {
-constexpr char recentHeader[]="frame,stage,room,zone,phase,flags,loop_ms,exec_ms,paint_ms,update_ms,draw_ms,pace_ms,gpu_begin_ms,gpu_end_ms,gpu_complete_ms,present_ms,gpu_tail_ms,audio_mix_ms,draws,chunks,completes,reclaims,ticks,gpu_busy_ms,gpu_lists_ms,gpu_copies_ms,gpu_idle_ms,gpu_longest_ms,gpu_jobs\n";
+constexpr char recentHeader[]="frame,stage,room,zone,phase,flags,loop_ms,exec_ms,paint_ms,update_ms,draw_ms,pace_ms,gpu_begin_ms,gpu_end_ms,gpu_complete_ms,present_ms,gpu_tail_ms,audio_mix_ms,draws,chunks,completes,reclaims,ticks,gpu_busy_ms,gpu_lists_ms,gpu_copies_ms,gpu_idle_ms,gpu_longest_ms,gpu_jobs"
+#if defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
+    ",nominal_triangles,mesh_bytes,texture_bytes,linear_free,queue_wait_us,queue_takeover_us,queue_syncs,worker_records,game_records"
+    ",omitted_shapes,pending_draws,deferred_draws,wall_us,core0_us,core2_us,core3_us,sd_reads,sd_read_ms,creates,route_tick,ab_block,ab_state,view,prior_swap_vblanks,prior_swap_us,prior_swap_pending"
+    ",banks_opened,bank_bytes,bank_prepare_us,bank_upload_us,audio_submitted,audio_completed,audio_underruns,clock_limit_10us,gpu_idle_first_us,gpu_idle_last_us,first_draw_us,first_list_us"
+#endif
+    "\n";
 // All times already have exactly two fractional digits. This path is shared
 // by normal exports, zone reports and the background diagnostic writer.
+#if defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
+using CsvLine = std::array<char, 832>;
+#else
 using CsvLine = std::array<char, 320>;
+#endif
 std::size_t formatRow(CsvLine& line, const Sample& s) {
     // 29 fields, each at most 10 decimal characters, plus delimiters.
     char* cursor = line.data();
     const auto end = line.data() + line.size();
-    auto integer = [&](int value) {
+    auto integer = [&](auto value) {
         *cursor++ = ',';
         cursor = std::to_chars(cursor, end, value).ptr;
     };
@@ -337,6 +359,22 @@ std::size_t formatRow(CsvLine& line, const Sample& s) {
     milliseconds(unsigned(s.gpuLists) + s.gpuCopies);
     for (auto value : {s.gpuLists, s.gpuCopies, s.gpuIdle, s.gpuLongest}) milliseconds(value);
     integer(s.gpuJobs);
+#if defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
+    const auto& n=s.native;
+    integer(n.triangles);integer(n.meshBytes);integer(n.textureBytes);integer(n.linearFree);
+    integer(n.queueWaitUs);integer(n.queueTakeoverUs);integer(n.queueSyncs);
+    integer(n.workerRecords);integer(n.gameRecords);
+    integer(n.omitted);integer(n.pending);integer(n.deferred);integer(n.wallUs);
+    for (auto cost:n.busyUs) integer(cost);
+    const auto& h=s.harness;
+    integer(h.sdReads);milliseconds(h.sdRead10us);integer(h.creates);integer(h.routeTick);
+    integer(h.abBlock);integer(h.abState);integer(h.view);
+    integer(n.priorSwap.vblanks);integer(n.priorSwap.microseconds);integer(n.priorSwap.previousPending);
+    integer(n.banksOpened);integer(n.bankBytes);integer(n.bankPrepareUs);integer(n.bankUploadUs);
+    integer(n.audioSubmitted);integer(n.audioCompleted);integer(n.audioUnderruns);
+    integer(Sample::limit);
+    integer(n.gpuIdleFirstUs);integer(n.gpuIdleLastUs);integer(n.firstDrawUs);integer(n.firstListUs);
+#endif
     *cursor++ = '\n';
     return cursor - line.data();
 }
@@ -344,6 +382,16 @@ bool sampleRow(std::FILE* file, const Sample& s) {
     CsvLine line;
     const auto size = formatRow(line, s);
     return std::fwrite(line.data(), 1, size, file) == size;
+}
+}
+namespace {
+// A history can be several MiB: 64 KiB a card write instead of libc's 4. The buffer must live
+// until fclose. With little memory left the file keeps libc's own.
+std::unique_ptr<char,decltype(&std::free)> wideBuffer(std::FILE* file){
+    constexpr std::size_t chunk=64u<<10;
+    std::unique_ptr<char,decltype(&std::free)> buffer(static_cast<char*>(std::malloc(chunk)),std::free);
+    if(buffer)std::setvbuf(file,buffer.get(),_IOFBF,chunk);
+    return buffer;
 }
 }
 bool writeFrameTelemetryZone(std::FILE* file,std::uint16_t zone){
@@ -366,6 +414,7 @@ bool queueZoneFrameCsv(const char* path, std::uint16_t zone) {
         });
     }
     pendingZoneCsv.store(snapshot.release(), std::memory_order_release);
+    if (zone < sizeof(ownFile) * 8) ownFile[zone / 32] |= 1u << (zone % 32);
     return true;
 }
 bool writePendingZoneFrameCsv() {
@@ -376,6 +425,7 @@ bool writePendingZoneFrameCsv() {
     std::snprintf(temporary, sizeof(temporary), "%s.tmp", snapshot->path);
     auto* file = std::fopen(temporary, "wb");
     if (!file) return false;
+    const auto buffer = wideBuffer(file);
     const bool written = writeFrameTelemetryRows(file, {snapshot->rows.get(), snapshot->count});
     return std::fclose(file) == 0 && written && std::rename(temporary, snapshot->path) == 0 && secondsWritten;
 }
@@ -419,7 +469,7 @@ bool writeFrameTelemetry(bool includeFrames){
     }
     if(!samples||!summaryCount)return false;
     bool written=false;
-    if(auto* file=std::fopen("sdmc:/3ds/DuskLight/perf-summary.csv","wb")){
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/perf-summary.csv","wb")){
         std::fprintf(file,"stage,room,frames,flagged,loop_ms,fps,exec_ms,paint_ms,update_ms,draw_ms,pace_ms,gpu_wait_ms,gpu_tail_ms,audio_mix_ms,draws,slowest_ms");
         for(const auto limit:bucketLimits)std::fprintf(file,",le_%u",unsigned(limit));
         // game_speed_pct: original 30 Hz logic ticks run per second of real time.
@@ -436,14 +486,19 @@ bool writeFrameTelemetry(bool includeFrames){
             const double ticks=double(t.ticks)/t.frames;
             std::fprintf(file,",%.2f,%.0f,%.2f,%.2f\n",ticks,loop>0?ticks*(1000.0/30.0)/loop*100.0:0.0,t.gpuBusy*scale,t.gpuIdle*scale);
         }
-        std::fprintf(file,"# samples without a summary row=%lu, saturated samples (>655 ms)=%lu\n",
+        std::fprintf(file,"# samples without a summary row=%lu, saturated samples=%lu\n",
             static_cast<unsigned long>(droppedSummaries),static_cast<unsigned long>(saturatedSamples));
-        written=!std::ferror(file);std::fclose(file);
+        const bool ok=!std::ferror(file);
+        written=std::fclose(file)==0 && ok;
     }
-    if(includeFrames)if(auto* file=std::fopen("sdmc:/3ds/DuskLight/frames.csv","wb")){
-        std::fputs(recentHeader,file);
-        eachSample([&](const Sample& s){sampleRow(file,s);});
-        written=written&&!std::ferror(file);std::fclose(file);
+    if(includeFrames){
+        auto* file=std::fopen("sdmc:/3ds/zeldatp/frames.csv","wb");
+        if(!file)return false;
+        const auto buffer=wideBuffer(file);
+        bool ok=std::fputs(recentHeader,file)>=0;
+        eachSample([&](const Sample& s){if(ok&&!hasOwnFile(s.zone))ok=sampleRow(file,s);});
+        ok=ok&&!std::ferror(file);
+        written=std::fclose(file)==0&&ok&&written;
     }
     return written;
 }

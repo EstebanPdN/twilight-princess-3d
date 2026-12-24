@@ -8,6 +8,7 @@
 #include "JSystem/JKernel/JKRExpHeap.h"
 #include "JSystem/JKernel/JKRSolidHeap.h"
 #include "JSystem/JAudio2/JASTaskThread.h"
+#include "JSystem/JAudio2/JASDvdThread.h"
 #include "helpers/native_thread.h"
 #include <dolphin/os.h>
 #include <array>
@@ -21,6 +22,12 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+
+// jas_critical_section.cpp times audio-lock waits with the profile clock
+// (logic package census); the host test only needs it to link.
+namespace dusk::native {std::uint64_t gxProfileTick(){return 0;}}
+// The test owns the startup setting. Use the real DVD thread selector.
+extern "C" {bool duskNativeAudioLockstep=false;}
 
 namespace dusk::native {
 int testLastRequestedCore();
@@ -140,7 +147,7 @@ void returningIOCommand(void* value) {
 // As JKRDvdAramRipper::loadToAram on the console: an object of the worker's own
 // frame, its mutex held across the wait in which the worker is cancelled. The
 // unwind destroys the object; its destructor stands for what the reuse of that
-// stack memory did there (Alpha 21: "Corrupt native thread mutex ownership").
+// stack memory did there ("Corrupt native thread mutex ownership").
 struct StackFile {
     OSMutex lock;
     StackFile() { OSInitMutex(&lock); }
@@ -280,14 +287,24 @@ void lightLockModelTest() {
     // A long hold: the slice waiter times out repeatedly, owes nothing, then
     // is woken by the unlock and holds the lock.
     lock(&word);
-    std::atomic<unsigned> slices{}; std::atomic<bool> taken{};
+    std::atomic<unsigned> slices{}; std::atomic<bool> taken{}, releasing{};
     std::thread waiter([&] {
-        while (!dusk::native::lightLockWithin<Ops>(&word, 2000000)) { ++slices; assert(at(&word).load() == -1); }
+        while (!dusk::native::lightLockWithin<Ops>(&word, 2000000)) {
+            // A timeout must undo the waiter count. The owner can unlock
+            // between returning from the slice and inspecting the word.
+            // Reading the released word also observes its release marker.
+            const auto state = at(&word).load(std::memory_order_acquire);
+            assert(state == -1 || (state == 1 && releasing.load(std::memory_order_acquire)));
+            ++slices;
+        }
         taken = true; unlock(&word);
     });
-    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    const auto start = dusk::native::platformThreadTime();
+    while (slices < 3 && dusk::native::platformThreadTime() - start < 1000000000)
+        std::this_thread::yield();
     assert(!taken && slices >= 3);
     const auto released = dusk::native::platformThreadTime();
+    releasing.store(true, std::memory_order_release);
     unlock(&word); waiter.join();
     assert(taken && word == 1 && dusk::native::platformThreadTime() - released < 1000000000);
     std::printf("LightLock model: %u lock rounds, %u slice timeouts, %u timeouts while held\n", 6 * rounds, timeouts.load(), slices.load());
@@ -369,7 +386,9 @@ int main() {
         assert(OSTryLockMutex(&work.lock)); OSUnlockMutex(&work.lock);
         assert(!record.queueMutex.head && !record.queue);
     }
-    {
+    for(bool useHint:{false,true}){
+        useCheckpointHint(useHint);
+        const auto hits=checkpointHintHits();
         // Wait accounting of a watched lock (the JAS exclusion in the game).
         static OSMutex watched; OSInitMutex(&watched); watchLockWaits(&watched.nativeLock);
         const auto first = watchedLockWaits();
@@ -394,9 +413,37 @@ int main() {
         assert(third.workerWaits == second.workerWaits);
         OSLockMutex(&watched); OSUnlockMutex(&watched); // uncontended: not counted
         assert(watchedLockWaits().mainWaits == third.mainWaits);
+        assert((checkpointHintHits()>hits)==useHint);
+        // No yield or message call can acknowledge these requests. Only
+        // the watched mutex path is available to the running worker.
+        struct Loop { OSMutex* lock; std::atomic<unsigned> count{}; } loop{&watched};
+        OSThread active{};
+        auto acquire=[](void* arg)->void*{
+            auto& work=*static_cast<Loop*>(arg);
+            for(;;){
+                OSLockMutex(work.lock);++work.count;OSUnlockMutex(work.lock);
+            }
+        };
+        assert(OSCreateThread(&active,acquire,&loop,nullptr,4096,16,0));
+        OSResumeThread(&active);
+        for(unsigned pass=0;pass<32;++pass){
+            auto previous=loop.count.load();
+            eventually([&]{return loop.count.load()-previous>=64;});
+            assert(OSSuspendThread(&active)==0);
+            const auto stopped=loop.count.load();
+            assert(OSSuspendThread(&active)==1 && OSResumeThread(&active)==2);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            assert(loop.count==stopped && OSResumeThread(&active)==1);
+        }
+        const auto last=loop.count.load();
+        eventually([&]{return loop.count.load()-last>=64;});
+        OSCancelThread(&active);
+        assert(OSIsThreadTerminated(&active)&&OSTryLockMutex(&watched));
+        OSUnlockMutex(&watched);
         watchLockWaits(nullptr);
         assert(threadStats().workers == 0);
     }
+    useCheckpointHint(true);
     SleepWork sleep{}; OSInitThreadQueue(&sleep.queue); OSThread record{};
     assert(OSCreateThread(&record, sleeping, &sleep, nullptr, 4096, 16, 0));
     OSResumeThread(&record); eventually([&] { return threadStats().waitingQueues == 1; });
@@ -477,6 +524,18 @@ int main() {
     for (unsigned kind = 0; kind < 4; ++kind) {
         auto* task = JKR_NEW_ARGS(heap, 0) JASTaskThread(16, 4, 4096); assert(task);
         task->pause(true);
+        if(!kind){
+            // The task is still suspended. Only commands to the selected
+            // DVD thread run on the caller in the paired camera mode.
+            assert(!JASDvd::getThreadPointer());
+            JASDvd::sThread=task;duskNativeAudioLockstep=true;
+            std::atomic<unsigned> inlineCalls{};
+            CopiedCommand copy{&inlineCalls,0x0123456789abcdef};
+            assert(task->sendCmdMsg(countCommand,&inlineCalls));
+            assert(task->sendCmdMsg(copiedCommand,&copy,sizeof(copy)));
+            assert(inlineCalls.load()==2);
+            duskNativeAudioLockstep=false;JASDvd::sThread=nullptr;
+        }
         assert(task->sendCmdMsg(countCommand, &commands));
         if (!kind) task->pause(false); // Unpause before the task starts.
         task->resume();

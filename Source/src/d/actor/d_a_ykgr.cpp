@@ -12,6 +12,7 @@
 #include "JSystem/JKernel/JKRHeap.h"
 #include "Z2AudioLib/Z2Instances.h"
 #include <cstring>
+#include "helpers/native_gx_free.h"
 #if defined(DUSK_TARGET_3DS)
 #include <cmath>
 #include "helpers/native_effects.h"
@@ -72,8 +73,11 @@ inline dPa_YkgrPcallBack::dPa_YkgrPcallBack() {
 }
 
 void dPa_YkgrPcallBack::draw(JPABaseEmitter* param_0, JPABaseParticle* param_1) {
-    GXSetIndTexMtx(GX_ITM_0, field_0x4, field_0x1c);
-    GXSetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_A0);
+    // Native build: the haze particles are left out (JPAResource
+    // NativeRefraction); the screen-effect pass sways the frame from
+    // native_effects::haze, so this per-particle GX state has no reader.
+    DUSK_GX_ONLY(GXSetIndTexMtx(GX_ITM_0, field_0x4, field_0x1c));
+    DUSK_GX_ONLY(GXSetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_A0));
 }
 
 void dPa_YkgrPcallBack::setParam(f32 param_1) {

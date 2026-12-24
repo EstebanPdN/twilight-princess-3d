@@ -10,7 +10,7 @@
 // built at run time (EFB copies, map captures, ramps) are not on the disc as
 // BTIs and always take the runtime path.
 #pragma once
-#include "../../Source/platforms/3ds/runtime/disc.hpp"
+#include "disc_image.hpp"
 #include "../../Source/platforms/3ds/runtime/resource_archive.hpp"
 #include "../../Source/platforms/3ds/runtime/texture_gx.hpp"
 #include <cstdint>
@@ -65,27 +65,27 @@ public:
     // (mip_inventory.cpp reads which materials sample each image, and how).
     std::function<void(const std::string&, std::span<const std::uint8_t>)> j3dFile;
     explicit Walker(Visit visit) : visit(std::move(visit)) {}
-    bool walkDisc(dusk::native::Disc& disc) {
-        dusk::native::DiscDirectory root;
-        if (disc.findDirectory("/", root) != dusk::native::DiscFileStatus::ready) return false;
+    bool walkDisc(dusk::native::DiscImage& disc) {
+        dusk::native::DiscImageDirectory root;
+        if (disc.findDirectory("/", root) != dusk::native::DiscImageFileStatus::ready) return false;
         return walkDirectory(disc, root, "");
     }
     // One in-memory file (tests).
     void walkBytes(const std::string& name, std::span<const std::uint8_t> bytes, int depth = 0) { classify(name, bytes, depth); }
 private:
     Visit visit;
-    bool walkDirectory(dusk::native::Disc& disc, dusk::native::DiscDirectory& dir, const std::string& prefix) {
-        dusk::native::DiscDirectoryEntry entry;
-        while (disc.readDirectory(dir, entry) == dusk::native::DiscFileStatus::ready) {
+    bool walkDirectory(dusk::native::DiscImage& disc, dusk::native::DiscImageDirectory& dir, const std::string& prefix) {
+        dusk::native::DiscImageDirectoryEntry entry;
+        while (disc.readDirectory(dir, entry) == dusk::native::DiscImageFileStatus::ready) {
             const std::string path = prefix + "/" + entry.name.data();
             if (entry.directory) {
-                dusk::native::DiscDirectory child;
-                if (disc.openDirectory(entry.index, child) != dusk::native::DiscFileStatus::ready) return false;
+                dusk::native::DiscImageDirectory child;
+                if (disc.openDirectory(entry.index, child) != dusk::native::DiscImageFileStatus::ready) return false;
                 if (!walkDirectory(disc, child, path)) return false;
                 continue;
             }
-            dusk::native::DiscFile file;
-            if (disc.openFile(entry.index, file) != dusk::native::DiscFileStatus::ready) return false;
+            dusk::native::DiscImageFile file;
+            if (disc.openFile(entry.index, file) != dusk::native::DiscImageFileStatus::ready) return false;
             Bytes data(file.size());
             if (file.size() && !disc.readFile(file, 0, data.data(), data.size())) return false;
             ++stats.files;

@@ -235,6 +235,21 @@ void fopMsgM_setMessageID(fpc_ProcID msg_id) {
     i_msgID = msg_id;
 }
 
+#if defined(DUSK_TARGET_3DS)
+// The HUD asks for the message object while it is created (dMeter2_Create), so
+// that request lands behind the room actors already waiting. On the GameCube
+// those actors still wait for their archives from the disc. Here an archive can
+// already be in memory, and an actor that opens a message flow while it is
+// created read the message object at address 0 (Obj_Table in Telma's Bar
+// entered from the Castle Town shops, console census 2026-12-18, data abort in
+// dMsgObject_c::changeFlowGroup). Actors wait while that request is on its way
+// (fopAc_Create). Actors asked for before the HUD run ahead of it in both
+// machines and are not held.
+BOOL fopMsgM_nativeMessageObjectOnItsWay() {
+    return dComIfGp_getMsgObjectClass() == NULL && i_msgID != fpcM_ERROR_PROCESS_ID_e && fpcM_IsCreating(i_msgID);
+}
+#endif
+
 fpc_ProcID fopMsgM_Create(s16 i_procName, FastCreateReqFunc i_createFunc, void* i_append) {
     return fpcM_Create(i_procName, i_createFunc, i_append);
 }

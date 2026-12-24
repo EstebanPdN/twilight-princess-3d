@@ -17,4 +17,8 @@ struct CameraProjection {
 // SDK calls, allocation, projection reconstruction or division by vertex W.
 // Scissor edges round outward; exact physical raster/edge precision is unproved.
 bool prepareCamera(const Matrix& projection,const CameraRegion&,unsigned physicalWidth,unsigned physicalHeight,CameraProjection&);
+// No pixel of the canvas lies in the region (prepareCamera refuses such a one).
+inline bool outsideCanvas(const CameraRegion& r){
+    return r.width<=0||r.height<=0||r.x>=r.canvasWidth||r.y>=r.canvasHeight||r.x+r.width<=0||r.y+r.height<=0;
+}
 }

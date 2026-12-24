@@ -15,13 +15,20 @@ inline void J3DFifoWriteXFCmdHdr(u16 addr, u8 len) {
     GXCmd1u16(addr);
 }
 
-#if defined(DUSK_TARGET_3DS)
-// Native PICA engine: typed indexed matrix load, no FIFO byte round trip.
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
+// GX translator: typed indexed matrix load, no FIFO byte round trip.
 extern "C" void GXNativeLoadIndx(u8 cmd, u16 indx, u16 addr);
 #endif
 
 inline void J3DFifoLoadIndx(u8 cmd, u16 indx, u16 addr) {
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native build: no XF matrix memory. Native draws take their matrices
+    // from the model (j3dSys draw/normal matrix tables), as the immediate
+    // loads in J3DGD.cpp already do.
+    (void)cmd;
+    (void)indx;
+    (void)addr;
+#elif defined(DUSK_TARGET_3DS)
     GXNativeLoadIndx(cmd, indx, addr);
 #elif defined(TARGET_PC)
     GXCmd1u8(cmd);

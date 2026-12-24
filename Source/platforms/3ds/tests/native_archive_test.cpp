@@ -3,6 +3,7 @@
 #include "../runtime/clock.hpp"
 #include "../runtime/disc.hpp"
 #include "../runtime/dvd_provider.hpp"
+#include "data_fixture.hpp"
 #include "JSystem/JKernel/JKRMemArchive.h"
 #include "JSystem/JKernel/JKRHeap.h"
 #include "JSystem/JKernel/JKRDvdFile.h"
@@ -155,24 +156,28 @@ void testArchive() {
     assert(kernelStats().free == before.free && kernelStats().healthy);
     std::puts("PASS archive: original JKR mount/name/path/id/copy, owned bytes, Yaz0, hostile metadata, allocation failure, worker affinity, no leaked JKR blocks");
 }
+// The start's page says why there is no disc, not that data.twilight is ready.
+void testStart(const char* outputDirectory) {
+    assert(initializeOriginalDisc() == DiscStatus::missing);
+    fixture::DataFile image;
+    image.file("a/b", fixture::bytesOf("no such name on a disc"));
+    const auto path = std::string(outputDirectory) + "/bad-table.twilight";
+    image.save(path);
+    assert(data::open(path.c_str()) == DiscStatus::ready && initializeOriginalDisc() == DiscStatus::malformed);
+    data::close();
+    assert(!std::remove(path.c_str()) && !DVDCheckDisk());
+    std::puts("PASS start: no data.twilight and a bad disc table are told apart");
+}
 void testDisc(const char* outputDirectory, const char* gameId) {
     const auto arc = rarc();
-    std::array<unsigned char, 0x1100> image{};
-    auto w = [&](unsigned at, unsigned value) { word(image.data() + at, value); };
-    std::memcpy(image.data(), gameId, 6);
-    w(0x1c, 0xc2339f3d); w(0x420, 0x500); w(0x424, 0x800); w(0x428, 128);
-    w(0x500, 0x100); w(0x590, 16); w(0x800, 0x01000000); w(0x808, 6);
-    w(0x80c, 0); w(0x810, 0x1000); w(0x814, arc.size());
-    w(0x818, 0x0100000c); w(0x81c, 0); w(0x820, 5);
-    w(0x824, 0x01000013); w(0x828, 2); w(0x82c, 5);
-    w(0x830, 0); w(0x834, 0x1000); w(0x838, arc.size());
-    w(0x83c, 0x0100001a); w(0x840, 0); w(0x844, 6);
-    const char fstNames[] = "archive.arc\0folder\0nested\0empty\0";
-    std::memcpy(image.data() + 0x848, fstNames, sizeof(fstNames));
-    std::memcpy(image.data() + 0x1000, arc.data(), arc.size());
-    const auto path = std::string(outputDirectory) + "/synthetic-archive.iso";
-    auto* f = std::fopen(path.c_str(), "wb"); assert(f);
-    assert(std::fwrite(image.data(), 1, image.size(), f) == image.size()); assert(!std::fclose(f));
+    const fixture::Bytes archiveBytes(arc.begin(), arc.end());
+    fixture::DataFile image;
+    image.gameId = gameId;
+    image.file("archive.arc", archiveBytes);
+    image.folder("folder", [&] { image.folder("nested", [&] { image.file("archive.arc", archiveBytes); }); });
+    image.folder("empty");
+    const auto path = std::string(outputDirectory) + "/synthetic-archive.twilight";
+    image.save(path);
     Disc disc; assert(disc.open(path.c_str()) == DiscStatus::ready);
     assert(DVDGetDriveStatus()==DVD_STATE_NO_DISK&&!DVDCheckDisk());
     {
@@ -272,7 +277,7 @@ void testDisc(const char* outputDirectory, const char* gameId) {
         {
             JKRDvdFile originalFile(DVDConvertPathToEntrynum("/archive.arc"));
             assert(originalFile.isAvailable() && originalFile.getFileSize()==256);
-            assert(originalFile.getFileID()==0x1000);
+            assert(originalFile.getFileID()==1);
             alignas(32) unsigned char bytes[288];std::memset(bytes,0xcd,sizeof(bytes));
             assert(originalFile.readData(bytes,sizeof(bytes),0)==256);
             assert(!std::memcmp(bytes,arc.data(),arc.size()) && bytes[256]==0xcd);
@@ -316,13 +321,16 @@ void testDisc(const char* outputDirectory, const char* gameId) {
         assert(!DVDFastOpen(1,&retained.back())&&provider.lastStatus()==DvdStatus::exhausted);
         for(unsigned n=0;n<retained.size()-1;++n)assert(DVDClose(&retained[n]));
         assert(DVDFastOpen(1,&retained.back())&&DVDClose(&retained.back()));
-        assert(disc.open(path.c_str()) == DiscStatus::ready);
-        assert(!DVDReadDir(&directory,&entry) && DVDCloseDir(&directory));
-        assert(!DVDGetCurrentDir(current,sizeof(current)) && !current[0]);
-        assert(DVDConvertPathToEntrynum("archive.arc")==-1 && DVDChangeDir("/"));
-        assert(DVDGetFileInfoStatus(&info)==DVD_STATE_FATAL_ERROR && DVDGetCommandBlockStatus(&info.cb)==DVD_STATE_FATAL_ERROR);
-        assert(DVDReadPrio(&info, data.data(), 4, 0, 2) == DVD_RESULT_FATAL_ERROR);
-        assert(!DVDConvertEntrynumToPath(1, name, sizeof(name)));
+        assert(DVDCloseDir(&directory));
+        // A card that stops answering: the read fails, the drive says so, and
+        // the first read that works again takes it back.
+        const auto whole=image.bytes();
+        fixture::DataFile::write(path,{});
+        assert(DVDReadPrio(&info, data.data(), 4, 0, 2) == DVD_RESULT_FATAL_ERROR && provider.lastStatus()==DvdStatus::ioError);
+        assert(!DVDCheckDisk()&&DVDGetDriveStatus()==DVD_STATE_FATAL_ERROR&&DVDGetFileInfoStatus(&info)==DVD_STATE_FATAL_ERROR);
+        fixture::DataFile::write(path,whole);
+        assert(DVDReadPrio(&info, data.data(), 4, 0, 2) == 4 && !std::memcmp(data.data(),"RARC",4));
+        assert(DVDCheckDisk()&&DVDGetDriveStatus()==DVD_STATE_END&&DVDGetFileInfoStatus(&info)==DVD_STATE_END);
         assert(DVDClose(&info) && !DVDClose(&info));
         ArchiveBootstrap archive; ResourceSpan resource;
         assert(archive.load(disc, "/archive.arc", limits) == ArchiveStatus::ready);
@@ -364,22 +372,24 @@ void testDisc(const char* outputDirectory, const char* gameId) {
         lookup.join();
         assert(DVDClose(&byNumber) && DVDClose(&byPath));
         assert(DVDClose(&info));
+        dusk::native::data::close();
         assert(disc.open(nullptr)==DiscStatus::missing);
         std::thread missing([&]{assert(!DVDCheckDisk()&&DVDGetDriveStatus()==DVD_STATE_NO_DISK);});missing.join();
-        // Change only this disposable synthetic image. Validation must publish
-        // wrong-disc and malformed states rather than leave a stale ready bit.
-        f=std::fopen(path.c_str(),"r+b");assert(f);std::fputc('X',f);assert(!std::fclose(f));
+        // Validation must publish wrong-disc and malformed states rather than
+        // leave a stale ready bit.
+        auto wrongVersion=whole;wrongVersion[0]='X';fixture::DataFile::write(path,wrongVersion);
         assert(disc.open(path.c_str())==DiscStatus::unsupported);
         std::thread unsupported([&]{assert(!DVDCheckDisk()&&DVDGetDriveStatus()==DVD_STATE_WRONG_DISK);});unsupported.join();
-        f=std::fopen(path.c_str(),"wb");assert(f);assert(std::fwrite(image.data(),1,32,f)==32);assert(!std::fclose(f));
+        fixture::DataFile::write(path,fixture::Bytes(whole.begin(),whole.begin()+32));
         assert(disc.open(path.c_str())==DiscStatus::malformed);
         std::thread malformed([&]{assert(!DVDCheckDisk()&&DVDGetDriveStatus()==DVD_STATE_FATAL_ERROR);});malformed.join();
-        f=std::fopen(path.c_str(),"wb");assert(f);assert(std::fwrite(image.data(),1,image.size(),f)==image.size());assert(!std::fclose(f));
+        fixture::DataFile::write(path,whole);
         assert(disc.open(path.c_str())==DiscStatus::ready&&DVDCheckDisk());
     }
     assert(!DVDCheckDisk()&&DVDGetDriveStatus()==DVD_STATE_NO_DISK);
     assert(DVDReadPrio(&info, nullptr, 0, 0, 2) == DVD_RESULT_FATAL_ERROR);
     assert(DVDConvertPathToEntrynum("/archive.arc")==-1);
+    dusk::native::data::close();
     assert(std::remove(path.c_str()) == 0);
     std::puts("PASS DVD: bounded reads, synchronous counts, stale/foreign/negative rejection, binding, actual ready/missing/wrong/malformed snapshots across threads, directory hierarchy/rewind/current path/capacity, original file cache recursive lookup and archive load");
 }
@@ -400,8 +410,7 @@ int privateDisc(const char* path) {
             if(entry<0)return 6;
             JKRDvdFile original(entry);
             alignas(32) unsigned char header[32];
-            if(!original.isAvailable() || original.readData(header,sizeof(header),0)!=32 ||
-               (std::memcmp(header,"RARC",4) && std::memcmp(header,"Yaz0",4)))return 7;
+            if(!original.isAvailable() || original.readData(header,sizeof(header),0)!=32 || std::memcmp(header,"RARC",4))return 7;
             std::printf("private original DVD file %u: bounded header read complete; bytes=%d\n",i,original.getFileSize());
         }
     }
@@ -423,31 +432,22 @@ int privateDisc(const char* path) {
 // The provider over a disc whose small reads are served from read-ahead
 // windows hands the game the same bytes as over a plain disc: random files,
 // offsets and lengths through DVDReadPrio and DVDReadAsyncPrio, both against
-// the image itself. Small windows so that reads cross their ends often.
+// the files themselves.
 void testReadAheadProvider(const char* outputDirectory) {
     constexpr unsigned files = 9;
     const std::uint32_t sizes[files] = {1, 31, 4096, 8191, 40000, 70001, 131072, 300000, 1200000};
     std::uint64_t seed = 0x5eed1234abcdull;
     auto next = [&] { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; };
-    const unsigned entries = files + 1, fstSize = entries * 12 + files * 8;
-    std::uint32_t offsets[files];
-    std::uint32_t end = 0x2000;
-    for (unsigned i = 0; i < files; ++i) { offsets[i] = end; end += sizes[i] + 32 * (next() % 9); }
-    std::vector<unsigned char> image(end + 4096);
-    for (auto& b : image) b = static_cast<unsigned char>(next());
-    std::memset(image.data(), 0, 0x2000);
-    auto w = [&](unsigned at, unsigned value) { word(image.data() + at, value); };
-    std::memcpy(image.data(), "GZ2E01", 6);
-    w(0x1c, 0xc2339f3d); w(0x420, 0x500); w(0x424, 0x800); w(0x428, fstSize);
-    w(0x500, 0x100); w(0x590, 16);
-    w(0x800, 0x01000000); w(0x804, 0); w(0x808, entries);
+    fixture::DataFile image;
+    std::vector<fixture::Bytes> contents;
     for (unsigned i = 0; i < files; ++i) {
-        w(0x800 + 12 * (i + 1), i * 8); w(0x800 + 12 * (i + 1) + 4, offsets[i]); w(0x800 + 12 * (i + 1) + 8, sizes[i]);
-        std::snprintf(reinterpret_cast<char*>(image.data()) + 0x800 + entries * 12 + i * 8, 8, "f%u.bin", i);
+        fixture::Bytes bytes(sizes[i]);
+        for (auto& b : bytes) b = static_cast<unsigned char>(next());
+        image.file("f" + std::to_string(i) + ".bin", bytes, i % 3 == 0);
+        contents.push_back(std::move(bytes));
     }
-    const auto path = std::string(outputDirectory) + "/synthetic-read-ahead.iso";
-    auto* f = std::fopen(path.c_str(), "wb"); assert(f);
-    assert(std::fwrite(image.data(), 1, image.size(), f) == image.size()); assert(!std::fclose(f));
+    const auto path = std::string(outputDirectory) + "/synthetic-read-ahead.twilight";
+    image.save(path);
     struct Op { unsigned file; std::int32_t offset, length; bool async; };
     std::vector<Op> ops;
     std::int32_t cursor[files]{};
@@ -463,11 +463,11 @@ void testReadAheadProvider(const char* outputDirectory) {
         cursor[op.file] = op.offset + op.length < size ? op.offset + op.length : 0;
         ops.push_back(op);
     }
-    std::vector<unsigned char> storage(3 * 32768);
+    std::vector<unsigned char> storage(4 * dusk::native::data::blockBytes);
     std::vector<std::uint32_t> delivered[2];
     for (unsigned pass = 0; pass < 2; ++pass) {
         Disc disc;
-        if (pass == 0) assert(disc.configureReadAhead(storage.data(), storage.size(), 3, 32768, 8192));
+        if (pass == 0) assert(disc.configureReadAhead(storage.data(), storage.size(), 2, 2 * dusk::native::data::blockBytes, dusk::native::data::blockBytes));
         assert(disc.open(path.c_str()) == DiscStatus::ready);
         assert(disc.readAheadState().enabled() == (pass == 0));
         DvdProvider provider(disc); assert(provider.bound());
@@ -488,7 +488,7 @@ void testReadAheadProvider(const char* outputDirectory) {
                 got = called;
             } else got = DVDReadPrio(&info[op.file], buffer.data(), op.length, op.offset, 2);
             assert(got == expected);
-            assert(!std::memcmp(buffer.data(), image.data() + offsets[op.file] + op.offset, got) && "delivered bytes differ from the image");
+            assert(!std::memcmp(buffer.data(), contents[op.file].data() + op.offset, got) && "delivered bytes differ from the file");
             assert(buffer[got] == 0xa5 && "a read wrote past what it delivered");
             std::uint32_t h = 2166136261u;
             for (std::int32_t i = 0; i < got; ++i) h = (h ^ buffer[i]) * 16777619u;
@@ -500,9 +500,11 @@ void testReadAheadProvider(const char* outputDirectory) {
             assert(st.reads.get() > 0 && st.fromMemory.get() > 0 && st.fallbacks.get() == 0);
             assert(disc.sourceReads() < ops.size());
         }
+        dusk::native::data::close();
     }
+    assert(!std::remove(path.c_str()));
     assert(delivered[0] == delivered[1]);
-    std::puts("PASS read-ahead provider: 20,000 random reads (sync and async) give the image's bytes with the windows on and off");
+    std::puts("PASS read-ahead provider: 20,000 random reads (sync and async) give the files' bytes with the windows on and off");
 }
 int main(int argc, char** argv) {
     alignas(32) static std::array<unsigned char, 2 * 1024 * 1024> memory;
@@ -511,7 +513,7 @@ int main(int argc, char** argv) {
     std::thread loadingWorker([&] {
         JKRHeap::setCurrentHeap(JKRHeap::getSystemHeap());
         if (argc == 3 && !std::strcmp(argv[1], "--private-disc")) result = privateDisc(argv[2]);
-        else { assert(argc == 2); testArchive(); testDisc(argv[1],"GZ2E01"); testDisc(argv[1],"GZ2P01"); testReadAheadProvider(argv[1]); }
+        else { assert(argc == 2); testArchive(); testStart(argv[1]); testDisc(argv[1],"GZ2E01"); testDisc(argv[1],"GZ2P01"); testReadAheadProvider(argv[1]); }
         JKRHeap::setCurrentHeap(nullptr);
     });
     loadingWorker.join();

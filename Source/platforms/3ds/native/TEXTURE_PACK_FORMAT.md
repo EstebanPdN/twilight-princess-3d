@@ -13,7 +13,7 @@ Each 32-byte directory entry has eight words: nonzero image ID, width, height,
 format, mip count, payload offset, payload byte count, and payload CRC32.
 IDs increase strictly. Width/height are powers of two from 8 through 1024.
 Every authored mip remains at least 8 texels on both axes; no tail is silently
-dropped. Formats are 0=RGBA8, 1=RGB565, 2=ETC1, 3=ETC1A4. Payloads concatenate
+dropped. Formats are 0=RGBA8, 1=RGB565, 2=ETC1, 3=ETC1A4, 4=LA8. The two bytes per LA8 texel store alpha followed by luminance. Payloads concatenate
 levels from largest to smallest. Sizes match `textureBytes()` and Citro3D's
 allocation calculation. Compressed image encoding correctness is the offline
 encoder's responsibility; this reader validates storage, not ETC codec grammar.
@@ -63,7 +63,4 @@ linked into the standalone ARM native engine.
 
 Zero-texture source banks produce no image pack. Missing external images,
 non-power-of-two sizes, small authored mip tails and banks exceeding 64 native
-images/64 MiB refuse conversion rather than substitute images. The converter's
-receipt explicitly leaves sampler, material, texgen and rendering acceptance
-false. Native color precision, filtering, UV conventions, visual equivalence,
-full-model integration and physical PICA execution remain unverified.
+images/64 MiB refuse conversion rather than substitute images.

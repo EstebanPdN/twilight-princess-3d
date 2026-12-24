@@ -14,6 +14,7 @@
 #include "os_report.h"
 #if defined(DUSK_TARGET_3DS)
 #include "JSystem/JKernel/JKRDvdFile.h"
+#include "helpers/disc_read.h"
 #else
 #include "dusk/logging.h"
 #endif
@@ -164,7 +165,7 @@ static bool isUncompressedRelArchive(s32 entry) {
     }
 
     alignas(32) SArcHeader header;
-    if (DVDReadPrio(file.getFileInfo(), &header, headerSize, 0, 2) != headerSize) {
+    if (dusk::native::readDisc(file.getFileInfo(), &header, headerSize, 0, 2) != headerSize) {
         return false;
     }
 

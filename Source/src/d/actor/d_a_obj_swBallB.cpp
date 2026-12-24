@@ -11,6 +11,7 @@
 #include "d/d_com_inf_game.h"
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
 #include "d/d_lib.h"
+#include "f_pc/f_pc_named_search.h"
 
 static daObjCarry_c* l_target_info[2];
 
@@ -84,7 +85,7 @@ void daObjSwBallB_c::search_ball() {
     for (int i = 0; i < 2; i++) {
         l_target_info[i] = NULL;
     }
-    fpcM_Search(s_ball_sub, this);
+    fpcM_SearchNamed(s_ball_sub, this, fpcNm_Obj_Carry_e);
     for (int i = 0; i < l_target_info_count; i++) {
         if (l_target_info[i] != 0) {
             fpc_ProcID id = fopAcM_GetID(l_target_info[i]);

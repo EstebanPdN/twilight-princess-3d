@@ -34,6 +34,33 @@ void daAlink_c::hsChainShape_c::draw() {
     J3DMaterial* material = modelData->getMaterialNodePointer(0);
     daAlink_hsChainLight_c* chainLight = (daAlink_hsChainLight_c*)&alink->tevStr;
     
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The shared list of the chain material as a loose shape: ambient from the
+    // tevstr, white material colour, the scene lights dKy_setLight_again puts
+    // back in LIGHT1-7 and the tevstr fog. LIGHT0 is left out, as for the
+    // chains of d_a_obj_wchain/fchain: the GX code loads the tevstr's
+    // GXLightObj there, which J3DLightObj never initialises (its load writes
+    // the J3DLightInfo to a GD list), so it adds no light.
+    dKy_setLight_again();
+    {
+        static dKy_nativeLight lights[8];
+        J3DNativeLooseShape& loose = J3DNativeLoose();
+        loose.data = modelData;
+        loose.material = NULL;
+        loose.ambient[0] = u8(chainLight->AmbCol.r) / 255.0f;
+        loose.ambient[1] = u8(chainLight->AmbCol.g) / 255.0f;
+        loose.ambient[2] = u8(chainLight->AmbCol.b) / 255.0f;
+        loose.lights = lights;
+        loose.lightCount = dKy_nativeGlobalLights(lights, 8, 0xfe);
+        dKy_nativeTevstrFog(chainLight, loose.fog);
+    }
+    const unsigned shapeIndex = material->getShape()->getIndex();
+#define HSCHAIN_DRAW()                                                                             \
+    do {                                                                                           \
+        MTXCopy(mDoMtx_stack_c::get(), J3DNativeLoose().viewModel);                                \
+        J3DNativeLooseDraw(shapeIndex);                                                            \
+    } while (0)
+#else
     j3dSys.setVtxPos(modelData->getVtxPosArray(), modelData->getVtxNum());
     j3dSys.setVtxNrm(modelData->getVtxNrmArray(), modelData->getNrmNum());
     j3dSys.setVtxCol(modelData->getVtxColorArray(0), modelData->getColNum());
@@ -55,6 +82,13 @@ void daAlink_c::hsChainShape_c::draw() {
     dKy_setLight_again();
     dKy_GxFog_tevstr_set(chainLight);
     GXLoadLightObjImm(chainLight->getLightObj(), GX_LIGHT0);
+#define HSCHAIN_DRAW()                                                                             \
+    do {                                                                                           \
+        GXLoadPosMtxImm(mDoMtx_stack_c::get(), GX_PNMTX0);                                         \
+        GXLoadNrmMtxImm(mDoMtx_stack_c::get(), GX_PNMTX0);                                         \
+        material->getShape()->simpleDrawCache();                                                   \
+    } while (0)
+#endif
 
     if (alink->checkIronBallEquip()) {
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
@@ -79,10 +113,7 @@ void daAlink_c::hsChainShape_c::draw() {
             mDoMtx_stack_c::ZXYrotM(*pangle);
             mDoMtx_stack_c::scaleM(2.0f, 2.0f, 2.0f);
 
-            GXLoadPosMtxImm(mDoMtx_stack_c::get(), GX_PNMTX0);
-            GXLoadNrmMtxImm(mDoMtx_stack_c::get(), GX_PNMTX0);
-
-            material->getShape()->simpleDrawCache();
+            HSCHAIN_DRAW();
         }
 
         cXyz spC8;
@@ -135,10 +166,7 @@ void daAlink_c::hsChainShape_c::draw() {
                     mDoMtx_stack_c::ZXYrotM(sp12, sp10, sp14);
                     mDoMtx_stack_c::scaleM(2.0f, 2.0f, 2.0f);
 
-                    GXLoadPosMtxImm(mDoMtx_stack_c::get(), GX_PNMTX0);
-                    GXLoadNrmMtxImm(mDoMtx_stack_c::get(), GX_PNMTX0);
-
-                    material->getShape()->simpleDrawCache();
+                    HSCHAIN_DRAW();
 
                     spBC += spB0;
                     var_f29 -= 10.0f;
@@ -200,10 +228,7 @@ void daAlink_c::hsChainShape_c::draw() {
 
                 mDoMtx_stack_c::revConcat(j3dSys.getViewMtx());
 
-                GXLoadPosMtxImm(mDoMtx_stack_c::get(), GX_PNMTX0);
-                GXLoadNrmMtxImm(mDoMtx_stack_c::get(), GX_PNMTX0);
-
-                material->getShape()->simpleDrawCache();
+                HSCHAIN_DRAW();
 
                 ANGLE_ADD_2(sp64.z, 0x3000);
 
@@ -233,10 +258,7 @@ void daAlink_c::hsChainShape_c::draw() {
                 mDoMtx_stack_c::transM(sp98);
                 mDoMtx_stack_c::ZXYrotM(sp6C);
 
-                GXLoadPosMtxImm(mDoMtx_stack_c::get(), GX_PNMTX0);
-                GXLoadNrmMtxImm(mDoMtx_stack_c::get(), GX_PNMTX0);
-
-                material->getShape()->simpleDrawCache();
+                HSCHAIN_DRAW();
 
                 sp98 += maxDistance * 5.0f;
                 ANGLE_ADD_2(sp6C.z, 0x3000);
@@ -245,6 +267,10 @@ void daAlink_c::hsChainShape_c::draw() {
             }
         }
     }
+#undef HSCHAIN_DRAW
+#if defined(DUSK_PICA_GAME_DRAW)
+    J3DNativeLooseFinish();
+#endif
 }
 
 void daAlink_c::hookshotAtHitCallBack(dCcD_GObjInf* i_atObjInf, fopAc_ac_c* i_tgActor,

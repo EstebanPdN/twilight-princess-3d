@@ -11,10 +11,16 @@
 #include "../../../../platforms/3ds/runtime/gx_state.hpp"
 #endif
 
+#if defined(DUSK_TARGET_3DS)
+thread_local J3DNativeLinkTextures j3dNativeLinkTextures;
+#endif
+
 J3DTexture::~J3DTexture() {
 #if defined(DUSK_TARGET_3DS)
     releaseNativeTextures();
+#if !defined(DUSK_PICA_GAME_DRAW)
     for(u16 i=0;i<mNum;++i) dusk::native::gx::destroyTlutObject(&mpTlutObj[i]);
+#endif
     delete[] mpNativeSources;
     if (mNativeResOwned) JKR_DELETE_ARRAY(mpRes);
 #endif
@@ -31,6 +37,7 @@ J3DTexture::~J3DTexture() {
 // expandable heap is live only while it lies in a used block; solid heaps
 // never free single blocks, and storage outside the game heaps is unknown,
 // so both count as live.
+#if !defined(DUSK_PICA_GAME_DRAW)  // the GX texture object table is not in the native build
 static bool duskNativeTexObjStorageLive(const void* address) {
     JKRHeap* heap = JKRHeap::findFromRoot(const_cast<void*>(address));
     if (!heap || heap->getHeapType() != 'EXPH') return true;
@@ -45,6 +52,7 @@ static struct NativeTexObjHooks {
         dusk::native::gx::textureObjectReclaimed = duskNativeTexObjReclaimed;
     }
 } sNativeTexObjHooks;
+#endif
 void J3DTexture::releaseNativeTexture(u16 index) {
     dusk::native::releaseTextureResources(&mpTexObj[index]);
 }
@@ -53,10 +61,29 @@ void J3DTexture::releaseNativeTextures() {
 }
 void J3DTexture::retainNativeTexture(u16 index, const ResTIMG& source) {
     using namespace dusk::native;
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native build: no GX texture object is made (loadGXTexObj is the GX
+    // build's); the native engine reads the image itself, so the archive
+    // image is retained for this owner with no translator handle.
+    struct {
+        std::uint64_t handle = 0;
+    } metadata;
+    if (!collectTextureResources()) {
+        if (skipUnavailableTextures) {
+            static unsigned reported;
+            if (reported < 8 && ++reported)
+                OSReport("Native J3D texture unavailable (index=%u of %u): %s; image format=%u size=%ux%u\n",
+                    unsigned(index), unsigned(mNum), textureResourceFailure(), unsigned(source.format),
+                    unsigned(source.width), unsigned(source.height));
+            return;
+        }
+        OSPanic(__FILE__,__LINE__,"Native J3D texture retirement: %s",textureResourceFailure());
+    }
+#else
     gx::Texture metadata;
     const bool collected = collectTextureResources();
     if (!collected || !gx::queryTextureObject(&mpTexObj[index], metadata)) {
-        if (gx::commandSkipUnavailableTextures) {
+        if (skipUnavailableTextures) {
             // Game policy: the texture stays unavailable and its draws are left out.
             static unsigned reported;
             if (reported < 8 && ++reported) {
@@ -74,6 +101,7 @@ void J3DTexture::retainNativeTexture(u16 index, const ResTIMG& source) {
         }
         OSPanic(__FILE__,__LINE__,"Native J3D texture object/retirement: %s",textureResourceFailure());
     }
+#endif
     if (retainArchiveTexture(&mpTexObj[index], &source, metadata.handle)) return;
     // ARAM archives can decompress a complete BMD into an independent EXP
     // allocation, and Link's item models (slingshot, boomerang, bow...) are
@@ -86,7 +114,7 @@ void J3DTexture::retainNativeTexture(u16 index, const ResTIMG& source) {
     else if (heapType=='SLID') remaining=static_cast<JKRSolidHeap*>(heap)->getRemainingUsedSize(&source);
     if (remaining>=32 && retainTextureResource(&mpTexObj[index],
         {reinterpret_cast<const u8*>(&source),static_cast<std::size_t>(remaining)},mpImgDataPtr[index])) return;
-    if (gx::commandSkipUnavailableTextures) {
+    if (skipUnavailableTextures) {
         // Game policy: the image has no live bounded storage this port can
         // copy from, so it is never read; the draws that sample it are left
         // out and counted (J3DTevs) instead of ending the game.
@@ -105,6 +133,7 @@ void J3DTexture::retainNativeTexture(u16 index, const ResTIMG& source) {
 #endif
 
 void J3DTexture::loadGX(u16 idx, GXTexMapID texMapID) const {
+#if !defined(DUSK_PICA_GAME_DRAW)
     J3D_ASSERT_RANGE(29, idx < mNum);
 
     ResTIMG* timg = getResTIMG(idx);
@@ -123,6 +152,16 @@ void J3DTexture::loadGX(u16 idx, GXTexMapID texMapID) const {
         OSReport("J3DTexture::loadGX: idx %d out of bounds (mNum=%d)!\n", idx, mNum);
         return;
     }
+#if defined(DUSK_TARGET_3DS)
+    if (J3DNativeLinkTextures& direct = j3dNativeLinkTextures; direct.notes != NULL) {
+        // A palette texture loads its palette and three more registers:
+        // left to the walk.
+        if (timg->indexTexture ||
+            !direct.load(direct.notes, static_cast<GXTexObj*>(&mpTexObj[idx]), unsigned(texMapID)))
+            direct.refused = true;
+        return;
+    }
+#endif
     if (timg->indexTexture) {
         GXLoadTlut(&mpTlutObj[idx], (GXTlut)texMapID);
         GXInitTexObjTlut(&mpTexObj[idx], (GXTlut)texMapID);
@@ -153,10 +192,12 @@ void J3DTexture::loadGX(u16 idx, GXTexMapID texMapID) const {
                     (GXAnisotropy)timg->maxAnisotropy);
     GXLoadTexObj(&texObj, texMapID);
 #endif
+#endif
 }
 
 #if TARGET_PC
 void J3DTexture::loadGXTexObj(u16 idx) {
+#if !defined(DUSK_PICA_GAME_DRAW)
     J3D_ASSERT_RANGE(29, idx < mNum);
     ResTIMG* timg = getResTIMG(idx);
 #if defined(DUSK_TARGET_3DS)
@@ -191,6 +232,7 @@ void J3DTexture::loadGXTexObj(u16 idx) {
                     timg->minLOD * kLODClampScale, timg->maxLOD * kLODClampScale,
                     timg->LODBias * kLODBiasScale, timg->biasClamp, timg->doEdgeLOD,
                     (GXAnisotropy)timg->maxAnisotropy);
+#endif
 }
 #endif
 
@@ -199,7 +241,9 @@ void J3DTexture::entryNum(u16 num) {
 
 #if defined(DUSK_TARGET_3DS)
     releaseNativeTextures();
+#if !defined(DUSK_PICA_GAME_DRAW)
     for(u16 i=0;i<mNum;++i) dusk::native::gx::destroyTlutObject(&mpTlutObj[i]);
+#endif
     delete[] mpNativeSources;
     if (mNativeResOwned) JKR_DELETE_ARRAY(mpRes);
     mNativeResOwned=true;

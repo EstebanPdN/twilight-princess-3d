@@ -55,8 +55,8 @@ int main(int argc, char** argv) {
         else if (a == "--scratch") scratch = argv[i + 1];
     }
     if (discPath.empty() || storePath.empty()) { std::fprintf(stderr, "usage: --disc D --store S [--scratch dir]\n"); return 2; }
-    Disc disc;
-    if (disc.open(discPath.c_str()) != DiscStatus::ready) { std::fprintf(stderr, "disc not ready\n"); return 3; }
+    DiscImage disc;
+    if (disc.open(discPath.c_str()) != DiscImageStatus::ready) { std::fprintf(stderr, "disc not ready\n"); return 3; }
     PretextureStore store;
     const auto status = store.open(storePath.c_str());
     std::printf("store open: %s, %u records, index %zu bytes in RAM\n", PretextureStore::statusText(status), store.entryCount(), store.indexBytes());

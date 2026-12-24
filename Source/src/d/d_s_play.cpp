@@ -48,9 +48,12 @@
 #endif
 #if defined(DUSK_TARGET_3DS)
 #include "../../platforms/3ds/runtime/game_startup.hpp"
+#include "d/d_native_logic.h"
+#include "d/d_tick_profile.h"
 #include "f_pc/f_pc_layer.h"
 #include "f_pc/f_pc_node.h"
 #include "f_pc/f_pc_pause.h"
+#include "JSystem/JParticle/JPAResource.h"
 extern "C" { extern unsigned duskNativeSceneLogicRuns; }
 #endif
 
@@ -562,7 +565,14 @@ static void dScnPly_DrawLogicBefore(dScnPly_c* i_this) {
         0, 0, 17, 2, 2, 1, 3, 1, 4, 4, 5, 5, 6, 7, 0, 0, 2, 2, 2, 2, 2, 8, 8,
     };
 
+#if defined(DUSK_TARGET_3DS)
+    {
+        dNativeLogic::SectionScope section(dNativeLogic::secCcMove);
+        dComIfG_Ccsp()->Move();
+    }
+#else
     dComIfG_Ccsp()->Move();
+#endif
     dComIfG_Bgsp().ClrMoveFlag();
 
     if (!fopOvlpM_IsPeek() && !dComIfG_resetToOpening(i_this)) {
@@ -585,9 +595,16 @@ static void dScnPly_DrawLogicBefore(dScnPly_c* i_this) {
             int hour = dKy_getdaytime_hour();
             BOOL isDaytime = (hour >= 6 && hour < 18) ? FALSE : TRUE;
 
+            // Select black on every request, including those repeated by the
+            // outgoing scene while its last picture fades.
+#if defined(DUSK_PICA_GAME_DRAW)
+            constexpr bool nativeCorridor = true;
+#else
+            constexpr bool nativeCorridor = false;
+#endif
             if (wipe == 1 || wipe == 2 || wipe == 7 || wipe == 17 || wipe == 21 ||
                 ((wipe == 8 || wipe == 10 || wipe == 18) && isDaytime) ||
-                ((wipe == 9 || wipe == 11 || wipe == 19) && !isDaytime))
+                ((wipe == 9 || wipe == 11 || (!nativeCorridor && wipe == 19)) && !isDaytime))
             {
                 mDoGph_gInf_c::setFadeColor(*(JUtility::TColor*)&g_saftyWhiteColor);
             } else if (wipe == 14 || wipe == 20) {
@@ -615,12 +632,35 @@ static void dScnPly_DrawLogicAfter(dScnPly_c* i_this) {
             dComIfGp_getVibration().Run();
         }
         daSus_c::execute();
+#if defined(DUSK_TARGET_3DS)
+        // Section timers (d_native_logic.h) and the profiled pictures' named
+        // timers: what a tick that draws nothing still pays here.
+        {
+            dNativeLogic::SectionScope section(dNativeLogic::secBgMove);
+            DUSK_TICK_PROFILE(bg_profile, "tick.bgMove");
+            dComIfG_Bgsp().Move();
+        }
+        #if VERSION == VERSION_SHIELD_DEBUG
+        dPath_Move();
+        #endif
+        {
+            dNativeLogic::SectionScope section(dNativeLogic::secParticle3D);
+            DUSK_TICK_PROFILE(particle_profile, "tick.particle3D");
+            dComIfGp_particle_calc3D();
+        }
+        {
+            dNativeLogic::SectionScope section(dNativeLogic::secParticle2D);
+            DUSK_TICK_PROFILE(particle2_profile, "tick.particle2D");
+            dComIfGp_particle_calc2D();
+        }
+#else
         dComIfG_Bgsp().Move();
         #if VERSION == VERSION_SHIELD_DEBUG
         dPath_Move();
         #endif
         dComIfGp_particle_calc3D();
         dComIfGp_particle_calc2D();
+#endif
         cCt_execCounter();
     } else {
         dPa_control_c::onStatus(1);
@@ -1709,11 +1749,13 @@ static scene_method_class l_dScnPly_Method = {
 // before a scene's draw. Until Alpha 7 that logic ran once per picture.
 // Colliders of actors deleted between two ticks of one picture then stayed in
 // the collision set, and the next pass called through them: on the console
-// (Alpha 7, zone 57 of the random test) such a call landed in the deleting
+// (zone 57 of the random test) such a call landed in the deleting
 // destructor of another object that had taken the freed memory, which handed
 // a game-heap pointer to the C library's free. Particles, moving backgrounds
 // and the frame counter also advanced with the picture rate, not the logic
 // rate.
+void dCamera_LogicOnlyView(void* i_proc);
+void fopAc_LogicOnlyNotDrawn(int i_mode);
 int dScnPly_LogicOnlyDraw(void* i_proc, void*) {
     base_process_class* proc = (base_process_class*)i_proc;
     // The draw of a play scene goes through three method tables: the node's
@@ -1730,7 +1772,25 @@ int dScnPly_LogicOnlyDraw(void* i_proc, void*) {
     // scene's layer. An actor created in root is also drawn by the root pass.
     fpcLy_SetCurrentLayer(&((process_node_class*)proc)->layer);
     dScnPly_DrawLogicBefore((dScnPly_c*)proc);
+    // The particles leave out what only a draw reads (JPAResource::calc_p).
+    JPAResource::sNativeNoDraw = true;
     dScnPly_DrawLogicAfter((dScnPly_c*)proc);
+    JPAResource::sNativeNoDraw = false;
+    // Then dScnPly_Draw's walk of the draw tags reaches the cameras,
+    // whose draw makes the view matrices the next tick's logic reads
+    // (dCamera_LogicOnlyView, d_camera.cpp). Only that part of it runs here.
+    if (((process_node_class*)proc)->unk_0x1A8 == 0) {
+        for (create_tag_class* i = fopDwIt_Begin(); i != NULL; i = fopDwIt_Next(i)) {
+            dCamera_LogicOnlyView(i->mpTagData);
+        }
+        // logic.txt nodrawtick, off by default: the same walk reaches
+        // the actors, whose fopAc_Draw sets the "not drawn" condition the
+        // next tick's logic reads. Only that test runs here
+        // (fopAc_LogicOnlyNotDrawn, f_op_actor.cpp).
+        if (dNativeLogic::config().noDrawTick != dNativeLogic::Off) {
+            fopAc_LogicOnlyNotDrawn(dNativeLogic::config().noDrawTick);
+        }
+    }
     fpcLy_SetCurrentLayer(save_layer);
     ++duskNativeSceneLogicRuns;
     return 1;

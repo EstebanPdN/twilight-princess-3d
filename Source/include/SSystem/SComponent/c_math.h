@@ -26,6 +26,14 @@ void cM_initRnd2(int, int, int);
 // Native New 3DS: the six generator states (cM_rnd, then cM_rnd2), for the
 // logic state probe (f_pc_manager.cpp).
 void cM_rndState(int o_state[6]);
+// i_count results of cM_rndF(max) + add, drawn one after another.
+void cM_rndFList(float* o_list, int i_count, float max, float add);
+// The second, third and fourth of the next four numbers of cM_rnd(), i_count
+// times: a caller that has no use for the first one. Numbers touch no memory, so
+// 64 bytes at i_ahead, one i_step further each time, are read ahead meanwhile.
+void cM_rndFours(float (*o_list)[3], int i_count, const void* i_ahead, int i_step);
+// The table cM_atan2s reads: entry i is the angle of i / 1024.
+const u16* cM_atanTable();
 #endif
 float cM_rnd2();
 float cM_rndF2(float);

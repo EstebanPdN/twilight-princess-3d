@@ -72,6 +72,9 @@ public:
     void setExpression(int, f32);
     bool talk(void*);
     bool demo(void*);
+#if defined(DUSK_TARGET_3DS)
+    bool prepareDemoCut();
+#endif
     inline fopAc_ac_c* searchInstructionTag();
     bool instruction(void*);
     bool checkIntroDemoStart();

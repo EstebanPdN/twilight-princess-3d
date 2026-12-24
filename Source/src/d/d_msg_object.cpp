@@ -1,3 +1,4 @@
+#include "d/d_native_spike.h"
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "helpers/platform_features.h"
 #include "helpers/native_message_language.h"
@@ -9,6 +10,7 @@
 #include "d/d_msg_class.h"
 #include "d/d_msg_string.h"
 #include "d/d_msg_scrn_base.h"
+#include "d/d_msg_scrn_keep.h"
 #include "d/d_msg_out_font.h"
 #include "d/d_msg_scrn_howl.h"
 #include "d/d_msg_scrn_jimaku.h"
@@ -437,6 +439,7 @@ int dMsgObject_c::_create(msg_class* param_1) {
     setStatusLocal(1);
     mpMsgString = JKR_NEW dMsgString_c();
     JUT_ASSERT(1366, mpMsgString != NULL);
+    dMsgScrnKeep_build();
     return 4;
 }
 
@@ -457,6 +460,10 @@ static void dummyStrings() {
 DUSK_GAME_DATA dMsgObject_HIO_c g_MsgObject_HIO_c;
 
 int dMsgObject_c::_execute() {
+    DUSK_SPIKE_TIMER("MSG_OBJECT");
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    const dNativeSpike::OpenClock clock("message window", mpScrnDraw);
+#endif
     field_0x4c7 = 0;
     if (mpTalkHeap != NULL) {
         field_0x148 = mDoExt_setCurrentHeap(mpTalkHeap);
@@ -470,8 +477,10 @@ int dMsgObject_c::_execute() {
         }
         offKillMessageFlagLocal();
     }
+    DUSK_SPIKE_MARK("start");
     dMeter2Info_decMsgKeyWaitTimer();
     field_0x4ca = mpCtrl->update();
+    DUSK_SPIKE_MARK("ctrlUpdate");
     if (g_MsgObject_HIO_c.mMessageDisplay) {
         if (mpRefer->getRevoMessageID() != 0) {
             mpCtrl->reset();
@@ -490,6 +499,7 @@ int dMsgObject_c::_execute() {
         }
         field_0x4ca = mpCtrl->update();
     }
+    DUSK_SPIKE_MARK("revo");
     field_0x166 = getStatusLocal();
     mSelectPushFlag = 0;
     switch (getStatusLocal()) {
@@ -535,6 +545,7 @@ int dMsgObject_c::_execute() {
         textmodeProc();
         break;
     }
+    DUSK_SPIKE_MARK("statusProc", int(field_0x166));
     if (isDraw() && !isPlaceMessage()) {
         if (mpRefer->getCharSoundInfo().field_0x40e != mpRefer->getCharSoundInfo().mCountBackUp) {
             Z2GetSpeechMgr2()->setTextCount(mpRefer->getCharSoundInfo().field_0x40e);
@@ -542,10 +553,12 @@ int dMsgObject_c::_execute() {
         }
     }
 
+    DUSK_SPIKE_MARK("speech");
     if (mpScrnDraw != NULL) {
         mpScrnDraw->exec();
     }
-    
+    DUSK_SPIKE_MARK("scrnExec", int(getStatusLocal()));
+
     jmessage_tReference* procRef = (jmessage_tReference*)mpRenProc->getReference();
     if (field_0x17e < procRef->getDemoFrame()) {
         field_0x17e++;
@@ -556,6 +569,7 @@ int dMsgObject_c::_execute() {
         mDoExt_setCurrentHeap(field_0x148);
         field_0x148 = NULL;
     }
+    DUSK_SPIKE_MARK("end");
 
     return 1;
 }
@@ -686,6 +700,7 @@ int dMsgObject_c::_delete() {
         JKR_DELETE(mpScrnDraw);
         mpScrnDraw = 0;
     }
+    dMsgScrnKeep_release();
     mpMsgDt = 0;
     mpMsgRes = 0;
     field_0x12c = 0;
@@ -1404,7 +1419,8 @@ void dMsgObject_c::selectProc() {
             if (field_0x1a3 == 2 && getSelectCancelPos() == 3) {
                 iVar8 = true;
             } else {
-                IF_NOT_DUSK(while (!iVar8)) {
+                // The desktop finishes the animation inside dMsgScrn3Select_c::selAnimeMove.
+                DUSK_ORIGINAL_ONLY(while (!iVar8)) {
                     if (getSelectCursorPosLocal() != 0xff) {
                         iVar8 =
                             mpScrnDraw->selectAnimeMove(2, getSelectCursorPosLocal() + 1, uVar7);
@@ -1428,7 +1444,7 @@ void dMsgObject_c::selectProc() {
                 if (field_0x1a3 == 2 && getSelectCancelPos() == 4) {
                     iVar8 = true;
                 } else {
-                    IF_NOT_DUSK(while (!iVar8)) {
+                    DUSK_ORIGINAL_ONLY(while (!iVar8)) {
                         iVar8 = mpScrnDraw->selectAnimeMove(3, getSelectCursorPosLocal(), uVar7);
                     }
                 }
@@ -1648,6 +1664,9 @@ void dMsgObject_c::textmodeProc() {
 }
 
 void dMsgObject_c::talkStartInit() {
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    DUSK_SPIKE_TIMER("MSG_OPEN", 1000);
+#endif
     f32 dVar19 = 0.0f;
     JUTFont* local_30 = mDoExt_getMesgFont();
     field_0x19b = 0;
@@ -1687,6 +1706,9 @@ void dMsgObject_c::talkStartInit() {
         if (mpTalkHeap == NULL) {
             mpTalkHeap = dComIfGp_getSubHeap2D(7);
         }
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        DUSK_SPIKE_MARK("before");
+#endif
         mpTalkHeap->getTotalFreeSize();
         bool local_98 = false;
         if (mpOutFont == NULL) {
@@ -1708,6 +1730,9 @@ void dMsgObject_c::talkStartInit() {
 #endif
             mpRenProc->setOutFont(mpOutFont);
         }
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        DUSK_SPIKE_MARK("icons");
+#endif
         dMsgScrnBase_c* pData;
         jmessage_tReference* pRef;
         switch (mFukiKind) {
@@ -1778,6 +1803,9 @@ void dMsgObject_c::talkStartInit() {
             }
             break;
         }
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        DUSK_SPIKE_MARK("window", mFukiKind);
+#endif
         if (mpRefer->getMsgID() == 0xc73) {
             Z2GetAudioMgr()->changeBgmStatus(1);
         }
@@ -1814,6 +1842,9 @@ void dMsgObject_c::talkStartInit() {
         mpScrnDraw->setRubyString("");
         mpScrnDraw->setSelectString("", "", "");
         mpScrnDraw->setSelectRubyString("", "", "");
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        DUSK_SPIKE_MARK("told");
+#endif
     }
 }
 
@@ -2105,6 +2136,12 @@ bool dMsgObject_c::getStringLocal(u32 param_1, J2DTextBox* param_2, J2DTextBox* 
             (jmessage_tReference*)mpRenProc->getReference();
         if (getStatusLocal() == 11 && (pRef->getStopFlag() == 7 || pRef->getStopFlag() == 1))
         {
+#if AVOID_UB
+            // The prompt that asked can be gone by now, with its letters: a text
+            // that is taken back in the tick it was asked for leaves the answer to
+            // the next prompt.
+            mpRenProc->setOutFont(param_5);
+#endif
             mpCtrl->render();
             if (param_9 != NULL) {
                 *param_9 = mpRefer->getCharSoundInfo().field_0x40e;
@@ -2567,7 +2604,12 @@ void dMsgObject_c::setSmellTypeLocal(u8 smellType) {
     mSmellType = smellType;
     dComIfGs_onItemFirstBit(smellType);
     dComIfGs_setCollectSmell(mSmellType);
+#if !defined(DUSK_TARGET_3DS)
+    // On 3DS select index 2 is the companion's slot I binding (an inventory
+    // slot index); parking the scent's item number there would wipe it. The
+    // scent is read through dComIfGs_getCollectSmell (set above).
     dComIfGs_setSelectItemIndex(2, mSmellType);
+#endif
 }
 
 u8 dMsgObject_c::getSelectCursorPosLocal() {

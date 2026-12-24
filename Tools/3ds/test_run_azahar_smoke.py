@@ -16,7 +16,8 @@ from unittest.mock import Mock, patch
 
 import run_azahar_smoke as runner
 
-DIAGNOSTICS = runner.ROOT / 'Diagnostics/implementation-44/harness'
+DIAGNOSTICS = runner.ROOT / 'Diagnostics/azahar-harness'
+DIAGNOSTICS.mkdir(parents=True, exist_ok=True)
 
 
 def native_card(payload=32768):
@@ -90,7 +91,7 @@ class HarnessTests(unittest.TestCase):
         log = runtime / 'xdg-data/azahar-emu/log/azahar_log.txt'
         log.parent.mkdir(parents=True)
         log.write_text(self.log)
-        dumps = runtime / 'xdg-data/azahar-emu/sdmc/3ds/dusklight/dumps'
+        dumps = runtime / 'xdg-data/azahar-emu/sdmc/3ds/zeldatp/dumps'
         dumps.mkdir(parents=True)
         for name in ('frame-000480.bin', 'frame-000480-textures.dstx', 'ignored.txt'):
             (dumps / name).write_bytes(b'unverified')
@@ -177,7 +178,7 @@ class HarnessTests(unittest.TestCase):
         before = bundle.read_bytes()
         self.assertFalse((self.root / 'twilight.iso').exists())
         self.assertEqual(self.run_main('--data-bundle', str(bundle), '--boot-stage', 'R_SP01,4,0,-1'), 0)
-        sd = self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/DuskLight'
+        sd = self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/zeldatp'
         self.assertEqual((sd / 'zelda.twilight').read_bytes(), before)
         self.assertFalse((sd / 'twilight.iso').exists())
         self.assertEqual(bundle.read_bytes(), before)
@@ -291,7 +292,7 @@ class HarnessTests(unittest.TestCase):
         (self.root / 'twilight.iso').write_bytes(b'offline disc placeholder')
         self.assertEqual(self.run_main('--private-disc', '--rgb565-rgba8-reference'), 0)
         self.assert_cleaned()
-        sd = self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/dusklight'
+        sd = self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/zeldatp'
         self.assertEqual((sd / 'rgb565-rgba8-reference.txt').read_text(), '1\n')
         self.assertTrue(self.receipt()['rgb565_rgba8_reference'])
         self.assertTrue(json.loads((self.out / 'launch.json').read_text())['rgb565_rgba8_reference'])
@@ -318,7 +319,7 @@ class HarnessTests(unittest.TestCase):
         (self.root / 'twilight.iso').write_bytes(b'offline disc placeholder')
         self.assertEqual(self.run_main('--private-disc', '--audio-pcm', '120', '300'), 0)
         self.assert_cleaned()
-        config = self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/dusklight/audio-pcm.txt'
+        config = self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/zeldatp/audio-pcm.txt'
         self.assertEqual(config.read_bytes(), b'120 300\n')
         self.assertEqual(config.stat().st_mode & 0o777, 0o600)
         request = self.receipt()['audio']['pcm_request']
@@ -329,7 +330,7 @@ class HarnessTests(unittest.TestCase):
         (self.root / 'twilight.iso').write_bytes(b'offline disc placeholder')
         source = self.root / 'allowlist.txt'; source.write_text('AB'*32+'\n')
         self.assertEqual(self.run_main('--private-disc','--texture-half-allowlist',str(source)), 0)
-        config = self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/dusklight/texture-half-sha256.txt'
+        config = self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/zeldatp/texture-half-sha256.txt'
         self.assertEqual(config.read_text(), 'ab'*32+'\n')
         self.assertEqual(config.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.receipt()['texture_half_policy']['fingerprints'], ['ab'*32])
@@ -338,7 +339,7 @@ class HarnessTests(unittest.TestCase):
     def test_signed_q_experiment_is_explicit_and_isolated(self):
         (self.root / 'twilight.iso').write_bytes(b'offline disc placeholder')
         self.assertEqual(self.run_main('--private-disc', '--signed-q-experiment'), 0)
-        config = self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/dusklight/signed-q.txt'
+        config = self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/zeldatp/signed-q.txt'
         self.assertEqual(config.read_bytes(), b'enabled=1\n')
         self.assertTrue(self.receipt()['signed_q_experiment'])
         self.assert_cleaned()
@@ -346,7 +347,7 @@ class HarnessTests(unittest.TestCase):
     def test_signed_q_default_is_disabled(self):
         (self.root / 'twilight.iso').write_bytes(b'offline disc placeholder')
         self.assertEqual(self.run_main('--private-disc'), 0)
-        self.assertFalse((self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/dusklight/signed-q.txt').exists())
+        self.assertFalse((self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/zeldatp/signed-q.txt').exists())
         self.assertFalse(self.receipt()['signed_q_experiment'])
 
     def test_signed_q_requires_game_runtime(self):
@@ -358,7 +359,7 @@ class HarnessTests(unittest.TestCase):
     def test_alpha_interval_experiment_is_explicit_and_isolated(self):
         (self.root / 'twilight.iso').write_bytes(b'offline disc placeholder')
         self.assertEqual(self.run_main('--private-disc', '--alpha-interval-experiment'), 0)
-        config = self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/dusklight/alpha-interval.txt'
+        config = self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/zeldatp/alpha-interval.txt'
         self.assertEqual(config.read_bytes(), b'enabled=1\n')
         self.assertTrue(self.receipt()['alpha_interval_experiment'])
         self.assert_cleaned()
@@ -366,7 +367,7 @@ class HarnessTests(unittest.TestCase):
     def test_alpha_interval_default_is_disabled(self):
         (self.root / 'twilight.iso').write_bytes(b'offline disc placeholder')
         self.assertEqual(self.run_main('--private-disc'), 0)
-        self.assertFalse((self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/dusklight/alpha-interval.txt').exists())
+        self.assertFalse((self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/zeldatp/alpha-interval.txt').exists())
         self.assertFalse(self.receipt()['alpha_interval_experiment'])
 
     def test_alpha_interval_requires_game_runtime(self):
@@ -515,7 +516,7 @@ class HarnessTests(unittest.TestCase):
 
         def with_capture(*args):
             start(*args)
-            captures = self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/dusklight/captures'
+            captures = self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/zeldatp/captures'
             captures.mkdir()
             (captures / 'frame-000480.rgba').write_bytes(b'invalid')
         self.process.start.side_effect = with_capture
@@ -605,7 +606,7 @@ class HarnessTests(unittest.TestCase):
         return ('--private-disc', '--initial-card', str(self.card))
 
     def seeded_path(self):
-        return self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/dusklight/saves/native-card0.bin'
+        return self.runtime / 'xdg-data/azahar-emu/sdmc/3ds/zeldatp/saves/native-card0.bin'
 
     def assert_card_rejected(self, *args):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

@@ -213,7 +213,11 @@ void diff_model_c::draw() {
         for (; list != NULL; list = list->field_0x4) {
             dSmplMdl_modelUpdateDL(list->mpModel);
         }
+#if !defined(DUSK_PICA_GAME_DRAW)
+        // This zero-scale model exists to publish the shared display list.
+        // Native packets take their parameters directly from the material.
         mDoExt_modelUpdateDL(mpModel);
+#endif
         dComIfGd_setList();
         #if DEBUG
         field_0x12 = 1;

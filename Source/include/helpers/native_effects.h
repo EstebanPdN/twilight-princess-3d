@@ -17,9 +17,30 @@ inline int shadows = 2;
 // 0 = no world particles, 1 = one draw per particle (original), 2 = one draw
 // per emitter where the emitter allows it.
 inline int particles = 2;
-// 0 = no bloom, 1 = PICA bloom (one frame copy, two small targets).
+// 0 = no bloom, 1 = PICA bloom (one frame copy, four small targets),
+// 2 = eight taps at both scales (one additional small target). The A/B
+// switches "folded" and "bloomwide" set 3 and 4 and count their passes.
 inline int bloom = 1;
-// Frame-copy ("dummy") particles: 0 = left out (Alpha 6), 1 = those the
+#if defined(DUSK_GAME_DIAGNOSTICS)
+inline unsigned foldedBloomPasses{}, narrowBloomPasses{};
+// Side B of the A/B "inplace": the full-screen passes read a copy of the frame,
+// as before native_frame_view.hpp. Those drawn the new way are counted.
+inline bool copiedFrame{};
+inline unsigned inPlacePasses{};
+#endif
+// The depth of field (m_Do_graphic.cpp drawDepth2): 0 off (side B of the A/B
+// "focus"), 1 where something lies far enough to blur, 2 always ("focusall").
+// The passes, their screen quads and the passes left out are counted.
+#if defined(DUSK_GAME_DIAGNOSTICS)
+inline int depthOfField = 1;
+inline unsigned focusPasses{}, focusQuads{}, focusLeftOut{};
+#else
+inline constexpr int depthOfField = 1;
+#endif
+// Test view: the native frame snapshot drawn small in the top-left corner
+// right after it is taken (snapshot-show.txt).
+inline bool snapshotShow = false;
+// Frame-copy ("dummy") particles: 0 = left out, 1 = those the
 // original draws without a warp, 2 = also the warped ones, with a sway in
 // place of the warp (default); 1 and 2 only in frames where another draw
 // already made the frame copy; 3 = always (a copy each frame).
@@ -29,7 +50,7 @@ inline int bloom = 1;
 extern int refraction;
 extern int particleMask;
 // Emitter loop of the particle groups (JPAResource.cpp, JPANativeDrawGroup):
-// 0 = every emitter draws on its own (Alpha 11); 1 = emitters with nothing on
+// 0 = every emitter draws on its own; 1 = emitters with nothing on
 // screen set no GX state; 2 = also emitters of one resource share one batch
 // where that cannot change the picture (default). particle-runs.txt overrides.
 // particleCullPixels: an emitter whose whole footprint is smaller than this
@@ -48,6 +69,11 @@ struct Counters {
     unsigned particleBatched;      // particles inside those draws
     unsigned particleSingle;       // particles drawn one by one
     unsigned particleCulled;       // batched particles left out: off screen
+    unsigned particleFaint;        // batched particles left out: too faint to show
+    unsigned particleOneByte;      // quads drawn from an image of one byte a texel
+    unsigned particleCut;          // quads cut to the part of their image that can show
+    unsigned particleClear;        // quads left out: no texel of theirs can show
+    unsigned particleTilted;       // draws whose projected image is divided for each pixel
     unsigned particleDirect;       // batched particles drawn without their indirect warp
     unsigned particleEmitters;     // emitters drawn
     // Particles of emitters that could not be one draw: 0 draw function kind
@@ -59,6 +85,7 @@ struct Counters {
     unsigned particleBreaks[2];
     unsigned particleRefraction;   // frame-copy (refraction) particles left out
     unsigned bloomPasses;          // frames with the bloom filter
+    unsigned depthOfFieldPasses;   // frames with a blurred background
 };
 inline Counters counters{};
 
@@ -86,6 +113,32 @@ struct EmitterRow {
 inline bool emitterReport = false;
 inline EmitterRow emitterRows[40]{};
 inline unsigned emitterRowCount = 0;
+
+#if !defined(__3DS__) || defined(DUSK_GAME_DIAGNOSTICS)
+// What each particle resource of the 3D picture asks of the PICA, on the
+// pictures game_startup.cpp chooses (DLFXAREA): quads sent, particles left out
+// as too faint, the pixels covered as a share of the picture (each layer
+// counts), and the texels of the image that lie behind them.
+struct EmitterCost {
+    unsigned id, quads, faint;
+    float screens, texels;
+};
+inline bool emitterCosts = false;
+inline unsigned emitterCostEvery = 64; // one picture in so many (fx-area.txt; 0 none)
+inline EmitterCost emitterCostRows[33]{}; // the last one takes the resources without a row
+inline unsigned emitterCostCount = 0;
+inline EmitterCost& emitterCost(unsigned id) {
+    constexpr unsigned limit = sizeof(emitterCostRows) / sizeof(*emitterCostRows) - 1;
+    unsigned i = 0;
+    while (i < emitterCostCount && emitterCostRows[i].id != id) {
+        i++;
+    }
+    if (i == emitterCostCount && i <= limit) {
+        emitterCostRows[emitterCostCount++] = {i < limit ? id : 0xffffu};
+    }
+    return emitterCostRows[i < limit ? i : limit];
+}
+#endif
 }
 
 #if defined(DUSK_TARGET_3DS)

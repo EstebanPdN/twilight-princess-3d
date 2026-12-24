@@ -1,4 +1,5 @@
 #include "d/dolzel.h" // IWYU pragma: keep
+#include "helpers/native_gx_free.h"
 #include "helpers/platform_features.h"
 
 #include "d/d_menu_letter.h"
@@ -26,6 +27,7 @@
 #include "dusk/ui/touch_controls.hpp"
 #endif
 #include "dusk/version.hpp"
+#include "../../platforms/3ds/runtime/companion_bridge.hpp"
 
 #if !defined(DUSK_TARGET_3DS)
 static void enable_turn_page_controls(bool enabled) {
@@ -240,7 +242,7 @@ void dMenu_Letter_c::_draw() {
     mpBlackTex->setAlpha(prevAlpha);
     mpBaseScreen->draw(0.0f, 0.0f, grafContext);
     u32 left, top, width, height;
-    GXGetScissor(&left, &top, &width, &height);
+    DUSK_GX_PORT(GXGetScissor(&left, &top, &width, &height), dnport::getScissor(&left, &top, &width, &height));
     CPaneMgr afStack_138;
     Mtx mtx;
     Vec local_178;
@@ -292,7 +294,7 @@ void dMenu_Letter_c::_draw() {
             mpArrow->draw();
         }
     }
-    mpIconScreen->draw(0.0f, 0.0f, grafContext);
+    DUSK_PAUSE_GUIDE(mpIconScreen->draw(0.0f, 0.0f, grafContext));
 }
 
 bool dMenu_Letter_c::isSync() {

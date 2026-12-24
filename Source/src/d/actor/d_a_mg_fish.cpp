@@ -23,6 +23,9 @@
 #include "d/d_vibration.h"
 #include "f_op/f_op_kankyo_mng.h"
 #include "dusk/version.hpp"
+#if defined(DUSK_TARGET_3DS)
+#include "d/d_native_logic.h"
+#endif
 #include <cstring>
 
 #define ANM_MG_FISH_MOUTH_CLOSE     4
@@ -128,7 +131,7 @@ static void* s_hitfish_sub(void* a, void* b) {
 }
 
 #if defined(DUSK_TARGET_3DS)
-// Searches of one logic tick (Alpha 13, Ordon village F_SP103 r0: 16 fish).
+// Searches of one logic tick (Ordon village F_SP103 r0: 16 fish).
 // Every fish walked every process of every layer (about 140) three times per
 // tick: pl_check for a hooked fish, search_lure for a rod, and
 // fopAcM_SearchByID(-1) on the actor list when no rod was found; 48 walks per
@@ -156,6 +159,7 @@ struct FishSearchList {
 struct FishSearchCache {
     bool built;
     bool usable;
+    bool hooked;  // a fish of the list was on a hook when it was made, or came on one since
     u32 counter;
     FishSearchList fish;
     FishSearchList rod;
@@ -177,6 +181,7 @@ void* fishSearchCollect(void* a, void*) {
         switch (fopAcM_GetName(a)) {
         case fpcNm_MG_FISH_e:
             fishSearchKeep(l_fishSearch.fish, a);
+            l_fishSearch.hooked |= ((mg_fish_class*)a)->mCurAction == ACTION_MG_FISH_MF_HIT;
             break;
         case fpcNm_MG_ROD_e:
             fishSearchKeep(l_fishSearch.rod, a);
@@ -198,6 +203,7 @@ bool fishSearchReady() {
     if (!l_fishSearch.built || l_fishSearch.counter != g_Counter.mCounter0) {
         l_fishSearch.built = true;
         l_fishSearch.usable = true;
+        l_fishSearch.hooked = false;
         l_fishSearch.counter = g_Counter.mCounter0;
         l_fishSearch.fish.count = 0;
         l_fishSearch.rod.count = 0;
@@ -240,11 +246,37 @@ static fopAc_ac_c* fish_search_by_id(fpc_ProcID id) {
     return fopAcM_SearchByID(id);
 }
 
+// Whoever puts a fish on a hook (ACTION_MG_FISH_MF_HIT) says so: mf_jump, and the rod (d_a_mg_rod.cpp).
+void mg_fish_hooked() {
+    l_fishSearch.hooked = true;
+}
+
+// pl_check's search for a fish on a hook (logic.txt fishhook, I-LOGIC-60). On most ticks there is
+// none, and each of the 40 fish of case 300 asked all the others.
+static void* fish_search_hooked(mg_fish_class* i_this) {
+    const int mode = dNativeLogic::config().fishHook;
+    const bool none = mode != dNativeLogic::Off && fishSearchReady() && !l_fishSearch.hooked;
+    auto& census = dNativeLogic::census;
+    census.fishAsks++;
+    census.fishNone += none;
+    if (none && mode == dNativeLogic::On) {
+        return NULL;
+    }
+    void* fish = fish_search(l_fishSearch.fish, s_hitfish_sub, i_this);
+    if (none) {
+        census.fishChecks++;
+        census.fishMismatches += fish != NULL;
+    }
+    return fish;
+}
+
+#define DUSK_FISH_SEARCH_HOOKED(i_this) fish_search_hooked(i_this)
 #define DUSK_FISH_SEARCH_FISH(judge, data) fish_search(l_fishSearch.fish, judge, data)
 #define DUSK_FISH_SEARCH_ROD(judge, data) fish_search(l_fishSearch.rod, judge, data)
 #define DUSK_FISH_SEARCH_FROG(judge, data) fish_search(l_fishSearch.frog, judge, data)
 #define DUSK_FISH_SEARCH_BY_ID(id) fish_search_by_id(id)
 #else
+#define DUSK_FISH_SEARCH_HOOKED(i_this) fpcEx_Search(s_hitfish_sub, i_this)
 #define DUSK_FISH_SEARCH_FISH(judge, data) fpcEx_Search(judge, data)
 #define DUSK_FISH_SEARCH_ROD(judge, data) fpcM_Search(judge, data)
 #define DUSK_FISH_SEARCH_FROG(judge, data) fpcM_Search(judge, data)
@@ -256,7 +288,7 @@ static s32 pl_check(mg_fish_class* i_this, f32 speed) {
         return 1;
     }
 
-    fopAc_ac_c* actor = (fopAc_ac_c*)DUSK_FISH_SEARCH_FISH(s_hitfish_sub, i_this);
+    fopAc_ac_c* actor = (fopAc_ac_c*)DUSK_FISH_SEARCH_HOOKED(i_this);
     if (actor != NULL) {
         if ((actor->current.pos - i_this->actor.current.pos).abs() < speed) {
             return 3;
@@ -2072,6 +2104,9 @@ static void mf_jump(mg_fish_class* i_this) {
                 i_this->mActionPhase = -1;
             } else {
                 i_this->mCurAction = ACTION_MG_FISH_MF_HIT;
+#if defined(DUSK_TARGET_3DS)
+                mg_fish_hooked();
+#endif
                 i_this->mActionPhase = 1;
             }
             i_this->field_0x624[1] = 30;

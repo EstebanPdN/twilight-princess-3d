@@ -4,45 +4,66 @@
 # game<TAB>regex: a platform function the game thread reaches through a pointer.
 # barrier<TAB>regex<TAB>why: a function that draws what is queued before anything else;
 #   what it reaches is not followed on the game side.
-# Regexes are matched against demangled names.
-consumer	\(anonymous namespace\)::drawQueuedShape\(
-consumer	\(anonymous namespace\)::nativeApply\(
-consumer	\(anonymous namespace\)::tapeApply\(
-consumer	^dusk::native::drawGxCommand\(dusk::native::gx::CommandDraw const&, void\*\)$
-consumer	\(anonymous namespace\)::materializePendingCapture\(\)
-consumer	\(anonymous namespace\)::liveGameArray\(
-consumer	^dusk::native::reportSignedQTrial\(
-game	^dusk::native::gxOverlapSync\(int\)$	game code calls it through gxOverlapSyncHook (JKRHeap.cpp, f_pc_manager.cpp, J3DModel.cpp; Alpha 15 overlap)
-game	^dusk::native::deferNativeRun\(
-barrier	^dusk::native::drawGxCommand\(dusk::native::gx::CommandDraw const&, void\*\)$	gxworker::sync(draw) is its first statement
-barrier	\(anonymous namespace\)::drawGxBloomNow\(	gx_pica.cpp: syncGxWorker() first; drawGxBloom queues the pass (gxJobBloom) or calls it
-barrier	\(anonymous namespace\)::runCasterPass\(	game side: only drawGxShadowCasters calls it, after syncGxWorker(); queued, the pass runs on the drawing side
-barrier	^dusk::native::\(anonymous namespace\)::(beginSynced|endSynced)\(	syncGxWorker() first (hud_tape_ctru.cpp, screen_tape_ctru.cpp: the tape paths with the GPU; Alpha 15 duskHudTapeBegin/End and duskScreenTapeBegin queue jobs or draw plain runs without a sync while runs go to the queue)
-barrier	^duskScreenTapeEnd$	syncGxWorker() first
-barrier	^GX(DestroyCopyTex|CopyDisp|AbortFrame)$	syncGxWorker() first
-barrier	\(anonymous namespace\)::copyTexture\(	game side: only GXCopyTex calls it, after syncGxWorker(); queued, the copy runs on the drawing side
-barrier	^GX(CreateFrameBuffer|RestoreFrameBuffer|PeekZ)$	finish() first, which syncs
+# Regexes are matched against demangled names. A third column if:<regex> makes a
+#   line hold only in builds that link a function matching it (build variants); a
+#   fourth column then holds the why. if:^dusk::native::startGxWorker\( marks the
+#   GX translator's lines, which the native PICA build (DUSK_NATIVE_ONLY) does not link.
+consumer	\(anonymous namespace\)::drawQueuedShape\(	if:^dusk::native::startGxWorker\(
+consumer	\(anonymous namespace\)::nativeApply\(	if:^dusk::native::startGxWorker\(
+consumer	\(anonymous namespace\)::tapeApply\(	if:^dusk::native::startGxWorker\(
+consumer	^dusk::native::drawGxCommand\(dusk::native::gx::CommandDraw const&, void\*\)$	if:^dusk::native::startGxWorker\(
+consumer	\(anonymous namespace\)::materializePendingCapture\(\)	if:^dusk::native::startGxWorker\(
+consumer	\(anonymous namespace\)::liveGameArray\(	if:^dusk::native::startGxWorker\(
+consumer	^dusk::native::reportSignedQTrial\(	if:^dusk::native::startGxWorker\(
+consumer	^dusk::pica::game::runQueued(OrLeaveOut)?\(	if:^dusk::pica::game::initialize\(
+game	^dusk::native::gxOverlapSync\(int\)$	if:^dusk::native::startGxWorker\(	game code calls it through gxOverlapSyncHook (JKRHeap.cpp, f_pc_manager.cpp, J3DModel.cpp; Alpha 15 overlap)
+game	^dusk::native::deferNativeRun\(	if:^dusk::native::startGxWorker\(
+game	^dusk::native::queueNativeDrawRecord\(	game code calls it through game::setDrawQueue's push (native/game_draw.cpp queueSourceShape, the queued native model shapes)
+barrier	^dusk::native::drawGxCommand\(dusk::native::gx::CommandDraw const&, void\*\)$	if:^dusk::native::startGxWorker\(	gxworker::sync(draw) is its first statement
+barrier	\(anonymous namespace\)::drawGxBloomNow\(	if:^dusk::native::startGxWorker\(	gx_pica.cpp: syncGxWorker() first; drawGxBloom queues the pass (gxJobBloom) or calls it
+barrier	\(anonymous namespace\)::runCasterPass\(	if:^dusk::native::startGxWorker\(	game side: only drawGxShadowCasters calls it, after syncGxWorker(); queued, the pass runs on the drawing side
+barrier	^dusk::native::\(anonymous namespace\)::(beginSynced|endSynced)\(	if:^dusk::native::startGxWorker\(	syncGxWorker() first (hud_tape_ctru.cpp, screen_tape_ctru.cpp: the tape paths with the GPU; Alpha 15 duskHudTapeBegin/End and duskScreenTapeBegin queue jobs or draw plain runs without a sync while runs go to the queue)
+barrier	^duskScreenTapeEnd$	if:^dusk::native::startGxWorker\(	syncGxWorker() first
+barrier	^GX(DestroyCopyTex|CopyDisp|AbortFrame)$	if:^dusk::native::startGxWorker\(	syncGxWorker() first
+barrier	\(anonymous namespace\)::copyTexture\(	if:^dusk::native::startGxWorker\(	game side: only GXCopyTex calls it, after syncGxWorker(); queued, the copy runs on the drawing side
+barrier	^GX(CreateFrameBuffer|RestoreFrameBuffer|PeekZ)$	if:^dusk::native::startGxWorker\(	finish() first, which syncs
 barrier	^dusk::native::peekFramebufferDepthBatch\(	reads its own thread-local extent, then finish()
 barrier	\(anonymous namespace\)::wanted\(void\*\)$	the GPU-owner hook: it is the sync
-barrier	\(anonymous namespace\)::drawRecordedShape\(	game side: only duskNativeDrawShape calls it, after queue.sync(draw)
-barrier	\(anonymous namespace\)::reportNativeReplay\(\)	game side: only duskNativeDrawShape calls it, after queue.sync(draw)
-barrier	\(anonymous namespace\)::reportDrawGaps\(bool\)	game side: only duskNativeDrawShape calls it, after queue.sync(draw)
-barrier	\(anonymous namespace\)::reportPicaBlocks\(\)	game side: only duskNativeDrawShape calls it, after queue.sync(draw)
-barrier	\(anonymous namespace\)::configurePicaBlocks\(\)	game side, once (duskNativeDeferRuns): its own static flag, then syncGxWorker() before anything else
-barrier	^dusk::native::platform(SubmitGpu|QueryGpu|BeginGpuFrame|EndGpuFrame|InvalidateGpuTextures|ReserveGpuEntries|BeginGpuCommands|PrepareGpuDraw)\(	owner check (the sync hook) before anything but an atomic load
+barrier	\(anonymous namespace\)::drawRecordedShape\(	if:^dusk::native::startGxWorker\(	game side: only duskNativeDrawShape calls it, after queue.sync(draw)
+barrier	\(anonymous namespace\)::reportNativeReplay\(\)	if:^dusk::native::startGxWorker\(	game side: only duskNativeDrawShape calls it, after queue.sync(draw)
+barrier	\(anonymous namespace\)::reportDrawGaps\(bool\)	if:^dusk::native::startGxWorker\(	game side: only duskNativeDrawShape calls it, after queue.sync(draw)
+barrier	\(anonymous namespace\)::reportPicaBlocks\(\)	if:^dusk::native::startGxWorker\(	game side: only duskNativeDrawShape calls it, after queue.sync(draw)
+barrier	\(anonymous namespace\)::configurePicaBlocks\(\)	if:^dusk::native::startGxWorker\(	game side, once (duskNativeDeferRuns): its own static flag, then syncGxWorker() before anything else
+barrier	^dusk::native::platform(SubmitGpu|SubmitGpuLastPart|QueryGpu|BeginGpuFrame|EndGpuFrame|InvalidateGpuTextures|ReserveGpuEntries|BeginGpuCommands|PrepareGpuDraw)\(	owner check (the sync hook) before anything but an atomic load
 barrier	^dusk::native::platformCompleteGpu(For)?\(	owner check (the sync hook) first; the profile scope before it is judged with the profile state
 barrier	^dusk::native::\(anonymous namespace\)::collect\(\)$	texture_resources.cpp: returns at once without pending releases (its own state), else owner check first
 stop	^OSPanic$	the fatal error path: the program ends there
 stop	^dusk::native::fatal\(	the fatal error path: the program ends there
-barrier	^dusk::native::(registerIndexedCopyImage|refreshCopyImagePaletteOwned|registerCopyImage)\(	owner check (the sync hook) before the copy image table is read (refreshCopyImagePalette reads identity and palette of the images first: shared_state_judged.tsv, images)
+barrier	^dusk::native::(registerIndexedCopyImage|refreshCopyImagePaletteOwned|registerCopyImage)\(	if:^dusk::native::startGxWorker\(	owner check (the sync hook) before the copy image table is read (refreshCopyImagePalette reads identity and palette of the images first: shared_state_judged.tsv, images)
 barrier	^dusk::native::(registerFontPage|releaseFontPages)\(	its own borrower table, then the owner check (the sync hook)
-barrier	^dusk::native::gx::(registerTexture|unregisterTexture|aliasTextureImage|aliasTexturePalette)\(	syncGxWorker() first (gx_state.cpp, the note at handleIndex)
+barrier	^dusk::native::gx::(registerTexture|unregisterTexture|aliasTextureImage|aliasTexturePalette)\(	if:^dusk::native::startGxWorker\(	syncGxWorker() first (gx_state.cpp, the note at handleIndex)
 barrier	^dusk::native::(clearFramebufferForRender|beginFramebufferRender|endFramebufferFrame|beginOffscreenFramebuffer|restoreMainFramebuffer|deferMainFramebufferClear|beginFramebufferFrame)\(	settle() first (gx_framebuffer.cpp)
 barrier	\(anonymous namespace\)::configureMainFramebufferSynced\(	gx_framebuffer.cpp: settle() first (Alpha 15: configureMainFramebuffer returns at once, without a sync, when the size and the binding are unchanged)
-barrier	\(anonymous namespace\)::armGxShadowCastersNow\(	gx_pica.cpp: syncGxWorker() first; armGxShadowCasters queues the start (gxJobShadowArm) or calls it
-barrier	^dusk::native::screenTapeTextureSum\(	syncGxWorker() first
+barrier	\(anonymous namespace\)::selectFramebufferSceneSynced\(	gx_framebuffer.cpp: settle() before selecting or allocating the target for the 3D scene
+barrier	\(anonymous namespace\)::compositeSynchronously\(	gx_framebuffer.cpp: the fallback if queuing the output pass fails, settles before the transfer and composite
+barrier	\(anonymous namespace\)::armGxShadowCastersNow\(	if:^dusk::native::startGxWorker\(	gx_pica.cpp: syncGxWorker() first; armGxShadowCasters queues the start (gxJobShadowArm) or calls it
+barrier	^dusk::native::screenTapeTextureSum\(	if:^dusk::native::startGxWorker\(	syncGxWorker() first
 stop	^dusk::native::gpuHang\(	a stopped GPU is recorded and the program ends
 stop	^dusk::native::logException\(	the CPU exception handler: the program ends there
 barrier	^duskNativeGameDraw(Begin|End)$	gx_command_draw.cpp, J3DPacket.cpp's DUSK_PICA_GAME_DRAW model dispatch: syncGxWorker() first, then the framebuffer/alpha-interval reads and invalidatePicaCommandState()
+barrier	^dusk::native::endNativeRunSynced\(\)$	gx_command_draw.cpp: syncGxWorker() first (duskNativeQueuedPassEnd when the run's end job is not queued)
 barrier	^dusk::native::markGpuPhaseSlow\(	owner check (the sync hook) first (gpu_sync_ctru.cpp, gpu-phases.txt painter marks; Alpha 16)
-barrier	^dusk::native::(copyAreaMapBase|bindAreaMapBase|releaseAreaMapBase)\(	gx_copy_execution.cpp: each game-side map entry drains the drawing worker before touching the framebuffer or texture cache
+barrier	^dusk::native::(copyAreaMapBase|bindAreaMapBase|releaseAreaMapBase)\(	if:^dusk::native::startGxWorker\(	gx_copy_execution.cpp: each game-side map entry drains the drawing worker before touching the framebuffer or texture cache
+barrier	^dusk::native::drawMovieTexture\(	gx_pica.cpp takes the front end then calls syncGxWorker before framebuffer lookup, upload or PICA submission. syncAt drains the worker queue.
+# Native draw queue (runtime/native_queue_ctru.cpp, native_pass_ctru.cpp), only in
+# builds that link it: the record runner the queue calls through
+# drawqueue::Runner; overlapSync, which game code reaches through
+# drawQueueOverlapHook (it returns at once off the game thread, with nothing
+# queued or when no waiting draw reads that memory, else it is the queue's
+# sync); syncHere, drawQueueSyncHook's target
+# (the queue's sync is its only statement).
+consumer	^dusk::native::\(anonymous namespace\)::(drawRecord|currentTarget|bloomRecord|afterJob|drainedPicture)\(	if:^dusk::native::startDrawQueue\(
+game	^dusk::native::\(anonymous namespace\)::overlapSync\(int, void const\*, void const\*\)$	if:^dusk::native::startDrawQueue\(
+barrier	^dusk::native::\(anonymous namespace\)::syncHere\(\)$	if:^dusk::native::startDrawQueue\(
+barrier	^dusk::native::finishDrawQueuePicture\(\)$	if:^dusk::native::startDrawQueue\(	native_queue_ctru.cpp: the queue's sync (frameEnd: the worker finishes first, then the drain)
+barrier	\(anonymous namespace\)::drawBloomNow\(	if:^dusk::native::startDrawQueue\(	native_screen_pass_ctru.cpp: syncDrawQueue() first; drawBloom queues the pass (Kind::bloom) or calls it

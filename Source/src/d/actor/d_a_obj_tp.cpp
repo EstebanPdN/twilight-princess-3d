@@ -15,6 +15,7 @@
 #include "d/d_path.h"
 #include "f_op/f_op_actor.h"
 #include "f_op/f_op_actor_mng.h"
+#include "f_pc/f_pc_named_search.h"
 #include "m_Do/m_Do_graphic.h"
 #if defined(DUSK_TARGET_3DS)
 #include "m_Do/m_Do_lib.h"
@@ -222,7 +223,7 @@ static int daObj_Tp_Execute(obj_tp_class* i_this) {
             i_this->field_0x5a6 = 0;
         }
     }
-    fopAc_ac_c* tpActor = (fopAc_ac_c*)fpcM_Search(s_tp_sub, i_this);
+    fopAc_ac_c* tpActor = (fopAc_ac_c*)fpcM_SearchNamed(s_tp_sub, i_this, fpcNm_OBJ_TP_e);
     if (tpActor != NULL) {
         i_this->field_0x5ac = tpActor->current.pos;
     }

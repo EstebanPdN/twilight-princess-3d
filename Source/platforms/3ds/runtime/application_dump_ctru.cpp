@@ -5,15 +5,23 @@
 #include "beta_screen.hpp"
 #include <array>
 #include "application_dump.hpp"
+#if !defined(DUSK_PICA_GAME_DRAW)
 #include "gx_framebuffer.hpp"
+#endif
 #include "gpu_sync.hpp"
 #include "dump_io.hpp"
 #include "bootstrap.hpp"
 #include "gpu_canary.hpp"
-#include "gpu_list_capture.hpp"
+#if !defined(DUSK_PICA_GAME_DRAW)
+#include "gpu_list_capture.hpp" // the translator's GPU list capture: GX build only
+#endif
 #define ZSTD_STATIC_LINKING_ONLY
 #include <zstd.h>
 #include "packed_dump_index.hpp"
+#include "packed_dump_writer.hpp"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "side_job.hpp"
+#endif
 extern "C" void OSReport(const char*,...);
 #include <3ds.h>
 #include <citro3d.h>
@@ -30,6 +38,7 @@ extern "C" void OSReport(const char*,...);
 #include "release.hpp"
 #include "frame_telemetry.hpp"
 #include "tour_visual_capture.hpp"
+#include "memory_peaks.hpp"
 
 #ifndef DUSK_DUMP_BUILD_ID
 #define DUSK_DUMP_BUILD_ID "unavailable-rebuild-with-DUSK_DUMP_BUILD_ID"
@@ -107,12 +116,12 @@ int appendReport(void* context,const char* bytes,_READ_WRITE_BUFSIZE_TYPE count)
 }
 
 bool mkdirOrExists(const char* name);
-// One folder per dump (Alpha 1): NNN-dump-YYYYMMDD-HHMMSS/ holds the packed
+// One folder per dump: NNN-dump-YYYYMMDD-HHMMSS/ holds the packed
 // dump, both screens as presented (BMP) and info.txt. NNN follows the highest
 // number already in the dumps folder.
 unsigned nextDumpNumber(){
     unsigned highest=0;
-    if(auto* dir=opendir("sdmc:/3ds/DuskLight/dumps")){
+    if(auto* dir=opendir("sdmc:/3ds/zeldatp/dumps")){
         while(auto* entry=readdir(dir)){
             unsigned number=0;char tail[2]{};
             if(std::sscanf(entry->d_name,"%u-dump-%1s",&number,tail)==2&&number>highest)highest=number;
@@ -172,11 +181,11 @@ bool poll(void*) {
 }
 void progress(void*,const char* text,std::uint64_t done,std::uint64_t total) {
     const auto now=svcGetSystemTick();
-    // Terminal messages always repaint; active progress at most four times/sec.
-    if(done&&done<total&&now-lastProgressTick<SYSCLOCK_ARM11/4)return;
+    // Throttle intermediate progress redraws, always show a phase boundary.
+    if(done&&done<total&&now-lastProgressTick<SYSCLOCK_ARM11/15)return;
     lastProgressTick=now;
     if(betaScreenEnabled()){betaDumpProgress(done,total);return;}
-    std::printf("\x1b[2J\x1b[1;1HDUSKLIGHT - Private diagnostic dump\n\n%.40s\n\n%llu / %llu KiB\n\nL+R+A: RAM + LCD + VRAM\nB: cancel the dump\n\nCaptured in blocks, not atomic\nDo not switch off or remove the SD\n\nFolder: /3ds/DuskLight/dumps/\n",
+    std::printf("\x1b[2J\x1b[1;1HDUSKLIGHT - Private diagnostic dump\n\n%.40s\n\n%llu / %llu KiB\n\nL+R+SELECT: RAM + LCD + VRAM\nB: cancel the dump\n\nCaptured in blocks, not atomic\nDo not switch off or remove the SD\n\nFolder: /3ds/zeldatp/dumps/\n",
         text,(unsigned long long)(done/1024),(unsigned long long)(total/1024));
     auto* fb=gfxGetFramebuffer(GFX_BOTTOM,GFX_LEFT,nullptr,nullptr);
     // consoleInit uses a single bottom framebuffer; do not swap/reset top UI.
@@ -311,28 +320,25 @@ bool supplement(void*,const char* dir,Workspace& w,Supplement& out){
 // the text index (what format 1 kept in manifest.txt, map.txt and extras.txt)
 // follows the data. Tools/3ds/verify_application_dump.py reads both formats.
 namespace pack {
-constexpr std::size_t tempBytes=3*1024*1024,stageBytes=512*1024,indexBytes=96*1024;
-struct Writer {
-    Handle file{};bool open{},failed{};
-    u8* out{};std::size_t capacity{},used{},unit{};
-    std::uint64_t offset{},ticks{};unsigned writes{};
-    std::uint64_t position()const{return offset+used;}
-    bool drain(bool everything){
-        while(open&&!failed&&(used>=unit||(everything&&used))){
-            const u32 n=u32(used>=unit?unit:used);
-            const auto start=svcGetSystemTick();u32 written=0;
-            if(R_FAILED(FSFILE_Write(file,&written,offset,out,n,everything&&n==used?FS_WRITE_FLUSH:0))||written!=n){failed=true;break;}
-            ticks+=svcGetSystemTick()-start;++writes;
-            offset+=n;used-=n;if(used)std::memmove(out,out+n,used);
-        }
-        return open&&!failed;
+constexpr std::size_t fullScratch=3*1024*1024,smallScratch=768*1024,indexBytes=96*1024;
+struct DumpDevice {
+    using File=Handle;
+    static auto now(){return svcGetSystemTick();}
+    static bool write(File f,std::uint64_t offset,const u8* src,std::size_t n,bool final){
+        u32 written=0;
+        return R_SUCCEEDED(FSFILE_Write(f,&written,offset,src,u32(n),final?FS_WRITE_FLUSH:0))&&written==n;
     }
-    u8* reserve(std::size_t bytes){
-        if(capacity-used<bytes&&!drain(false))return nullptr;
-        if(capacity-used<bytes&&!drain(true))return nullptr;
-        return capacity-used>=bytes?out+used:nullptr;
-    }
+#if defined(DUSK_PICA_GAME_DRAW)
+    static bool available(){return side::ready()&&!side::busy();}
+    static bool post(void (*work)(void*),void* arg){return side::post(work,arg);}
+    static void wait(std::uint64_t* ticks){side::wait(ticks);}
+#else
+    static bool available(){return false;}
+    static bool post(void (*)(void*),void*){return false;}
+    static void wait(std::uint64_t*){}
+#endif
 };
+using Writer=PackedWriter<DumpDevice>;
 bool allZero(const u8* data,std::size_t bytes){
     std::size_t i=0;
     if(!(reinterpret_cast<std::uintptr_t>(data)&3))for(;i+16<=bytes;i+=16){
@@ -407,25 +413,32 @@ Result runPacked(const Metadata& m,char (&output)[256]){
     void* heapScratch=nullptr;
     u32 temp=0;
     int level=1;
-    if(auto* file=std::fopen("sdmc:/3ds/DuskLight/dump-level.txt","rb")){if(std::fscanf(file,"%d",&level)!=1)level=1;std::fclose(file);}
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/dump-level.txt","rb")){if(std::fscanf(file,"%d",&level)!=1)level=1;std::fclose(file);}
     if(level<-7)level=-7;
     if(level>3)level=3;
-    std::size_t zstdBytes=0;
+    std::size_t zstdBytes=0,tempBytes=fullScratch;
     if(R_FAILED(svcControlMemory(&temp,0,0,tempBytes,MEMOP_ALLOC_LINEAR,MemPerm(MEMPERM_READ|MEMPERM_WRITE)))||!temp){
-        // The application region can be full while its existing linear heap
-        // still has several MiB available. Page alignment keeps the exclusion exact.
+        // Borrow less from the game when the region cannot fit a separate
+        // block. Higher compression levels keep the larger zstd workspace.
+        if(level<=1)tempBytes=smallScratch;
         heapScratch=linearMemAlign(tempBytes,4096);
         temp=reinterpret_cast<std::uintptr_t>(heapScratch);
     }
     const char* scratchSource=heapScratch?"linear-heap":temp?"temporary-linear-block":"fixed-workspace";
     if(temp){
         auto* base=reinterpret_cast<u8*>(temp);
-        p.stage=base;p.stageCapacity=stageBytes;
-        p.index.text=reinterpret_cast<char*>(base+stageBytes);p.index.capacity=indexBytes;
-        std::size_t at=stageBytes+indexBytes;
+        // The fixed staging page is already excluded from the RAM walk.
+        // Keep lcdTop independent for the frame log and GPU job list.
+        const bool small=tempBytes==smallScratch;
+        const std::size_t stageBytes=small?sizeof(workspace.data):512*1024;
+        const std::size_t stageAllocation=small?0:stageBytes;
+        p.stage=small?workspace.data:base;p.stageCapacity=stageBytes;
+        p.index.text=reinterpret_cast<char*>(base+stageAllocation);p.index.capacity=indexBytes;
+        std::size_t at=stageAllocation+indexBytes;
+        p.writer.unit=small?256*1024:1024*1024;
         if(level){
             zstdBytes=(ZSTD_estimateCCtxSize_usingCParams(ZSTD_getCParams(level,stageBytes,0))+63)&~std::size_t(63);
-            const std::size_t needed=1024*1024+ZSTD_compressBound(stageBytes);
+            const std::size_t needed=p.writer.unit+ZSTD_compressBound(stageBytes);
             if(zstdBytes&&at+zstdBytes+needed<=tempBytes){
                 p.zstd=ZSTD_initStaticCCtx(base+at,zstdBytes);
                 if(p.zstd&&(ZSTD_isError(ZSTD_CCtx_setParameter(p.zstd,ZSTD_c_compressionLevel,level))||
@@ -433,7 +446,7 @@ Result runPacked(const Metadata& m,char (&output)[256]){
                 if(p.zstd)at+=zstdBytes;
             }
         }
-        p.writer.out=base+at;p.writer.capacity=tempBytes-at;p.writer.unit=1024*1024;
+        p.writer.out=base+at;p.writer.capacity=tempBytes-at;
     }else{
         // No free region: the fixed workspace. 64 KiB blocks, no compression.
         temp=0;
@@ -441,8 +454,12 @@ Result runPacked(const Metadata& m,char (&output)[256]){
         p.index.text=reinterpret_cast<char*>(workspace.lcdTop);p.index.capacity=64*1024;
         p.writer.out=workspace.lcdTop+64*1024;p.writer.capacity=sizeof(workspace.lcdTop)-64*1024;p.writer.unit=256*1024;
     }
+    // Preserve the original block size, stream order, index and checksums.
+    // The next block is compressed while the preceding batch reaches SD.
+    p.writer.enableOverlap(p.zstd?ZSTD_compressBound(p.stageCapacity):p.stageCapacity);
     char path[160]{},finalPath[160]{};
     auto finish=[&](Result result){
+        p.writer.collect(); // also join on cancellation and all error paths
         if(p.writer.open){FSFILE_Close(p.writer.file);p.writer.open=false;}
         if(result!=Result::success&&path[0]){char name[176];std::snprintf(name,sizeof(name),"sdmc:%s",path);std::remove(name);}
         if(heapScratch)linearFree(heapScratch);
@@ -495,6 +512,7 @@ Result runPacked(const Metadata& m,char (&output)[256]){
     // The folder of this dump, then both screens while they still show the
     // game (the progress text below replaces the bottom screen).
     char folder[96]{},stamp[24]{};const unsigned number=nextDumpNumber();
+    betaDumpNumber(number);
     // An automatic-test dump also names its zone (test_zone= of the note):
     // numbers follow capture order, and a crashed zone leaves no dump (Alpha
     // 6: dumps 084-093 held zones 85-94).
@@ -502,10 +520,13 @@ Result runPacked(const Metadata& m,char (&output)[256]){
     if(const char* at=std::strstr(dumpNote,"test_zone=")){unsigned value=0;if(std::sscanf(at+10,"%u",&value)==1&&value)std::snprintf(zone,sizeof(zone),"-zone%03u",value);}
     {const std::time_t now=std::time(nullptr);std::tm parts{};gmtime_r(&now,&parts);
      std::snprintf(stamp,sizeof(stamp),"%04d-%02d-%02d %02d:%02d:%02d",parts.tm_year+1900,parts.tm_mon+1,parts.tm_mday,parts.tm_hour,parts.tm_min,parts.tm_sec);
-     std::snprintf(folder,sizeof(folder),"/3ds/DuskLight/dumps/%03u-dump-%04d%02d%02d-%02d%02d%02d%s",number,
+     std::snprintf(folder,sizeof(folder),"/3ds/zeldatp/dumps/%03u-dump-%04d%02d%02d-%02d%02d%02d%s",number,
         parts.tm_year+1900,parts.tm_mon+1,parts.tm_mday,parts.tm_hour,parts.tm_min,parts.tm_sec,zone);}
     {char name[112];std::snprintf(name,sizeof(name),"sdmc:%s",folder);if(!mkdirOrExists(name))return finish(Result::pathError);}
-    {u8* scratch=temp?p.stage:workspace.lcdTop;const std::size_t capacity=temp?p.stageCapacity:sizeof(workspace.lcdTop);
+    // Do not paint on
+    // the live bottom screen until both its BMP and packed copy are safe.
+    // Screenshots precede the index and frame log, so lcdTop is free here.
+    {u8* scratch=workspace.lcdTop;const std::size_t capacity=sizeof(workspace.lcdTop);
      char name[144];
      std::snprintf(name,sizeof(name),"sdmc:%s/top-screen.bmp",folder);
      const bool topSaved=writeScreenBmp(name,reinterpret_cast<const u8*>(lcd.screencapture[0].framebuf0_vaddr),400,3,scratch,capacity);
@@ -522,7 +543,7 @@ Result runPacked(const Metadata& m,char (&output)[256]){
     auto& x=p.index;
     std::snprintf(x.spillPath,sizeof(x.spillPath),"sdmc:%s/index.tmp",folder);
     x.line("format=DUSKLIGHT_APPLICATION_DUMP_2\ncontainer=single-file-blocks-then-index\nmode=full-readable-allowlisted-application\n"
-        "chord=L+R+A instant\ncoherence=chunked-live-non-atomic\nworkers=running-not-suspended\nregisters=unsupported\n"
+        "chord=L+R+SELECT instant\ncoherence=chunked-live-non-atomic\nworkers=running-not-suspended\nregisters=unsupported\n"
         "kernel=not-captured\nforeign-processes=not-captured\nmap-stability=best-effort-query-before-copy-not-pinned\n"
         "build=%.127s\nframe=%llu\ntimestamp_ms_2000=%llu\nscene=%.15s\nroom=%d\nnew3ds=%u\n"
         "launcher_application_region_bytes=%u\nkernel_version=%08x\ncompiler=" __VERSION__ "\n"
@@ -583,7 +604,8 @@ Result runPacked(const Metadata& m,char (&output)[256]){
         static_cast<unsigned long>(linearSpaceFree()),static_cast<unsigned long>(osGetMemRegionUsed(MEMREGION_APPLICATION)),
         static_cast<unsigned long>(osGetMemRegionFree(MEMREGION_APPLICATION)));
     // VRAM through GPU copies into a retained 64 KiB linear staging block.
-    progress(nullptr,"Capturing VRAM",0,total);
+    const std::uint64_t progressTotal=total+OS_VRAM_SIZE;
+    progress(nullptr,"Capturing VRAM",0,progressTotal);
     for(std::size_t offset=0,filled=0,first=0;offset<OS_VRAM_SIZE;offset+=chunkBytes){
         if(!poll(nullptr))return finish(Result::cancelled);
         if(!completeDumpGpu())return finish(Result::ioError);
@@ -595,11 +617,12 @@ Result runPacked(const Metadata& m,char (&output)[256]){
             char prefix[96];std::snprintf(prefix,sizeof(prefix),"blob vram %08lx %08lx",static_cast<unsigned long>(first),static_cast<unsigned long>(filled));
             if(!p.store(prefix,filled))return finish(Result::ioError);
             filled=0;
+            progress(nullptr,"Capturing VRAM",offset+chunkBytes,progressTotal);
         }
     }
     const auto captureTicks=svcGetSystemTick()-captureStart;
     // RAM.
-    progress(nullptr,"Dumping RAM",0,total);
+    progress(nullptr,"Dumping RAM",OS_VRAM_SIZE,progressTotal);
     x.line("range base size perm state pageflags decision\n");
     std::uint64_t done=0,copyTicks=0;
     for(std::size_t i=0;i<count;++i){
@@ -631,16 +654,19 @@ Result runPacked(const Metadata& m,char (&output)[256]){
             copyTicks+=svcGetSystemTick()-tick;
             char prefix[64];std::snprintf(prefix,sizeof(prefix),"block %08x %08x",unsigned(a),unsigned(n));
             if(!p.store(prefix,n))return finish(Result::ioError);
-            a+=n;done+=n;progress(nullptr,"Dumping RAM",done,total);
+            a+=n;done+=n;progress(nullptr,"Dumping RAM",done+OS_VRAM_SIZE,progressTotal);
         }
     }
     if(done!=total)return finish(Result::invalidMap);
+    p.writer.collect();
+    if(p.writer.failed)return finish(Result::ioError);
     const auto elapsed=svcGetSystemTick()-startTick;
     x.line("ram_bytes=%llu\nzero_bytes=%llu\nstored_bytes=%llu\nblocks_zero=%u\nblocks_raw=%u\nblocks_zstd=%u\n"
         "seconds_capture_lcd_vram=%.3f\nseconds_copy=%.3f\nseconds_checksum=%.3f\nseconds_compress=%.3f\nseconds_sd_write=%.3f\nsd_writes=%u\nseconds_before_index=%.3f\n",
         static_cast<unsigned long long>(done),static_cast<unsigned long long>(p.zeroBytes),static_cast<unsigned long long>(p.storedBytes),
         p.zeroBlocks,p.rawBlocks,p.zstdBlocks,seconds(captureTicks),seconds(copyTicks),seconds(p.hashTicks),seconds(p.compressTicks),
         seconds(p.writer.ticks),p.writer.writes,seconds(elapsed));
+    x.line("sd_overlapped_writes=%u\nseconds_sd_wait=%.3f\n",p.writer.overlapped,seconds(p.writer.waitTicks));
     // Append the complete index and checksum its bytes in on-disk order.
     const auto indexOffset=p.writer.position();const auto indexSize=x.size();
     std::uint32_t indexHash=2166136261u;
@@ -664,25 +690,29 @@ Result runPacked(const Metadata& m,char (&output)[256]){
     const double all=seconds(svcGetSystemTick()-startTick),cardSeconds=seconds(p.writer.ticks);
     {char name[144];std::snprintf(name,sizeof(name),"sdmc:%s/info.txt",folder);
      if(auto* file=std::fopen(name,"wb")){
-        std::fprintf(file,"DuskLight " DUSKLIGHT_RELEASE " - full dump (L+R+A)\nnumber=%03u\ndate=%s\nbuild=%.127s\nframe=%llu\nstage=%.15s\nroom=%d\n%s"
+        // All LCD and frame history blobs have been captured. Use the
+        // existing scratch to batch the diagnostic text into one write.
+        std::setvbuf(file,reinterpret_cast<char*>(workspace.lcdTop),_IOFBF,sizeof(workspace.lcdTop));
+        std::fprintf(file,"Twilight Princess 3D %s - full dump (L+R+SELECT)\nnumber=%03u\ndate=%s\nbuild=%.127s\nframe=%llu\nstage=%.15s\nroom=%d\n%s"
             "ram_kib=%llu\nstored_kib=%llu\nseconds=%.1f\n"
             "files=dump.dpk top-screen.bmp bottom-screen.bmp info.txt\n"
             "read_on_the_mac=python3 -I Tools/3ds/verify_application_dump.py dump.dpk --extract <new folder>\n"
             "privacy=private live game bytes; never upload\n",
-            number,stamp,m.build,static_cast<unsigned long long>(m.frame),m.scene,m.room,dumpNote,
+            dusk::native::releaseName(),number,stamp,m.build,static_cast<unsigned long long>(m.frame),m.scene,m.room,dumpNote,
             static_cast<unsigned long long>(done/1024),static_cast<unsigned long long>(p.writer.offset/1024),all);
         std::fprintf(file,"inside_dump_dpk=RAM (code, data, heaps, stacks), VRAM, both LCD buffers, PICA state sent, "
             "shared and kernel configuration pages, frame times of the last pictures, the last GPU jobs\n");
         if(dumpStateReport){std::fprintf(file,"\n[state]\n");dumpStateReport(file);}
-        std::fclose(file);
-     }}
+        const bool wrote=!std::ferror(file);
+        if(std::fclose(file)||!wrote)return finish(Result::ioError);
+     }else return finish(Result::ioError);}
     OSReport("Native application dump: packed ram=%llu KiB zero=%llu KiB stored=%llu KiB blocks zero/raw/zstd=%u/%u/%u level=%d memory=%s\n",
         static_cast<unsigned long long>(done/1024),static_cast<unsigned long long>(p.zeroBytes/1024),static_cast<unsigned long long>(p.storedBytes/1024),
         p.zeroBlocks,p.rawBlocks,p.zstdBlocks,p.zstd?level:0,scratchSource);
     OSReport("Native application dump: lcd+vram=%.2f s copy=%.2f s checksum=%.2f s compress=%.2f s sd=%.2f s (%u writes, %.2f MiB/s) total=%.2f s\n",
         seconds(captureTicks),seconds(copyTicks),seconds(p.hashTicks),seconds(p.compressTicks),cardSeconds,p.writer.writes,
         cardSeconds>0?double(p.writer.offset)/(1024*1024)/cardSeconds:0.0,all);
-    if(!betaScreenEnabled())std::printf("\x1b[2J\x1b[1;1HDUSKLIGHT - Full dump\n\n%llu MiB of RAM -> %llu KiB\nin %.1f seconds\n\n%s\n",
+    if(!betaScreenEnabled())std::printf("\x1b[2J\x1b[1;1HTWILIGHT PRINCESS 3D - Full dump\n\n%llu MiB of RAM -> %llu KiB\nin %.1f seconds\n\n%s\n",
         static_cast<unsigned long long>(done/(1024*1024)),static_cast<unsigned long long>(p.writer.offset/1024),all,finalPath);
     return finish(Result::success);
 }
@@ -803,7 +833,9 @@ void captureBenchmarkPicture(const FrameTelemetryInput& sample,float fps,int spe
     if(dumpStateReport){
         if(auto* file=fwopen(&info,appendReport)){
             std::fprintf(file,"\n[state]\n");
+            memory_peaks::skipCensus(true); // 32 KiB buffer, render thread
             dumpStateReport(file);
+            memory_peaks::skipCensus(false);
             okay=std::fflush(file)==0&&!std::ferror(file);
             if(std::fclose(file)!=0)okay=false;
         }
@@ -859,6 +891,8 @@ void noteTourVisualTarget(){
     tourVisualTarget=width==240&&height==400&&gfxGetScreenFormat(GFX_TOP)==GSP_BGR8_OES?pixels:nullptr;
 }
 
+std::size_t captureStorageBytes(){return benchmarkPictures.storageBytes()+tourVisualPictures.storageBytes();}
+
 void captureTourVisualPicture(const FrameTelemetryInput& sample,const DevZoneCaptureContext& context,
         TourVisualReason reason){
     const auto start=svcGetSystemTick();
@@ -883,6 +917,12 @@ void captureTourVisualPicture(const FrameTelemetryInput& sample,const DevZoneCap
         picture=tourVisualPictures.reserveWhenAvailable(waitForNativeCaptureProgress);
         OSReport("Native tour visual backpressure: zone=%u frame=%llu wait_us=%.1f\n",context.loadout.zone,
             static_cast<unsigned long long>(sample.frame),double(svcGetSystemTick()-wait)*1e6/SYSCLOCK_ARM11);
+    }
+    if(!picture){
+        // The two pictures are allocated at the first capture (tour_visual_capture.hpp).
+        OSReport("Native tour visual: zone=%u frame=%llu reasons=%u omitted=no-memory\n",context.loadout.zone,
+            static_cast<unsigned long long>(sample.frame),unsigned(reason));
+        return;
     }
     picture->frame=sample.frame;
     picture->submitTick=sample.submitTick;
@@ -913,10 +953,12 @@ void finishTourVisualPicture(bool gpuAlreadyIdle){
     flagNextFrameTelemetry(telemetryCaptureOwner);
     if(!gpuAlreadyIdle&&platformQueryGpu()!=GpuCompletion::complete)return;
     pendingTourVisual=nullptr;
-    // The ordinary GPU boundary guarantees the transfer and C3D swap have
-    // finished. If the framebuffer did not swap, this picture had no LCD
-    // transfer (for example when video was detached). Never reuse old pixels.
-    if(gfxGetFramebuffer(GFX_TOP,GFX_LEFT,nullptr,nullptr)==pendingTourVisualTarget||
+    // The ordinary GPU boundary guarantees the transfer has finished, and with
+    // it the C3D swap, unless the refresh lock keeps the picture for its turn:
+    // then it is whole in the buffer behind the screen. If neither is so, this
+    // picture had no LCD transfer (for example when video was detached). Never
+    // reuse old pixels.
+    if((!platformTopPictureKept()&&gfxGetFramebuffer(GFX_TOP,GFX_LEFT,nullptr,nullptr)==pendingTourVisualTarget)||
        R_FAILED(GSPGPU_InvalidateDataCache(pendingTourVisualTarget,picture->top.size()))){
         OSReport("Native tour visual: zone=%u frame=%llu reasons=%u omitted=top-not-available\n",picture->zone,
             static_cast<unsigned long long>(picture->frame),picture->reasons);
@@ -947,10 +989,15 @@ bool writeBenchmarkFile(const char* folder,const char* name,Write writer){
     return false;
 }
 bool writeCaptureBmp(const char* folder,const char* name,const u8* data,unsigned width,unsigned pixel){
-    static std::array<u8,54+400*240*3> bmp; // SD writer only
+    // SD writer only. Taken for the write and given back (it was 281 KiB of
+    // bss in every session, captures or not).
+    constexpr std::size_t bmpBytes=54+400*240*3;
     char path[160];
     std::snprintf(path,sizeof(path),"%s/%s",folder,name);
-    if(writeScreenBmp(path,data,width,pixel,bmp.data(),bmp.size()))return true;
+    auto* bmp=static_cast<u8*>(std::malloc(bmpBytes));
+    const bool written=bmp&&writeScreenBmp(path,data,width,pixel,bmp,bmpBytes);
+    std::free(bmp);
+    if(written)return true;
     std::remove(path);
     return false;
 }
@@ -994,12 +1041,12 @@ void writeTourVisual(const TourVisualPicture& picture){
 }
 
 void writeBenchmarkRecord(const BenchmarkTrigger& trigger,const BenchmarkPicture* picture){
-    constexpr char root[]="sdmc:/3ds/DuskLight/dumps";
+    constexpr char root[]="sdmc:/3ds/zeldatp/dumps";
     char folder[128];
     std::snprintf(folder,sizeof(folder),"%s/benchmark-%llu-f%llu-zone%03u-%u-%s",root,
         static_cast<unsigned long long>(trigger.timestamp),static_cast<unsigned long long>(trigger.frame),
         trigger.zone,trigger.sequence,sourceName(trigger.source));
-    if(!mkdirOrExists("sdmc:/3ds")||!mkdirOrExists("sdmc:/3ds/DuskLight")||!mkdirOrExists(root)||mkdir(folder,0700)!=0){
+    if(!mkdirOrExists("sdmc:/3ds")||!mkdirOrExists("sdmc:/3ds/zeldatp")||!mkdirOrExists(root)||mkdir(folder,0700)!=0){
         reportLostTrigger(trigger,"directory-error");
         return;
     }
@@ -1048,6 +1095,7 @@ void writeBenchmarkRecord(const BenchmarkTrigger& trigger,const BenchmarkPicture
 }
 }
 void writeBenchmarkCapturePending(){
+#if !defined(DUSK_PICA_GAME_DRAW)
     if(gpuListCaptureWritePending()){
         // A subsequent capture or room log can already be waiting on this
         // single slot. Service at most one before the bounded visual batch.
@@ -1055,6 +1103,7 @@ void writeBenchmarkCapturePending(){
         writePendingGpuListCapture();
         captureWriterActivity.transition();
     }
+#endif
     tourVisualPictures.drain([](const TourVisualPicture& picture){
         captureWriterActivity.transition();
         writeTourVisual(picture);
@@ -1076,12 +1125,11 @@ void writeBenchmarkCapturePending(){
 
 void updateApplicationDumpInput(std::uint32_t held) {
     if(!held)resumeBlocked=false;
-    // Public builds dump from the DUMP button on the lower screen. There
-    // L+R+A stays with the game: holding L-targeting and the shield while
-    // pressing A must not stop the game for a dump.
-    const std::uint32_t chordKeys=betaScreenEnabled()?0u:held;
+    // L+R+SELECT in every build. L+R and L+R+A stay with the game (L-targeting
+    // held with the shield): only the complete chord takes the pad.
+    const std::uint32_t chordKeys=dumpChordKeys(held);
     if(trigger.update(chordKeys,svcGetSystemTick()/(SYSCLOCK_ARM11/1000),active.load()))requestApplicationDump(true);
-    suppressed.store(trigger.suppress() || requested || active.load() || resumeBlocked);
+    suppressed.store(dumpInputSuppressed(trigger.suppress(),requested,active.load(),resumeBlocked));
 }
 bool applicationDumpInputSuppressed(){return suppressed.load();}
 bool applicationDumpActive(){return active.load();}
@@ -1099,8 +1147,10 @@ bool serviceApplicationDump(std::uint64_t frame,const char* scene,int room) {
     requested=false;showDumpResult=false;trigger.update(chord,0,true);suppressed.store(true);
     lastProgressTick=0;completedPath[0]=0;
     Metadata metadata{};metadata.frame=frame;metadata.timestamp=osGetTime();metadata.room=room;
+#if !defined(DUSK_PICA_GAME_DRAW)
     // Keep the sidecar worker from releasing its heap block during the RAM walk.
     waitForGpuListCaptureWrite();
+#endif
     std::snprintf(metadata.build,sizeof(metadata.build),"%s",DUSK_DUMP_BUILD_ID);
     std::snprintf(metadata.scene,sizeof(metadata.scene),"%.15s",scene?scene:"unavailable");
     metadata.applicationRegionBytes=osGetMemRegionSize(MEMREGION_APPLICATION);
@@ -1119,16 +1169,16 @@ bool serviceApplicationDump(std::uint64_t frame,const char* scene,int room) {
     flushNativeLog();
     // dump-v1.txt on the SD keeps the first format (one file per 64 KiB).
     bool legacy=false;
-    if(auto* file=std::fopen("sdmc:/3ds/DuskLight/dump-v1.txt","rb")){std::fclose(file);legacy=true;}
-    if(mkdirOrExists("sdmc:/3ds")&&mkdirOrExists("sdmc:/3ds/DuskLight")&&mkdirOrExists("sdmc:/3ds/DuskLight/dumps"))
-        result=legacy?run("sdmc:/3ds/DuskLight/dumps",metadata,s,workspace,completedPath):runPacked(metadata,completedPath);
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/dump-v1.txt","rb")){std::fclose(file);legacy=true;}
+    if(mkdirOrExists("sdmc:/3ds")&&mkdirOrExists("sdmc:/3ds/zeldatp")&&mkdirOrExists("sdmc:/3ds/zeldatp/dumps"))
+        result=legacy?run("sdmc:/3ds/zeldatp/dumps",metadata,s,workspace,completedPath):runPacked(metadata,completedPath);
     const char* message=result==Result::success&&!legacy?"Full dump written":resultText(result);
     OSReport("Native application dump: %s; %.1f s; path=%s\n",message,
         double(svcGetSystemTick()-startTick)/SYSCLOCK_ARM11,completedPath[0]?completedPath:"(none)");
     flushNativeLog();
     // Also cover early failures (map/preflight/screens), which occur before UI.
     if(result!=Result::success&&legacy)progress(nullptr,resultText(result),0,0);
-    if(betaScreenEnabled())betaDumpFinished(result==Result::success);
+    if(betaScreenEnabled())betaDumpFinished(result==Result::success?0:result==Result::cancelled?1:2);
     if(!waitForInput){resumeBlocked=true;active.store(false);return true;}
     std::printf("\nA/B: continue\n");
     GSPGPU_FlushDataCache(gfxGetFramebuffer(GFX_BOTTOM,GFX_LEFT,nullptr,nullptr),320*240*2);

@@ -1,4 +1,5 @@
 #include "d/dolzel.h" // IWYU pragma: keep
+#include "helpers/native_gx_free.h"
 #include "helpers/platform_features.h"
 
 #include "d/d_menu_dmap.h"
@@ -1031,7 +1032,7 @@ void dMenu_DmapBg_c::draw() {
     J2DOrthoGraph* grafContext = (J2DOrthoGraph*)dComIfGp_getCurrentGrafPort();
     grafContext->setup2D();
 
-    GXGetScissor(&scissor_left, &scissor_top, &scissor_width, &scissor_height);
+    DUSK_GX_PORT(GXGetScissor(&scissor_left, &scissor_top, &scissor_width, &scissor_height), dnport::getScissor(&scissor_left, &scissor_top, &scissor_width, &scissor_height));
     grafContext->scissor(field_0xd94, 0.0f, FB_WIDTH, FB_HEIGHT);
     grafContext->setScissor();
 

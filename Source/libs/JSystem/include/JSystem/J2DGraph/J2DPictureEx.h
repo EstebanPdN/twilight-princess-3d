@@ -5,6 +5,9 @@
 #include "JSystem/J2DGraph/J2DTevs.h"
 
 class J2DMaterial;
+#if defined(DUSK_PICA_GAME_DRAW)
+namespace j2dnative { class KeptReads; }
+#endif
 
 /**
  * @ingroup jsystem-j2d
@@ -101,7 +104,24 @@ public:
                                              s16, f32 (*)[3][4]);
     virtual u8 getUsableTlut(u8);
 
+#if defined(DUSK_TARGET_3DS)
+    // Native PICA 2D (J2DNative.h): the material's quad. False: the GX path runs.
+    bool nativeDraw(f32 x0, f32 y0, f32 x1, f32 y1, s16 s0, s16 t0, s16 s1, s16 t1, s16 s2, s16 t2, s16 s3, s16 t3,
+                    const f32 (*position)[4]);
+#endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The next quad of a run (j2dnative::beginRun): J2DPane::draw and drawSelf
+    // of this picture when only its own place and colour changed since the
+    // run's first quad. False: that quad is still to come, draw the tree.
+    bool drawRunQuad(const f32 (*port)[4]);
+    // What drawSelf reads of the pane and its context, for the kept draw
+    // (j2dnative::repeatPicture). False: `reads` said so.
+    bool drawnFrom(const f32 (*context)[4], j2dnative::KeptReads& reads) const;
+#endif
 private:
+#if defined(DUSK_PICA_GAME_DRAW)
+    void nativeColors(u32 (&corner)[4], u32& material);
+#endif
     /* 0x150 */ J2DMaterial* mMaterial;
     /* 0x154 */ u16 field_0x154;
     /* 0x156 */ u16 field_0x156;
@@ -112,6 +132,9 @@ private:
     /* 0x194 */ J2DAnmVisibilityFull* field_0x194;
     /* 0x198 */ J2DAnmVtxColor* field_0x198;
     /* 0x19C */ u8 field_0x19c;
+#if defined(DUSK_PICA_GAME_DRAW)
+    /* 0x19D */ u8 mKeptPlace = 0xff;  // j2dnative::repeatPicture; none yet
+#endif
 };
 
 #endif /* J2DPICTUREEX_H */

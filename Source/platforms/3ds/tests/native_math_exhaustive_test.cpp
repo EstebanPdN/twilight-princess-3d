@@ -10,11 +10,15 @@
 //    definition, so any conforming libm (host or newlib) gives the same bits.
 // 3. cM_rnd's three generators run 200 million steps from many seeds with
 //    either fraction: the same sequence.
+// 4. cM_rad2s's quick way (SSystem/SComponent/c_rad2s.h) gives the original's
+//    angle for every float below 2^20 it answers, of either sign, and leaves
+//    all but a few to the original.
 // The fmaf rule needs no search: dusk_fmaf_device is the body of the device's
 // newlib fmaf (vcvt.f64.f32 x3, vmla.f64, vcvt.f32.f64; VFPv2 multiply-add is
 // not fused). The device verify mode (logic.txt math=2) compares all three
 // against the device's own libm on live inputs.
 #include <dolphin/ppc_math.h>
+#include "SSystem/SComponent/c_rad2s.h"
 
 #include <cassert>
 #include <cmath>
@@ -116,10 +120,51 @@ void testGenerator() {
     std::printf("cM_rnd: %llu steps from 6 seeds, the same sequence\n", (unsigned long long)steps);
 }
 
+// The body of cM_rad2s (c_math.cpp).
+int16_t originalAngle(float rad) {
+    int32_t s = (std::fmod(rad, 2 * M_PI) * (0x8000 / M_PI));
+    if (s < -0x8000) {
+        s += 0x10000;
+    } else if (s > 0x7FFF) {
+        s -= 0x10000;
+    }
+    return s;
+}
+
+void testAngle() {
+    // Below 2^-10 (0x3a800000) the angle is a few units and its fraction often next to none.
+    uint64_t quick = 0, left = 0, common = 0;
+    for (uint32_t bits = 0; bits < 0x49800000u; bits++) {
+        for (uint32_t sign = 0; sign < 2; sign++) {
+            const float rad = floatOf((sign << 31) | bits);
+            int16_t angle;
+            common += bits >= 0x3a800000u;
+            if (!cM_rad2sQuick(rad, &angle)) {
+                left += bits >= 0x3a800000u;
+                continue;
+            }
+            quick++;
+            if (angle != originalAngle(rad)) {
+                std::printf("angle mismatch rad=%08x quick=%d original=%d\n", bitsOf(rad), angle, originalAngle(rad));
+                assert(false);
+            }
+        }
+    }
+    int16_t angle;
+    const uint32_t beyond[] = {0x49800000u, 0x7f800000u, 0x7fc00000u, 0xc9800000u, 0xff800000u};
+    for (uint32_t bits : beyond) {
+        assert(!cM_rad2sQuick(floatOf(bits), &angle));
+    }
+    assert(left * 1000 < common);
+    std::printf("cM_rad2s: %llu floats below 2^20 as the original; from 2^-10 on it leaves %llu of %llu to it\n",
+                (unsigned long long)quick, (unsigned long long)left, (unsigned long long)common);
+}
+
 }  // namespace
 
 int main() {
     testTable();
+    testAngle();
     testFraction();
     testGenerator();
     testFrsqrte();

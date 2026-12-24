@@ -14,6 +14,13 @@
 #include <stdint.h>
 
 #include "JSystem/JKernel/JKRExpHeap.h"
+#if defined(DUSK_TARGET_3DS)
+// A read the SD card refuses waits for the card in there. The original loops
+// below retry after a VIWaitForRetrace, which here only the game thread may
+// call: the first failure on a loader thread ended the game.
+#include "helpers/disc_read.h"
+#define DVDReadPrio dusk::native::readDisc
+#endif
 
 static int JKRDecompressFromDVD(JKRDvdFile*, void*, u32, u32, u32, u32, u32*);
 static int decompSZS_subroutine(u8*, u8*);

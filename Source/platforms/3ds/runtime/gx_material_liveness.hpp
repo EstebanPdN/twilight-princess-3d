@@ -19,6 +19,64 @@ inline bool discardUnobservedTevAlpha(MaterialState& state,const RasterPlan& ras
     }
     return true;
 }
+// Some depth-only passes have no surviving colour or alpha output.
+// planRaster already normalized early-Z with both write masks clear:
+// in that case GX updates depth before any alpha rejection. A late-Z
+// draw qualifies only when its alpha test always passes. The caller
+// still validates all original inputs, including textures, first.
+inline bool planUnconditionalDepth(const MaterialState& source,const RasterPlan& r,PicaMaterialPlan& out){
+    if(r.writeRgb||r.writeAlpha||!r.depth.enabled||!r.depth.write||r.alpha.comparison!=7||
+       r.blend.mode||r.subtractBlend||r.alphaUnion||r.alphaInterval.enabled||r.alphaRelaxed||
+       r.alphaBand||r.earlyDepthAlpha||r.clipDisabled||source.indirectCount||
+       !source.stageCount||source.stageCount>source.stages.size())return false;
+    for(unsigned j=0;j<source.stageCount;++j)if(source.stages[j].indirect)return false;
+    PicaMaterialPlan p{};
+    p.stageCount=1;
+    auto& stage=p.stages[0];
+    stage.constant={0,0,0,255};
+    stage.rgb.inputs[0]={MaterialSource::constant,MaterialOperand::color};
+    stage.alpha.inputs[0]={MaterialSource::constant,MaterialOperand::alpha};
+    out=p;
+    return true;
+}
+// A depth-only pass with a live alpha test (for example the light
+// spirit) needs the exact fragment alpha. The adapter validates all
+// original dependencies first. Indirect coordinates have already been
+// separated from the equations and are still looked up by the original
+// map and coordinate. Refuse compare operations, whose alpha can read RGB.
+inline bool planDepthAlpha(const MaterialState& source,const RasterPlan& raster,PicaMaterialPlan& out){
+    if(raster.writeRgb||raster.writeAlpha||!raster.depth.enabled||!raster.depth.write||
+       raster.blend.mode||raster.subtractBlend||raster.alphaUnion||raster.alphaInterval.enabled||
+       raster.alphaRelaxed||raster.alphaBand||raster.earlyDepthAlpha||raster.alpha.comparison==7||
+       raster.clipDisabled||source.indirectCount||!source.stageCount||source.stageCount>source.stages.size())
+        return false;
+    auto state=source;
+    state.stageCount=0;
+    for(unsigned i=0;i<source.stageCount;++i){
+        auto stage=source.stages[i];const auto& op=stage.alphaOp;
+        if(stage.indirect||op.operation||op.bias||op.scale||!op.clamp||op.output)return false;
+        bool prev=false,tex=false;
+        for(unsigned a:stage.alpha){
+            if(a>7)return false;
+            prev|=a==0;tex|=a==4;
+        }
+        if(tex&&!stage.textureEnabled)return false;
+        // Every accepted stage writes a clamped PREV. A write that does not
+        // read PREV kills the entire earlier chain. A pass-through after a
+        // clamped predecessor cannot change the stored byte.
+        if(!prev)state.stageCount=0;
+        else if(state.stageCount&&(stage.alpha==std::array<std::uint8_t,4>{0,7,7,7}||
+                                   stage.alpha==std::array<std::uint8_t,4>{7,7,7,0}))continue;
+        stage.color={15,15,15,15};stage.colorOp={0,0,0,1,0};
+        stage.textureEnabled=tex;
+        state.stages[state.stageCount++]=stage;
+    }
+    PicaMaterialPlan plan{};
+    if(!planPicaMaterial(state,plan,nullptr,MaterialPolicy::exactConstants)||plan.quantizedConstants)return false;
+    out=plan;
+    return true;
+}
+
 // Replace a proven, draw-constant primary alpha with per-stage constant
 // components. Existing constant operands are preserved, including swizzles.
 // On allocation conflict leave the original material completely unchanged.
@@ -105,6 +163,59 @@ inline bool substituteConstantPrimaryRgb(PicaMaterialPlan& material,const std::a
         }
     }
     material=copy;return true;
+}
+
+// The volcanic glow uses all three texture units, vertex alpha and
+// varying G and B. If the red component is exactly one on every vertex,
+// it can transport fog. A leading INTERPOLATE selects (1,G,B) using
+// (1,0,0) both as the selector and its first input. This only reroutes
+// RGB reads from the original first stage. Alpha remains independent.
+inline bool carryFogInConstantRed(PicaMaterialPlan& material){
+    if(!material.stageCount||material.stageCount>4||material.textureCount!=3||
+       material.bufferUpdateRgb||material.bufferUpdateAlpha||material.rasterCarrier!=RasterCarrier::none)
+        return false;
+    auto m=material;
+    bool replaced=false;
+    for(unsigned i=0;i<m.stageCount;++i)for(unsigned alpha=0;alpha<2;++alpha){
+        auto& ch=alpha?m.stages[i].alpha:m.stages[i].rgb;
+        unsigned count=0;
+        switch(ch.function){
+        case MaterialFunction::replace:count=1;break;
+        case MaterialFunction::modulate:case MaterialFunction::add:case MaterialFunction::addSigned:
+        case MaterialFunction::subtract:count=2;break;
+        case MaterialFunction::interpolate:case MaterialFunction::multiplyAdd:count=3;break;
+        default:return false;
+        }
+        for(unsigned j=0;j<count;++j){
+            auto& a=ch.inputs[j];
+            if(!i&&a.source==MaterialSource::previous)return false;
+            if(a.source!=MaterialSource::primary)continue;
+            if(a.operand==MaterialOperand::red)return false;
+            if(!alpha&&a.operand==MaterialOperand::color){
+                if(i)return false;
+                a.source=MaterialSource::previous;replaced=true;
+            }
+        }
+    }
+    if(!replaced)return false;
+    for(unsigned i=m.stageCount;i;--i)m.stages[i]=m.stages[i-1];
+    ++m.stageCount;
+    auto& restore=m.stages[0];restore={};restore.constant={255,0,0,255};
+    const MaterialInput mask{MaterialSource::constant,MaterialOperand::color};
+    restore.rgb.function=MaterialFunction::interpolate;
+    restore.rgb.inputs={mask,MaterialInput{MaterialSource::primary,MaterialOperand::color},mask};
+    restore.alpha.inputs[0]={MaterialSource::primary,MaterialOperand::alpha};
+    material=m;return true;
+}
+inline bool proveFullVertexRed(const CommandDraw& draw,const RasterColorPlan& color){
+    const auto stride=draw.plan.packedStride();
+    if(color.rasterChannel||color.lit||color.ambientVertex||color.required!=3||color.vertex!=3||
+       !draw.vertexCount||!stride||draw.vertexCount>draw.vertices.size()/stride)return false;
+    for(unsigned i=0;i<draw.vertexCount;++i){
+        DecodedVertex v;
+        if(!draw.vertex(i,v)||!(v.present&(1u<<GX_VA_CLR0))||v.color[0][0]!=1.f)return false;
+    }
+    return true;
 }
 
 // Proof covers EVERY original vertex, even when the caller's index stream does

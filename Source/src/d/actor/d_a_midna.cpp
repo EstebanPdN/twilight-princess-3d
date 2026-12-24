@@ -10,7 +10,7 @@
 #include "d/d_native_logic.h"
 #endif
 #if defined(DUSK_TARGET_3DS)
-#define MIDNA_HOT(tag, call) { const unsigned long long t0 = dNativeLogic::hotClock(); call; dNativeLogic::noteHot(tag, 0, dNativeLogic::hotClock() - t0); }
+#define MIDNA_HOT(tag, call) { const unsigned long long t0 = dNativeLogic::hotStart(); call; dNativeLogic::hotEnd(tag, 0, t0); }
 #else
 #define MIDNA_HOT(tag, call) call;
 #endif
@@ -304,6 +304,9 @@ int daMidna_c::changeUpperBck() {
     J3DAnmTransform* anm = mUpperBck.getBckAnm();
     mUpperBck.changeBckOnly(mpMorf->getAnm());
     mpMorf->changeAnm(anm);
+#if defined(DUSK_TARGET_3DS)
+    mNativeUpperIn = !mNativeUpperIn;
+#endif
     return 1;
 }
 
@@ -339,8 +342,47 @@ static int daMidna_modelCallBack(J3DJoint* i_joint, int param_2) {
     if (param_2 == 0) {
         _this->baseModelCallBack(jnt_no);
     }
+#if defined(DUSK_TARGET_3DS)
+    else if (jnt_no == JNT_WORLD_ROOT && _this->mNativeUpperIn) {
+        _this->changeUpperBck();  // a calc in part left out JNT_HAND_R, which does it
+    }
+#endif
     return 1;
 }
+
+#if defined(DUSK_TARGET_3DS)
+void dNativeJoints_BeforeLoad(J3DModel* model);  // m_Do_ext.cpp
+
+// logic.txt hiddenmidna (d/d_native_logic.h, I-LOGIC-44): no draw shows her this tick. FLG0_NO_DRAW is
+// chosen before her calc, and until the draw nothing gives field_0x84e a value that shows her shadow.
+// The models she has while Link is a wolf and those of a cutscene are left to the original.
+bool daMidna_c::nativeHidden() const {
+    return dNativeLogic::config().hiddenMidna != dNativeLogic::Off && checkNoDraw() && !checkShadowModelDrawSmode() &&
+           mpModel == NULL && mDemoMode == 0 && !dComIfGp_event_runCheck() &&
+           !checkStateFlg0((daMidna_FLG0)(FLG0_UNK_10000000 | FLG0_UNK_800000 | FLG0_UNK_200000 | FLG0_UNK_10)) &&
+           !checkStateFlg1(FLG1_UNK_10) && mLeftHandShapeIdx != 0xfd && mRightHandShapeIdx != 0xfd;
+}
+
+// All her joint callbacks and mMorfCB read while nativeHidden().
+static int nativeJointFields(void* i_actor, NativeJointSpan* o_spans) {
+    daMidna_c* a = (daMidna_c*)i_actor;
+    o_spans[0] = nativeJointSpan(a->mBackboneAngleZ, a->mNeckAngle);
+    o_spans[1] = nativeJointSpan(a->mStateFlg0, a->mStateFlg0);
+    o_spans[2] = nativeJointSpan(a->mDemoMode, a->mDemoMode);
+    o_spans[3] = nativeJointSpan(a->mHairScale, a->mHairScale);
+    J3DAnmTransform* upper = a->mUpperBck.getBckAnm();
+    o_spans[4] = nativeJointSpan(upper->mFrame, upper->mFrame);
+    return 5;
+}
+
+// daPy_anmHeap_c::loadData, before anything changes: the first heap is of her animation, the second of the
+// upper one (whose object a cutscene's animation then replaces).
+void daMidna_c::nativeBeforeLoad(const daPy_anmHeap_c* i_heap) {
+    if (mpShadowModel != NULL && (i_heap == &mBckHeap[0] || i_heap == &mBckHeap[1])) {
+        dNativeJoints_BeforeLoad(mpShadowModel);
+    }
+}
+#endif
 
 int daMidna_c::initInvModel(u16 i_resNo, J3DModel** i_modelP, mDoExt_invisibleModel* i_invModel, u32 flag) {
     J3DModelData* modelData = (J3DModelData*)dComIfG_getObjectRes(l_arcName, i_resNo);
@@ -444,7 +486,12 @@ int daMidna_c::createHeap() {
                     const char* tex_name = nametable->getName(i);
                     if (tex_name != NULL && strcmp(tex_name, "midona_eyeball") == 0) {
                         ResTIMG* timg = tex->getResTIMG(i);
-                        timg->maxLOD = 0;
+                        if (timg->maxLOD != 0) {
+                            timg->maxLOD = 0;
+#if defined(DUSK_TARGET_3DS)
+                            tex->loadGXTexObj(i);
+#endif
+                        }
                     }
                 }
             }
@@ -475,7 +522,12 @@ int daMidna_c::createHeap() {
                     const char* tex_name = nametable->getName(i);
                     if (tex_name != NULL && strcmp(tex_name, "midona_eyeball") == 0) {
                         ResTIMG* timg = tex->getResTIMG(i);
-                        timg->maxLOD = 0;
+                        if (timg->maxLOD != 0) {
+                            timg->maxLOD = 0;
+#if defined(DUSK_TARGET_3DS)
+                            tex->loadGXTexObj(i);
+#endif
+                        }
                     }
                 }
             }
@@ -3309,12 +3361,22 @@ int daMidna_c::execute() {
     setAnm();
     setHairAngle();
     setMatrix();
+#if defined(DUSK_TARGET_3DS)
+    mNativePartsOwed = nativeHidden();
+    if (mNativePartsOwed) {
+        dNativeLogic::census.midnaHidden++;
+        mpMorf->nativeModelCalc(nativeJointFields);
+    } else
+#endif
     mpMorf->modelCalc();
     setRoomInfo();
     setNeckAngle();
     if (checkEndResetStateFlg0(ERFLG0_UNK_20)) {
         setHairAngle();
     }
+#if defined(DUSK_TARGET_3DS)
+    if (!mNativePartsOwed)
+#endif
     setBodyPartMatrix();
     setBodyPartPos();
     mSound.framework(0, mReverb);
@@ -3437,9 +3499,9 @@ int daMidna_c::execute() {
 
 static int daMidna_Execute(daMidna_c* i_this) {
 #if defined(DUSK_TARGET_3DS)
-    const unsigned long long hot_start = dNativeLogic::hotClock();
+    const unsigned long long hot_start = dNativeLogic::hotStart();
     const int ret = i_this->execute();
-    dNativeLogic::noteHot("midna.all", 0, dNativeLogic::hotClock() - hot_start);
+    dNativeLogic::hotEnd("midna.all", 0, hot_start);
     return ret;
 #else
     return i_this->execute();
@@ -3497,6 +3559,14 @@ int daMidna_c::draw() {
     {
         return 1;
     }
+
+#if defined(DUSK_TARGET_3DS)
+    if (mNativePartsOwed) {
+        mNativePartsOwed = false;
+        dNativeLogic::census.midnaParts++;
+        setBodyPartMatrix();
+    }
+#endif
 
     int bvar1 = false;
     dComIfGd_setListDark();

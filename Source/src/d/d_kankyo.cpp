@@ -1,6 +1,8 @@
 #include "d/dolzel.h" // IWYU pragma: keep
+#include "helpers/native_gx_free.h"
 #include "d/d_tick_profile.h"
 #include "d/d_native_lod.h"
+#include "d/d_native_logic.h"
 
 #include "d/d_kankyo.h"
 #include "dusk/memory.h"
@@ -33,6 +35,7 @@
 #include "m_Do/m_Do_lib.h"
 #include "JSystem/JKernel/JKRSolidHeap.h"
 #include <cstdlib>
+#include <cmath>
 #include <cstring>
 
 #if TARGET_PC
@@ -1802,7 +1805,17 @@ void dScnKy_env_light_c::setLight_palno_get(u8* prev_envr_id_p, u8* next_envr_id
     u8 psel_idx = 0;
     int i;
     int sp14 = 0;
+#if defined(DUSK_TARGET_3DS)
+    // An actor's ratio blends the same palettes as the scene's, whose step
+    // setLight already scaled by the picture's ticks: one pace for both.
+    const f32 timeScale = dusk::game_clock::presentation_frames();
+#else
     IF_DUSK(const f32 timeScale = pattern_ratio_p == &g_env_light.pat_ratio ? ::timeScale : 1.0f);
+#endif
+
+    DUSK_EACH_UNDRAWN_TICK if (*init_timer_p != 0 && ++*init_timer_p > 20) {
+        *init_timer_p = 0;
+    }
 
     if (*init_timer_p != 0) {
         (*init_timer_p)++;
@@ -2335,7 +2348,7 @@ void dScnKy_env_light_c::setLight() {
                 sp80 = ((sp80 * 0.7f) * 0.5f) + 0.5f;
             }
 
-            cLib_addCalc(&g_env_light.field_0x1258, 1.0f, 0.25f, 0.01f, 0.0000000000001f);
+            DUSK_EACH_TICK cLib_addCalc(&g_env_light.field_0x1258, 1.0f, 0.25f, 0.01f, 0.0000000000001f);
         } else {
             g_env_light.field_0x1258 = 0.0f;
         }
@@ -2530,12 +2543,15 @@ void dScnKy_env_light_c::setLight() {
                 f32 sin = cM_ssin(S_fuwan_sin);
 
                 #if TARGET_PC
-                    S_fuwan_sin += (s16)((cM_rndF(2000.0f) + 500) * timeScale);
+                    DUSK_EACH_TICK S_fuwan_sin += (s16)((cM_rndF(2000.0f) + 500) *
+                                                        DUSK_DESKTOP_ORIGINAL(timeScale, 1.0f));
                 #else
                     S_fuwan_sin += (s16)cM_rndF(2000.0f) + 500;
                 #endif
 
-                blure_size += (u8)(sin * (0.2f * blure_size));
+                // Through s32 as the original does: the sine takes away as much as it adds, and
+                // ARM turns a negative float into u8 0.
+                blure_size += (u8)(s32)(sin * (0.2f * blure_size));
             }
 
             mDoGph_gInf_c::getBloom()->setBlureSize(blure_size);
@@ -2660,7 +2676,7 @@ void dScnKy_env_light_c::setLight() {
             if (g_env_light.light_init_timer != 0) {
                 field_0x1238 = var_f30;
             } else {
-                cLib_addCalc(&field_0x1238, var_f30, 0.05f, 0.005f, 0.000001f);
+                DUSK_EACH_TICK cLib_addCalc(&field_0x1238, var_f30, 0.05f, 0.005f, 0.000001f);
             }
 
             #if DEBUG
@@ -3116,12 +3132,12 @@ void dScnKy_env_light_c::settingTevStruct_colget_actor(cXyz* unused, dKy_tevstr_
         f32 target = tevstr_p->YukaCol / 100.0f;
 
         if (g_env_light.mActorLightEffect == 100) {
-            cLib_addCalc(&tevstr_p->field_0x374, target, 0.25f, 0.05f, 0.000001f);
+            DUSK_EACH_TICK cLib_addCalc(&tevstr_p->field_0x374, target, 0.25f, 0.05f, 0.000001f);
         }
     } else if (tevstr_p->room_no >= 0) {
         tevstr_p->UseCol = tevstr_p->room_no;
         if (g_env_light.mActorLightEffect == 100) {
-            cLib_addCalc(&tevstr_p->field_0x374, 1.0f, 0.25f, 0.05f, 0.000001f);
+            DUSK_EACH_TICK cLib_addCalc(&tevstr_p->field_0x374, 1.0f, 0.25f, 0.05f, 0.000001f);
         }
     } else {
         #if DEBUG
@@ -3172,12 +3188,12 @@ void dScnKy_env_light_c::settingTevStruct_colget_player(dKy_tevstr_c* tevstr_p) 
         f32 target = tevstr_p->YukaCol / 100.0f;
 
         if (g_env_light.mActorLightEffect == 100) {
-            cLib_addCalc(&tevstr_p->field_0x374, target, 0.25f, 0.05f, 0.000001f);
+            DUSK_EACH_TICK cLib_addCalc(&tevstr_p->field_0x374, target, 0.25f, 0.05f, 0.000001f);
         }
     } else if (tevstr_p->room_no >= 0) {
         tevstr_p->UseCol = tevstr_p->room_no;
         if (g_env_light.mActorLightEffect == 100) {
-            cLib_addCalc(&tevstr_p->field_0x374, 1.0f, 0.25f, 0.05f, 0.000001f);
+            DUSK_EACH_TICK cLib_addCalc(&tevstr_p->field_0x374, 1.0f, 0.25f, 0.05f, 0.000001f);
         }
     }
 
@@ -3512,9 +3528,11 @@ void dScnKy_env_light_c::settingTevStruct_plightcol_plus(cXyz* pos_p, dKy_tevstr
             light_info->mColor.g = field_0x10f0.g;
             light_info->mColor.b = field_0x10f0.b;
         } else {
-            cLib_addCalcU8(&light_info->mColor.r, field_0x10f0.r, 10, 0x80);
-            cLib_addCalcU8(&light_info->mColor.g, field_0x10f0.g, 10, 0x80);
-            cLib_addCalcU8(&light_info->mColor.b, field_0x10f0.b, 10, 0x80);
+            DUSK_EACH_TICK {
+                cLib_addCalcU8(&light_info->mColor.r, field_0x10f0.r, 10, 0x80);
+                cLib_addCalcU8(&light_info->mColor.g, field_0x10f0.g, 10, 0x80);
+                cLib_addCalcU8(&light_info->mColor.b, field_0x10f0.b, 10, 0x80);
+            }
         }
 
         field_0x10f0.r = param_2.r + (int)(light_info->mColor.r * (0.1f * var_f31));
@@ -3532,6 +3550,13 @@ void dScnKy_env_light_c::settingTevStruct_plightcol_plus(cXyz* pos_p, dKy_tevstr
         if (field_0x10f0.b > 0xFF) {
             field_0x10f0.b = 0xFF;
         }
+
+        // The smoothed light position and shadow strength (field_0x32c, then
+        // mLightPosWorld and field_0x344 after it), one step per tick.
+        const f32 light_ratio = var_f31;
+        DUSK_EACH_TICK
+        {
+        var_f31 = light_ratio;
 
         if (init_timer != 0 || sp40 != 0 || tevstr_p->field_0x384 != 0) {
             tevstr_p->field_0x32c = light_pos;
@@ -3658,6 +3683,7 @@ void dScnKy_env_light_c::settingTevStruct_plightcol_plus(cXyz* pos_p, dKy_tevstr
                 tevstr_p->field_0x344 = 1.0f;
             }
         }
+        }
 
         light_info->mLightPosition = spDC;
         light_info->mLightDirection = g_env_light.field_0x1064;
@@ -3703,6 +3729,10 @@ void dScnKy_env_light_c::settingTevStruct(int tevstrType, cXyz* pos_p, dKy_tevst
     if (g_kankyoHIO.no_setting_tevstr) {
         return;
     }
+    #endif
+
+    #if defined(DUSK_PICA_GAME_DRAW)
+    tevstr_p->nativeSet(J3DModel::sNativePaintSerial);
     #endif
 
     if (tevstr_p != NULL && g_env_light.mActorLightEffect != 100) {
@@ -4549,6 +4579,12 @@ void dScnKy_env_light_c::setLightTevColorType_MAJI(J3DModelData* modelData_p,
 
         settingTevStruct(11, NULL, tevstr_p);
     }
+
+    #if defined(DUSK_PICA_GAME_DRAW)
+    if (tevstr_p->nativeTake(J3DModel::sNativePaintSerial)) {
+        modelData_p->keepNativeValues();
+    }
+    #endif
 
     dKy_setLight_nowroom_actor(tevstr_p);
 
@@ -8144,24 +8180,27 @@ void dKy_undwater_filter_draw() {
     static cXyz S_old_camctr(0.0f, 0.0f, 0.0f);
 
     if (dKy_camera_water_in_status_check()) {
-        f32 dist_to_old = camera->view.lookat.eye.abs(S_old_cameye);
+        // Per tick: the camera's way since the last picture is that of all its ticks.
+        f32 dist_to_old = camera->view.lookat.eye.abs(S_old_cameye)
+            IF_DUSK(/ dusk::game_clock::presentation_frames());
         if (dist_to_old > 100.0f) {
             dist_to_old = 100.0f;
         }
 
         if (g_env_light.field_0x1258 > 1.0f - (dist_to_old / 100.0f)) {
-            cLib_addCalc(&g_env_light.field_0x1258, 1.0f - (dist_to_old / 100.0f), 0.5f, 0.05f,
-                         0.0001f);
+            DUSK_EACH_TICK cLib_addCalc(&g_env_light.field_0x1258, 1.0f - (dist_to_old / 100.0f),
+                                        0.5f, 0.05f, 0.0001f);
         }
 
-        dist_to_old = camera->view.lookat.center.abs(S_old_camctr);
+        dist_to_old = camera->view.lookat.center.abs(S_old_camctr)
+            IF_DUSK(/ dusk::game_clock::presentation_frames());
         if (dist_to_old > 100.0f) {
             dist_to_old = 100.0f;
         }
 
         if (g_env_light.field_0x1258 > 1.0f - (dist_to_old / 100.0f)) {
-            cLib_addCalc(&g_env_light.field_0x1258, 1.0f - (dist_to_old / 100.0f), 0.5f, 0.05f,
-                         0.0001f);
+            DUSK_EACH_TICK cLib_addCalc(&g_env_light.field_0x1258, 1.0f - (dist_to_old / 100.0f),
+                                        0.5f, 0.05f, 0.0001f);
         }
 
         S_old_cameye = camera->view.lookat.eye;
@@ -8184,6 +8223,7 @@ void dKy_undwater_filter_draw() {
 
             if (g_env_light.undwater_btk != NULL) {
                 g_env_light.undwater_btk->setPlaySpeed(2.0f + (35.0f * (1.0f - g_env_light.field_0x1258)));
+                DUSK_EACH_UNDRAWN_TICK g_env_light.undwater_btk->play();
                 g_env_light.undwater_btk->entry(g_env_light.undwater_ef_model->getModelData());
                 g_env_light.undwater_btk->play();
 
@@ -8397,6 +8437,16 @@ void dKy_setLight() {
 }
 
 void dKy_GlobalLight_set() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native PICA build: the draws take these lights through
+    // dKy_nativeGlobalLights and the material light blocks; only the
+    // reference-distance clamp below is kept.
+    for (int i = 0; i < 8; i++) {
+        if (lightStatusData[i].mRefDist <= 0.0f) {
+            lightStatusData[i].mRefDist = 0.000001f;
+        }
+    }
+#else
     MtxP view_mtx = j3dSys.getViewMtx();
 
     for (int i = 0; i < 8; i++) {
@@ -8420,7 +8470,91 @@ void dKy_GlobalLight_set() {
         GXInitLightSpot(&light_obj, light_status->mCutoff, light_status->mSpotFn);
         GXLoadLightObjImm(&light_obj, (GXLightID)lightMaskData[i]);
     }
+#endif
 }
+
+#if defined(DUSK_PICA_GAME_DRAW)
+int dKy_nativeGlobalLights(dKy_nativeLight* out, int capacity, u32 mask) {
+    MtxP view_mtx = j3dSys.getViewMtx();
+    int count = 0;
+    for (int i = 0; i < 8 && count < capacity; i++) {
+        if (!(mask & lightMaskData[i])) {
+            continue;
+        }
+        LightStatus* light_status = &lightStatusData[i];
+        // dKy_GlobalLight_set's own clamp of the reference distance.
+        if (light_status->mRefDist <= 0.0f) {
+            light_status->mRefDist = 0.000001f;
+        }
+        const GXColor& c = light_status->color;
+        if (c.r == 0 && c.g == 0 && c.b == 0) {
+            continue;
+        }
+        dKy_nativeLight& l = out[count];
+        l.mask = lightMaskData[i];
+        Vec light_pos;
+        cMtx_multVec(view_mtx, &light_status->position, &light_pos);
+        l.position[0] = light_pos.x;
+        l.position[1] = light_pos.y;
+        l.position[2] = light_pos.z;
+        // GXInitLightDir keeps the negated direction.
+        l.direction[0] = -light_status->mLightDir.x;
+        l.direction[1] = -light_status->mLightDir.y;
+        l.direction[2] = -light_status->mLightDir.z;
+        l.color[0] = c.r / 255.0f;
+        l.color[1] = c.g / 255.0f;
+        l.color[2] = c.b / 255.0f;
+        // GXInitLightSpot.
+        f32 cutoff = light_status->mCutoff;
+        GXSpotFn spot = light_status->mSpotFn;
+        if (cutoff <= 0.0f || cutoff > 90.0f) {
+            spot = GX_SP_OFF;
+        }
+        // The cosine is for the cones alone.
+        const f32 cr = spot != GX_SP_OFF ? std::cos(3.14159265358979f * cutoff / 180.0f) : 0.0f;
+        const f32 one = 1.0f - cr, d = one * one;
+        f32 a0 = 1.0f, a1 = 0.0f, a2 = 0.0f;
+        switch (spot) {
+        case GX_SP_FLAT: a0 = -1000.0f * cr; a1 = 1000.0f; break;
+        case GX_SP_COS: a0 = -cr / one; a1 = 1.0f / one; break;
+        case GX_SP_COS2: a0 = 0.0f; a1 = -cr / one; a2 = 1.0f / one; break;
+        case GX_SP_SHARP: a0 = cr * (cr - 2.0f) / d; a1 = 2.0f / d; a2 = -1.0f / d; break;
+        case GX_SP_RING1: a0 = -4.0f * cr / d; a1 = 4.0f * (1.0f + cr) / d; a2 = -4.0f / d; break;
+        case GX_SP_RING2: a0 = 1.0f - 2.0f * cr * cr / d; a1 = 4.0f * cr / d; a2 = -2.0f / d; break;
+        default: break;
+        }
+        l.angle[0] = a0;
+        l.angle[1] = a1;
+        l.angle[2] = a2;
+        // GXInitLightDistAttn.
+        const f32 distance = light_status->mRefDist, brightness = light_status->mRefBrightness;
+        GXDistAttnFn fn = light_status->mDistFn;
+        if (distance < 0.0f || brightness <= 0.0f || brightness >= 1.0f) {
+            fn = GX_DA_OFF;
+        }
+        f32 k1 = 0.0f, k2 = 0.0f;
+        switch (fn) {
+        case GX_DA_GENTLE: k1 = (1.0f - brightness) / (brightness * distance); break;
+        case GX_DA_MEDIUM:
+            k1 = (0.5f * (1.0f - brightness)) / (brightness * distance);
+            k2 = (0.5f * (1.0f - brightness)) / (distance * (brightness * distance));
+            break;
+        case GX_DA_STEEP: k2 = (1.0f - brightness) / (distance * (brightness * distance)); break;
+        default: break;
+        }
+        l.distance[0] = 1.0f;
+        l.distance[1] = k1;
+        l.distance[2] = k2;
+        // With a reference distance of nearly nothing (a light that is out has
+        // one) k1 or k2 passes 2^20: it lights nothing a unit away, and no
+        // program takes such a number (contracts.cpp).
+        if (k1 <= 1048576.0f && k2 <= 1048576.0f) {
+            count++;
+        }
+    }
+    return count;
+}
+#endif
 
 inline int dLVI_getSWLight(stage_pure_lightvec_info_class* i_info) {
     return i_info->flags & 0x80;
@@ -8442,7 +8576,17 @@ BOOL dKy_lightswitch_check(stage_pure_lightvec_info_class* stage_light_info_p, c
     return is_switch;
 }
 
+// dKy_setLight_nowroom_common without its final dKy_GlobalLight_set: fills
+// lightStatusData; false when the room has no status data (nothing set).
+static bool dKy_setLight_nowroom_prepare(char room_no, f32 light_ratio);
+
 void dKy_setLight_nowroom_common(char room_no, f32 light_ratio) {
+    if (dKy_setLight_nowroom_prepare(room_no, light_ratio)) {
+        dKy_GlobalLight_set();
+    }
+}
+
+static bool dKy_setLight_nowroom_prepare(char room_no, f32 light_ratio) {
     dScnKy_env_light_c* kankyo = dKy_getEnvlight();
     camera_class* camera = (camera_class*)dComIfGp_getCamera(0);
     fopAc_ac_c* player = dComIfGp_getPlayer(0);
@@ -8702,8 +8846,9 @@ void dKy_setLight_nowroom_common(char room_no, f32 light_ratio) {
             }
         }
 
-        dKy_GlobalLight_set();
+        return true;
     }
+    return false;
 }
 
 void dKy_setLight_nowroom(char room_no) {
@@ -8716,6 +8861,27 @@ void dKy_setLight_nowroom(char room_no) {
         dKy_setLight_nowroom_common(room_no, 1.0f);
     }
 }
+
+#if defined(DUSK_PICA_GAME_DRAW)
+// dKy_setLight_nowroom_grass(room_no, light_ratio) as data: the lights it
+// loads, those in `mask`, without the GX load (d_grass.inc and d_flower.inc
+// native draws; grass passes 0, flowers 1 as their GX draws did).
+int dKy_nativeGrassLights(char room_no, f32 light_ratio, dKy_nativeLight* out, int capacity, u32 mask) {
+    if (dComIfGp_roomControl_getStatusRoomDt(room_no) == NULL) {
+        return 0;
+    }
+    dStage_FileList_dt_c* filelist = dComIfGp_roomControl_getStatusRoomDt(room_no)->getFileListInfo();
+    if (filelist == NULL) {
+        return 0;
+    }
+    const int grass_light = dStage_FileList_dt_GRASSLIGHT(filelist);
+    const f32 grass_light_ratio = grass_light >= 0xFF ? 1.0f : grass_light / 100.0f;
+    if (!dKy_setLight_nowroom_prepare(room_no, light_ratio == 0.0f ? grass_light_ratio : light_ratio)) {
+        return 0;
+    }
+    return dKy_nativeGlobalLights(out, capacity, mask);
+}
+#endif
 
 void dKy_setLight_nowroom_grass(char room_no, f32 light_ratio) {
     dScnKy_env_light_c* kankyo = dKy_getEnvlight();
@@ -8784,6 +8950,236 @@ f32 dKy_move_room_ratio(dKy_tevstr_c* tevstr_p, s8* room_no_p) {
     return ratio;
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// logic.txt actorlights: only a diagnostics build has the switch.
+#if defined(DUSK_GAME_DIAGNOSTICS)
+#define DUSK_ACTOR_LIGHTS dNativeLogic::g_actorLights
+#else
+#define DUSK_ACTOR_LIGHTS dNativeLogic::On
+#endif
+
+// What dKy_setLight_nowroom_actor puts in an actor's six lights comes from the
+// view, the room's lights, the sky and the effect lights; from the actor only its
+// room and, with an effect light in use, its strength and whether it belongs to
+// the room itself (types from 16). So most actors of a room get one answer, and
+// the last ones are kept with all they were made from, by value (I-LOGIC-40).
+struct ActorLights {
+    // The first word tells which follow: the view, the room's lights, the sun,
+    // the moon, the eye and what it looks at, the effect lights, the actor's
+    // strength and, for the room itself, the first effect light's height.
+    u32 from[1 + 12 + 6 * 8 + 4 * 3 + 6 * 10 + 2];
+    // The parts it sets, a bit for each light. The others stay the actor's.
+    u8 placed, turned, shaped, coloured, black;
+    u16 mask;
+    J3DLightInfo lights[6];
+};
+
+// One call: a kept answer is given before the lights are worked out, or this one
+// is kept after.
+struct ActorLightsCall {
+    dKy_tevstr_c* tevstr_p;
+    stage_pure_lightvec_info_class* room_lights;
+    int room_light_num, room_no;
+    u32 effects;
+    ActorLights* kept;  // NULL: this call neither takes an answer nor leaves one
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    // actorlights=2: the lights are worked out all the same, and the kept answer
+    // has to give what they become from what they were.
+    bool checked;
+    static J3DLightInfo l_before[6];
+#endif
+
+    ActorLightsCall(dKy_tevstr_c* i_tevstr, stage_pure_lightvec_info_class* i_lights, int i_num, int i_room,
+                    f32 light_ratio)
+        : tevstr_p(i_tevstr), room_lights(i_lights), room_light_num(i_num), room_no(i_room), effects(0), kept(NULL) {
+        dNativeLogic::census.lightCalls++;
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        checked = false;
+        static const dKy_tevstr_c* l_last;
+        dNativeLogic::census.lightsAgain += l_last == tevstr_p;
+        l_last = tevstr_p;
+#endif
+        // On the way to another room each call scales the actor's own colours.
+        if (DUSK_ACTOR_LIGHTS == dNativeLogic::Off || light_ratio != 1.0f || (room_lights == NULL && room_light_num != 0)) {
+            return;
+        }
+        for (int i = 0; i < 6; i++) {
+            effects |= (g_env_light.field_0x0c18[i].field_0x26 == 1) << i;
+        }
+        static ActorLights l_lights[4][2];
+        kept = &l_lights[room_no & 3][effects != 0 && tevstr_p->Type >= 16];
+    }
+
+    // Goes through all that the answer is made from, always in one order.
+    template <class Take>
+    Take from(Take take) const {
+        const dScnKy_env_light_c* kankyo = dKy_getEnvlight();
+        const camera_class* camera = (const camera_class*)dComIfGp_getCamera(0);
+        const bool sky = dKy_SunMoon_Light_Check() == TRUE;
+        const bool high = effects != 0 && tevstr_p->Type >= 16;
+        // An effect light the camera carries: the function moves it there itself.
+        bool carried = false;
+        for (u32 left = effects; left != 0; left &= left - 1) {
+            const u8 a = kankyo->field_0x0c18[__builtin_ctz(left)].mColor.a;
+            carried |= camera != NULL && (a == 254 || a == 253);
+        }
+        u32 which = 0x80 | room_light_num | sky << 3 | (camera != NULL) << 4 | high << 5 | carried << 6 | effects << 8;
+        if (carried) {
+            which |= u32(kankyo->light_size) << 24;
+        }
+        for (int i = 0; i < room_light_num; i++) {
+            which |= (dKy_lightswitch_check(&room_lights[i], room_no) == TRUE) << (16 + i);
+        }
+        take(&which, 1);
+        take(j3dSys.getViewMtx(), 12);
+        if (room_light_num != 0) {
+            take(room_lights, room_light_num * 8);
+        }
+        if (sky) {
+            take(&kankyo->sun_pos, 3);
+            take(&kankyo->moon_pos, 3);
+        }
+        if ((sky && camera != NULL) || carried) {
+            take(&camera->view.lookat.eye, 3);
+        }
+        if (carried) {
+            take(&camera->view.lookat.center, 3);
+        }
+        for (u32 left = effects; left != 0; left &= left - 1) {
+            take(&kankyo->field_0x0c18[__builtin_ctz(left)], 10);
+        }
+        if (effects != 0) {
+            take(&tevstr_p->field_0x374, 1);
+        }
+        if (high) {
+            take(&kankyo->field_0x127c, 1);
+        }
+        return take;
+    }
+
+    struct Compare {
+        const u32* at;
+        u32 differ;
+        void operator()(const void* value, u32 words) {
+            const u32* now = static_cast<const u32*>(value);
+            do {
+                differ |= *now++ ^ *at++;
+            } while (--words != 0);
+        }
+    };
+
+    struct Copy {
+        u32* at;
+        void operator()(const void* value, u32 words) {
+            std::memcpy(at, value, words * 4);
+            at += words;
+        }
+    };
+
+    void give() const {
+        const ActorLights& answer = *kept;
+        const J3DLightInfo* was = answer.lights;
+        J3DLightObj* now = tevstr_p->mLights;
+        for (u32 bit = 1; bit != 1 << 6; bit <<= 1, was++, now++) {
+            J3DLightInfo& light = *now->getLightInfo();
+            if (answer.placed & bit) {
+                light.mLightPosition = was->mLightPosition;
+            }
+            if (answer.turned & bit) {
+                light.mLightDirection = was->mLightDirection;
+            }
+            if (answer.shaped & bit) {
+                light.mCosAtten = was->mCosAtten;
+                light.mDistAtten = was->mDistAtten;
+            }
+            if (answer.coloured & bit) {
+                light.mColor = was->mColor;
+            } else if (answer.black & bit) {
+                light.mColor.r = light.mColor.g = light.mColor.b = 0;
+            }
+        }
+    }
+
+    bool given() {
+        if (kept == NULL || from(Compare{kept->from, 0}).differ != 0) {
+            return false;
+        }
+        dNativeLogic::census.lightsGiven++;
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        if (DUSK_ACTOR_LIGHTS == dNativeLogic::Verify) {
+            checked = true;
+            for (int i = 0; i < 6; i++) {
+                l_before[i] = *tevstr_p->mLights[i].getLightInfo();
+            }
+            return false;
+        }
+#endif
+        give();
+        lightMask = kept->mask;
+        return true;
+    }
+
+    void keep() const {
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        if (checked) {
+            check();
+            return;
+        }
+#endif
+        if (kept == NULL) {
+            return;
+        }
+        from(Copy{kept->from});
+        // The room's lights are the first ones, the sun and the moon take the
+        // first two, an effect light the first that is free. One that is none of
+        // these is black and stands where the last one that is any does.
+        const u32 room = (1u << room_light_num) - 1;
+        const u32 own = room | (kept->from[0] & 8 ? 3 : 0);
+        const u32 effect = lightMask >> 2 & 0x3f & ~own;
+        kept->placed = own != 0 ? 0x3f : effect;
+        kept->turned = room | effect;
+        kept->shaped = own | effect;
+        kept->coloured = effect;
+        kept->black = 0x3f & ~(own | effect);
+        kept->mask = lightMask;
+        for (int i = 0; i < 6; i++) {
+            kept->lights[i] = *tevstr_p->mLights[i].getLightInfo();
+        }
+    }
+
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    void check() const {
+        J3DLightInfo made[6];
+        for (int i = 0; i < 6; i++) {
+            J3DLightInfo& light = *tevstr_p->mLights[i].getLightInfo();
+            made[i] = light;
+            light = l_before[i];
+        }
+        give();
+        bool differ = lightMask != kept->mask;
+        // The function leaves two things unset: an effect light's alpha, and
+        // the place of the others where the room and the sky have none.
+        const bool alone = kept->shaped == kept->coloured;
+        for (int i = 0; i < 6; i++) {
+            J3DLightInfo& light = *tevstr_p->mLights[i].getLightInfo();
+            if (kept->coloured >> i & 1) {
+                light.mColor.a = made[i].mColor.a;
+            } else if (alone) {
+                light.mLightPosition = made[i].mLightPosition;
+            }
+            differ |= std::memcmp(&light, &made[i], sizeof(light)) != 0;
+            light = made[i];
+        }
+        dNativeLogic::census.lightChecks++;
+        dNativeLogic::census.lightMismatches += differ;
+    }
+#endif
+};
+#if defined(DUSK_GAME_DIAGNOSTICS)
+J3DLightInfo ActorLightsCall::l_before[6];
+#endif
+#endif
+
 void dKy_setLight_nowroom_actor(dKy_tevstr_c* tevstr_p) {
     dScnKy_env_light_c* kankyo = dKy_getEnvlight();
     Vec light_pos;
@@ -8791,6 +9187,11 @@ void dKy_setLight_nowroom_actor(dKy_tevstr_c* tevstr_p) {
     camera_class* camera = (camera_class*)dComIfGp_getCamera(0);
     fopAc_ac_c* player = dComIfGp_getPlayer(0);
     MtxP view_mtx = j3dSys.getViewMtx();
+
+    #if AVOID_UB
+    // A room without lights: the first one is black, but it takes a place.
+    sp3C.x = sp3C.y = sp3C.z = 0.0f;
+    #endif
 
     s8 room_no = tevstr_p->room_no;
     f32 light_ratio = 1.0f;
@@ -8815,6 +9216,13 @@ void dKy_setLight_nowroom_actor(dKy_tevstr_c* tevstr_p) {
         #if DEBUG
         if (g_kankyoHIO.light.m_HOSTIO_setting) {
             room_light_num = g_kankyoHIO.dungeonLight.usedLights;
+        }
+        #endif
+
+        #if defined(DUSK_PICA_GAME_DRAW)
+        ActorLightsCall call(tevstr_p, room_lights, room_light_num, room_no, light_ratio);
+        if (call.given()) {
+            return;
         }
         #endif
 
@@ -9041,6 +9449,10 @@ void dKy_setLight_nowroom_actor(dKy_tevstr_c* tevstr_p) {
                 }
             }
         }
+
+        #if defined(DUSK_PICA_GAME_DRAW)
+        call.keep();
+        #endif
     }
 }
 
@@ -9049,6 +9461,10 @@ void dKy_setLight_again() {
 }
 
 void dKy_Global_amb_set(dKy_tevstr_c* tevstr_p) {
+    DUSK_GX_ONLY(GXSetChanAmbColor(GX_COLOR0A0, dKy_Global_amb_color(tevstr_p)));
+}
+
+GXColor dKy_Global_amb_color(dKy_tevstr_c* tevstr_p) {
     GXColor color;
     color.r = tevstr_p->AmbCol.r;
     color.g = tevstr_p->AmbCol.g;
@@ -9078,7 +9494,7 @@ void dKy_Global_amb_set(dKy_tevstr_c* tevstr_p) {
         color.a = 0;
     }
 
-    GXSetChanAmbColor(GX_COLOR0A0, color);
+    return color;
 }
 
 cXyz dKy_light_influence_pos(int light_id) {
@@ -9405,7 +9821,7 @@ static void GxFogSet_Sub(GXColor* fog_col_p) {
         }
     }
 
-    GXSetFog(GX_FOG_PERSP_LIN, g_env_light.mFogNear, g_env_light.mFogFar, near_z, far_z, color);
+    DUSK_GX_ONLY(GXSetFog(GX_FOG_PERSP_LIN, g_env_light.mFogNear, g_env_light.mFogFar, near_z, far_z, color));
 }
 
 static void GxFog_set() {
@@ -9440,9 +9856,31 @@ void dKy_GxFog_tevstr_set(dKy_tevstr_c* tevstr_p) {
         }
     }
 
-    GXSetFog(GX_FOG_PERSP_LIN, tevstr_p->mFogStartZ, tevstr_p->mFogEndZ, near_z, far_z, color);
+    DUSK_GX_ONLY(GXSetFog(GX_FOG_PERSP_LIN, tevstr_p->mFogStartZ, tevstr_p->mFogEndZ, near_z, far_z, color));
     GxXFog_set();
 }
+
+#if defined(DUSK_PICA_GAME_DRAW)
+void dKy_nativeTevstrFog(dKy_tevstr_c* tevstr_p, dusk::pica::LinearFog& fog) {
+    // The table GxXFog_set loads with it.
+    dKyd_xfog_table_set(g_env_light.mFogAdjTableType);
+    fog = dusk::pica::LinearFog{};
+    fog.supplied = true;
+    fog.start = tevstr_p->mFogStartZ;
+    fog.end = tevstr_p->mFogEndZ;
+    // GXSetFog with end == start sets a zero fog factor: fog off.
+    fog.enabled = fog.end - fog.start >= 0.01f;
+    // The GXColor of dKy_GxFog_tevstr_set: each s10 channel cut to 8 bits.
+    fog.color = u32(u8(tevstr_p->FogCol.r)) | (u32(u8(tevstr_p->FogCol.g)) << 8) |
+                (u32(u8(tevstr_p->FogCol.b)) << 16) | 0xff000000u;
+    fog.curve = dusk::pica::FogCurve::linear;
+    fog.radial = fog.enabled && g_env_light.mFogAdjEnable != 0;
+    fog.center = f32(g_env_light.mFogAdjCenter);
+    for (int i = 0; i < 10; i++) {
+        fog.radius[i] = f32(g_env_light.mXFogTbl.r[i]) / 64.0f;
+    }
+}
+#endif
 
 void dKy_GfFog_tevstr_set(dKy_tevstr_c* tevstr_p) {
     f32 near_z = 1.0f;
@@ -9462,13 +9900,13 @@ void dKy_GfFog_tevstr_set(dKy_tevstr_c* tevstr_p) {
         }
     }
 
-    GFSetFog(GX_FOG_PERSP_LIN, tevstr_p->mFogStartZ, tevstr_p->mFogEndZ, near_z, far_z, color);
+    DUSK_GX_ONLY(GFSetFog(GX_FOG_PERSP_LIN, tevstr_p->mFogStartZ, tevstr_p->mFogEndZ, near_z, far_z, color));
     GxXFog_set();
 }
 
 static void GxXFog_set() {
     dKyd_xfog_table_set(g_env_light.mFogAdjTableType);
-    GXSetFogRangeAdj(g_env_light.mFogAdjEnable, (u16)g_env_light.mFogAdjCenter, &g_env_light.mXFogTbl);
+    DUSK_GX_ONLY(GXSetFogRangeAdj(g_env_light.mFogAdjEnable, (u16)g_env_light.mFogAdjCenter, &g_env_light.mXFogTbl));
 }
 
 void dKy_change_colpat(u8 colpat) {
@@ -9499,6 +9937,10 @@ void dKy_custom_colset(u8 prevGather, u8 curGather, f32 blend) {
 }
 
 void dKy_setLight_mine(dKy_tevstr_c* tevstr_p) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native draws take the tevstr light from its material light block.
+    (void)tevstr_p;
+#else
     GXLightObj light;
     J3DLightInfo& info = *tevstr_p->mLightObj.getLightInfo();
 
@@ -9510,6 +9952,7 @@ void dKy_setLight_mine(dKy_tevstr_c* tevstr_p) {
                     info.mDistAtten.x, info.mDistAtten.y,
                     info.mDistAtten.z);
     GXLoadLightObjImm(&light, (GXLightID)*lightMaskData);
+#endif
 }
 
 void dKy_tevstr_init(dKy_tevstr_c* tevstr_p, s8 room_no, u8 floorCol) {
@@ -11285,6 +11728,12 @@ void dKy_murky_set(J3DMaterial* material_p) {
         dKankyo_mud_Packet* var_r27 = g_env_light.mpMudPacket;
 
         f32 var_f31;
+
+        #if AVOID_UB
+        // The original's register holds 0 until the room has made the mud.
+        var_f31 = 0.0f;
+        #endif
+
         if (var_r27 != NULL) {
             var_f31 = 1.0f - var_r27->field_0x1c3c;
         }
@@ -11401,17 +11850,6 @@ void dKy_bg_MAxx_proc(void* bg_model_p) {
                                 spA0.g = g_env_light.bg_amb_col[2].g;
                                 spA0.b = g_env_light.bg_amb_col[2].b;
                                 spA0.a = g_env_light.bg_amb_col[2].a;
-#if defined(DUSK_TARGET_3DS)
-                                // At 400x240 the crosswise glints in the thawed Zora pool
-                                // form high-contrast bands. Keep their motion and coverage
-                                // while attenuating only this additive contribution.
-                                if (!strcmp(mat_name, "ce_MA03_TakiKasan_v_x") &&
-                                    !strcmp(dComIfGp_getStartStageName(), "F_SP113")) {
-                                    spA0.r /= 2;
-                                    spA0.g /= 2;
-                                    spA0.b /= 2;
-                                }
-#endif
 
                                 sp40.a = g_env_light.bg_amb_col[1].a;
                                 sp40.r = 0;
@@ -11486,6 +11924,9 @@ void dKy_bg_MAxx_proc(void* bg_model_p) {
                             peblock_p->getAlphaComp()->setAlphaCompInfo(l_alphaCompInfoOPA);
                             peblock_p->getZMode()->setZModeInfo(l_zmodeUpDisable);
                         }
+#if defined(DUSK_PICA_GAME_DRAW)
+                        model_p->setNativePixels(mat_p);
+#endif
                     } else {
                         sp5C.a = 0;
                     }

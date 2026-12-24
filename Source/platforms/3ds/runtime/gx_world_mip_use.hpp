@@ -32,4 +32,16 @@ struct GxWorldMipUse {
 // wherever such a texture was minified (Midna's yellow eye in the Alpha 24
 // console test).
 constexpr unsigned gxLastLevelRead(unsigned minFilter,unsigned maxLod){return minFilter<2?0:maxLod;}
+// A bind that reads fewer levels than the image was authored with (the game
+// clamps its max LOD, or samples it with no mipmap filter) gets no generated
+// levels at all: the console's GPU reads exactly the levels the GameCube read.
+// Generated levels made from level 0 still averaged the eyeball (iris and
+// white) when the PICA picked a coarser level, so the eyes of Wolf Link and
+// Link came out white on the New 3DS in close-ups (in
+// the castle prison; the emulator did not show it). The game clamps exactly
+// these eye textures (d_a_alink_wolf.inc, d_a_alink.cpp) and samples the eye
+// highlights with no mipmap filter.
+constexpr bool gxBindClampsAuthoredChain(unsigned mipCount,unsigned minFilter,unsigned maxLod){
+    return mipCount>1&&gxLastLevelRead(minFilter,maxLod)+1u<mipCount;
+}
 }

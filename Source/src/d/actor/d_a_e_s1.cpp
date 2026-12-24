@@ -15,9 +15,11 @@
 #include "d/d_tick_profile.h"
 #include "f_op/f_op_actor_enemy.h"
 #include "f_op/f_op_camera_mng.h"
+#include "f_pc/f_pc_named_search.h"
 #if defined(DUSK_TARGET_3DS) && !ENABLE_REGHIO
 #include "../../../platforms/3ds/runtime/perf_features.hpp"
 #include "../../../platforms/3ds/runtime/gx_leaf_wire.hpp"
+#include "d/d_native_logic.h"
 #include <cmath>
 #include <iterator>
 #endif
@@ -121,6 +123,33 @@ void e_s1_class::DistantHair::draw() {
     constexpr unsigned lines = std::size(strands);
     constexpr unsigned vertexBytes = 3 * sizeof(float) + 3 * sizeof(s8);
     const cXyz& eye = dComIfGd_getView()->lookat.eye;
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The same strips as material 0 lines (the sort packet began material 0).
+    mDoExt_nativeLine0(color, &beast->tevStr);
+    for (unsigned line = 0; line < lines; ++line) {
+        const cXyz* positions = beast->mLineMat.getPos(strands[line]);
+        const f32* widths = beast->mLineMat.getSize(strands[line]);
+        cXyz strip[points * 2];
+        mDoExt_3Dline_field_0x10_c normals[points * 2];
+        unsigned used = 0;
+        for (unsigned j = 0; j < points; ++j) {
+            const unsigned k = knots[j];
+            const unsigned before = knots[j == 0 ? j : j - 1];
+            const unsigned after = knots[j + 1 == points ? j : j + 1];
+            cXyz side = (positions[after] - positions[before]).outprod(positions[k] - eye);
+            side.normalizeZP();
+            for (unsigned edge = 0; edge < 2; ++edge) {
+                const f32 sign = edge == 0 ? 1.f : -1.f;
+                strip[used] = positions[k] + side * (sign * widths[k] * 1.18f);
+                normals[used] = {s8(sign * 64 * side.x), s8(sign * 64 * side.y), s8(sign * 64 * side.z)};
+                used++;
+            }
+        }
+        mDoExt_nativeLineStrip(strip, normals, int(used));
+    }
+    mDoExt_nativeLineFlush();
+    return;
+#else
     GXSetTevColor(GX_TEVREG2, color);
     dKy_Global_amb_set(&beast->tevStr);
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
@@ -155,6 +184,7 @@ void e_s1_class::DistantHair::draw() {
         duskNativeStreamWrite(bytes, used);
     }
     GXEnd();
+#endif
 }
 
 static bool useDistantHair(e_s1_class* beast) {
@@ -163,6 +193,10 @@ static bool useDistantHair(e_s1_class* beast) {
            beast->mAction != ACT_SHOUT && beast->current.pos.abs2(dComIfGd_getView()->lookat.eye) > 400.f * 400.f &&
            dComIfGp_getAttention()->LockonTarget(0) != beast;
 }
+#endif
+
+#if defined(DUSK_TARGET_3DS) && !ENABLE_REGHIO
+static void e_s1_hairResume(e_s1_class* i_this);
 #endif
 
 static int daE_S1_Draw(e_s1_class* i_this) {
@@ -188,6 +222,12 @@ static int daE_S1_Draw(e_s1_class* i_this) {
             a_this->current.pos.y, i_this->mAcch.GetGroundH(), i_this->mAcch.m_gnd, &i_this->tevStr,
             0, 1.0f, dDlst_shadowControl_c::getSimpleTex());
     }
+
+#if defined(DUSK_TARGET_3DS) && !ENABLE_REGHIO
+    if (i_this->mHairRested) {
+        e_s1_hairResume(i_this);
+    }
+#endif
 
     GXColor line_color;
     line_color.r = JREG_S(0) + 5;
@@ -1568,7 +1608,7 @@ static void action(e_s1_class* i_this) {
         }
     }
 
-    if (!l_no_fail && can_shout && i_this->field_0x6aa == 0 && i_this->mGroupID != 0xFF && fpcM_Search(s_down_sub, i_this) == NULL) {
+    if (!l_no_fail && can_shout && i_this->field_0x6aa == 0 && i_this->mGroupID != 0xFF && fpcM_SearchNamed(s_down_sub, i_this, fpcNm_E_S1_e) == NULL) {
         i_this->mAction = ACT_SHOUT;
         i_this->mMode = 0;
 
@@ -1654,19 +1694,65 @@ static void ke_strand_parameters(int strand, s16& pitch, f32& length, f32& x, f3
     }
 }
 
+#if defined(DUSK_TARGET_3DS) && !ENABLE_REGHIO
+// logic.txt restdeco=2: FNV-1a of the beast's bytes outside the mane (mKe).
+static unsigned e_s1_hashOutsideMane(const e_s1_class* i_this) {
+    const u8* bytes = reinterpret_cast<const u8*>(i_this);
+    const u8* maneStart = reinterpret_cast<const u8*>(&i_this->mKe[0]);
+    const u8* maneEnd = reinterpret_cast<const u8*>(&i_this->mKe[22]);
+    const u8* end = bytes + sizeof(e_s1_class);
+    unsigned hash = 2166136261u;
+    for (const u8* at = bytes; at < maneStart; at++) hash = (hash ^ *at) * 16777619u;
+    for (const u8* at = maneEnd; at < end; at++) hash = (hash ^ *at) * 16777619u;
+    return hash;
+}
+#endif
+
+static const s16 ke_za[] = {
+    -0x0320, -0x0190, 0x0000, 0x0190, 0x0320, -0x0320, -0x0190,
+    0x0000, 0x0190, 0x0320, -0x0320, -0x0190, 0x0000, 0x0190,
+    0x0320, 0x04B0, -0x0320, -0x0190, 0x0000, 0x0190, 0x0320,
+    0x04B0,
+};
+
 static void ke_set(e_s1_class* i_this) {
     DUSK_TICK_PROFILE(hair_timer, "e_s1.hair");
     fopAc_ac_c* a_this = (fopAc_ac_c*)i_this;
     cXyz mae;
-    static const s16 ke_za[] = {
-        -0x0320, -0x0190, 0x0000, 0x0190, 0x0320, -0x0320, -0x0190,
-        0x0000, 0x0190, 0x0320, -0x0320, -0x0190, 0x0000, 0x0190,
-        0x0320, 0x04B0, -0x0320, -0x0190, 0x0000, 0x0190, 0x0320,
-        0x04B0,
-    };
 
     const MtxP head = i_this->mpMorf->getModel()->getAnmMtx(4);
 #if defined(DUSK_TARGET_3DS) && !ENABLE_REGHIO
+    // logic.txt restdeco (include/d/d_native_logic.h, package logic
+    // 2026-12-03): the mane is read only by the draw method (mLineMat), and
+    // after setup this function leaves the secondary random generator at
+    // mHairRndEnd and calc_mtx at the head. While the beast was not drawn the
+    // strands rest; both values are left as the whole update leaves them. The
+    // draw method rebases a rested mane on the head (e_s1_hairResume), so the
+    // only difference a player can see is the swing of the strands in the
+    // first pictures after the beast comes into view again.
+    // restdeco=2 (verify): the whole update runs and must leave the beast
+    // (all but mKe), the first random generator, the second one and calc_mtx
+    // as the rest would leave them.
+    bool verifyRest = false;
+    if (i_this->mHairSetupReady && fopAcM_CheckCondition(a_this, fopAcCnd_NODRAW_e)) {
+        dNativeLogic::census.decoCandidates++;
+        if (dNativeLogic::config().restDeco == dNativeLogic::On) {
+            dNativeLogic::census.decoRested++;
+            i_this->mHairRested = true;
+            MTXCopy(head, *calc_mtx);
+            const int* end = i_this->mHairRndEnd;
+            cM_initRnd2(end[0], end[1], end[2]);
+            return;
+        }
+        verifyRest = dNativeLogic::config().restDeco == dNativeLogic::Verify;
+    }
+    i_this->mHairRested = false;
+    unsigned verifyHash = 0;
+    int verifyRnd[6];
+    if (verifyRest) {
+        verifyHash = e_s1_hashOutsideMane(i_this);
+        cM_rndState(verifyRnd);
+    }
     const bool initialize = !i_this->mHairSetupReady;
     const bool normalizeDirection = dusk::native::features::mirrorChamber && !dComIfGp_event_runCheck();
     if (initialize) {
@@ -1735,8 +1821,51 @@ static void ke_set(e_s1_class* i_this) {
         const int* end = i_this->mHairRndEnd;
         cM_initRnd2(end[0], end[1], end[2]);
     }
+    if (verifyRest) {
+        int after[6];
+        cM_rndState(after);
+        const bool same = e_s1_hashOutsideMane(i_this) == verifyHash &&
+                          !std::memcmp(after, verifyRnd, 3 * sizeof(int)) &&
+                          !std::memcmp(after + 3, i_this->mHairRndEnd, 3 * sizeof(int)) &&
+                          !std::memcmp(*calc_mtx, head, sizeof(Mtx));
+        dNativeLogic::census.decoChecks++;
+        if (!same && dNativeLogic::census.decoMismatches++ < 8) {
+            OSReport("Native logic restdeco mismatch: E_S1 id=%u (the whole mane update changed more than the mane)\n",
+                     unsigned(fopAcM_GetID(a_this)));
+        }
+    }
 #endif
 }
+
+#if defined(DUSK_TARGET_3DS) && !ENABLE_REGHIO
+// logic.txt restdeco: a mane that rested while the beast was not drawn is
+// moved with its root (the same root ke_set places) and starts from rest.
+static void e_s1_hairResume(e_s1_class* i_this) {
+    i_this->mHairRested = false;
+    const MtxP head = i_this->mpMorf->getModel()->getAnmMtx(4);
+    Mtx root;
+    MTXCopy(head, root);
+    cMtx_YrotM(root, (ZREG_S(0) + 0x4000));
+    for (int i = 0; i < 22; i++) {
+        const auto& setup = i_this->mHairSetup[i];
+        Mtx m;
+        MTXCopy(root, m);
+        cMtx_XrotM(m, setup.pitch);
+        cMtx_ZrotM(m, (ZREG_S(2) + 5) * ke_za[i] + (i < 10 ? 0 : 0x8000));
+        const Vec offset = {setup.x, 15.0f + ZREG_F(1), setup.z + ZREG_F(2)};
+        Vec start;
+        MTXMultVec(m, &offset, &start);
+        s1_ke_s& strand = i_this->mKe[i];
+        const cXyz shift(start.x - strand.field_0x0[0].x, start.y - strand.field_0x0[0].y,
+                         start.z - strand.field_0x0[0].z);
+        for (int j = 0; j < 16; j++) {
+            strand.field_0x0[j] += shift;
+            strand.field_0xc0[j].set(0.0f, 0.0f, 0.0f);
+        }
+        std::memcpy(i_this->mLineMat.getPos(i), strand.field_0x0, sizeof(strand.field_0x0));
+    }
+}
+#endif
 
 static void demo_camera(e_s1_class* i_this) {
     fopAc_ac_c* a_this = (fopAc_ac_c*)i_this;

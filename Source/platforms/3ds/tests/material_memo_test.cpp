@@ -35,7 +35,7 @@ template<class Stream> constexpr bool forwardsMaskedWrites(){return requires(Str
 // A J2DTexMtx stand-in: its info, then the matrix its load sends.
 struct TexObject {u32 info[9];float matrix[3][4];};
 TexObject texObject{{0,0,0,0,0,0,0,0,0},{{1,0,0,0.25f},{0,1,0,0.5f},{0,0,1,0}}};
-// Alpha 26, features::Id::liveColours (J2DMaterial.cpp): the blocks leave
+// Features::Id::liveColours (J2DMaterial.cpp): the blocks leave
 // their colour writes out while the memo records, and the caller issues them
 // after the replay or the recording.
 bool coloursApart=false;

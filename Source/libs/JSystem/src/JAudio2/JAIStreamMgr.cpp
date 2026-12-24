@@ -21,6 +21,9 @@ bool JAIStreamMgr::startSound(JAISoundID id, JAISoundHandle* handle, const JGeom
     }
 
     s32 streamFileEntry = streamDataMgr_->getStreamFileEntry(id IF_DUSK_ARG(replacement.get()));
+#if defined(DUSK_TARGET_3DS)
+    OSReport("Native music stream %08x requested (disc entry %ld)\n", (unsigned)id.id_.composite_, (long)streamFileEntry);
+#endif
     if (streamFileEntry < 0) {
         JUT_WARN(46, "Cannot find the stream file entry for ID:%08x\n", id.id_.composite_)
         return false;

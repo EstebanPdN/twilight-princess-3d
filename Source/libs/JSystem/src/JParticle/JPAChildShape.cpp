@@ -5,6 +5,9 @@
 #include "JSystem/JParticle/JPAEmitter.h"
 #include <gx.h>
 #include <os.h>
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/JParticle/JPANative.h"
+#endif
 
 void JPARegistChildPrmEnv(JPAEmitterWorkData* work) {
     JPAChildShape* csp = work->mpRes->getCsp();
@@ -19,8 +22,13 @@ void JPARegistChildPrmEnv(JPAEmitterWorkData* work) {
     env.r = COLOR_MULTI(env.r, emtr->mGlobalEnvClr.r);
     env.g = COLOR_MULTI(env.g, emtr->mGlobalEnvClr.g);
     env.b = COLOR_MULTI(env.b, emtr->mGlobalEnvClr.b);
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::setPrm(prm);
+    jpanative::setEnv(env);
+#else
     GXSetTevColor(GX_TEVREG0, prm);
     GXSetTevColor(GX_TEVREG1, env);
+#endif
 }
 
 void JPACalcChildAlphaOut(JPAEmitterWorkData* work, JPABaseParticle* ptcl) {

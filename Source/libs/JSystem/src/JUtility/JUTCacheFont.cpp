@@ -1,4 +1,5 @@
 #include "JSystem/JSystem.h" // IWYU pragma: keep
+#include "helpers/native_texobj.h"
 
 #include "JSystem/JUtility/JUTCacheFont.h"
 #include "JSystem/JUtility/JUTException.h"
@@ -378,9 +379,14 @@ void JUTCacheFont::getGlyphFromAram(JUTCacheFont::TGlyphCacheInfo* param_0,
     u8* result =
         JKRAramToMainRam((uintptr_t) param_0->mPrev + pGylphCacheInfo->field_0x10 * iVar2, pCachePage->mImage, pGylphCacheInfo->field_0x10, EXPAND_SWITCH_UNKNOWN0, 0, NULL, 0xffffffff, NULL);
     JUT_ASSERT(624, result);
-    GXInitTexObj(&pCachePage->mTexObj, pCachePage->mImage, pGylphCacheInfo->mWidth, pGylphCacheInfo->mHeight,
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::native::fontImageChanged) {
+        dusk::native::fontImageChanged(pCachePage->mImage);
+    }
+#endif
+    dtexobj::init(&pCachePage->mTexObj, pCachePage->mImage, pGylphCacheInfo->mWidth, pGylphCacheInfo->mHeight,
                  (GXTexFmt)pGylphCacheInfo->mTexFormat, GX_CLAMP, GX_CLAMP, GX_FALSE);
-    GXInitTexObjLOD(&pCachePage->mTexObj, GX_LINEAR, GX_LINEAR, 0.0f, 0.0f, 0.0f, GX_FALSE, GX_FALSE,
+    dtexobj::initLOD(&pCachePage->mTexObj, GX_LINEAR, GX_LINEAR, 0.0f, 0.0f, 0.0f, GX_FALSE, GX_FALSE,
                     GX_ANISO_1);
 }
 
@@ -398,7 +404,18 @@ void JUTCacheFont::loadImage(int param_0, GXTexMapID texMapId) {
     if (cachePage != NULL) {
         mWidth = cachePage->field_0xc * (param_0 % (int)cachePage->field_0x16);
         mHeight = cachePage->field_0xe * (param_0 / cachePage->field_0x16);
+#if defined(DUSK_TARGET_3DS)
+        if (context) {
+            context->nativeBatch.selectTexture(cachePage->mImage, cachePage->mTexFormat, cachePage->mWidth,
+                                               cachePage->mHeight, true);
+        }
+#endif
+#if defined(DUSK_PICA_GAME_DRAW)
+        mNativeImage = {cachePage->mImage, unsigned(cachePage->mTexFormat), unsigned(cachePage->mWidth),
+                        unsigned(cachePage->mHeight), true};
+#else
         GXLoadTexObj(getTexObj(cachePage), texMapId);
+#endif
         if (mPagingType == PAGE_TYPE_1) {
             unlink(cachePage);
             prepend(cachePage);

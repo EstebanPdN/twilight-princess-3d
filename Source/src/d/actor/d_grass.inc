@@ -1,4 +1,5 @@
 #include "d/actor/d_grass.h"
+#include <cmath>
 #include "d/d_com_inf_game.h"
 #include "d/actor/d_a_player.h"
 #include "d/d_s_play.h"
@@ -558,6 +559,9 @@ dGrass_packet_c::dGrass_packet_c() {
         unused += 0x1000;
     }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    field_0x1d714 = 0;
+#else
     mp_pos = (Vec*)l_pos;
     mp_normal = (Vec*)&l_normal;
     mp_colors = (GXColor*)l_color;
@@ -608,6 +612,7 @@ dGrass_packet_c::dGrass_packet_c() {
     batch::decode_leaf_template(l_M_TenGusaDL, 0xC0, mTplTengusa);
 #endif
 
+#endif
     OS_REPORT("草群メモリ=%fＫ\n", 117.7734375f);
     
     m_deleteRoom = &dGrass_packet_c::deleteRoom;
@@ -634,6 +639,7 @@ static void transform_positions(
     }
 }
 
+#if !defined(DUSK_PICA_GAME_DRAW)  // the GX batch only
 static void split_batch(u32& emitted, u32 vtxCount) {
     if (emitted + vtxCount > 0xFFFF) {
         GXEnd();
@@ -642,6 +648,7 @@ static void split_batch(u32& emitted, u32 vtxCount) {
     }
     emitted += vtxCount;
 }
+#endif
 
 static GXColor blade_amb_color(const dGrass_data_c* blade, const dKy_tevstr_c* tevstr) {
     GXColor amb;
@@ -734,6 +741,177 @@ static void blade_emit(const batch::LeafTemplate& tpl, const Vec* xformedPos,
 #endif
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../../../platforms/3ds/native/foliage.hpp"
+#include "d/d_native_pica_view.h"
+
+namespace {
+void plantEnvironment(dusk::pica::DrawUniforms& u, dKy_tevstr_c* room) {
+    auto byte=[](int v){return unsigned(v<0?0:v>255?255:v);};
+    auto& fog=u.linearFog;
+    fog.supplied=true;
+    fog.start=room->mFogStartZ;fog.end=room->mFogEndZ;
+    fog.enabled=fog.end>fog.start;
+    fog.color=byte(room->FogCol.r)|(byte(room->FogCol.g)<<8)|(byte(room->FogCol.b)<<16)|0xff000000u;
+    if(fog.enabled&&g_env_light.mFogAdjEnable){
+        fog.radial=true;fog.center=g_env_light.mFogAdjCenter;
+        for(unsigned j=0;j<10;++j)fog.radius[j]=g_env_light.mXFogTbl.r[j]/64.f;
+    }
+}
+
+// The lights the GX draw loads for a bucket (dKy_setLight_nowroom_grass, then
+// the channel's light mask), in view space, each with its cone.
+void plantLights(dusk::pica::DrawUniforms& u, const dKy_nativeLight* lights, int count, u32 mask) {
+    bool cones=false;
+    u.pointCount=0;
+    for(int j=0;j<count;++j){
+        const dKy_nativeLight& l=lights[j];
+        if(!(l.mask&mask))continue;
+        if(u.pointCount>=dusk::pica::ordinaryLights){
+            static bool reported;
+            if(!reported){reported=true;OSReport("Native grass: a seventh light left out\n");}
+            break;
+        }
+        auto& point=u.points[u.pointCount++];
+        point.position={l.position[0],l.position[1],l.position[2]};
+        point.color={l.color[0],l.color[1],l.color[2]};
+        point.falloff={l.distance[0],l.distance[1],l.distance[2]};
+        point.direction={l.direction[0],l.direction[1],l.direction[2]};
+        point.angle={l.angle[0],l.angle[1],l.angle[2]};
+        cones|=point.spot();
+    }
+    // The renderer takes the cone of one light or two once a draw, for want of
+    // rows (light_rows.hpp foldedCone), and from three up at every vertex.
+    // Plants stand all over a room: a dark third light.
+    while(cones&&u.pointCount<3)u.points[u.pointCount++]={};
+}
+
+void plantTransform(dusk::pica::DrawUniforms& u, unsigned slot, Mtx world, GXColor ambient) {
+    Mtx model;
+    MTXConcat(j3dSys.getViewMtx(),world,model);
+    const float colors[]={ambient.r/255.f,ambient.g/255.f,ambient.b/255.f};
+    for(unsigned r=0;r<3;++r){
+        const auto* axis=j3dSys.getViewMtx()[r];
+        auto& p=u.palette.position[3*slot+r];
+        for(unsigned c=0;c<4;++c)p[c]=model[r][c];
+        u.palette.normal[3*slot+r]={axis[0],axis[1],axis[2],colors[r]};
+    }
+}
+
+// The plants of a room by draw run (mesh, image and fade level), each run in
+// the order of the room's list. The list is walked once: a walk per run read
+// it up to 37 times a picture.
+struct PlantRuns {
+    static constexpr unsigned levels=dNativeLod::kFoliageRunLevelCount;
+    // Plant numbers in the packet's array plus one; 0 ends a run.
+    u16 first[5*levels], last[5*levels], next[1500+1];
+    void clear(){std::memset(first,0,sizeof(first));}
+    void add(unsigned run,unsigned plant){
+        const u16 at=u16(plant+1);
+        next[at]=0;
+        if(first[run])next[last[run]]=at;else first[run]=at;
+        last[run]=at;
+    }
+};
+PlantRuns l_plantRuns;  // grass and flowers in turn, on the painter
+}
+
+void dGrass_packet_c::draw() {
+    using namespace dusk::pica;
+    bool queuedPass = false;
+    if(!beginNativeWorldPass(&queuedPass)){game::leftOut("grass camera");return;}
+    f32 daytime = g_env_light.getDaytime();
+    f32 ratio;
+    f32 shine;
+    if (daytime >= 90.0f && daytime < 135.0f) {
+        ratio = 1.0f - (0.022222223f * (135.0f - daytime));
+        shine = 100.0f - (18.0f * ratio);
+    } else if (daytime >= 135.0f && daytime < 225.0f) {
+        ratio = 1.0f - (0.011111111f * (225.0f - daytime));
+        shine = 82.0f - (25.0f * ratio);
+    } else if (daytime >= 225.0f && daytime < 270.0f) {
+        ratio = 1.0f - (0.022222223f * (270.0f - daytime));
+        shine = 57.0f - (-25.0f * ratio);
+    } else if (daytime >= 270.0f && daytime < 315.0f) {
+        ratio = (1.0f - (0.022222223f * (315.0f - daytime)));
+        shine = 82.0f - (-18.0f * ratio);
+    } else {
+        shine = 100.0f;
+    }
+
+#if DEBUG
+    if (g_kankyoHIO.navy.grass_shine_value != 0.0f) {
+        shine = g_kankyoHIO.navy.grass_shine_value;
+    }
+#endif
+
+    for(int room=0;room<64;++room){
+        auto* first=m_room[room].getData();
+        if(!first||!dComIfGp_roomControl_checkStatusFlag(room,0x10))continue;
+        auto* tev=dComIfGp_roomControl_getTevStr(room);
+        DrawUniforms u;
+        plantEnvironment(u,tev);
+        // The GX draw's light count rule (kusa with two lights or fewer: 1..4).
+        int lightCount=6;
+        if(dComIfGp_roomControl_getStatusRoomDt(room)!=nullptr)
+            lightCount=dComIfGp_roomControl_getStatusRoomDt(room)->getLightVecInfoNum();
+        if(dKy_SunMoon_Light_Check()==TRUE&&lightCount<2)lightCount=2;
+        for(int j=0;j<6;++j)if(g_env_light.field_0x0c18[j].field_0x26==1)lightCount++;
+        dKy_nativeLight lights[8];
+        const int lightTotal=dKy_nativeGrassLights(tev->room_no,0.0f,lights,8,0xfe);
+        const float factor=.5f+.5f*g_env_light.grass_light_inf_rate*g_env_light.bg_light_influence;
+        const auto& color=tev->mLights[0].getLightInfo()->mColor;
+        unsigned tint=unsigned(color.r*factor)|(unsigned(color.g*factor)<<8)|(unsigned(color.b*factor)<<16);
+        if(!memcmp(dComIfGp_getStartStageName(),"D_MN01",6)){tint=0x051e00;shine=80;}
+        auto& runs=l_plantRuns;
+        constexpr unsigned growing=4*PlantRuns::levels;
+        runs.clear();
+        for(auto* blade=first;blade;blade=blade->mp_next){
+            if(!blade->mDrawOpacity||(blade->field_0x01&2))continue;
+            const bool second=blade->field_0x05>3&&blade->field_0x05<10;
+            const unsigned bucket=2u*unsigned(second)+unsigned(blade->field_0x02<0);
+            runs.add(blade->field_0x02 < -1?growing:
+                     bucket*PlantRuns::levels+dNativeLod::foliageRunLevelIndex(blade->mDrawOpacity),
+                     unsigned(blade-m_data));
+        }
+        for(unsigned bucket=0;bucket<4;++bucket){
+            const bool cut=bucket&1;
+            const unsigned image=bucket>>1;
+            const unsigned mesh=cut?1:image?2:0;
+            u.material.colors[0]=tint|(cut?0u:unsigned(shine)<<24);
+            const bool kusaTex=image==0;
+            plantLights(u,lights,lightTotal,(kusaTex&&lightCount<=2)?0x1eu:0xfeu);
+            for(unsigned pass=0;pass<dNativeLod::kFoliageRunLevelCount;++pass){
+                unsigned plant=runs.first[bucket*PlantRuns::levels+pass];
+                if(!plant)continue;
+                const unsigned opacity=dNativeLod::kFoliageRunLevels[pass];
+                unsigned count=0;
+                auto submit=[&](){
+                    if(count&&!foliage::drawGrass(mesh,image,count,opacity,u))
+                        game::leftOut("grass");
+                    count=0;
+                };
+                for(;plant;plant=runs.next[plant]){
+                    auto* blade=&m_data[plant-1];
+                    plantTransform(u,count++,blade->m_modelMtx,blade_amb_color(blade,tev));
+                    if(count==foliage::copies)submit();
+                }
+                submit();
+            }
+        }
+        for(unsigned plant=runs.first[growing];plant;plant=runs.next[plant]){
+            auto* blade=&m_data[plant-1];
+            const bool second=blade->field_0x05>3&&blade->field_0x05<10;
+            plantTransform(u,0,blade->m_modelMtx,blade_amb_color(blade,tev));
+            u.material.colors[0]=tint;
+            plantLights(u,lights,lightTotal,(!second&&lightCount<=2)?0x1eu:0xfeu);
+            if(!foliage::drawGrass(blade->field_0x02==-2?1:second?2:0,unsigned(second),1,blade->mDrawOpacity,u))
+                game::leftOut("growing grass");
+        }
+    }
+    endNativeWorldPass(queuedPass);
+}
+#else
 void dGrass_packet_c::draw() {
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
@@ -1039,6 +1217,7 @@ void dGrass_packet_c::draw() {
 
     J3DShape::resetVcdVatCache();
 }
+#endif
 #else
 void dGrass_packet_c::draw() {
 #if !defined(DUSK_TARGET_3DS)
@@ -1439,10 +1618,29 @@ static f32 checkGroundY(cXyz& param_0) {
     return temp_f31;
 }
 
+#if defined(DUSK_TARGET_3DS)
+// Only update() reads a sway matrix, so it is made when the first visible plant
+// that uses it is met: most of the 112 (and 72 of the flowers) belong to plants
+// that something is touching, and are idle.
+template <class Anm>
+static void makeSway(Anm& anm, bool& made) {
+    if (!made) {
+        made = true;
+        mDoMtx_stack_c::YrotS(anm.m_angY);
+        mDoMtx_stack_c::XrotM(anm.m_angX);
+        mDoMtx_stack_c::YrotM(-anm.m_angY);
+        cMtx_copy(mDoMtx_stack_c::get(), anm.m_animMtx);
+    }
+}
+#endif
+
 void dGrass_packet_c::update() {
     static s16 mAngleZ[1500];
 
     dGrass_anm_c* anm_p = getAnm();
+#if defined(DUSK_TARGET_3DS)
+    bool swayMade[ARRAY_SIZEU(m_anm)] = {};
+#else
     for (int i = 0; i < 112; i++) {
         mDoMtx_stack_c::YrotS(anm_p->m_angY);
         mDoMtx_stack_c::XrotM(anm_p->m_angX);
@@ -1450,6 +1648,7 @@ void dGrass_packet_c::update() {
         cMtx_copy(mDoMtx_stack_c::get(), anm_p->m_animMtx);
         anm_p++;
     }
+#endif
 
     dGrass_data_c* data_p = getData();
     anm_p = getAnm();
@@ -1485,6 +1684,9 @@ void dGrass_packet_c::update() {
                 cLib_offBit<u8>(data_p->field_0x01, 2);
 
                 if (data_p->field_0x02 >= 0) {
+#if defined(DUSK_TARGET_3DS)
+                    makeSway(anm_p[data_p->field_0x02], swayMade[data_p->field_0x02]);
+#endif
                     MtxP mtx = anm_p[data_p->field_0x02].m_animMtx;
                     mtx[0][3] = data_p->m_pos.x;
                     mtx[1][3] = data_p->m_pos.y;
@@ -1510,6 +1712,7 @@ void dGrass_packet_c::update() {
                     mDoMtx_stack_c::copy(mtx);
 
                     if (data_p->field_0x05 >= 7 && data_p->field_0x05 <= 9) {
+                        DUSK_EACH_UNDRAWN_TICK mAngleZ[i] += (s16)(((i + 1) & 0xF) * 5.0f + 162.0f);
                         mDoMtx_stack_c::ZrotM(mAngleZ[i]);
                         mDoMtx_stack_c::scaleM(var_f31, var_f30 - 0.22f, var_f31);
                         mDoMtx_stack_c::ZrotM(-mAngleZ[i]);
@@ -1520,6 +1723,7 @@ void dGrass_packet_c::update() {
                         if (data_p->field_0x05 >= 10 &&
                             memcmp(dComIfGp_getStartStageName(), "D_MN54", 6) != 0)
                         {
+                            DUSK_EACH_UNDRAWN_TICK mAngleZ[i] += (int)((((i + 1) & 0xF) * 25.0f + 3200.0f) * (dKyw_get_wind_pow() * dKyw_get_wind_pow() * dKyw_get_wind_pow()));
                             mDoMtx_stack_c::ZrotM(mAngleZ[i]);
                         }
 

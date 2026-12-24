@@ -540,6 +540,13 @@ public:
     // the draw method that enters it.
     bool mNativeFaceCalcPending = false;
     void nativeFaceCalcForDraw();
+    // logic.txt hiddenmidna: her upper animation is in the morph (from the
+    // root's callback to the right hand's); her parts were not placed on her
+    // joints at the last tick.
+    bool mNativeUpperIn = false;
+    bool mNativePartsOwed = false;
+    bool nativeHidden() const;
+    void nativeBeforeLoad(const daPy_anmHeap_c* i_heap);
 #endif
 };
 

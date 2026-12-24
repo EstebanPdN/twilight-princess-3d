@@ -4,7 +4,7 @@ Open the app, choose a port, and drop the compatible game image onto its screen.
 
 | Port | Input | Output | SD card folder |
 | --- | --- | --- | --- |
-| DuskLight | GameCube Twilight Princess ISO, USA or PAL revision 0 (GZ2E01 or GZ2P01) | zelda.twilight | /3ds/DuskLight/ |
+| Twilight Princess 3D (Macs with Apple silicon) | GameCube Twilight Princess ISO or RVZ, revision 0: Europe (GZ2P01) or USA (GZ2E01) | data.twilight | /3ds/zeldatp/ |
 | Mario Kart 64 | Unmodified USA Nintendo 64 ROM, .z64, .n64 or .v64 | mk64.o2r | /3ds/MK64/ alongside the port's required mk64.z64 |
 | Super Mario 64 DS | European Nintendo DS ROM, .nds, ASMP revision 0 | mario.sm64ds | /3ds/sm64ds/ |
 
@@ -21,13 +21,15 @@ npm run build
 
 Packages are written to `Build/forge-converter/`. To build one, pass `mac-arm64`, `mac-intel`, `linux-x64` or `windows-x64` after `npm run build --`.
 
-Builds use this repository's Twilight packer, the sibling SM64DS project's packer core and recipes, and the sibling MARIO KART 64 project's desktop extractor. Linux uses the native engine from the local v2.1-E2 release package. The Intel Mac and Windows engines are built from the extractor’s CMake project. The Windows build normalizes YAML dependency keys before extraction. Converter credits and licenses are included beside the packaged backends.
+`data.twilight` comes from `Tools/3ds/data_twilight.py`, which the package carries with its programs ready made (`twilight_tools.py`), so the player needs no compiler. Making them needs libctru, the source of tex3ds and Homebrew's lz4. The conversion writes about 2 GB of temporary results in the app's data folder, goes on from them if it was stopped, and removes them at the end.
 
-The launcher uses Forge Store branding, catalog icons and game artwork. The DuskLight screen uses the supplied Link and wolf illustration.
+Builds use the sibling SM64DS project's packer core and recipes, and the sibling MARIO KART 64 project's desktop extractor. Linux uses the native engine from the local v2.1-E2 release package. The Intel Mac and Windows engines are built from the extractor’s CMake project. The Windows build normalizes YAML dependency keys before extraction. Converter credits and licenses are included beside the packaged backends.
+
+The launcher uses Forge Store branding, catalog icons and game artwork. The Twilight Princess 3D screen uses the supplied Link and wolf illustration.
 
 ## Artwork
 
-The game logos and illustrations of the port screens (`ui/art/dusklight-art.jpg`,
+The game logos and illustrations of the port screens (`ui/art/zeldatp*`,
 `ui/art/mk64*` and `ui/art/sm64ds*`) belong to their owners and are not in the
 repository. A local build expects them in `ui/art/`. The Forge branding, the
 Nunito font (SIL Open Font License, license text beside it in

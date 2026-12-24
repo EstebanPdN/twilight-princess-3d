@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import struct
 from test_native_shader import execute,fixtures,binary_abi
+from test_native_projective_shader import normal_source
 
 ROOT=Path(__file__).resolve().parents[2]
 NATIVE=ROOT/'Source/platforms/3ds/native'
@@ -35,6 +36,7 @@ def main():
     out=args.output.resolve();out.mkdir(parents=True,exist_ok=True)
     general=(NATIVE/'scene_uv.v.pica').read_text();rigid=(NATIVE/'scene_rigid_uv.v.pica').read_text()
     full=algebra(general);special=algebra(rigid,True);detected=[]
+    normals=normal_source(general,False,64)+normal_source(rigid,True,64)
     for name,old,new in [('channel-two','mov r14.xy, v4','mov r14.xy, v3'),('translation','mov r14.z, k.y','mov r14.z, k.x'),
         ('second-row','dp3 r6.y, u[60]','dp3 r6.y, u[59]'),('unit-enable','cmp u[63].z','cmp u[63].x')]:
         assert old in general
@@ -53,11 +55,11 @@ def main():
     for name in abi:assert abi[name]['constants']==abi['scene']['constants'] and abi[name]['outputs']==abi['scene']['outputs']
     # Worst finite affine magnitude with twofold headroom, no pixel-fidelity claim.
     uv_bound=2*(2*32768*32768+32768);assert uv_bound<2**62
-    files=[NATIVE/name for name in ['scene.v.pica','scene_rigid.v.pica','scene_uv.v.pica','scene_rigid_uv.v.pica']]+[ROOT/'Tools/3ds/test_native_shader.py',Path(__file__).resolve()]
-    (out/'receipt.json').write_text(json.dumps({'status':'pass','weighted_algebra_cases':full,'rigid_algebra_cases':special,'rigid_exact_host_cases':exact,
+    files=[NATIVE/name for name in ['scene.v.pica','scene_rigid.v.pica','scene_uv.v.pica','scene_rigid_uv.v.pica']]+[ROOT/'Tools/3ds/test_native_shader.py',ROOT/'Tools/3ds/test_native_projective_shader.py',Path(__file__).resolve()]
+    (out/'receipt.json').write_text(json.dumps({'status':'pass','weighted_algebra_cases':full,'rigid_algebra_cases':special,'rigid_exact_host_cases':exact,'normal_source_cases':normals,
         'mutations_detected':detected,'assembled_abi':abi,'conservative_abs_uv_bound':uv_bound,
         'source_sha256':{str(f.relative_to(ROOT)):hashlib.sha256(f.read_bytes()).hexdigest() for f in files},
         'scope':'Host float32 source algebra and assembled ABI. No PICA float24, texture filtering, images, timing or physical acceptance.'},indent=2)+'\n')
-    print(f'PASS {full+special} affine/channel cases, {exact} rigid parity cases, four mutations and four assembled shader ABIs')
+    print(f'PASS {full+special} affine/channel cases, {normals} normal cases, {exact} rigid parity cases, four mutations and four assembled shader ABIs')
 
 if __name__=='__main__':main()

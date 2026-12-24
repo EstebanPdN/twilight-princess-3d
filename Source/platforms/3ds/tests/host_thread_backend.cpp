@@ -25,6 +25,10 @@ std::atomic<int> mainPriority{0x30},lastCore{-2};
 const auto mainThread = std::this_thread::get_id();
 std::atomic<unsigned> liveHandles{}, freedHandles{}, successfulJoins{};
 std::atomic<unsigned> activeJoins{};
+std::atomic<bool> holdPriorityCalls{}, priorityCallHeld{};
+#if defined(DUSK_TEST_WORKER_SHUTDOWN)
+std::atomic<std::uint64_t> lastBudget{};
+#endif
 struct Completion {
     HostThread* thread{};
     ~Completion() {
@@ -41,7 +45,24 @@ unsigned testLiveThreadHandles() { return liveHandles.load(); }
 unsigned testFreedThreadHandles() { return freedHandles.load(); }
 unsigned testSuccessfulThreadJoins() { return successfulJoins.load(); }
 unsigned testActiveThreadJoins() { return activeJoins.load(); }
+#if defined(DUSK_TEST_WORKER_SHUTDOWN)
+std::uint64_t testJoinBudget() { return lastBudget.load(); }
+#endif
 int testLastRequestedCore(){return lastCore.load();}
+namespace {
+// The empty handle is the caller, here always the main thread.
+bool sharedMain(NativeThreadHandle input) { return input.owner == &mainPriority; }
+std::atomic<int>& priorityOf(NativeThreadHandle input) {
+    return input && !sharedMain(input) ? static_cast<HostThread*>(input.owner)->priority : mainPriority;
+}
+// A worker that lends the main thread a priority can lose its own core before
+// each kernel call: up to a quarter of a millisecond in one call of four.
+void stumble() {
+    thread_local std::uint32_t random = std::uint32_t(platformThreadTime()) | 1;
+    random ^= random << 13; random ^= random >> 17; random ^= random << 5;
+    if (random % 4 == 0) std::this_thread::sleep_for(std::chrono::microseconds(random / 4 % 256));
+}
+}
 NativeThreadHandle platformCreateThread(void (*entry)(void*), void* argument, std::size_t bytes, int priority, int core) {
     if(core!=-2&&core!=0&&core!=2)return {};
     lastCore=core;
@@ -61,6 +82,7 @@ NativeThreadHandle platformCreateThread(void (*entry)(void*), void* argument, st
 bool platformJoinThread(NativeThreadHandle input, std::uint64_t timeout) {
 #if defined(DUSK_TEST_WORKER_SHUTDOWN)
     (void)threadStats(); // Deadlocks if production holds the state lock here.
+    lastBudget=timeout;
 #endif
     struct ActiveJoin { ActiveJoin() { ++activeJoins; } ~ActiveJoin() { --activeJoins; } } active;
     auto* thread = static_cast<HostThread*>(input.owner);
@@ -81,14 +103,23 @@ void platformFreeThread(NativeThreadHandle input) {
     assert(!thread->worker.joinable() && "stack/TLS free before actual thread join");
     delete thread; --liveHandles; ++freedHandles;
 }
+// A change of another thread's priority calls the kernel with a lock taken (the
+// thread table's, or the loan's): a call held here is a thread interrupted
+// while it owns that lock.
+void testHoldPriorityCalls(bool hold) { if (hold) priorityCallHeld = false; holdPriorityCalls = hold; }
+bool testPriorityCallHeld() { return priorityCallHeld.load(); }
 bool platformSetThreadPriority(NativeThreadHandle input, int priority) {
+    while (input && holdPriorityCalls) { priorityCallHeld = true; std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
     if (priority < 0x18 || priority > 0x3f) return false;
-    if (input) static_cast<HostThread*>(input.owner)->priority = priority; else mainPriority = priority;
+    if (sharedMain(input)) stumble();
+    priorityOf(input) = priority;
     return true;
 }
 int platformGetThreadPriority(NativeThreadHandle input) {
-    return input ? static_cast<HostThread*>(input.owner)->priority.load() : mainPriority.load();
+    if (sharedMain(input)) stumble();
+    return priorityOf(input);
 }
+NativeThreadHandle platformShareMainThread() { return {&mainPriority, 0}; }
 void platformThreadSleep(std::int64_t ns) {
     if (ns) std::this_thread::sleep_for(std::chrono::nanoseconds(ns));
     else std::this_thread::yield();

@@ -33,18 +33,18 @@ constexpr std::uint16_t signedD=8;     // signed or >255 initial register as D, 
 constexpr std::uint16_t hoist=16;      // computed register moved first and kept in the buffer
 constexpr std::uint16_t softCompare=32;// last-stage compare with gain 32 to leave a stage free
 constexpr std::uint16_t passThrough=64;// clamp-off scaled channel passed through a second stage
-// Sum rules (Alpha 7): only on a second planner pass, after the rules above refused.
+// Sum rules: only on a second planner pass, after the rules above refused.
 constexpr std::uint16_t runningSum=128;     // PREV as D of a two-sided interpolation: two multiply-adds
 constexpr std::uint16_t biasFold=256;       // PREV + one value - 1/2 as one ADD_SIGNED
 constexpr std::uint16_t previousCapture=512;// PREV as D kept in the combiner buffer past the term
 constexpr std::uint16_t subtractTerms=1024; // D minus one value (one SUBTRACT) or minus a blend
 constexpr std::uint16_t sumRules=runningSum|biasFold|previousCapture|subtractTerms;
-// Operation rules (Alpha 12): only on a third planner pass, after the sum rules refused.
+// Operation rules: only on a third planner pass, after the sum rules refused.
 constexpr std::uint16_t addHalf=2048;              // GX ADDHALF bias (+128/255): a folded literal D or an ADD of constant 128
 constexpr std::uint16_t saturateIntermediate=4096; // clamp-off value read only as a saturating D, clamped early
 constexpr std::uint16_t registerLiveness=8192;     // dead register writes dropped, a register value renamed onto PREV
 constexpr std::uint16_t scaledRegister=16384;      // 2x/4x register value kept in PREVIOUS by the register route
-// Alpha 13: one computed RGB register written by every stage from its first
+// One computed RGB register written by every stage from its first
 // write to the stage before the last (a chain such as REG2 = T + K, then
 // REG2 = REG2 + RASA; the Ordon spring floor MA04 with K1 = fog density),
 // kept in PREVIOUS while PREV waits in the combiner buffer.
@@ -77,7 +77,7 @@ enum class MaterialPlanError {
     konstFraction, constantConflict, swap, textureUnits, equation
 };
 enum class MaterialPolicy { exactConstants, quantizedConstants };
-// Diagnostics (Alpha 12): which rule refused when the error is
+// Diagnostics: which rule refused when the error is
 // MaterialPlanError::operation, one code per refusal site. none otherwise.
 enum class MaterialOperationReason : std::uint8_t {
     none,
@@ -132,17 +132,21 @@ enum class MaterialOperationReason : std::uint8_t {
 bool planPicaMaterial(const MaterialState&,PicaMaterialPlan&,MaterialPlanError* = nullptr,MaterialPolicy = MaterialPolicy::exactConstants);
 // Same, and on an operation refusal the rule that refused (none otherwise).
 bool planPicaMaterial(const MaterialState&,PicaMaterialPlan&,MaterialPlanError*,MaterialPolicy,MaterialOperationReason*);
+// Four-sampler opaque body material. The caller proves both middle
+// units are camera-aligned intensity maps and packs them into RGB and A.
+// Alpha writes, alpha tests and blending must be disabled by the caller.
+bool planPairedIntensity(const MaterialState&,PicaMaterialPlan&,MaterialPolicy);
 // Split a saturated PREV + register * texture final stage when its fourth
 // texture exceeds the PICA limit. The caller must composite the contribution
 // over the base before fog, with depth, alpha and geometry preserved.
 bool planAdditiveTextureSplit(const MaterialState&,PicaMaterialPlan& base,
                               PicaMaterialPlan& contribution,MaterialPolicy);
-// Development switch (sdmc:/3ds/dusklight/tev-sum-rules.txt, '0' = off):
+// Development switch (sdmc:/3ds/zeldatp/tev-sum-rules.txt, '0' = off):
 // without the second pass the planner is the Alpha 7 wave 1 one. On by
 // default; set once at boot, read by any thread.
 void setMaterialSumRules(bool enabled);
 bool materialSumRules();
-// Third pass (Alpha 12), after both refused: the operation rules
+// Third pass, after both refused: the operation rules
 // (MaterialLowering::operationRules). Needs the sum rules on; plans of the
 // first two passes never change. On by default; set once at boot.
 void setMaterialOperationRules(bool enabled);
@@ -182,7 +186,8 @@ bool routeProjectiveTexture(PicaMaterialPlan&,std::uint8_t projectiveCoordinates
 // zero above the upper bound, over a ramp of the eight alpha levels below it,
 // so those fragments fail the same test. The colour passes through. Needs
 // three free stages and a final original stage the alpha buffer can capture
-// (stage 0..3); the plan is unchanged on failure.
+// (stage 0..3). For one stage and upper 254, four appended stages
+// implement the exact opaque exclusion. Failure leaves the plan unchanged.
 bool appendAlphaBand(PicaMaterialPlan&,std::uint8_t upper);
 const char* materialPlanErrorText(MaterialPlanError);
 }

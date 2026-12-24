@@ -16,10 +16,12 @@ files = ['platforms/3ds/tests/os_thread_test.cpp', 'platforms/3ds/tests/host_thr
          'platforms/3ds/runtime/os_thread.cpp', 'platforms/3ds/runtime/os_sync.cpp', 'platforms/3ds/runtime/bootstrap.cpp',
          'platforms/3ds/runtime/os_arena.cpp', 'platforms/3ds/runtime/os_time.cpp', 'src/helpers/string.cpp', 'libs/JSystem/src/JSupport/JSUList.cpp']
 files += ['libs/JSystem/src/JKernel/' + p + '.cpp' for p in ['JKRHeap', 'JKRExpHeap', 'JKRSolidHeap', 'JKRDisposer', 'JKRThread']]
-files += ['libs/JSystem/src/JAudio2/JASHeapCtrl.cpp', 'libs/JSystem/src/JAudio2/JASTaskThread.cpp', 'platforms/3ds/runtime/jas_critical_section.cpp']
+files += ['libs/JSystem/src/JAudio2/JASHeapCtrl.cpp', 'libs/JSystem/src/JAudio2/JASTaskThread.cpp',
+          'libs/JSystem/src/JAudio2/JASDvdThread.cpp','platforms/3ds/runtime/jas_critical_section.cpp']
 headers = ['platforms/3ds/runtime/os_thread.hpp', 'platforms/3ds/runtime/light_lock_wait.hpp', 'platforms/3ds/runtime/thread_backend.hpp', 'platforms/3ds/runtime/bootstrap.hpp',
            'platforms/3ds/runtime/os_sync.hpp', 'platforms/3ds/runtime/primitives.hpp', 'platforms/3ds/runtime/clock.hpp', 'include/helpers/native_thread.h',
-           'libs/JSystem/include/JSystem/JAudio2/JASHeapCtrl.h', 'libs/JSystem/include/JSystem/JAudio2/JASTaskThread.h']
+           'libs/JSystem/include/JSystem/JAudio2/JASHeapCtrl.h', 'libs/JSystem/include/JSystem/JAudio2/JASTaskThread.h',
+           'libs/JSystem/include/JSystem/JAudio2/JASDvdThread.h']
 production = ['platforms/3ds/runtime/thread_backend_ctru.cpp', 'platforms/3ds/runtime/primitives_ctru.cpp']
 hashes = {str(p.relative_to(root)): sha(p) for p in [Path(__file__).resolve(), *[src / p for p in files + headers + production]]}
 common = ['-std=c++20', '-O1', '-g', '-fno-omit-frame-pointer', '-ffunction-sections', '-fdata-sections',

@@ -14,7 +14,7 @@ from pathlib import Path
 import subprocess
 
 ROOT=Path(__file__).resolve().parents[2]
-OUT=ROOT/'Diagnostics/implementation-21/texture'
+OUT=ROOT/'Diagnostics/host/texture'
 def main():
     global OUT
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--output',type=Path)
@@ -79,7 +79,7 @@ vector<uint8_t> originalPaletteTexture(unsigned f,unsigned w,unsigned h,span<con
 }
 '''
     oracle.write_text(prefix+section+suffix)
-    inputs=[native/'runtime/texture_gx.cpp',native/'runtime/texture_gx.hpp',native/'tests/texture_gx_test.cpp',native/'runtime/disc.cpp',native/'runtime/disc.hpp',native/'runtime/resource_archive.cpp',native/'runtime/resource_archive.hpp',original,Path(__file__).resolve()]
+    inputs=[native/'runtime/texture_gx.cpp',native/'runtime/texture_gx.hpp',native/'tests/texture_gx_test.cpp',Path(__file__).with_name('disc_image.cpp'),Path(__file__).with_name('disc_image.hpp'),native/'runtime/resource_archive.cpp',native/'runtime/resource_archive.hpp',original,Path(__file__).resolve()]
     hashes={str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}
     common=['-std=c++20','-Wall','-Wextra','-Werror']
     commands=[['clang++',*common,'-O1','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer',str(inputs[0]),str(inputs[2]),str(inputs[3]),str(inputs[5]),str(oracle),'-o',str(OUT/'test')],[os.path.join(os.environ.get('DEVKITPRO','/opt/devkitpro'),'devkitARM/bin/arm-none-eabi-g++'),*common,'-O2','-march=armv6k','-mtune=mpcore','-mfloat-abi=hard','-mfpu=vfp','-mtp=soft','-fstack-usage','-c',str(inputs[0]),'-o',str(OUT/'texture-arm.o')]]

@@ -77,13 +77,14 @@ public:
         epoch = vertexEpoch;
     }
 
-    unsigned select(const std::byte* vertices, std::span<std::uint16_t> indices, std::span<const Uniform> uniforms) {
+    unsigned select(const std::byte* vertices, std::span<std::uint16_t> indices, std::span<const Uniform> uniforms,
+                    resident_cull::EyePadding padding) {
         if (!vertices || indices.size() < resident_cull::minFineIndices || indices.size() > 16384 ||
             indices.size() % 3) return indices.size();
         const auto* mesh = find(vertices, indices);
         resident_cull::Planes planes;
         constexpr unsigned mask = resident_cull::sidePlanes;
-        if (!mesh || !mesh->boxes || !resident_cull::makePlanes(uniforms, mesh->row, mask, planes)) return indices.size();
+        if (!mesh || !mesh->boxes || !resident_cull::makePlanes(uniforms, mesh->row, mask, planes, padding)) return indices.size();
 
         unsigned kept = 0;
         unsigned run = 0;

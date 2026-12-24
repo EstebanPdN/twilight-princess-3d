@@ -5,11 +5,14 @@
 // executes every PICA job at once and never stops on one. On a New 3DS a draw
 // the PICA does not finish used to end the game with no way to tell which
 // draw it was. This guard makes the console find out by itself:
-//   - every draw is parsed as it is emitted (shadow PICA registers) and gets a
-//     signature of its vertex format, shader, textures and raster state;
+//   - every draw gets a signature of its vertex format, shader, textures and
+//     raster state from the command words sent (shadow PICA registers). The
+//     words are read as a draw is emitted only while something acts on single
+//     draws (canaries, learned skips, a trace); otherwise the native build
+//     reads them after a stop, from the lists still in the command arena;
 //   - the first draw of each signature runs alone in its own command list and
 //     must complete (the "canary"); later draws of that signature are batched.
-//     Completed signatures are kept in sdmc:/3ds/DuskLight/gpu-verified.bin
+//     Completed signatures are kept in sdmc:/3ds/zeldatp/gpu-verified.bin
 //     (the most recent 8192 are loaded) and never run alone again in a
 //     session; SD switch gpu-canary-coarse.txt also treats a draw that differs
 //     from a completed one only in fragment state as known;
@@ -19,12 +22,13 @@
 //     freezes there learns it on the next start);
 //   - a job silent for six seconds is a hang: the draw, the PICA registers and
 //     its vertex data are saved to the SD, its signature is added to
-//     sdmc:/3ds/DuskLight/gpu-skip.txt and the game starts again; a silent
+//     sdmc:/3ds/zeldatp/gpu-skip.txt and the game starts again; a silent
 //     command list also leaves the state its span of lists began with and
 //     those lists (PREG/PUNI/PUNW/PLST/PICT), the bytes RAM held for the list
 //     and its buffers after a cache invalidate (MEMV/CMDR) and what the PICA
 //     answered (PROB), so one record tells a stop from a lost event or a
-//     stale cache line (Tools/3ds/gpu_hang_report.py);
+//     stale cache line, and the signature of each of its draws (SIGS)
+//     (Tools/3ds/gpu_hang_report.py);
 //   - draws with a learned signature are left out (their state still applies),
 //     so each start gets further and the files say exactly what to fix.
 namespace dusk::native {
@@ -79,13 +83,37 @@ void gpuCanaryFrameEnd(unsigned long long frame,const char* stage);
 // prepared, unless a final record (fatal, hang) was written meanwhile.
 void gpuCanaryWriteSessionRecord();
 // The PICA state rebuilt from every command sent: 0x300 registers and the 96
-// float uniform rows as uploaded (application dumps include both).
+// float uniform rows as uploaded (application dumps include both). Thread
+// that draws: any other gets the state as it was last read.
 void gpuCanaryShadowState(const std::uint32_t*& registers,std::size_t& registerWords,const std::uint32_t*& uniformRows,std::size_t& uniformWords);
 // Development: one log line per draw of the next whole picture (its place in
 // the picture, signature, index count and a sum of the float uniforms it
 // runs with; no addresses, so two runs of the same game frame can be
 // compared line by line). Asked for between two pictures.
 void gpuCanaryTraceNextPicture();
+// Native Link PICA (gx_pica.cpp submitLinkPica): true while the guard does
+// more for a draw than parse its words (trace, canaries, learned skips): a
+// draw then goes through guardedDrawElements. Otherwise a draw may be
+// emitted past it; its words are parsed with the next guarded draw's, or
+// when the list is submitted (gpuCanaryListSubmitted). Thread that draws.
+bool gpuCanaryWatchesDraws();
+// Every draw goes through the guard (it is not off: gpu-canary-off.txt),
+// which sends the stereo left eye's copy after it (stereo.hpp).
+bool gpuCanaryParsesDraws();
+// gpu_sync_ctru.cpp, thread that draws: the command arena starts again, for a
+// new picture (right after C3D_FrameBegin) or inside one (a reclaim). The
+// native build decides here whether the picture's draws are read one by one,
+// and keeps the state its words start from (c3d_snapshot.hpp).
+void gpuCanaryArenaStarts(bool picture);
+#if defined(DUSK_GAME_DIAGNOSTICS)
+// A/B "guardparse": true reads every draw's words as it is sent, as before.
+// The words read since the start (their low 32 bits) are for its report.
+void gpuCanaryReadEveryDraw(bool on);
+unsigned gpuCanaryWordsRead();
+#endif
+// Draws emitted past the guard while it watches nothing per draw (Native Link
+// PICA): counted as the guard counts its own. Thread that draws.
+void gpuCanaryCountRawDraws(unsigned draws);
 // Main thread, after the game loop ended normally.
 void gpuCanarySessionEnd();
 // A fatal error or CPU exception ends this start (any thread, never fails):

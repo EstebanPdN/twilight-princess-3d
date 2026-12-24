@@ -6,6 +6,12 @@
 #include "d/dolzel_rel.h" // IWYU pragma: keep
 
 #include "d/actor/d_a_bg_obj.h"
+#if defined(DUSK_PICA_GAME_DRAW) && defined(__3DS__)
+#include "../../../platforms/3ds/native/actor_lights.hpp"
+#endif
+#if defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
+#include "../../../platforms/3ds/runtime/environment_sample.hpp"
+#endif
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
 #include <cstdio>
 #include <os.h>
@@ -14,6 +20,9 @@
 #if defined(DUSK_TARGET_3DS)
 #include "d/d_hylia_tunnel.h"
 #include "JSystem/J3DGraphBase/J3DDrawBuffer.h"
+#endif
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/J2DGraph/J2DNativeLook.h"
 #endif
 #include "d/d_s_play.h"
 #include "SSystem/SComponent/c_math.h"
@@ -33,6 +42,31 @@ bool rockClosed() {
 class WaterBacking final : public J3DPacket {
 public:
     void draw() override {
+#if defined(DUSK_PICA_GAME_DRAW)
+        // Native PICA build: the same quad (vertex colour passed through,
+        // depth LEQUAL with update, no blend, no cull, no fog) in the scene
+        // camera through the view matrix.
+        j2dnative::Look look;
+        look.stages(1);
+        look.channel(true, true);
+        look.order(0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+        look.tevOp(0, GX_PASSCLR);
+        look.zmode(true, GX_LEQUAL, true);
+        look.blend(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
+        look.alphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
+        look.cull(GX_CULL_NONE);
+        look.noFog();
+        j2dnative::Mesh<4> quad;
+        quad.pos(left, top, backZ);
+        quad.color(GXColor{98, 124, 118, 255});
+        quad.pos(right, top, backZ);
+        quad.color(GXColor{98, 124, 118, 255});
+        quad.pos(right, bottom, backZ);
+        quad.color(GXColor{78, 93, 88, 255});
+        quad.pos(left, bottom, backZ);
+        quad.color(GXColor{78, 93, 88, 255});
+        quad.drawWorld(look, j3dSys.getViewMtx(), j2dnative::Primitive::quads);
+#else
         j3dSys.reinitGX();
         GXClearVtxDesc();
         GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
@@ -61,6 +95,7 @@ public:
         GXPosition3f32(left, bottom, backZ); GXColor4u8(78, 93, 88, 255);
         GXEnd();
         J3DShape::resetVcdVatCache();
+#endif
     }
 };
 void drawRockBacking() {
@@ -583,7 +618,7 @@ int daBgObj_c::Create() {
 #if defined(DUSK_TARGET_3DS) && defined(DUSK_GAME_DIAGNOSTICS)
     // Each run suppresses one named layer in the thawed pool for visual attribution.
     if ((fopAcM_GetParam(this) & 0xffff) == 0x19 && !std::strcmp(dComIfGp_getStartStageName(), "F_SP113")) {
-        if (auto* probe = std::fopen("sdmc:/3ds/DuskLight/zora-water-layer.txt", "rb")) {
+        if (auto* probe = std::fopen("sdmc:/3ds/zeldatp/zora-water-layer.txt", "rb")) {
             char name[48]{};
             const bool read = std::fscanf(probe, "%47s", name) == 1;
             std::fclose(probe);
@@ -1396,7 +1431,24 @@ int daBgObj_c::Draw() {
                 field_0x5c8[field_0xcc8][i]->entry(field_0x5a8[field_0xcc8][i]->getModelData());
             }
 
+#if defined(DUSK_PICA_GAME_DRAW) && defined(__3DS__)
+            auto* instance=field_0x5a8[field_0xcc8][i];
+#if defined(DUSK_GAME_DIAGNOSTICS)
+            if(dusk::native::traceEnvironment){
+                dusk::native::sampleRoomModel(fopAcM_GetRoomNo(this),
+                    256+2*int(fopAcM_GetParam(this)&0xffff)+i,
+                    instance->getModelData(),tevStr,
+                    [](const char* fmt,auto...args){OSReport(fmt,args...);});
+            }
+#endif
+#endif
             mDoExt_modelUpdateDL(field_0x5a8[field_0xcc8][i]);
+#if defined(DUSK_PICA_GAME_DRAW) && defined(__3DS__)
+            dusk::pica::actorFog.remember(J3DModel::sNativePaintSerial,instance,
+                                          instance->getModelData(),fopAcM_GetRoomNo(this));
+            dusk::pica::actorLights<J3DLightInfo>.remember(dusk::pica::actorFog,J3DModel::sNativePaintSerial,
+                                                          instance,instance->getModelData(),tevStr);
+#endif
         }
     }
 

@@ -8,6 +8,9 @@
 #include "d/actor/d_a_kytag09.h"
 #include "d/d_com_inf_game.h"
 #include "f_pc/f_pc_name.h"
+#if TARGET_PC
+#include "dusk/game_clock.h"
+#endif
 
 static int daKytag09_Draw(kytag09_class* i_this) {
     J3DModelData* modelData = i_this->mpModel->getModelData();
@@ -30,10 +33,12 @@ static int daKytag09_Draw(kytag09_class* i_this) {
         i_this->mpModel2->setBaseTRMtx(m);
 
         if (!dComIfGs_isDarkClearLV(1)) {
+            DUSK_EACH_UNDRAWN_TICK i_this->mBtk_2.play();
             i_this->mBtk_2.entry(i_this->mpModel->getModelData());
             i_this->mBtk_2.play();
             mDoExt_modelUpdateDL(i_this->mpModel);
         } else if (!dComIfGs_isDarkClearLV(2)) {
+            DUSK_EACH_UNDRAWN_TICK i_this->mBtk.play();
             i_this->mBtk.entry(i_this->mpModel2->getModelData());
             i_this->mBtk.play();
             mDoExt_modelUpdateDL(i_this->mpModel2);
@@ -42,6 +47,7 @@ static int daKytag09_Draw(kytag09_class* i_this) {
         i_this->mpModel->setBaseTRMtx(m);
 
         if (!dComIfGs_isDarkClearLV(0)) {
+            DUSK_EACH_UNDRAWN_TICK i_this->mBtk_2.play();
             i_this->mBtk_2.entry(i_this->mpModel->getModelData());
             i_this->mBtk_2.play();
             mDoExt_modelUpdateDL(i_this->mpModel);

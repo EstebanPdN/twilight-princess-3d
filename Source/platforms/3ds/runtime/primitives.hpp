@@ -10,7 +10,8 @@ bool tryLock(std::int32_t* lock);
 void unlock(std::int32_t* lock);
 void conditionInit(std::int32_t* condition);
 void conditionWait(std::int32_t* condition, std::int32_t* lock);
-void conditionWaitTimeout(std::int32_t* condition, std::int32_t* lock, std::int64_t nanoseconds);
+// True when the time ran out with no broadcast since the wait began.
+bool conditionWaitTimeout(std::int32_t* condition, std::int32_t* lock, std::int64_t nanoseconds);
 void conditionBroadcast(std::int32_t* condition);
 std::uint64_t counterTicks();
 std::uint64_t wallMilliseconds();

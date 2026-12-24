@@ -17,7 +17,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 NATIVE = ROOT / 'Source/platforms/3ds'
-SDK = ROOT / 'Upstream/extracted'
+SDK = Path(os.environ.get('DUSK_SDK_SOURCES', ROOT / 'Upstream/extracted')).resolve()
 
 HARNESS = r'''
 namespace {
@@ -229,7 +229,7 @@ def main():
     # invalidate). The game reads with the CPU by default; the SD switch
     # readback-transfer.txt, found relative to the working directory, selects
     # the transfer path these checks cover.
-    switch=OUT/'sdmc:/3ds/DuskLight';switch.mkdir(parents=True,exist_ok=True);(switch/'readback-transfer.txt').write_text('')
+    switch=OUT/'sdmc:/3ds/zeldatp';switch.mkdir(parents=True,exist_ok=True);(switch/'readback-transfer.txt').write_text('')
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     stub = OUT/'stubs';stub.mkdir(exist_ok=True)
     (stub/'3ds.h').write_text((NATIVE/'tests/alpha_interval_stubs/3ds.h').read_text()+r'''
@@ -337,7 +337,7 @@ assert(threw==(argv[1][0]=='E'));if(!threw)assert(on==(argv[1][0]=='1'));}
         run('config-build',[*common,config,'-o',OUT/'config'])
         for i,(payload,result) in enumerate([(None,'0'),(b'enabled=0\n','0'),(b'enabled=1\n','1'),(b'enabled=1\r\n','1'),
                 (b'','E'),(b'enabled=1','E'),(b'enabled=1\x00\n','E'),(b'enabled=1\n\n','E'),(b'enabled=1\n'+b' '*8192,'E')]):
-            case=OUT/'config-cases'/str(i);sd=case/'sdmc:/3ds/dusklight';sd.mkdir(parents=True,exist_ok=True)
+            case=OUT/'config-cases'/str(i);sd=case/'sdmc:/3ds/zeldatp';sd.mkdir(parents=True,exist_ok=True)
             flag=sd/'alpha-interval.txt'
             if payload is None:
                 if flag.exists():flag.unlink()

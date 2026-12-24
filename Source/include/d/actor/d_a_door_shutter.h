@@ -166,8 +166,20 @@ public:
     /* 0x6DE */ dBgS_ObjAcch field_0x6de;
     /* 0x8B8 */ dBgS_AcchCir field_0x8b8;
     /* 0x8F8 */ u32 field_0x8f8;
+#if defined(DUSK_TARGET_3DS)
+    // What makeEventId last found, and all it came from (logic.txt doorevents).
+    struct EventIds {
+        bool made;
+        u8 kind, wolf;
+        int room;
+        u32 lists;
+        s16 id[19];
+    } mEventIds;
+#endif
 };
 
+#if !defined(DUSK_TARGET_3DS)
 STATIC_ASSERT(sizeof(daDoor20_c) == 0x8FC);
+#endif
 
 #endif /* D_A_DOOR_SHUTTER_H */

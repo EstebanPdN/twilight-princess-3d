@@ -174,7 +174,7 @@ ModelLodStore::Status ModelLodStore::open(const char* path) {
     // Each model's record is one read on the game thread at its first sight:
     // one FS call instead of a direct one plus a 1 KiB refill (newlib's
     // buffer for libctru's SD files, emptied again by the next seek).
-    if (unbufferedSdReads) std::setvbuf(file, nullptr, _IONBF, 0);
+    std::setvbuf(file, nullptr, _IONBF, 0);
     const auto status = load();
     if (status != Status::ready) close();
     return status;

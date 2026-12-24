@@ -1,11 +1,12 @@
 #pragma once
-// Zone transitions with the curtain closed until the zone is ready (Alpha 12).
+#include <cstdint>
+// Zone transitions with the curtain closed until the zone is ready.
 //
 // The original reveals a new zone as soon as the play scene's own create is
 // done: rooms, actors, archives and the second sound bank are still loading,
 // and every first draw (texture conversion, material plans, stored geometry)
 // happens while the zone is visible. On the console that was a freeze of about
-// a second right after the fade opened (Alpha 11, F_SP103 -> F_SP104: 354,
+// a second right after the fade opened (F_SP103 -> F_SP104: 354,
 // 161 and >= 655 ms pictures). Two stages keep it behind the curtain:
 //   loading: the overlap does not send its "out" request (the new scene stays
 //            paused exactly as the original pauses it) until nothing is being
@@ -14,7 +15,7 @@
 //   warming: the scene runs one logic tick per picture and draws, while the
 //            screen fader stays opaque and frozen and the sound is paused; it
 //            ends after three consecutive world pictures meet the 50 ms
-//            budget with no pending creates or reads, or after 45 pictures / 4 s.
+//            budget with no pending creates or reads, or after 45 pictures / 4 s (at least 10 pictures, at most 12 s).
 // Then the original fade-in plays its full length, the game clock is reset
 // (no catch-up ticks) and the sound resumes. SD switch transition-hold-off.txt
 // restores the original behaviour.
@@ -28,6 +29,36 @@ bool transitionHeld();
 // The curtain hold is on (not transition-hold-off.txt).
 bool transitionHoldEnabled();
 enum class TransitionEvent { none, warmingStarted, released };
+// The loading stage's decision (duskNativeTransitionMayOpen), pure so the host
+// test (tests/pace_threads_property_test.cpp, I-LOAD-12) runs this code.
+// Progress: fewer creates pending than ever in this hold, the DVD queue moved
+// (spawners that keep re-creating do not count as progress), or another ready
+// model was read: creates wait for their archive's (native/model_requests.hpp).
+// Release:
+// ready (nothing created, no DVD command, a player in a room), stalled (no
+// progress for 1 s and no DVD command), or 10 s in all; in that order.
+struct CurtainLoadHold {
+    enum class Release { hold, ready, timeout, stalled };
+    std::uint64_t frequency{}, start{}, lastProgress{};
+    unsigned minCreates{~0u}, lastModels{};
+    int lastDvd{-1};
+    float ms(std::uint64_t ticks) const { return float(ticks * 1000.0 / double(frequency)); }
+    void begin(std::uint64_t t) { start = lastProgress = t; minCreates = ~0u; lastDvd = -1; }
+    Release observe(std::uint64_t t, unsigned creates, int dvd, bool player, unsigned models) {
+        if (creates < minCreates || dvd != lastDvd || models != lastModels) {
+            if (creates < minCreates) minCreates = creates;
+            lastDvd = dvd;
+            lastModels = models;
+            lastProgress = t;
+        }
+        const bool ready = creates == 0 && dvd == 0 && player;
+        // A create can wait for something only a running scene provides: no
+        // progress for a second (and no load in flight) lets the scene start.
+        const bool stalled = dvd == 0 && ms(t - lastProgress) >= 1000.0f;
+        const bool timeout = ms(t - start) >= 10000.0f;
+        return ready ? Release::ready : timeout ? Release::timeout : stalled ? Release::stalled : Release::hold;
+    }
+};
 struct CurtainWarmup {
     unsigned pictures{}, worldPictures{}, readyPictures{};
     void observe(bool paintedWorld,bool idle,float loopMs){
@@ -36,7 +67,11 @@ struct CurtainWarmup {
         readyPictures=paintedWorld&&idle&&loopMs>0.0f&&loopMs<=50.0f?readyPictures+1:0;
     }
     bool ready() const { return readyPictures>=3; }
-    bool expired(float elapsedMs) const { return pictures>=45||elapsedMs>=4000.0f; }
+    // An SD burst can take more than 4 s in the first world draw. Allow
+    // the next frames to finish admission before opening, still bounded.
+    bool expired(float elapsedMs) const {
+        return pictures>=45 || elapsedMs>=12000.f || (pictures>=10 && elapsedMs>=4000.f);
+    }
 };
 // Called by the painter after the new scene's camera and background pass.
 void sceneTransitionPaintedWorld();

@@ -9,7 +9,7 @@ import shlex
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT/'Diagnostics/implementation-07/gd'
+OUT = ROOT/'Diagnostics/host/gd'
 
 
 def main():

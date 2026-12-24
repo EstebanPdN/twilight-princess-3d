@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline model preparation survey for zelda.twilight (Mac only, private data).
+"""Offline model preparation survey for zelda.twilight (runs on the Mac, reads your own game data).
 
 Answers, on the user's own disc data, what the asset extractor could prepare
 for the 3DS so models cost fewer draws at run time, without shipping bigger
@@ -8,7 +8,7 @@ runtime/gx_commands.cpp), and the test runs that command processor itself on
 every room display list to prove the counts and the triangle order.
 
   python3 -I Tools/3ds/model_prep.py --disc Build/perf30-data/zelda.twilight \\
-      --tools Build/alpha13/build-extractor --report Build/alpha13/build-extractor/model-prep.json [--test]
+      --tools Build/extractor --report Build/model-prep.json [--test]
   python3 -I Tools/3ds/model_prep.py --disc Build/perf30-data/zelda.twilight --skin \\
       [--detail /res/Object/Kmdl.arc ...]
 
@@ -34,8 +34,8 @@ NATIVE = ROOT / 'Source/platforms/3ds'
 AURORA = ROOT / 'Source/extern/aurora'
 RUNTIME = NATIVE / 'runtime'
 SKIN = [RUNTIME / 'skin_palette.hpp']
-HEADERS = [HERE / 'model_prep_bmd.hpp', HERE / 'model_prep_walk.hpp', RUNTIME / 'disc.hpp', RUNTIME / 'resource_archive.hpp']
-READERS = [RUNTIME / 'disc.cpp', RUNTIME / 'resource_archive.cpp']
+HEADERS = [HERE / 'model_prep_bmd.hpp', HERE / 'model_prep_walk.hpp', HERE / 'disc_image.hpp', RUNTIME / 'resource_archive.hpp']
+READERS = [HERE / 'disc_image.cpp', RUNTIME / 'resource_archive.cpp']
 PROCESSOR = [RUNTIME / 'gx_commands.cpp', RUNTIME / 'gx_vertex_decode.cpp', RUNTIME / 'gd_native.cpp',
              AURORA / 'lib/dolphin/gd/GDGeometry.cpp', AURORA / 'lib/gx/dl.cpp', AURORA / 'lib/gx/attr_fmt.cpp']
 PROCESSOR_HEADERS = [RUNTIME / 'gx_commands.hpp', RUNTIME / 'gx_batch_cache.hpp', RUNTIME / 'gx_compact_cache.hpp',

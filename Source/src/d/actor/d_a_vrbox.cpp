@@ -6,6 +6,9 @@
 #include "d/dolzel_rel.h" // IWYU pragma: keep
 
 #include "d/actor/d_a_vrbox.h"
+#if defined(__3DS__) && !defined(DUSK_PICA_GAME_DRAW)
+#include "../../../platforms/3ds/runtime/ordon_render.hpp"
+#endif
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
 #include "f_op/f_op_actor_mng.h"
 
@@ -59,6 +62,20 @@ static int daVrbox_Draw(vrbox_class* i_this) {
     }
 #endif
 
+#if defined(__3DS__) && !defined(DUSK_PICA_GAME_DRAW)
+    // Snapshot the same live colour the material received, never last frame's sky.
+    namespace ord = dusk::native::ordon;
+    if (ord::mode && dComIfGp_roomControl_getStayNo() == 0 &&
+        !strcmp(dComIfGp_getStartStageName(), "F_SP103") &&
+        soraModel_p->getModelData()->getMaterialNum() == 2 &&
+        !strcmp(soraModel_p->getModelData()->getMaterialName()->getName(0), "vr40_sora_m_v")) {
+        const auto& sky = g_env_light.vrbox_sky_col;
+        ord::red = sky.r;
+        ord::green = sky.g;
+        ord::blue = sky.b;
+        ord::pending = true;
+    }
+#endif
     dComIfGd_setListSky();
     mDoExt_modelUpdateDL(soraModel_p);
     dComIfGd_setList();

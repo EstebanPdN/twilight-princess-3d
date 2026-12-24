@@ -6,6 +6,8 @@
 #include "d/dolzel_rel.h" // IWYU pragma: keep
 
 #include "d/actor/d_a_e_dt.h"
+extern void duskCompareActorInput(int);
+
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
 #include "SSystem/SComponent/c_math.h"
 #include "Z2AudioLib/Z2Instances.h"
@@ -293,6 +295,9 @@ int daE_DT_c::draw() {
             material1->setMaterialMode(4);
             material1->getBlend()->setType(1);
         }
+#if defined(DUSK_PICA_GAME_DRAW)
+        mpSpitModel->setNativePixels(material1);
+#endif
         material1->getTevKColor(3)->a = mSpitFade[0] * 255.0f;
         fopAcM_setEffectMtx(this, model_data);
         mDoExt_modelUpdateDL(mpSpitModel);
@@ -798,8 +803,15 @@ bool daE_DT_c::checkBombEat() {
 }
 
 bool daE_DT_c::isShutterOpen() {
-    daAmiShutter_c* shutter;
+    daAmiShutter_c* shutter = NULL;
     fopAcM_SearchByName(fpcNm_Obj_AmiShutter_e, (fopAc_ac_c**)&shutter);
+#if defined(DUSK_TARGET_3DS)
+    // On synchronous loads the boss can execute inside create() before
+    // the room shutter has been registered. Starting the swing then loses
+    // all three egg events (14, 19, 24) while the shutter closes.
+    // Defer only that first decision, even in a room without a shutter.
+    if (!shutter && fpcM_IsCreating(fopAcM_GetID(this))) return true;
+#endif
     if (shutter != NULL && shutter->isShutterOpen()) {
         return true;
     } else {
@@ -1643,6 +1655,7 @@ void daE_DT_c::executeOpening() {
                 if (mTimer == 0) {
                     setBck(ANM_OP_DEMO_SWING, J3DFrameCtrl::EMode_NONE, 3.0f, 1.0f);
                     mMode = 2;
+                    duskCompareActorInput(2);
                     field_0x775 = cM_rndF(2.9f);
                 }
             } else {

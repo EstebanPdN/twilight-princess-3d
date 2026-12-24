@@ -3,9 +3,21 @@
 ; Native PICA vertex ABI from native/contracts.hpp; no source-platform state.
 ; u0..23 position palette,24..47 normal palette,48..51 viewProjection,
 ; u52 ambient RGB/lit, u53/55 light direction, u54/56 light RGB.
-; u57..62 native UV affine rows/source channels, u63 per-unit enable flags.
-; u64..66 complete native projective matrix; u67.x selects posed/object position.
-.fvec u[68]
+; u57..62 native UV affine rows/source channels (w: 0..2 UV set, 4 lit color),
+; u63 per-unit enable flags.
+; u64..66 complete native projective matrix; u67.x selects object (0), posed
+; position (1) or the normal in r9 (2).
+; u67.y enables projection, zw map positive view depth to a linear fog ramp.
+; u53/55.w selects a point source, u68/69 hold its distance coefficients.
+; u68.w > 0 lights the alpha too: 1 + ambient alpha, light alpha in the w of
+; each light colour row (u54/56/83/86/89/92).
+; u70 viewport equation and radial toggle. u71..80 radius and forward difference.
+; u81 optional material RGB and alpha, negative components retain vertex data.
+; u82..93 additional point lights (position/enable, color, falloff).
+; Position w = 2 marks a spot light: u12+2n direction, u13+2n coefficients
+; (palette rows the renderer leaves free for draws of four matrices or fewer).
+; u94 gain, reverse and square controls; u94.w the UV input of unit 0's warp offset. u71.zw maps curve to ramp or alpha.
+.fvec u[95]
 .in nativePosition v0
 .in nativeNormal v1
 .in nativeUv0 v2
@@ -34,7 +46,7 @@
     mul r3.x, k.z, v7.x
     mul r2.xyz, r2, r3.x
     add r0.xyz, r0, r2
-    cmp u[52].w, gt, gt, r15.x
+    cmp u[52].w, ne, ne, r15.x
     ifc cmp.x
         dp3 r2.x, u[a0.x+24], v1
         dp3 r2.y, u[a0.x+25], v1
@@ -48,25 +60,262 @@
     dp4 r8.z, u[50], r0
     dp4 r8.w, u[51], r0
     mul r10, k.z, v5
+    cmp u[81].x, ge, ge, r15.x
+    ifc cmp.x
+        mov r10.xyz, u[81]
+    .end
+    cmp u[81].w, ge, ge, r15.x
+    ifc cmp.x
+        mov r10.w, u[81].w
+    .end
     cmp u[52].w, gt, gt, r15.x
     ifc cmp.x
         mov r4, u[52]
+        ; r4.w gathers the lit alpha from u68.w (1 + ambient alpha) and each
+        ; light's alpha (colour row w); unread unless u68.w > 0.
+        mov r4.w, u[68].w
+        add r4.w, -k.y, r4.w
+        ; Instanced ambient color occupies the unused fourth column of
+        ; each normal palette matrix. Normal transforms use dp3 only.
+        cmp u[81].x, lt, lt, -r0.w
+        ifc cmp.x
+            cmp u[81].y, lt, lt, -r0.w
+            ifc cmp.x
+                ; Material and ambient both use the incoming vertex RGB.
+                mov r4.xyz, r10
+            .else
+                mov r4.x, u[a0.x+24].w
+                mov r4.y, u[a0.x+25].w
+                mov r4.z, u[a0.x+26].w
+            .end
+        .end
         dp3 r3.x, r1, r1
         cmp k.w, lt, lt, r3.x
         ifc cmp.x
             rsq r3.x, r3.x
             mul r1.xyz, r1, r3.x
-            dp3 r3.x, u[53], r1
+            cmp u[53].w, gt, gt, r15.x
+            ifc cmp.x
+                add r11.xyz, u[53], -r0
+                dp3 r12.z, r11, r11
+                max r12.z, k.w, r12.z
+                rsq r13.x, r12.z
+                mul r11.xyz, r11, r13.x
+                ; A point with w=0.5 has constant unit attenuation.
+                mov r13.y, k.y
+                cmp u[53].w, ge, ge, r0.w
+                ifc cmp.x
+                    mov r12.x, k.y
+                    mul r12.y, r12.z, r13.x
+                    dp3 r13.y, u[68], r12
+                    rcp r13.y, r13.y
+                    ; Spot term when u53.w = 2 (rows 12/13); 1 otherwise, no branch.
+                    mov r12.w, u[53].w
+                    slt r12.w, k.y, r12.w
+                    dp3 r12.y, u[12], r11
+                    max r12.y, k.x, r12.y
+                    mul r12.z, r12.y, r12.y
+                    dp3 r12.y, u[13], r12
+                    max r12.y, k.x, r12.y
+                    add r12.y, -k.y, r12.y
+                    mul r12.y, r12.y, r12.w
+                    add r12.y, k.y, r12.y
+                    mul r13.y, r13.y, r12.y
+                .end
+                dp3 r3.x, r11, r1
+                mul r3.x, r3.x, r13.y
+            .else
+                dp3 r3.x, u[53], r1
+            .end
             max r3.x, k.x, r3.x
-            mul r2.xyz, u[54], r3.x
-            add r4.xyz, r4, r2
-            dp3 r3.x, u[55], r1
+            mul r2, u[54], r3.x
+            add r4, r4, r2
+            cmp u[55].w, gt, gt, r15.x
+            ifc cmp.x
+                add r11.xyz, u[55], -r0
+                dp3 r12.z, r11, r11
+                max r12.z, k.w, r12.z
+                rsq r13.x, r12.z
+                mul r11.xyz, r11, r13.x
+                ; A point with w=0.5 has constant unit attenuation.
+                mov r13.y, k.y
+                cmp u[55].w, ge, ge, r0.w
+                ifc cmp.x
+                    mov r12.x, k.y
+                    mul r12.y, r12.z, r13.x
+                    dp3 r13.y, u[69], r12
+                    rcp r13.y, r13.y
+                    ; Spot term when u55.w = 2 (rows 14/15); 1 otherwise, no branch.
+                    mov r12.w, u[55].w
+                    slt r12.w, k.y, r12.w
+                    dp3 r12.y, u[14], r11
+                    max r12.y, k.x, r12.y
+                    mul r12.z, r12.y, r12.y
+                    dp3 r12.y, u[15], r12
+                    max r12.y, k.x, r12.y
+                    add r12.y, -k.y, r12.y
+                    mul r12.y, r12.y, r12.w
+                    add r12.y, k.y, r12.y
+                    mul r13.y, r13.y, r12.y
+                .end
+                dp3 r3.x, r11, r1
+                mul r3.x, r3.x, r13.y
+            .else
+                dp3 r3.x, u[55], r1
+            .end
             max r3.x, k.x, r3.x
-            mul r2.xyz, u[56], r3.x
-            add r4.xyz, r4, r2
+            mul r2, u[56], r3.x
+            add r4, r4, r2
+            ; More than two lights: each live point carries its own enable
+            ; in the position row. Short draws skip the whole extension.
+            cmp u[52].w, gt, gt, r0.w
+            ifc cmp.x
+                cmp u[82].w, gt, gt, r15.x
+                ifc cmp.x
+                    add r11.xyz, u[82], -r0
+                    dp3 r12.z, r11, r11
+                    max r12.z, k.w, r12.z
+                    rsq r13.x, r12.z
+                    mul r11.xyz, r11, r13.x
+                    ; A point with w=0.5 has constant unit attenuation.
+                    mov r13.y, k.y
+                    cmp u[82].w, ge, ge, r0.w
+                    ifc cmp.x
+                        mov r12.x, k.y
+                        mul r12.y, r12.z, r13.x
+                        dp3 r13.y, u[84], r12
+                        rcp r13.y, r13.y
+                        ; Spot term when u82.w = 2 (rows 16/17); 1 otherwise, no branch.
+                        mov r12.w, u[82].w
+                        slt r12.w, k.y, r12.w
+                        dp3 r12.y, u[16], r11
+                        max r12.y, k.x, r12.y
+                        mul r12.z, r12.y, r12.y
+                        dp3 r12.y, u[17], r12
+                        max r12.y, k.x, r12.y
+                        add r12.y, -k.y, r12.y
+                        mul r12.y, r12.y, r12.w
+                        add r12.y, k.y, r12.y
+                        mul r13.y, r13.y, r12.y
+                    .end
+                    dp3 r3.x, r11, r1
+                    mul r3.x, r3.x, r13.y
+                    max r3.x, k.x, r3.x
+                    mul r2, u[83], r3.x
+                    add r4, r4, r2
+                .end
+                cmp u[85].w, gt, gt, r15.x
+                ifc cmp.x
+                    add r11.xyz, u[85], -r0
+                    dp3 r12.z, r11, r11
+                    max r12.z, k.w, r12.z
+                    rsq r13.x, r12.z
+                    mul r11.xyz, r11, r13.x
+                    ; A point with w=0.5 has constant unit attenuation.
+                    mov r13.y, k.y
+                    cmp u[85].w, ge, ge, r0.w
+                    ifc cmp.x
+                        mov r12.x, k.y
+                        mul r12.y, r12.z, r13.x
+                        dp3 r13.y, u[87], r12
+                        rcp r13.y, r13.y
+                        ; Spot term when u85.w = 2 (rows 18/19); 1 otherwise, no branch.
+                        mov r12.w, u[85].w
+                        slt r12.w, k.y, r12.w
+                        dp3 r12.y, u[18], r11
+                        max r12.y, k.x, r12.y
+                        mul r12.z, r12.y, r12.y
+                        dp3 r12.y, u[19], r12
+                        max r12.y, k.x, r12.y
+                        add r12.y, -k.y, r12.y
+                        mul r12.y, r12.y, r12.w
+                        add r12.y, k.y, r12.y
+                        mul r13.y, r13.y, r12.y
+                    .end
+                    dp3 r3.x, r11, r1
+                    mul r3.x, r3.x, r13.y
+                    max r3.x, k.x, r3.x
+                    mul r2, u[86], r3.x
+                    add r4, r4, r2
+                .end
+                cmp u[88].w, gt, gt, r15.x
+                ifc cmp.x
+                    add r11.xyz, u[88], -r0
+                    dp3 r12.z, r11, r11
+                    max r12.z, k.w, r12.z
+                    rsq r13.x, r12.z
+                    mul r11.xyz, r11, r13.x
+                    ; A point with w=0.5 has constant unit attenuation.
+                    mov r13.y, k.y
+                    cmp u[88].w, ge, ge, r0.w
+                    ifc cmp.x
+                        mov r12.x, k.y
+                        mul r12.y, r12.z, r13.x
+                        dp3 r13.y, u[90], r12
+                        rcp r13.y, r13.y
+                        ; Spot term when u88.w = 2 (rows 20/21); 1 otherwise, no branch.
+                        mov r12.w, u[88].w
+                        slt r12.w, k.y, r12.w
+                        dp3 r12.y, u[20], r11
+                        max r12.y, k.x, r12.y
+                        mul r12.z, r12.y, r12.y
+                        dp3 r12.y, u[21], r12
+                        max r12.y, k.x, r12.y
+                        add r12.y, -k.y, r12.y
+                        mul r12.y, r12.y, r12.w
+                        add r12.y, k.y, r12.y
+                        mul r13.y, r13.y, r12.y
+                    .end
+                    dp3 r3.x, r11, r1
+                    mul r3.x, r3.x, r13.y
+                    max r3.x, k.x, r3.x
+                    mul r2, u[89], r3.x
+                    add r4, r4, r2
+                .end
+                cmp u[91].w, gt, gt, r15.x
+                ifc cmp.x
+                    add r11.xyz, u[91], -r0
+                    dp3 r12.z, r11, r11
+                    max r12.z, k.w, r12.z
+                    rsq r13.x, r12.z
+                    mul r11.xyz, r11, r13.x
+                    ; A point with w=0.5 has constant unit attenuation.
+                    mov r13.y, k.y
+                    cmp u[91].w, ge, ge, r0.w
+                    ifc cmp.x
+                        mov r12.x, k.y
+                        mul r12.y, r12.z, r13.x
+                        dp3 r13.y, u[93], r12
+                        rcp r13.y, r13.y
+                        ; Spot term when u91.w = 2 (rows 22/23); 1 otherwise, no branch.
+                        mov r12.w, u[91].w
+                        slt r12.w, k.y, r12.w
+                        dp3 r12.y, u[22], r11
+                        max r12.y, k.x, r12.y
+                        mul r12.z, r12.y, r12.y
+                        dp3 r12.y, u[23], r12
+                        max r12.y, k.x, r12.y
+                        add r12.y, -k.y, r12.y
+                        mul r12.y, r12.y, r12.w
+                        add r12.y, k.y, r12.y
+                        mul r13.y, r13.y, r12.y
+                    .end
+                    dp3 r3.x, r11, r1
+                    mul r3.x, r3.x, r13.y
+                    max r3.x, k.x, r3.x
+                    mul r2, u[92], r3.x
+                    add r4, r4, r2
+                .end
+            .end
         .end
-        min r4.xyz, k.y, r4
+        min r4, k.y, r4
         mul r10.xyz, r10, r4
+        ; GX ALPHA0 lit with the same lights (J3DModel.cpp): source alpha
+        ; times clamp(ambient alpha + sum of light alpha * the same terms).
+        cmp u[68].w, gt, gt, r15.x
+        ifc cmp.x
+            mul r10.w, r10.w, r4.w
+        .end
     .end
     ; Texture coordinates wait in r5, r6 and r7 for the single writes below.
     mov r5, k.xxyx
@@ -75,60 +324,217 @@
     mov r6.xy, v3
     mov r7, k.xxxx
     mov r7.xy, v4
+    ; A unit with u63 = 2 generates (S,T) from the normal (environment maps).
+    ; u63.w asks for it once, in r9: 1 posed by the palette's normal rows, 2
+    ; the vertex's own. As on the GameCube it is not normalized: a squashed
+    ; joint makes it long and it reaches the rim of the map.
+    cmp u[63].w, gt, gt, r15.x
+    ifc cmp.x
+        mov r9.xyz, v1
+        mov r9.w, k.y
+        cmp u[63].w, le, le, r9.w
+        ifc cmp.x
+            dp3 r9.x, u[a0.x+24], v1
+            dp3 r9.y, u[a0.x+25], v1
+            dp3 r9.z, u[a0.x+26], v1
+        .end
+    .end
     cmp u[63].x, gt, gt, r15.x
     ifc cmp.x
-        mov r14.xy, v2
         mov r14.z, k.y
-        cmp u[57].w, gt, gt, r15.x
+        cmp u[63].x, gt, gt, r14.z
         ifc cmp.x
-            mov r14.xy, v3
-            cmp u[57].w, gt, gt, r14.z
+            dp4 r5.x, u[57], r9
+            dp4 r5.y, u[58], r9
+        .else
+            mov r14.xy, v2
+            mov r14.z, k.y
+            cmp u[57].w, gt, gt, r15.x
             ifc cmp.x
-                mov r14.xy, v4
+                mov r14.xy, v3
+                cmp u[57].w, gt, gt, r14.z
+                ifc cmp.x
+                    mov r14.xy, v4
+                    ; Channel selector 4: (S,T) = lit color (R,G) (SRTG).
+                    add r14.w, r14.z, r14.z
+                    cmp u[57].w, gt, gt, r14.w
+                    ifc cmp.x
+                        mov r14.xy, r10
+                    .end
+                .end
             .end
+            dp3 r5.x, u[57], r14
+            dp3 r5.y, u[58], r14
         .end
-        dp3 r5.x, u[57], r14
-        dp3 r5.y, u[58], r14
     .end
     cmp u[63].y, gt, gt, r15.x
     ifc cmp.x
-        mov r14.xy, v2
         mov r14.z, k.y
-        cmp u[59].w, gt, gt, r15.x
+        cmp u[63].y, gt, gt, r14.z
         ifc cmp.x
-            mov r14.xy, v3
-            cmp u[59].w, gt, gt, r14.z
+            dp4 r6.x, u[59], r9
+            dp4 r6.y, u[60], r9
+        .else
+            mov r14.xy, v2
+            mov r14.z, k.y
+            cmp u[59].w, gt, gt, r15.x
             ifc cmp.x
-                mov r14.xy, v4
+                mov r14.xy, v3
+                cmp u[59].w, gt, gt, r14.z
+                ifc cmp.x
+                    mov r14.xy, v4
+                    ; Channel selector 4: (S,T) = lit color (R,G) (SRTG).
+                    add r14.w, r14.z, r14.z
+                    cmp u[59].w, gt, gt, r14.w
+                    ifc cmp.x
+                        mov r14.xy, r10
+                    .end
+                .end
             .end
+            dp3 r6.x, u[59], r14
+            dp3 r6.y, u[60], r14
         .end
-        dp3 r6.x, u[59], r14
-        dp3 r6.y, u[60], r14
     .end
     cmp u[63].z, gt, gt, r15.x
     ifc cmp.x
+        mov r14.z, k.y
+        cmp u[63].z, gt, gt, r14.z
+        ifc cmp.x
+            dp4 r7.x, u[61], r9
+            dp4 r7.y, u[62], r9
+        .else
+            mov r14.xy, v2
+            mov r14.z, k.y
+            cmp u[61].w, gt, gt, r15.x
+            ifc cmp.x
+                mov r14.xy, v3
+                cmp u[61].w, gt, gt, r14.z
+                ifc cmp.x
+                    mov r14.xy, v4
+                    ; Channel selector 4: (S,T) = lit color (R,G) (SRTG).
+                    add r14.w, r14.z, r14.z
+                    cmp u[61].w, gt, gt, r14.w
+                    ifc cmp.x
+                        mov r14.xy, r10
+                    .end
+                .end
+            .end
+            dp3 r7.x, u[61], r14
+            dp3 r7.y, u[62], r14
+        .end
+    .end
+    cmp u[67].y, gt, gt, r15.x
+    ifc cmp.x
+        mov r14.xyz, v0
+        mov r14.w, k.y
+        cmp u[67].x, gt, gt, r15.x
+        ifc cmp.x
+            mov r14, r0
+            ; u67.x = 2: the normal (w = 1) in r9 (MTX3x4 texgen).
+            cmp u[67].x, gt, gt, r0.w
+            ifc cmp.x
+                mov r14, r9
+            .end
+        .end
+        dp4 r5.x, u[64], r14
+        dp4 r5.y, u[65], r14
+        dp4 r5.z, u[66], r14
+    .end
+    ; u94.w = k + 1: unit 0's per-vertex warp offset o waits in UV input k
+    ; (renderer.cpp warpStream). It enters as S + o.Q, so the projection
+    ; gives S/Q + o, as the GX build's vertex route moved a projected unit.
+    cmp u[94].w, gt, gt, r15.x
+    ifc cmp.x
         mov r14.xy, v2
         mov r14.z, k.y
-        cmp u[61].w, gt, gt, r15.x
+        cmp u[94].w, gt, gt, r14.z
         ifc cmp.x
             mov r14.xy, v3
-            cmp u[61].w, gt, gt, r14.z
+            add r14.w, r14.z, r14.z
+            cmp u[94].w, gt, gt, r14.w
             ifc cmp.x
                 mov r14.xy, v4
             .end
         .end
-        dp3 r7.x, u[61], r14
-        dp3 r7.y, u[62], r14
+        mul r14.xy, r14, r5.z
+        add r5.xy, r5, r14
     .end
-    mov r14.xyz, v0
-    mov r14.w, k.y
-    cmp u[67].x, gt, gt, r15.x
+    ; For a motion mesh the rigid weight remains 255. The other bytes
+    ; carry two adjacent phase samples and the neutral level.
+    cmp v7.w, gt, gt, r15.x
     ifc cmp.x
-        mov r14, r0
+        mov r11.xyz, v7.yzww
+        dp3 r12.x, u[53], r11
+        mul r12.xy, u[54], r12.x
+        cmp u[67].y, gt, gt, r15.x
+        ifc cmp.x
+            mul r12.xy, r12, r5.z
+        .else
+            add r6.xy, r6, r12
+        .end
+        add r5.xy, r5, r12
     .end
-    dp4 r5.x, u[64], r14
-    dp4 r5.y, u[65], r14
-    dp4 r5.z, u[66], r14
+    cmp u[67].z, gt, gt, r15.x
+    ifc cmp.x
+        mul r13.w, u[67].z, -r0.z
+        cmp u[70].w, gt, gt, r15.x
+        ifc cmp.x
+            cmp r8.w, gt, gt, r15.x
+            ifc cmp.x
+                rcp r11.x, r8.w
+                mul r11.x, r11.x, r8.y
+                mul r11.x, u[70].x, r11.x
+                add r11.x, u[70].y, r11.x
+                max r11.y, r11.x, -r11.x
+                min r11.y, k.y, r11.y
+                add r11.y, k.y, -r11.y
+                mul r11.y, u[70].z, r11.y
+                flr r11.z, r11.y
+                mova a0.x, r11.z
+                mov r12, u[a0.x+71]
+                add r11.w, r11.y, -r11.z
+                mul r12.y, r12.y, r11.w
+                add r12.x, r12.x, r12.y
+                rcp r12.x, r12.x
+                mul r11.x, r11.x, r12.x
+                mul r11.x, r11.x, r11.x
+                add r11.x, k.y, r11.x
+                rsq r11.x, r11.x
+                rcp r11.x, r11.x
+                mul r13.w, r13.w, r11.x
+            .end
+        .end
+        add r13.w, u[67].w, r13.w
+        cmp u[94].x, gt, gt, r15.x
+        ifc cmp.x
+            max r13.w, k.x, r13.w
+            min r13.w, k.y, r13.w
+            cmp u[94].y, gt, gt, r15.x
+            ifc cmp.x
+                add r13.w, k.y, -r13.w
+            .end
+            cmp u[94].z, gt, gt, r15.x
+            ifc cmp.x
+                mul r13.w, r13.w, r13.w
+            .end
+            mul r13.w, u[94].x, -r13.w
+            ex2 r13.w, r13.w
+            cmp u[94].y, le, le, r15.x
+            ifc cmp.x
+                add r13.w, k.y, -r13.w
+            .end
+            mul r13.w, u[71].z, r13.w
+            add r13.w, u[71].w, r13.w
+        .end
+        cmp u[81].w, gt, gt, r0.w
+        ifc cmp.x
+            max r13.w, k.x, r13.w
+            min r10.w, k.y, r13.w
+        .else
+            mov r7.x, r13.w
+            mov r7.y, k.x
+        .end
+    .end
     ; Outputs: the console PICA takes each component of each output register
     ; exactly once. One left unwritten stopped it on every vertex (gx_rigid,
     ; 2026-11-13); a later second write is ignored or stops it too (3dbrew,

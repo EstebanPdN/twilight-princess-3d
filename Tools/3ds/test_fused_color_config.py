@@ -25,7 +25,10 @@ def main():
         source=(N/'runtime/game_startup.cpp').read_text()
         start=source.index('    const bool fusedColorCopy=readFusedColorCopyConfigFromSd();')
         end=source.index('\n',source.index('if(!configureGxTextureCache(',start))+1
-        (out/'startup_cache.inc').write_text(source[start:end])
+        # Extract the switch read and the actual configure call. Other SD
+        # feature switches between them have separate fixtures.
+        call=source.rindex('\n',start,end-1)+1
+        (out/'startup_cache.inc').write_text(source[start:source.index('\n',start)+1]+source[call:end])
         run('build',['clang++','-std=c++20','-O1','-g','-Wall','-Wextra','-Werror',
             '-fsanitize=address,undefined','-fno-omit-frame-pointer','-I'+str(out),
             N/'runtime/fused_color_config.cpp',N/'tests/fused_color_config_test.cpp','-o',out/'test'])
@@ -33,7 +36,7 @@ def main():
             ('suffix',b'enabled=1\nX'),('crlf',b'enabled=1\r\n'),('nul',b'enabled=1\x00'),
             ('large',b'enabled=1\n'+bytes(4096)),('missing',None),('unreadable',False)]
         for name,token in cases:
-            cwd=out/name;sd=cwd/'sdmc:/3ds/dusklight';sd.mkdir(parents=True);path=sd/'fused-color-copy.txt'
+            cwd=out/name;sd=cwd/'sdmc:/3ds/zeldatp';sd.mkdir(parents=True);path=sd/'fused-color-copy.txt'
             if token is False:path.mkdir()
             elif token is not None:path.write_bytes(token)
             run(name,[out/'test','on' if name=='on' else 'off'],cwd)

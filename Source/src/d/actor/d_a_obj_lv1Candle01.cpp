@@ -7,6 +7,9 @@
 #include "d/actor/d_a_obj_lv1Candle01.h"
 #include "d/d_com_inf_game.h"
 #include "f_pc/f_pc_name.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "m_Do/m_Do_lib.h"
+#endif
 
 static daLv1Cdl01_HIO_c l_HIO;
 
@@ -188,6 +191,19 @@ int daLv1Cdl01_c::Execute(Mtx** param_0) {
 }
 
 int daLv1Cdl01_c::Draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // This profile builds a scaled custom box in create(), but it does not
+    // enable actor culling. One torch in D_MN05/9 sits at z = -9999629.
+    // Clip the rigid housing before either draw path builds its palette.
+    // Execute still owns the flame, light, sound and hit cylinder.
+    if (auto* view = dComIfGd_getView()) {
+        Mtx modelView;
+        MTXConcat(j3dSys.getViewMtx(), mpModel->getBaseTRMtx(), modelView);
+        if (mDoLib_clipper::withFar(view->far_).clip(modelView, &cull.box.max, &cull.box.min)) {
+            return true;
+        }
+    }
+#endif
     g_env_light.settingTevStruct(0x40, &current.pos, &tevStr);
     g_env_light.setLightTevColorType_MAJI(mpModel, &tevStr);
     dComIfGd_setListBG();

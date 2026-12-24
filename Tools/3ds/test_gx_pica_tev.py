@@ -14,8 +14,9 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+SDK = Path(os.environ.get('DUSK_SDK_SOURCES', ROOT / 'Upstream/extracted')).resolve()
 SOURCE = ROOT / "Source/platforms/3ds"
-OUT = ROOT / "Diagnostics/implementation-05/gx-pica-tev"
+OUT = ROOT / "Diagnostics/host/gx-pica-tev"
 
 
 def digest(path):
@@ -27,7 +28,7 @@ def main():
     receipt_path = OUT / "results.json"
     receipt_path.write_text(json.dumps({"status": "running; prior result superseded"}) + "\n")
     compiler = shutil.which("clang++")
-    arm_compiler = Path("/opt/devkitpro/devkitARM/bin/arm-none-eabi-g++")
+    arm_compiler = Path((os.environ.get('DEVKITPRO') or '/opt/devkitpro')+"/devkitARM/bin/arm-none-eabi-g++")
     if not compiler or not arm_compiler.is_file():
         receipt_path.write_text(json.dumps({"status": "fail", "error": "Host clang++ and devkitARM required"}) + "\n")
         return 1
@@ -50,8 +51,8 @@ def main():
     options = {"ASAN_OPTIONS": "halt_on_error=1:abort_on_error=1",
                "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"}
     primary_paths = [ROOT / "Source/libs/JSystem/src/J2DGraph/J2DPicture.cpp",
-                     ROOT / "Upstream/extracted/citro3d-1.7.1/include/c3d/texenv.h",
-                     ROOT / "Upstream/extracted/citro3d-1.7.1/source/texenv.c"]
+                     SDK / "citro3d-1.7.1/include/c3d/texenv.h",
+                     SDK / "citro3d-1.7.1/source/texenv.c"]
     receipt = {
         "status": "running", "origin": "synthetic host execution and ARM compile only",
         "started_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -59,7 +60,7 @@ def main():
         "arm_compiler": subprocess.check_output([str(arm_compiler), "--version"], text=True).strip(),
         "build_commands": commands, "run_command": run_command, "sanitizer_environment": options,
         "input_sha256": before,
-        "primary_source_sha256": {str(p.relative_to(ROOT)): digest(p) for p in primary_paths},
+        "primary_source_sha256": {p.name: digest(p) for p in primary_paths},
         "primary_sources": ["https://github.com/devkitPro/citro3d/blob/v1.7.1/include/c3d/texenv.h",
                             "https://github.com/devkitPro/citro3d/blob/v1.7.1/source/texenv.c",
                             "https://gist.github.com/profi200/e31df7d31b8c2cdccc0608aaa71681fc"],

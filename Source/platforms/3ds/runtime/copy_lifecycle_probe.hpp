@@ -8,10 +8,10 @@ struct ColorCopyPlan;
 void observeCopyLifecycleResidency(std::uint64_t,const ColorCopyPlan&,bool depth,bool indexed,std::size_t snapshotBytes);
 namespace copyprobe {
 inline bool enabled{}; // Every runtime hook checks this before scanning or calling.
-inline constexpr char optionPath[]="sdmc:/3ds/dusklight/copy-lifecycle-probe.txt";
-inline constexpr char reportPath[]="sdmc:/3ds/dusklight/copy-lifecycle-probe.log";
-inline constexpr char recoveryPath[]="sdmc:/3ds/dusklight/copy-lifecycle-probe.log.previous";
-inline constexpr char stagingPath[]="sdmc:/3ds/dusklight/copy-lifecycle-probe.log.tmp";
+inline constexpr char optionPath[]="sdmc:/3ds/zeldatp/copy-lifecycle-probe.txt";
+inline constexpr char reportPath[]="sdmc:/3ds/zeldatp/copy-lifecycle-probe.log";
+inline constexpr char recoveryPath[]="sdmc:/3ds/zeldatp/copy-lifecycle-probe.log.previous";
+inline constexpr char stagingPath[]="sdmc:/3ds/zeldatp/copy-lifecycle-probe.log.tmp";
 inline constexpr char optionValue[]="copy-lifecycle-v1\n";
 inline constexpr unsigned imageCapacity=16,eventCapacity=192;
 inline constexpr std::size_t reportLimit=128*1024;

@@ -52,9 +52,18 @@ void COutFontSet_c::drawFont(J2DTextBox* i_textbox, u8 i_type, f32 i_posX, f32 i
 COutFont_c::COutFont_c(u8 param_0) {
     field_0x242 = param_0;
 
+#if defined(DUSK_TARGET_3DS)
+    // One block for the 35 sets: every message window and prompt makes them and
+    // gives them back, and each block of its own costs a walk of the heap's lists.
+    COutFontSet_c* sets = JKR_NEW_ARRAY(COutFontSet_c, ARRAY_SIZE(mpOfs));
+    for (int i = 0; i < 35; i++) {
+        mpOfs[i] = &sets[i];
+    }
+#else
     for (int i = 0; i < 35; i++) {
         mpOfs[i] = JKR_NEW COutFontSet_c();
     }
+#endif
 
     for (int i = 0; i < 70; i++) {
         mpPane[i] = NULL;
@@ -69,8 +78,13 @@ COutFont_c::COutFont_c(u8 param_0) {
 }
 
 COutFont_c::~COutFont_c() {
+#if defined(DUSK_TARGET_3DS)
+    JKR_DELETE_ARRAY(mpOfs[0]);
+#endif
     for (int i = 0; i < 35; i++) {
+#if !defined(DUSK_TARGET_3DS)
         JKR_DELETE(mpOfs[i]);
+#endif
         mpOfs[i] = NULL;
     }
 
@@ -463,7 +477,7 @@ void COutFont_c::draw(J2DTextBox* i_textbox, f32 param_1, f32 param_2, f32 param
                 }
                 case 9:
                     if (sp256[type] == field_0x1b4[type]) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
                         dusk::vdt::advance_looping_frame(field_0x1b4[type], 1.0f, 80.0f);
 #else
                         field_0x1b4[type]++;
@@ -486,7 +500,7 @@ void COutFont_c::draw(J2DTextBox* i_textbox, f32 param_1, f32 param_2, f32 param
                     break;
                 case 14:
                     if (sp256[type] == field_0x1b4[type]) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
                         dusk::vdt::advance_looping_frame(field_0x1b4[type], 1.0f, 20.0f);
 #else
                         field_0x1b4[type]++;
@@ -500,7 +514,7 @@ void COutFont_c::draw(J2DTextBox* i_textbox, f32 param_1, f32 param_2, f32 param
                     break;
                 case 15:
                     if (sp256[type] == field_0x1b4[type]) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
                         dusk::vdt::advance_looping_frame(field_0x1b4[type], 1.0f, 20.0f);
 #else
                         field_0x1b4[type]++;
@@ -514,7 +528,7 @@ void COutFont_c::draw(J2DTextBox* i_textbox, f32 param_1, f32 param_2, f32 param
                     break;
                 case 16:
                     if (sp256[type] == field_0x1b4[type]) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
                         dusk::vdt::advance_looping_frame(field_0x1b4[type], 1.0f, 20.0f);
 #else
                         field_0x1b4[type]++;
@@ -528,7 +542,7 @@ void COutFont_c::draw(J2DTextBox* i_textbox, f32 param_1, f32 param_2, f32 param
                     break;
                 case 17:
                     if (sp256[type] == field_0x1b4[type]) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
                         dusk::vdt::advance_looping_frame(field_0x1b4[type], 1.0f, 20.0f);
 #else
                         field_0x1b4[type]++;
@@ -542,7 +556,7 @@ void COutFont_c::draw(J2DTextBox* i_textbox, f32 param_1, f32 param_2, f32 param
                     break;
                 case 18:
                     if (sp256[type] == field_0x1b4[type]) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
                         dusk::vdt::advance_looping_frame(field_0x1b4[type], 1.0f, 40.0f);
 #else
                         field_0x1b4[type]++;
@@ -561,7 +575,7 @@ void COutFont_c::draw(J2DTextBox* i_textbox, f32 param_1, f32 param_2, f32 param
                     break;
                 case 19:
                     if (sp256[type] == field_0x1b4[type]) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
                         dusk::vdt::advance_looping_frame(field_0x1b4[type], 1.0f, 40.0f);
 #else
                         field_0x1b4[type]++;
@@ -599,7 +613,7 @@ void COutFont_c::draw(J2DTextBox* i_textbox, f32 param_1, f32 param_2, f32 param
                 case 20:
                 case 21:
                 case 22:
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
                     dusk::vdt::advance_looping_frame(field_0x1b4[type], 1.0f, 28.0f);
 #else
                     field_0x1b4[type]++;
@@ -613,7 +627,7 @@ void COutFont_c::draw(J2DTextBox* i_textbox, f32 param_1, f32 param_2, f32 param
                     break;
                 case 25:  // some issues in here, 2020
                     if (sp256[type] == field_0x1b4[type]) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
                         dusk::vdt::advance_looping_frame(field_0x1b4[type], 1.0f, 18.0f);
 #else
                         field_0x1b4[type]++;
@@ -697,7 +711,7 @@ void COutFont_c::draw(J2DTextBox* i_textbox, f32 param_1, f32 param_2, f32 param
                 case 67:
                 case 68:
                     if (sp256[type] == field_0x1b4[type]) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
                         dusk::vdt::advance_looping_frame(field_0x1b4[type], 1.0f, 40.0f);
 #else
                         field_0x1b4[type]++;
@@ -720,7 +734,7 @@ void COutFont_c::draw(J2DTextBox* i_textbox, f32 param_1, f32 param_2, f32 param
                 case 59:
                 case 60:
                     if (sp256[type] == field_0x1b4[type]) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
                         dusk::vdt::advance_looping_frame(field_0x1b4[type], 1.0f, 40.0f);
 #else
                         field_0x1b4[type]++;
@@ -734,7 +748,7 @@ void COutFont_c::draw(J2DTextBox* i_textbox, f32 param_1, f32 param_2, f32 param
                     break;
                 case 62:
                     if (sp256[type] == field_0x1b4[type]) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
                         dusk::vdt::advance_looping_frame(field_0x1b4[type], 1.0f, 10.0f);
 #else
                         field_0x1b4[type]++;

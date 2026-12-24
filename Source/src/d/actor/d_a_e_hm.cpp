@@ -375,6 +375,12 @@ int daE_HM_c::W_MoveCheckWall() {
     s16 unkFloat1;
     s16 unkFloat2;
 
+    #if AVOID_UB
+    // Past the edge of the wall the original turns to the values of two registers, one an address.
+    unkFloat1 = field_0x5cc.z;
+    unkFloat2 = field_0x5cc.x;
+    #endif
+
     cXyz unkXyz1(0.0f, -100.0f, speedF * 3.0f);
     cXyz unkXyz2(0.0f, 100.0f, 0.0f);
 

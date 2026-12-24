@@ -9,11 +9,18 @@
 #include <global.h>
 #if defined(DUSK_TARGET_3DS)
 #include <dolphin/os.h>
+#include "SSystem/SComponent/c_rad2s.h"
 #else
 #include "dusk/logging.h"
 #endif
 
 s16 cM_rad2s(f32 rad) {
+#if defined(DUSK_TARGET_3DS)
+    s16 angle;
+    if (cM_rad2sQuick(rad, &angle)) {
+        return angle;
+    }
+#endif
     s32 s = (std::fmod(rad, 2 * M_PI) * (0x8000 / M_PI));
     if (s < -0x8000) {
         s += 0x10000;
@@ -128,6 +135,12 @@ u16 U_GetAtanTable(f32 f0, f32 f1) {
     return atntable[idx];
 }
 
+#if defined(DUSK_TARGET_3DS)
+const u16* cM_atanTable() {
+    return atntable;
+}
+#endif
+
 s16 cM_atan2s(f32 y, f32 x) {
     u32 ret;
     if (cM3d_IsZero(y)) {
@@ -194,6 +207,8 @@ void cM_initRnd(int s0, int s1, int s2) {
 #include "d/d_native_logic.h"
 #include <dolphin/ppc_math.h>
 #include <cstring>
+#include <cstdint>
+#include <cstdio>
 
 // Native New 3DS (logic.txt math): fabsf(fmodf(x, 1.0)) without the libm
 // call. x is a sum of three fractions (|x| < 3); a float's fractional part
@@ -223,7 +238,55 @@ static f32 cM_rndFraction(f32 x) {
  * Gets a random value
  * @return a random value
  */
-f32 cM_rnd() {
+#if defined(DUSK_TARGET_3DS)
+// Test only (rnd-trace.txt "from=N to=M"): counts the callers of the first
+// generator per picture so two builds that drift apart can be compared.
+bool dusk_rnd_trace_on;
+namespace {
+struct RndTraceSlot {
+    const void* at;
+    unsigned count;
+};
+RndTraceSlot s_rndTrace[96];
+unsigned s_rndTraceUsed, s_rndTraceLost;
+void rndTraceNote(const void* at) {
+    for (unsigned i = 0; i < s_rndTraceUsed; ++i) {
+        if (s_rndTrace[i].at == at) {
+            ++s_rndTrace[i].count;
+            return;
+        }
+    }
+    if (s_rndTraceUsed < sizeof(s_rndTrace) / sizeof(s_rndTrace[0])) {
+        s_rndTrace[s_rndTraceUsed++] = {at, 1};
+    } else {
+        ++s_rndTraceLost;
+    }
+}
+}  // namespace
+void cM_rndTraceFlush(unsigned picture) {
+    if (s_rndTraceUsed == 0 && s_rndTraceLost == 0) {
+        return;
+    }
+    // OSReport formats into 256 bytes: 12 callers per line.
+    for (unsigned first = 0; first == 0 || first < s_rndTraceUsed; first += 12) {
+        char line[240];
+        int used = snprintf(line, sizeof(line), "Native rnd trace picture=%u lost=%u part=%u:", picture,
+                            s_rndTraceLost, first / 12);
+        for (unsigned i = first; i < s_rndTraceUsed && i < first + 12; ++i) {
+            used += snprintf(line + used, sizeof(line) - used, " %08lx:%u",
+                             (unsigned long)(uintptr_t)s_rndTrace[i].at, s_rndTrace[i].count);
+        }
+        OSReport("%s\n", line);
+    }
+    s_rndTraceUsed = s_rndTraceLost = 0;
+}
+#define DUSK_RND_TRACE() \
+    do { if (dusk_rnd_trace_on) rndTraceNote(__builtin_return_address(0)); } while (0)
+#else
+#define DUSK_RND_TRACE() do {} while (0)
+#endif
+
+static inline f32 cM_rndCore() {
     r0 = (r0 * 171) % 30269;
     r1 = (r1 * 172) % 30307;
     r2 = (r2 * 170) % 30323;
@@ -232,14 +295,115 @@ f32 cM_rnd() {
     return DUSK_RND_FRACTION(var_f31);
 }
 
+f32 cM_rnd() {
+    DUSK_RND_TRACE();
+    return cM_rndCore();
+}
+
 /**
  * Gets a random value between 0 and a given upper bound
  * @param max The upper bound the random value can be
  * @return a random value between 0 and `max`
  */
 f32 cM_rndF(f32 max) {
-    return cM_rnd() * max;
+    DUSK_RND_TRACE();
+    return cM_rndCore() * max;
 }
+
+#if defined(DUSK_TARGET_3DS)
+// One state r of a generator below its prime: (r * factor) % prime is the upper
+// half of a product (step is 2^32 * factor / prime, rounded up), and r / prime
+// is the product with the reciprocal in double. Both hold for every state
+// (Tools/3ds/test_repeated_work.py mist and snow).
+static inline f32 rndState(u32& r, u32 step, u32 prime, f64 reciprocal) {
+    r = u32((u64(r * step) * prime) >> 32);
+    return f32(f64(s32(r)) * reciprocal);
+}
+
+static inline f32 rndSum(u32& a, u32& b, u32& c) {
+    const f32 x = rndState(a, 24263749u, 30269, 1.0 / 30269.0);
+    const f32 y = rndState(b, 24375042u, 30307, 1.0 / 30307.0);
+    const f32 z = rndState(c, 24078899u, 30323, 1.0 / 30323.0);
+    return x + y + z;
+}
+
+void cM_rndFList(f32* o_list, int i_count, f32 max, f32 add) {
+    u32 a = r0, b = r1, c = r2;
+    if (dusk_native_rnd_mode != dNativeLogic::On || dusk_rnd_trace_on || a >= 30269 || b >= 30307 || c >= 30323) {
+        for (int i = 0; i < i_count; i++) {
+            o_list[i] = cM_rndF(max) + add;
+        }
+        return;
+    }
+    dNativeLogic::census.rndCalls += i_count;
+    // Four at a time: each waits on a chain of sums the others can fill.
+    for (; i_count >= 4; i_count -= 4, o_list += 4) {
+        f32 x[4];
+#pragma GCC unroll 4
+        for (int i = 0; i < 4; i++) {
+            x[i] = rndSum(a, b, c);
+        }
+#pragma GCC unroll 4
+        for (int i = 0; i < 4; i++) {
+            o_list[i] = fabsf(x[i] - (f32)(s32)x[i]) * max + add;
+        }
+    }
+    for (; i_count > 0; i_count--) {
+        const f32 x = rndSum(a, b, c);
+        *o_list++ = fabsf(x - (f32)(s32)x) * max + add;
+    }
+    r0 = a;
+    r1 = b;
+    r2 = c;
+}
+
+// The number N draws on: a single step with the factor's power, so that none of
+// several numbers waits for the one before it.
+template <int N>
+static inline f32 rndSumAfter(u32& a, u32& b, u32& c) {
+    constexpr auto step = [](u32 factor, u32 prime) {
+        u32 power = 1;
+        for (int i = 0; i < N; i++) {
+            power = power * factor % prime;
+        }
+        return u32(((u64(power) << 32) + prime - 1) / prime);
+    };
+    constexpr u32 stepA = step(171, 30269), stepB = step(172, 30307), stepC = step(170, 30323);
+    const f32 x = rndState(a, stepA, 30269, 1.0 / 30269.0);
+    const f32 y = rndState(b, stepB, 30307, 1.0 / 30307.0);
+    const f32 z = rndState(c, stepC, 30323, 1.0 / 30323.0);
+    return x + y + z;
+}
+
+void cM_rndFours(f32 (*o_list)[3], int i_count, const void* i_ahead, int i_step) {
+    u32 a = r0, b = r1, c = r2;
+    if (dusk_native_rnd_mode != dNativeLogic::On || dusk_rnd_trace_on || a >= 30269 || b >= 30307 || c >= 30323) {
+        for (int i = 0; i < i_count; i++) {
+            cM_rnd();
+            for (int j = 0; j < 3; j++) {
+                o_list[i][j] = cM_rnd();
+            }
+        }
+        return;
+    }
+    dNativeLogic::census.rndCalls += 4 * i_count;
+    const char* ahead = (const char*)i_ahead;
+    for (; i_count > 0; i_count--, o_list++, ahead += i_step) {
+        __builtin_prefetch(ahead);
+        __builtin_prefetch(ahead + 32);
+        u32 a2 = a, b2 = b, c2 = c, a3 = a, b3 = b, c3 = c;
+        const f32 x = rndSumAfter<2>(a2, b2, c2);
+        const f32 y = rndSumAfter<3>(a3, b3, c3);
+        const f32 z = rndSumAfter<4>(a, b, c);
+        (*o_list)[0] = x - (f32)(s32)x;  // none is below zero
+        (*o_list)[1] = y - (f32)(s32)y;
+        (*o_list)[2] = z - (f32)(s32)z;
+    }
+    r0 = a;
+    r1 = b;
+    r2 = c;
+}
+#endif
 
 /**
  * Gets a random value between given bounds
@@ -247,7 +411,8 @@ f32 cM_rndF(f32 max) {
  * @return a random value between -`max` and +`max`
  */
 f32 cM_rndFX(f32 max) {
-    return max * (cM_rnd() - 0.5f) * 2.0f;
+    DUSK_RND_TRACE();
+    return max * (cM_rndCore() - 0.5f) * 2.0f;
 }
 
 static s32 r02;

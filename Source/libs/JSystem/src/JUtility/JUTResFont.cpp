@@ -10,6 +10,11 @@
 #include "dusk/version.hpp"
 #if defined(DUSK_TARGET_3DS)
 #include "../../../../platforms/3ds/runtime/font_pages.hpp"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/J2DGraph/J2DNative.h"
+#endif
+#include "helpers/native_gx_free.h"
+#include "helpers/native_texobj.h"
 static constexpr int nativeAtlasPage = -2;
 #endif
 
@@ -96,11 +101,11 @@ void JUTResFont::initJoinedTexture() {
     }
 
     mJoinedTextureHeight = block.textureHeight * pageCount;
-    GXInitTexObj(&mJoinedTextureObject, block.data, block.textureWidth,
+    dtexobj::init(&mJoinedTextureObject, block.data, block.textureWidth,
        mJoinedTextureHeight, static_cast<GXTexFmt>(block.textureFormat.host()),
        GX_CLAMP, GX_CLAMP, false);
 
-    GXInitTexObjLOD(&mJoinedTextureObject, GX_LINEAR, GX_LINEAR, 0.0f, 0.0f, 0.0f, 0U, 0U, GX_ANISO_1);
+    dtexobj::initLOD(&mJoinedTextureObject, GX_LINEAR, GX_LINEAR, 0.0f, 0.0f, 0.0f, 0U, 0U, GX_ANISO_1);
 }
 #endif
 
@@ -219,6 +224,10 @@ void JUTResFont::setBlock() {
 }
 
 void JUTResFont::setGX() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native text: the program of the glyph draws (J2DNative.cpp).
+    j2dnative::setTextFont(0, 0xffffffff);
+#else
     GXSetNumChans(1);
     GXSetNumTevStages(1);
     GXSetNumTexGens(1);
@@ -234,9 +243,14 @@ void JUTResFont::setGX() {
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
     GXSetVtxDesc(GX_VA_CLR0, GX_DIRECT);
     GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+#endif
 }
 
 void JUTResFont::setGX(JUtility::TColor col1, JUtility::TColor col2) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    j2dnative::setTextFont(col1, col2);
+    return;
+#else
     if (col1 == 0 && col2 == -1) {
         setGX();
     } else {
@@ -266,6 +280,7 @@ void JUTResFont::setGX(JUtility::TColor col1, JUtility::TColor col2) {
         GXSetVtxDesc(GX_VA_CLR0, GX_DIRECT);
         GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
     }
+#endif
 }
 
 f32 JUTResFont::drawChar_scale(f32 pos_x, f32 pos_y, f32 scale_x, f32 scale_y, int str_int,
@@ -337,6 +352,17 @@ f32 JUTResFont::drawChar_scale(f32 pos_x, f32 pos_y, f32 scale_x, f32 scale_y, i
         return retval;
     }
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    {
+        // A glyph without a batch: a batch of one from the page loaded last.
+        dusk::native::FontBatch single;
+        single.selectTexture(mNativeImage.texels, mNativeImage.format, mNativeImage.width, mNativeImage.height,
+                             mNativeImage.mutablePixels);
+        single.append({x1,y1,x2,y2,
+            {u32(mColor1),u32(mColor2),u32(mColor3),u32(mColor4)},
+            {u16(u1),u16(v1),u16(u2),u16(v2)}});
+    }
+#else
     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
 
     // Bottom Left
@@ -359,24 +385,29 @@ f32 JUTResFont::drawChar_scale(f32 pos_x, f32 pos_y, f32 scale_x, f32 scale_y, i
     GXColor1u32(mColor3);
     GXTexCoord2u16(u1, v2);
     GXEnd();
+#endif
 
 #if TARGET_PC
     if (!context) {
         popDrawState();
     }
 #else
-    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_S16, 0);
+    DUSK_GX_ONLY(GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_S16, 0));
 #endif
     return retval;
 }
 
 #if TARGET_PC
 void JUTResFont::pushDrawState() {
+#if !defined(DUSK_PICA_GAME_DRAW)
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+#endif
 }
 
 void JUTResFont::popDrawState() {
+#if !defined(DUSK_PICA_GAME_DRAW)
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_S16, 0);
+#endif
 }
 #endif
 
@@ -542,15 +573,23 @@ void JUTResFont::loadImage(int code, GXTexMapID id FONT_DRAW_CTX){
                 mNativeAtlasChecked = true;
                 if (mNativeAtlasImage) {
                     constexpr auto size = dusk::native::FontAtlas::size;
-                    GXInitTexObj(&mJoinedTextureObject, mNativeAtlasImage, size, size,
+                    dtexobj::init(&mJoinedTextureObject, mNativeAtlasImage, size, size,
                                  GX_TF_I4, GX_CLAMP, GX_CLAMP, false);
-                    GXInitTexObjLOD(&mJoinedTextureObject, GX_LINEAR, GX_LINEAR,
+                    dtexobj::initLOD(&mJoinedTextureObject, GX_LINEAR, GX_LINEAR,
                                     0, 0, 0, 0, 0, GX_ANISO_1);
                 }
             }
             if (mNativeAtlasImage) {
-                if (context->nativeBatch.selectTexture(mNativeAtlasImage))
+#if defined(DUSK_PICA_GAME_DRAW)
+                context->nativeBatch.selectTexture(mNativeAtlasImage, GX_TF_I4, dusk::native::FontAtlas::size,
+                                                   dusk::native::FontAtlas::size);
+                mNativeImage = {mNativeAtlasImage, GX_TF_I4, dusk::native::FontAtlas::size,
+                                dusk::native::FontAtlas::size, false};
+#else
+                if (context->nativeBatch.selectTexture(mNativeAtlasImage, GX_TF_I4, dusk::native::FontAtlas::size,
+                                                       dusk::native::FontAtlas::size))
                     GXLoadTexObj(&mJoinedTextureObject, id);
+#endif
                 mWidth += dusk::native::FontAtlas::pageX(pageIdx);
                 mHeight += dusk::native::FontAtlas::pageY(pageIdx);
                 mTexPageIdx = nativeAtlasPage;
@@ -560,7 +599,12 @@ void JUTResFont::loadImage(int code, GXTexMapID id FONT_DRAW_CTX){
         }
         // Submit the old page before registration can recycle its native image.
         const void* image=&mpGlyphBlocks[i]->data[pageIdx * texSize];
-        const bool bindPage=!context||context->nativeBatch.selectTexture(image);
+        const bool bindPage=!context||context->nativeBatch.selectTexture(image, u16(mpGlyphBlocks[i]->textureFormat),
+                                                                         mpGlyphBlocks[i]->textureWidth, mpGlyphBlocks[i]->textureHeight);
+#if defined(DUSK_PICA_GAME_DRAW)
+        mNativeImage = {image, unsigned(u16(mpGlyphBlocks[i]->textureFormat)), mpGlyphBlocks[i]->textureWidth,
+                        mpGlyphBlocks[i]->textureHeight, false};
+#endif
 #endif
         if (pageIdx != mTexPageIdx || i != field_0x66)
         {
@@ -570,11 +614,11 @@ void JUTResFont::loadImage(int code, GXTexMapID id FONT_DRAW_CTX){
                 OSPanic(__FILE__,__LINE__,"Native font page registration failed");
 #endif
             void* pImg = &mpGlyphBlocks[i]->data[pageIdx * mpGlyphBlocks[i]->textureSize];
-            GXInitTexObj(&mTexObj, pImg, mpGlyphBlocks[i]->textureWidth,
+            dtexobj::init(&mTexObj, pImg, mpGlyphBlocks[i]->textureWidth,
                          mpGlyphBlocks[i]->textureHeight, (GXTexFmt)(u16)mpGlyphBlocks[i]->textureFormat,
                          GX_CLAMP, GX_CLAMP, 0);
 
-            GXInitTexObjLOD(&mTexObj, GX_LINEAR, GX_LINEAR, 0.0f, 0.0f, 0.0f, 0U, 0U, GX_ANISO_1);
+            dtexobj::initLOD(&mTexObj, GX_LINEAR, GX_LINEAR, 0.0f, 0.0f, 0.0f, 0U, 0U, GX_ANISO_1);
             mTexPageIdx = pageIdx;
             field_0x66 = i;
         }
@@ -582,7 +626,7 @@ void JUTResFont::loadImage(int code, GXTexMapID id FONT_DRAW_CTX){
 #if defined(DUSK_TARGET_3DS)
         if(bindPage)
 #endif
-        GXLoadTexObj(&mTexObj, id);
+        DUSK_GX_ONLY(GXLoadTexObj(&mTexObj, id));
 #endif
     }
 }

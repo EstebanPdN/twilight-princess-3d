@@ -7,6 +7,11 @@
 #include <latch>
 #include <thread>
 
+// jas_critical_section.cpp times audio-lock waits with the profile clock
+// (logic package census) and marks the game thread's sections for the thread
+// layer, which is not part of this test; it only needs them to link.
+namespace dusk::native {std::uint64_t gxProfileTick(){return 0;} void enterWatchedLock(){} void leaveWatchedLock(){}}
+
 static OSMessage number(uintptr_t value) { return reinterpret_cast<OSMessage>(value); }
 
 int main() {

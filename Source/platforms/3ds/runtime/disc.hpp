@@ -1,31 +1,26 @@
 #pragma once
+#include "data_file.hpp"
 #include "disc_read_ahead.hpp"
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
-#include <memory>
+#include <span>
 
 namespace dusk::native {
-inline constexpr char gameImagePath[] = "sdmc:/3ds/DuskLight/zelda.twilight";
-enum class DiscStatus { ready, missing, ioError, unsupported, malformed, noMemory };
-const char* discStatusText(DiscStatus status);
+using DiscStatus = data::Status;
 enum class DiscFileStatus { ready, notFound, notReady, invalidPath, ioError, malformed };
-class Disc;
+// A file of the disc: its row in the disc's file table, which is also its
+// entry in data.twilight.
 class DiscFile {
     friend class Disc;
-    const Disc* owner = nullptr;
-    std::uint64_t generation = 0;
-    std::uint32_t offset = 0, bytes = 0, index = 0;
+    std::uint32_t bytes = 0, index = 0;
 public:
     std::uint32_t size() const { return bytes; }
     std::uint32_t entryIndex() const { return index; }
-    std::uint32_t discOffset() const { return offset; }
 };
 class DiscDirectory {
     friend class Disc;
-    const Disc* owner = nullptr;
-    std::uint64_t generation = 0;
     std::uint32_t index = 0, cursor = 0, end = 0;
 public:
     std::uint32_t entryIndex() const { return index; }
@@ -37,83 +32,63 @@ struct DiscDirectoryEntry {
     bool directory = false;
     std::array<char, 256> name{};
 };
-// No resource payloads or arbitrary paths are logged. Supports GCN USA/PAL r0.
-// Calls are for a loading/I/O worker, never a frame-critical render/audio callback.
+// Another thread that reads for the one that asks (disc_reader.cpp): whether it
+// did, and data::read's answer then. Until it is set each thread reads by itself.
+struct DiscReadElsewhere { bool done, right; };
+inline std::atomic<DiscReadElsewhere (*)(std::uint32_t file, std::uint32_t offset, void* output, std::size_t size, data::ReadCost&)> discReadElsewhere{};
+void startDiscReader(); // helpers/disc_read.h
+#if defined(DUSK_GAME_DIAGNOSTICS)
+inline bool discReaderUsed = true; // disc-reader.txt, before the game's threads start (game_startup.cpp).
+#endif
+// The disc's files by their own names, out of data.twilight. Archives come
+// without their Yaz0 layer: a file's size is the size of what it holds.
+// Any thread may look up and read; open() comes before all of them.
 class Disc {
     friend class DvdProvider;
-    std::FILE* file = nullptr;
-    std::uint64_t length = 0, physicalLength = 0;
-    struct BundleRange { std::uint64_t logical, physical, bytes; };
-    static_assert(sizeof(BundleRange) == 24);
-    std::unique_ptr<BundleRange[]> bundleRanges;
-    std::uint32_t bundleCount = 0;
-    bool mapped(std::uint64_t offset, std::uint64_t size) const;
-    bool readPhysical(std::uint64_t offset, void* output, std::size_t size);
-    DiscStatus loadBundle();
-    std::uint64_t generation = 0;
-    std::uint32_t fstOffset = 0, fstBytes = 0, entryCount = 0;
-    std::unique_ptr<unsigned char[]> fstCache;
-    std::uint64_t sourceReadOperations = 0;
-    bool validated = false;
-    DiscStatus status = DiscStatus::missing;
-    // One exclusively bound DVD owner publishes state changes; other threads
-    // consume its atomic snapshot and never dereference this Disc or its FILE.
-    void (*stateObserver)(DiscStatus) = nullptr;
-    DiscStatus recordStatus(DiscStatus);
-    void observeState(void (*observer)(DiscStatus));
-    bool readBytes(std::uint64_t offset, void* output, std::size_t size);
-    bool readFst(std::uint64_t offset, void* output, std::size_t size) const;
-    DiscStatus validate();
-    struct Entry {
-        bool directory = false;
-        std::uint32_t value = 0, extent = 0;
-        std::array<unsigned char, 256> name{};
-    };
-    DiscFileStatus readEntry(std::uint32_t index, Entry& output);
+    std::span<const unsigned char> table;
+    std::uint32_t entryCount = 0;
+    std::atomic<std::uint32_t> sourceReadOperations{};
+    std::atomic<DiscStatus> status{DiscStatus::missing};
+    void (*stateObserver)(DiscStatus) = nullptr; // set before the first read by another thread
+    void recordStatus(DiscStatus);
+    bool validate();
     DiscFileStatus findEntry(const char* path, std::uint32_t& index) const;
     DiscReadAhead readAhead;
-    static bool readAheadFill(void* disc, std::uint64_t offset, void* output, std::size_t size);
+    static bool fill(void* disc, std::uint32_t file, std::uint32_t offset, void* output, std::size_t size);
 public:
     Disc() = default;
     Disc(const Disc&) = delete;
     Disc& operator=(const Disc&) = delete;
-    ~Disc();
-    DiscStatus open(const char* path);
-    DiscStatus currentStatus() const { return status; } // Exclusive loading owner only.
-    // Raw reads are admitted only after successful whole-FST validation.
-    bool read(std::uint64_t offset, void* output, std::size_t size);
-    // Loading/I/O-worker calls only, with exclusive ownership of this Disc.
-    // ASCII case-insensitive, matching Aurora/DVD. An initial '/' is optional;
-    // empty components, '.', '..', backslashes and paths >1023 bytes are refused.
-    // Resolve once while loading, then retain the bounded handle for reads.
-    DiscFileStatus findFile(const char* path, DiscFile& output);
-    DiscFileStatus openFile(std::uint32_t entryIndex, DiscFile& output);
-    // Directory iteration returns immediate children and skips their subtrees.
-    // Each handle belongs to one Disc generation; notFound means end of directory.
-    DiscFileStatus findDirectory(const char* path, DiscDirectory& output);
-    DiscFileStatus openDirectory(std::uint32_t entryIndex, DiscDirectory& output);
-    DiscFileStatus readDirectory(DiscDirectory& input, DiscDirectoryEntry& output);
+    // Opens data.twilight if nothing has yet.
+    DiscStatus open(const char* path = data::path);
+    // After a read that failed for good: malformed when the file is damaged
+    // there, otherwise ioError. ready again after one that works.
+    DiscStatus currentStatus() const { return status.load(std::memory_order_acquire); }
+    // Called with the status after every read, by the thread that made it.
+    void observeState(void (*observer)(DiscStatus));
+    // ASCII case-insensitive. An initial '/' is optional; empty components,
+    // '.', '..', backslashes and paths >1023 bytes are refused.
+    DiscFileStatus findFile(const char* path, DiscFile& output) const;
+    DiscFileStatus openFile(std::uint32_t entryIndex, DiscFile& output) const;
+    // Directory iteration returns immediate children and skips their subtrees;
+    // notFound means the end of the directory.
+    DiscFileStatus findDirectory(const char* path, DiscDirectory& output) const;
+    DiscFileStatus openDirectory(std::uint32_t entryIndex, DiscDirectory& output) const;
+    DiscFileStatus readDirectory(DiscDirectory& input, DiscDirectoryEntry& output) const;
     bool directoryValid(const DiscDirectory& input) const;
-    bool rewindDirectory(DiscDirectory& input);
-    // No FST scanning/allocation. Handles are invalid after any open() attempt
-    // and may only be used with the same live Disc that created them.
+    bool rewindDirectory(DiscDirectory& input) const;
     bool readFile(const DiscFile& input, std::uint64_t offset, void* output, std::size_t size);
-    // Before open(): readFile serves small reads from read-ahead windows in
-    // storage (which must outlive this Disc's reads) and the image is read
-    // unbuffered, so each source read is one FS call (newlib's 1 KiB stdio
-    // buffer added a second call to every read and was dropped by every seek).
-    // The caller serializes readFile calls (the DVD service lock).
+    // Before the first read: small reads are served from windows in `storage`,
+    // which must outlive them.
     bool configureReadAhead(unsigned char* storage, std::size_t bytes, unsigned windows, std::size_t window,
-                            std::size_t first);
+                            std::size_t first) { return readAhead.configure(storage, bytes, windows, window, first); }
     const DiscReadAhead& readAheadState() const { return readAhead; }
-    std::uint64_t size() const { return length; }
-    // Loading-owner telemetry, not thread-safe counters or frame-time evidence.
-    std::size_t fstCacheSize() const { return validated ? fstBytes : 0; }
-    std::uint64_t sourceReads() const { return sourceReadOperations; }
-    // Exact requested persistent index bytes, excludes allocator/FILE overhead.
-    std::size_t bundleIndexBytes() const { return std::size_t(bundleCount) * sizeof(BundleRange); }
-    bool isBundle() const { return bundleCount != 0; }
+    // Requests this Disc made of data.twilight (log only).
+    std::uint32_t sourceReads() const { return sourceReadOperations.load(std::memory_order_relaxed); }
 };
+// The damaged block of data.twilight that a read of the game waits for, or
+// data::none (disc_wait.cpp).
+std::uint32_t discDamage();
 #if defined(__3DS__)
 // Disc reads since the last call, game thread against loader threads, as one
 // log line (gpu_sync_ctru.cpp, with the GPU completes report), then the SD

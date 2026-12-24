@@ -9,7 +9,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 DEVKITPRO = Path(os.environ.get('DEVKITPRO') or next((p for p in (Path.home()/'devkitpro',Path('/opt/devkitpro')) if p.is_dir()), '/opt/devkitpro'))
-OUT = ROOT / 'Diagnostics/implementation-19/indexed-geometry'
+OUT = ROOT / 'Diagnostics/host/indexed-geometry'
 
 
 def main():

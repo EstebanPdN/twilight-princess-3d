@@ -1,5 +1,8 @@
 #include "gpu_canary.hpp"
 #include "pad_mapping.hpp"
+#if defined(DUSK_GAME_DIAGNOSTICS)
+#include "replay_pad.hpp"
+#endif
 #ifdef DUSK_GAME_STARTUP
 #include "application_dump_ctru.hpp"
 #include "benchmark_capture.hpp"
@@ -8,6 +11,7 @@
 #include "dev_console.hpp"
 #endif
 #include "developer_script.hpp"
+#include "gyro_aim.hpp"
 #include <dolphin/os.h>
 #include <3ds/types.h>
 extern "C" {
@@ -116,9 +120,12 @@ void scanNativeGameInput(){
     frameInput.down=frameInput.held&~previous;
     const unsigned lost=lostEdges;
     const auto last=lastLostEdge;
+    const bool benchmarkZone=inputSite.zone!=0;
     lostEdges=0;
     LightLock_Unlock(&inputGate);
     reportInputOverflow(lost,last);
+    // Gyroscope aiming reads its own rings; test input keeps the aim exact.
+    gyroAimScan(!benchmarkZone&&!devConsoleOwnsPad()&&!applicationDumpInputSuppressed());
 }
 const NativeInputFrame& nativeGameInput(){return frameInput;}
 bool takeBenchmarkInputEdge(BenchmarkInputSite& edge){return inputEdges.pop(edge);}
@@ -193,6 +200,10 @@ extern "C" u32 PADRead(PADStatus* status) {
 #endif
     status[0] = dusk::native::mapNativePad(
         {keys, circle.dx, circle.dy, cstick.dx, cstick.dy});
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    const auto& mapped=status[0];
+    dusk::native::replayPad={mapped.stickX,mapped.stickY,mapped.substickX,mapped.substickY,mapped.button};
+#endif
     return 0; // No hardware rumble on New3DS.
 }
 extern "C" BOOL PADReset(u32) { return initialized; }

@@ -10,6 +10,10 @@
 #include "d/d_s_play.h"
 #include "d/actor/d_a_player.h"
 #include "Z2AudioLib/Z2Instances.h"
+#if defined(DUSK_TARGET_3DS)
+#include "d/d_native_logic.h"
+#include <cstring>
+#endif
 
 daObj_Keyhole_HIO_c::daObj_Keyhole_HIO_c() {
     id = -1;
@@ -257,6 +261,44 @@ static u8 hio_set;
 
 static daObj_Keyhole_HIO_c l_HIO;
 
+#if defined(DUSK_TARGET_3DS)
+// Native New 3DS (logic.txt chainrest): a chain at rest is left as it stands.
+// A tick makes a chain from its links' places on the tick before, the corner
+// it hangs from (home and the actor's angle), the lock's place, the floor and
+// what is left of its sway. Hanging still, the links come out where they were,
+// bit for bit, after some twenty ticks; the ticks to come then give the same
+// places, angles and matrices again, until one of those things changes: the
+// lock swings, the actor is moved, the chain is hit or rolled into (a new
+// sway). Chains let go (field_0x2ca6) fall and are always calculated
+// (Tools/3ds/test_repeated_work.py chains).
+//
+// A sway counts as none when the solver's 0.2 flushes it to zero, where
+// cLib_addCalc0 leaves it for good. Its steps along x and z are then zero, and
+// the one along y (half of it, below 1e-37) is lost in any difference that
+// cM_atan2s tells from zero.
+//
+// Returns the chains that this tick would leave as they are (bit i: chain i).
+static u8 chains_at_rest(obj_keyhole_class* i_this) {
+    fopAc_ac_c* actor = &i_this->actor;
+    const kh_given_s given = {actor->home.pos, i_this->field_0x2ca8, i_this->field_0x2ae8, actor->current.angle.y};
+    if (i_this->field_0x2ca6 != 0 || dNativeLogic::config().chainRest == dNativeLogic::Off ||
+        std::memcmp(&given, &i_this->mChainsGiven, sizeof(given)) != 0)
+    {
+        i_this->mChainsGiven = given;
+        i_this->mChainsAtRest = 0;
+    }
+    u8 rest = i_this->mChainsAtRest;
+    for (int i = 0; i < 6; i++) {
+        if (i_this->chain_s[i].field_0x238 * 0.2f != 0.0f) {
+            rest &= ~(1 << i);
+        }
+        dNativeLogic::census.chainRests += rest >> i & 1;
+    }
+    dNativeLogic::census.chainTicks += 6;
+    return rest;
+}
+#endif
+
 static void chain_move(obj_keyhole_class* i_this) {
     fopAc_ac_c* actor = &i_this->actor;
     fopAc_ac_c* player = dComIfGp_getPlayer(0);
@@ -275,23 +317,52 @@ static void chain_move(obj_keyhole_class* i_this) {
         var_f31 = 2.0f + ZREG_F(0);
     }
 
+#if defined(DUSK_TARGET_3DS)
+    const bool verify = dNativeLogic::config().chainRest == dNativeLogic::Verify;
+    const u8 rest = chains_at_rest(i_this);
+    const u8 skip = verify ? 0 : rest;
+#endif
+
     for (int i = 0; i < 6; i++) {
-        cMtx_YrotS(*calc_mtx, actor->current.angle.y);
-        MtxScale(var_f31, var_f31, var_f31, 1);
-        MtxPosition(&lock_pos[i], &i_this->chain_s[i].field_0x40);
-        i_this->chain_s[i].field_0x40 += actor->home.pos;
-    
-        if (i_this->field_0x2ca6 == 0) {
-            chain_control1(i_this, &i_this->chain_s[i], i);
-            i_this->chain_s[i].field_0x4c = i_this->field_0x2ca8;
-            chain_control2(i_this, &i_this->chain_s[i], i);
-            chain_control3(i_this, &i_this->chain_s[i], i);
-            cLib_addCalc0(&i_this->chain_s[i].field_0x238, 0.2f, 0.5f + TREG_F(5));
-        } else {
-            chain_control1_2(i_this, &i_this->chain_s[i], i);
-            f32 var_f28 = 0.5f + TREG_F(5);
-            cLib_addCalc0(&i_this->chain_s[i].field_0x238, 0.2f, var_f28);
+#if defined(DUSK_TARGET_3DS)
+        if ((skip >> i & 1) == 0) {
+            const kh_chain_s& links = i_this->chain_s[i];
+            const bool swayed = links.field_0x238 * 0.2f != 0.0f;
+            Vec places[ARRAY_SIZEU(links.field_0x58)];
+            SVec angles[ARRAY_SIZEU(links.field_0x1d8)];
+            std::memcpy(places, links.field_0x58, sizeof(places));
+            std::memcpy(angles, links.field_0x1d8, sizeof(angles));
+#endif
+            cMtx_YrotS(*calc_mtx, actor->current.angle.y);
+            MtxScale(var_f31, var_f31, var_f31, 1);
+            MtxPosition(&lock_pos[i], &i_this->chain_s[i].field_0x40);
+            i_this->chain_s[i].field_0x40 += actor->home.pos;
+
+            if (i_this->field_0x2ca6 == 0) {
+                chain_control1(i_this, &i_this->chain_s[i], i);
+                i_this->chain_s[i].field_0x4c = i_this->field_0x2ca8;
+                chain_control2(i_this, &i_this->chain_s[i], i);
+                chain_control3(i_this, &i_this->chain_s[i], i);
+                cLib_addCalc0(&i_this->chain_s[i].field_0x238, 0.2f, 0.5f + TREG_F(5));
+            } else {
+                chain_control1_2(i_this, &i_this->chain_s[i], i);
+                f32 var_f28 = 0.5f + TREG_F(5);
+                cLib_addCalc0(&i_this->chain_s[i].field_0x238, 0.2f, var_f28);
+            }
+#if defined(DUSK_TARGET_3DS)
+            const bool moved = std::memcmp(places, links.field_0x58, sizeof(places)) != 0;
+            i_this->mChainsAtRest &= ~(1 << i);
+            if (!moved && !swayed && i_this->field_0x2ca6 == 0) {
+                i_this->mChainsAtRest |= 1 << i;
+            }
+            if ((rest >> i & 1) != 0) {  // verify
+                dNativeLogic::census.chainChecks++;
+                if (moved || std::memcmp(angles, links.field_0x1d8, sizeof(angles)) != 0) {
+                    dNativeLogic::census.chainMismatches++;
+                }
+            }
         }
+#endif
 
         if (daPy_getPlayerActorClass() != NULL && daPy_getPlayerActorClass()->checkFrontRollCrash()) {
             f32 temp_f30 = i_this->chain_s[i].field_0x58[0].x - player->current.pos.x;
@@ -350,6 +421,14 @@ static void chain_move(obj_keyhole_class* i_this) {
         chain = &i_this->chain_s[i];
         sp8 = 0;
 
+#if defined(DUSK_TARGET_3DS)
+        if ((skip >> i & 1) != 0) {
+            if (i == 5) {
+                MTXCopy(chain->model[i_this->chain_num - 1]->getBaseTRMtx(), *calc_mtx);  // as its last link leaves it
+            }
+            continue;
+        }
+#endif
         for (int j = 0; j < i_this->chain_num; j++) {
             MtxTrans(chain->field_0x58[j].x, chain->field_0x58[j].y, chain->field_0x58[j].z, 0);
 
@@ -365,6 +444,11 @@ static void chain_move(obj_keyhole_class* i_this) {
             MtxScale(temp_f31, temp_f31, temp_f31, 1);
             MtxTrans(0.0f, 0.0f, -5.0f + TREG_F(3), 1);
             cMtx_YrotM(*calc_mtx, 0x4000);
+#if defined(DUSK_TARGET_3DS)
+            if ((rest >> i & 1) != 0 && std::memcmp(chain->model[j]->getBaseTRMtx(), *calc_mtx, sizeof(Mtx)) != 0) {
+                dNativeLogic::census.chainMismatches++;
+            }
+#endif
             chain->model[j]->setBaseTRMtx(*calc_mtx);
 
             ANGLE_ADD(sp8, TREG_S(0) + 0x3D00);

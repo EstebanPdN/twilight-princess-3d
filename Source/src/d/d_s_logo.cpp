@@ -9,6 +9,10 @@
 #include "../../platforms/3ds/runtime/tour_load_cost.hpp"
 #include "../../platforms/3ds/runtime/clock.hpp"
 #include "../../platforms/3ds/runtime/gx_profile.hpp"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../../platforms/3ds/native/model_requests.hpp"
+#include "../../platforms/3ds/native/stage_key.hpp"
+#endif
 #endif
 
 #include "d/dolzel.h" // IWYU pragma: keep
@@ -31,6 +35,7 @@
 #include "helpers/platform_features.h"
 #include "helpers/native_message_language.h"
 #if TARGET_PC
+#include "dusk/game_clock.h"
 #include "dusk/version.hpp"
 #include "m_Do/m_Do_MemCard.h"
 #endif
@@ -274,7 +279,7 @@ int dScnLogo_c::draw() {
         DuskLog.debug("dScnLogo_c::draw: mExecCommand={} mTimer={}", mExecCommand, mTimer);
     }
 #endif
-    cLib_calcTimer<u16>(&mTimer);
+    DUSK_EACH_TICK cLib_calcTimer<u16>(&mTimer);
     (this->*l_execFunc[mExecCommand])();
     DUSK_DESKTOP_ONLY(sDrawLogCount++);
     return 1;
@@ -400,7 +405,7 @@ void dScnLogo_c::progSelDraw() {
             field_0x210 = field_0x20e;
             field_0x212 = 0;
         } else {
-            field_0x214--;
+            DUSK_EACH_TICK cLib_calcTimer<u16>(&field_0x214);
         }
     }
 
@@ -425,6 +430,7 @@ void dScnLogo_c::progSelDraw() {
         mProgressiveNo->getPicture()->setBlack(JUtility::TColor(0, 0, 0, 0));
     }
 
+    DUSK_EACH_TICK
     if (field_0x210 == 0) {
         field_0x210 = field_0x20e;
         field_0x212 ^= 1;
@@ -499,7 +505,14 @@ void dScnLogo_c::progChangeDraw() {
     OSReport("progChangeDraw");
     #endif
 
+#if defined(DUSK_TARGET_3DS)
+    // The tick at 90 can be one that is not drawn.
+    if (getProgressiveMode() != 0 && mTimer <= 90 && mTimer + dusk::game_clock::draw_ticks() > 90 &&
+        field_0x209 == 0)
+    {
+#else
     if (getProgressiveMode() != 0 && mTimer == 90 && field_0x209 == 0) {
+#endif
         setRenderMode();
     }
 
@@ -548,6 +561,7 @@ void dScnLogo_c::warningDispDraw() {
     u8 alpha = 255.0f * alphaf;
     mWarningStart->setAlpha(alpha);
 
+    DUSK_EACH_TICK
     if (field_0x210 == 0) {
         field_0x210 = field_0x20e;
         field_0x212 ^= 1;
@@ -899,6 +913,30 @@ void dScnLogo_c::nextSceneChange() {
     }
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// Link takes his items' models out of AlAnm in the tick that first draws them
+// (daAlink_c::loadAramBmd), and the collection screen its two in the same way.
+// Both archives stay mounted: their models are read ahead from here on.
+static void holdNativeModels(JKRArchive* i_archive) {
+    const u32 size = 0x20000; // The largest model has 0x15da0 bytes.
+    u8* work = JKR_NEW_ARRAY_ARGS(u8, size, 0x20);
+    JKRArchive::SDIDirEntry* dir = i_archive->mNodes;
+    for (int i = 0; i < i_archive->countDirectory(); i++, dir++) {
+        if (dir->type >> 16 != 'BM') {
+            continue;
+        }
+        for (u32 file = dir->first_file_index, end = file + dir->num_entries; file < end; file++) {
+            dusk::pica::SourceIdentity source;
+            if (i_archive->isFileEntry(file) &&
+                dusk::pica::identifyDeclaredSource(work, JKRReadIdxResource(work, size, file, i_archive), source)) {
+                dusk::pica::models::hold(i_archive, source, false);
+            }
+        }
+    }
+    JKR_DELETE_ARRAY(work);
+}
+#endif
+
 dScnLogo_c::~dScnLogo_c() {
     if (mDoRst::isReset()) {
         #if !(PLATFORM_WII || PLATFORM_SHIELD)
@@ -977,6 +1015,10 @@ dScnLogo_c::~dScnLogo_c() {
     dComIfGp_setFmapResArchive(mpFmapResCommand->getArchive());
     dComIfGp_setDmapResArchive(mpDmapResCommand->getArchive());
     dComIfGp_setCollectResArchive(mpCollectResCommand->getArchive());
+#if defined(DUSK_PICA_GAME_DRAW)
+    holdNativeModels(dComIfGp_getAnmArchive());
+    holdNativeModels(dComIfGp_getCollectResArchive());
+#endif
     dComIfGp_setItemIconArchive(mpItemIconCommand->getArchive());
     dComIfGp_setAllMapArchive(NULL);
     dComIfGp_setRingResArchive(mpRingResCommand->getArchive());
@@ -1283,13 +1325,19 @@ int dScnLogo_c::create() {
     mDoGph_gInf_c::startFadeIn(30);
 
     #if !(PLATFORM_WII || PLATFORM_SHIELD)
+#if defined(DUSK_TARGET_3DS)
+    // The 3DS starts at the Nintendo logo: the video mode question (the console
+    // already starts in the progressive mode) and the health warning are for a television.
+    mDoRst::setWarningDispFlag(1);
+#else
     checkProgSelect();
+#endif
     if (field_0x20a != 0) {
         mExecCommand = EXEC_PROG_IN;
         mTimer = 30;
         field_0x218 = getProgressiveMode();
     } else {
-        #if TARGET_PC
+        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
         mTimer = 0;  // Possibly unnecessary but just in case
         mExecCommand = EXEC_DVD_WAIT;
         #else

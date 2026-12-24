@@ -1,7 +1,7 @@
 // Host test of the console GPU guard (runtime/gpu_canary_ctru.cpp), built by
 // Tools/3ds/test_gpu_canary.py with stub <3ds.h>/<citro3d.h>. The guard file is
 // included whole so its internal state can be compared:
-//   parse-equivalence  the parse of Alpha 6 (copied below, word by word) and
+//   parse-equivalence  the parse of Alpha 6 (gpu_canary_reference.hpp) and
 //                      the current one leave the same shadow registers,
 //                      uniforms, program hash and signatures on Citro3D-like
 //                      and random command streams (and on raw lists given as
@@ -15,6 +15,12 @@
 //                      list waits for earlier lists;
 //   coarse             SD switch gpu-canary-coarse.txt (fragment-only differences);
 //   hang-attributed / hang-other-list / journal-learn  the hang protocol;
+//   measurement-stop   I-PICA-37: a stop in a one-draw picture is a
+//                      measurement-stop and no later start raises its transfer
+//                      level for it (every stop class, random histories);
+//   hang-evidence-order  I-PICA-35: the skip line, history record, binary
+//                      record and final session record are on the card before
+//                      restartAfterGpuHang, the first call that can reach GSP;
 //   benchmark          host timing of both parses (information only).
 #include <chrono>
 #include <cstdarg>
@@ -29,10 +35,20 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <algorithm>
+#include <sys/wait.h>
 // GSP words carry 32-bit addresses; the test maps them back into its arena.
 const void* testPointer(std::uint32_t address);
 #define DUSK_GUARD_POINTER(address) testPointer(address)
+// The runner's negative control builds this test against a planted mutant of
+// the guard (DUSK_GUARD_SOURCE); every other build uses the file the game runs.
+#ifdef DUSK_GUARD_SOURCE
+#include DUSK_GUARD_SOURCE
+#else
 #include "../runtime/gpu_canary_ctru.cpp"
+#endif
+#include "../runtime/release.cpp"
+#include "gpu_canary_reference.hpp"
 
 namespace {
 int failures=0;
@@ -116,10 +132,18 @@ Result svcQueryMemory(MemInfo*,PageInfo*,u32){return -1;}
 u32 osConvertVirtToPhys(const void*){return 0;}
 }
 namespace dusk::native {
-[[noreturn]] void restartAfterGpuHang(const char*,bool){events.push_back("restart");throw Restart{};}
+// On the console this is the first call of the hang path that talks to GSP
+// (gfxFlushBuffers in main.cpp), and GSP may never answer once the PICA has
+// stopped: the stand-in checks the evidence is already on the card here.
+void (*atRestart)()=nullptr;
+[[noreturn]] void restartAfterGpuHang(const char*,bool){events.push_back("restart");if(atRestart)atRestart();throw Restart{};}
 int gxBoundProgramKind(){return program;}
 std::uint32_t gxProgramCodeHash(int){return 0;}
 bool gxDrawMultiProjected(){return false;}
+// Stereo 3D (stereo.hpp): host builds draw one eye; the left-eye copy is never sent.
+int gxStereoProjectionRow(){return -1;}
+void gxBeforeLeftDraw(const std::uint32_t*,unsigned){}
+bool gxStereoLeftTextures(const std::uint32_t*,std::uint32_t*){return false;}
 GpuCompletion platformQueryGpu(){return queueIdle&&!cmdOffset?GpuCompletion::complete:GpuCompletion::notReady;}
 [[noreturn]] void transferTestStop(const std::uint32_t*){throw Restart{};}
 // C3D_FrameSplit: the span becomes one queued list (nothing for an empty span).
@@ -169,95 +193,6 @@ bool durableSlotWrite(DurableSlot& slot,const char* text){
     const std::string first=std::string(text).substr(0,std::string(text).find_first_of(" \n"));
     events.push_back((path.find("journal")!=std::string::npos?"journal ":"session ")+first);
     return true;
-}
-}
-
-// ---- Alpha 6 parse and signature, copied unchanged (the reference) --------
-namespace reference {
-constexpr unsigned registerCount=0x300;
-std::array<u32,registerCount> shadow{};
-std::array<std::array<u32,4>,96> uniforms{};
-std::array<std::uint8_t,96> uniformWordsStored{};
-std::array<u32,4> uniformPending{};
-unsigned uniformIndex{},uniformFill{};bool uniformFloat32{};
-u32 codeRunning{0x811C9DC5u},programHash{};
-std::array<std::uint8_t,registerCount> signatureRegister{};
-bool signatureStale{true};
-inline void applyWrite(unsigned reg,u32 value,unsigned mask){
-    if(reg>=registerCount)return;
-    u32 merged=value;
-    if(mask!=0xf){
-        u32 bits=0;for(unsigned b=0;b<4;++b)if(mask>>b&1)bits|=0xffu<<(8*b);
-        merged=(shadow[reg]&~bits)|(value&bits);
-    }
-    if(merged!=shadow[reg]){shadow[reg]=merged;signatureStale|=bool(signatureRegister[reg]);}
-    if(reg<0x2bf||reg>0x2d3)return;
-    if(reg==0x2c0){uniformIndex=value&0xff;uniformFloat32=value>>31;uniformFill=0;}
-    else if(reg>=0x2c1&&reg<=0x2c8){
-        uniformPending[uniformFill++]=value;
-        if(uniformFill==(uniformFloat32?4u:3u)){
-            if(uniformIndex<uniforms.size()){uniforms[uniformIndex]=uniformPending;uniformWordsStored[uniformIndex]=std::uint8_t(uniformFill);}
-            ++uniformIndex;uniformFill=0;
-        }
-    }
-    else if(reg==0x2cb)codeRunning=0x811C9DC5u;
-    else if(reg>=0x2cc&&reg<=0x2d3){codeRunning=(codeRunning^value)*0x9E3779B1u;codeRunning^=codeRunning>>15;}
-    else if(reg==0x2bf){programHash=codeRunning;signatureStale=true;}
-}
-inline void feedUniformWords(const u32* words,unsigned count){
-    const unsigned row=uniformFloat32?4u:3u;
-    while(count&&uniformFill){
-        uniformPending[uniformFill++]=*words++;--count;
-        if(uniformFill==row){
-            if(uniformIndex<uniforms.size()){uniforms[uniformIndex]=uniformPending;uniformWordsStored[uniformIndex]=std::uint8_t(row);}
-            ++uniformIndex;uniformFill=0;
-        }
-    }
-    for(;count>=row;words+=row,count-=row,++uniformIndex)if(uniformIndex<uniforms.size()){
-        std::memcpy(uniforms[uniformIndex].data(),words,row*sizeof(u32));uniformWordsStored[uniformIndex]=std::uint8_t(row);
-    }
-    while(count){uniformPending[uniformFill++]=*words++;--count;}
-}
-u32 parse(const u32* list,u32 begin,u32 end){
-    u32 trigger=~0u;
-    for(u32 i=begin;i+1<end;){
-        const u32 header=list[i+1];
-        const unsigned reg=header&0xffff,mask=(header>>16)&0xf,extra=(header>>20)&0xff;
-        if(i+2+extra>end)break;
-        if(reg==0x2c1&&mask==0xf&&!(header>>31)){
-            feedUniformWords(&list[i],1);feedUniformWords(&list[i+2],extra);
-            shadow[reg]=extra?list[i+1+extra]:list[i];
-            i+=2+extra;i+=i&1;continue;
-        }
-        applyWrite(reg,list[i],mask);
-        if(reg==0x22e||reg==0x22f)trigger=i+1;
-        for(unsigned n=0;n<extra;++n)applyWrite((header>>31)?reg+1+n:reg,list[i+2+n],mask);
-        i+=2+extra;i+=i&1;
-    }
-    return trigger;
-}
-u32 signature(){
-    u32 h=0x811C9DC5u;
-    auto mix=[&h](u32 v){h=(h^v)*0x9E3779B1u;h^=h>>15;};
-    static constexpr std::uint16_t plain[]={0x201,0x202,0x2bb,0x2bc,0x242,0x2b9,0x2ba,0x2bd,0x4f,0x50,0x51,0x52,0x53,0x54,0x55,0x56,
-        0x64,0x6f,0x100,0x101,0x102,0x106,0x107,0x40,0x6d,0x62,0x118,0x61};
-    for(const auto reg:plain)mix(shadow[reg]);
-    mix(programHash);mix(shadow[0x80]&0x3f07);mix(shadow[0xe0]&0x00ffff07);mix(shadow[0x104]&0xff);mix(shadow[0x105]&0xff);mix(shadow[0x25e]&0xffff);
-    static constexpr std::uint16_t units[3][4]={{0x82,0x83,0x84,0x8e},{0x92,0x93,0x94,0x96},{0x9a,0x9b,0x9c,0x9e}};
-    for(unsigned unit=0;unit<3;++unit){
-        if(shadow[0x80]>>unit&1)for(const auto reg:units[unit])mix(shadow[reg]);
-        else mix(0x55aa0000u+unit);
-    }
-    static constexpr std::uint16_t stages[]={0xc0,0xc8,0xd0,0xd8,0xf0,0xf8};
-    for(const auto base:stages){mix(shadow[base]);mix(shadow[base+1]);mix(shadow[base+2]);mix(shadow[base+4]);}
-    return h?h:1;
-}
-void markSignatureRegisters(){
-    static constexpr std::uint16_t all[]={0x201,0x202,0x2bb,0x2bc,0x242,0x2b9,0x2ba,0x2bd,0x4f,0x50,0x51,0x52,0x53,0x54,0x55,0x56,
-        0x64,0x6f,0x100,0x101,0x102,0x106,0x107,0x40,0x6d,0x62,0x118,0x61,0x80,0xe0,0x104,0x105,0x25e,
-        0x82,0x83,0x84,0x8e,0x92,0x93,0x94,0x96,0x9a,0x9b,0x9c,0x9e};
-    for(const auto reg:all)signatureRegister[reg]=1;
-    for(const unsigned base:{0xc0u,0xc8u,0xd0u,0xd8u,0xf0u,0xf8u})for(const unsigned n:{0u,1u,2u,4u})signatureRegister[base+n]=1;
 }
 }
 
@@ -473,7 +408,7 @@ int signatureGroups(){
 }
 
 std::vector<u32> fileEntries(){
-    const auto bytes=readFile("sdmc:/3ds/DuskLight/gpu-verified.bin");
+    const auto bytes=readFile("sdmc:/3ds/zeldatp/gpu-verified.bin");
     std::vector<u32> words(bytes.size()/4);std::memcpy(words.data(),bytes.data(),words.size()*4);return words;
 }
 void writeEntries(const std::vector<u32>& entries){
@@ -502,14 +437,14 @@ int verifiedStore(){
     CHECK(std::equal(expected.begin(),expected.end(),words.begin()+2));
     CHECK(reportLog.find("rewritten")!=std::string::npos);
     // A compact file is read as it is, not written again.
-    reportLog.clear();const auto before=readFile("sdmc:/3ds/DuskLight/gpu-verified.bin");
+    reportLog.clear();const auto before=readFile("sdmc:/3ds/zeldatp/gpu-verified.bin");
     loadVerified();
-    CHECK(readFile("sdmc:/3ds/DuskLight/gpu-verified.bin")==before);CHECK(reportLog.find("rewritten")==std::string::npos);
+    CHECK(readFile("sdmc:/3ds/zeldatp/gpu-verified.bin")==before);CHECK(reportLog.find("rewritten")==std::string::npos);
     // A partial last entry (a cut append) is dropped so later appends stay whole.
-    {const auto whole=readFile("sdmc:/3ds/DuskLight/gpu-verified.bin");
-     std::ofstream("sdmc:/3ds/DuskLight/gpu-verified.bin",std::ios::binary|std::ios::app).write("\x01\x02",2);
+    {const auto whole=readFile("sdmc:/3ds/zeldatp/gpu-verified.bin");
+     std::ofstream("sdmc:/3ds/zeldatp/gpu-verified.bin",std::ios::binary|std::ios::app).write("\x01\x02",2);
      reportLog.clear();verifiedReplaces=verifiedAppends=0;loadVerified();
-     CHECK(readFile("sdmc:/3ds/DuskLight/gpu-verified.bin")==whole);CHECK(verifiedReplaces==1&&verifiedAppends==0);
+     CHECK(readFile("sdmc:/3ds/zeldatp/gpu-verified.bin")==whole);CHECK(verifiedReplaces==1&&verifiedAppends==0);
      CHECK(reportLog.find("partial entry dropped")!=std::string::npos);CHECK(verifiedLoaded==verifiedLoadLimit);}
     // Alpha 6 cleared the table at 6000 entries: nothing known is forgotten now.
     std::vector<u32> added;
@@ -594,7 +529,7 @@ int canaryFlow(){
     return failures;
 }
 int coarse(){
-    durableReplaceText("/3ds/DuskLight/gpu-canary-coarse.txt","on\n");
+    durableReplaceText("/3ds/zeldatp/gpu-canary-coarse.txt","on\n");
     initializeGpuCanary();
     CHECK(coarseKnown);CHECK(reportLog.find("run as known (SD switch gpu-canary-coarse.txt)")!=std::string::npos);
     auto a=stateA();draw(a);CHECK(counters.canaries==1);
@@ -627,13 +562,13 @@ int hang(bool ownList){
     auto b=stateA();b[5].second=0x55;bool restarted=false;
     try{draw(b);}catch(const Restart&){restarted=true;}
     CHECK(restarted);
-    const auto skip=readFile("sdmc:/3ds/DuskLight/gpu-skip.txt");
+    const auto skip=readFile("sdmc:/3ds/zeldatp/gpu-skip.txt");
     char expected[96];std::snprintf(expected,sizeof(expected),"hang 1 sig=%08lx fmt=003777ff program=2",static_cast<unsigned long>(currentSignature()));
-    CHECK(skip.rfind(std::string("build=")+DUSKLIGHT_RELEASE+"\n",0)==0);
-    if(ownList){CHECK(skip.find(expected)!=std::string::npos);CHECK(readFile("sdmc:/3ds/DuskLight/gpu-resume.txt")=="resume\n");}
+    CHECK(skip.rfind(std::string("build=")+releaseName()+" code=",0)==0);
+    if(ownList){CHECK(skip.find(expected)!=std::string::npos);CHECK(readFile("sdmc:/3ds/zeldatp/gpu-resume.txt")=="resume\n");}
     else{CHECK(skip.find("hang 1 unattributed-list")!=std::string::npos);CHECK(skip.find("sig=")==std::string::npos);}
-    CHECK(readFile("sdmc:/3ds/DuskLight/gpu-journal.txt").rfind("idle\n",0)==0);
-    CHECK(readFile("sdmc:/3ds/DuskLight/gpu-session.txt").rfind("ended (GPU hang recorded)",0)==0);
+    CHECK(readFile("sdmc:/3ds/zeldatp/gpu-journal.txt").rfind("idle\n",0)==0);
+    CHECK(readFile("sdmc:/3ds/zeldatp/gpu-session.txt").rfind("ended (GPU hang recorded)",0)==0);
     (void)sigA;
     std::printf("hang (%s list): %s",ownList?"its own":"another",skip.c_str());
     return failures;
@@ -647,7 +582,7 @@ std::string chunkOf(const std::string& record,const char* tag){
     return {};
 }
 u32 wordOf(const std::string& data,std::size_t index){u32 v=0;if(data.size()>=4*(index+1))std::memcpy(&v,data.data()+4*index,4);return v;}
-// A silent command list (Alpha 22, after the Alpha 21 console stop): the record
+// A silent command list (after the Alpha 21 console stop): the record
 // holds the state its span of lists began with and the lists up to it, what
 // the PICA answered, and the bytes RAM held after an invalidate.
 int hangSpanRecord(){
@@ -671,7 +606,7 @@ int hangSpanRecord(){
     gpuCanaryListProbe(probe);
     const std::uint32_t entry[8]{0x01000101,u32(reinterpret_cast<std::uintptr_t>(third)),thirdWords*4,0,0,0,0,1};
     try{gpuHang(entry,0,2,6000);}catch(const Restart&){}
-    auto record=readFile("sdmc:/3ds/DuskLight/gpu-hang-01.bin");
+    auto record=readFile("sdmc:/3ds/zeldatp/gpu-hang-01.bin");
     const auto preg=chunkOf(record,"PREG"),plst=chunkOf(record,"PLST"),pict=chunkOf(record,"PICT"),cmds=chunkOf(record,"CMDS"),
         cmdr=chunkOf(record,"CMDR"),memv=chunkOf(record,"MEMV"),prob=chunkOf(record,"PROB");
     // The state as picture 2 began: picture 1's last list, not list 3 or 4.
@@ -686,7 +621,7 @@ int hangSpanRecord(){
     CHECK(wordOf(memv,0)>=1&&wordOf(memv,3)==0&&wordOf(memv,5)!=wordOf(memv,6));
     CHECK(invalidates>=1);
     CHECK(wordOf(prob,0)==0x10f&&wordOf(prob,3)==1&&wordOf(prob,4)==0x401000+4*0x220&&wordOf(prob,5)==14&&wordOf(prob,7+7)==0x8878ba50);
-    const auto history=readFile("sdmc:/3ds/DuskLight/gpu-hangs.txt");
+    const auto history=readFile("sdmc:/3ds/zeldatp/gpu-hangs.txt");
     CHECK(history.find("held different bytes in 1 of 1 ranges")!=std::string::npos);
     CHECK(history.find("the PICA did not run a probe list")!=std::string::npos);
     // The fourth list: both lists of the span, and no probe left from before.
@@ -694,7 +629,7 @@ int hangSpanRecord(){
     const std::uint32_t entry2[8]{0x01000101,u32(reinterpret_cast<std::uintptr_t>(fourth)),fourthWords*4,0,0,0,0,1};
     listProbeValid=false;
     try{gpuHang(entry2,1,2,6000);}catch(const Restart&){}
-    record=readFile("sdmc:/3ds/DuskLight/gpu-hang-01.bin");
+    record=readFile("sdmc:/3ds/zeldatp/gpu-hang-01.bin");
     const auto plst2=chunkOf(record,"PLST");
     CHECK(wordOf(plst2,0)==2&&wordOf(plst2,2)==entry[1]&&wordOf(plst2,4)==entry2[1]);
     CHECK(chunkOf(record,"PICT").size()==(thirdWords+fourthWords)*4);
@@ -712,42 +647,42 @@ int hangSpanRecord(){
     gpuCanaryHangPicture(true,false);
     gpuCanaryListProbe(dma);
     try{gpuHang(transfer.data(),2,3,6000);}catch(const Restart&){}
-    const auto stopped=readFile("sdmc:/3ds/DuskLight/gpu-hang-01.bin");
+    const auto stopped=readFile("sdmc:/3ds/zeldatp/gpu-hang-01.bin");
     const auto ctx=chunkOf(stopped,"GCTX"),dmaProbe=chunkOf(stopped,"PROB"),memory=chunkOf(stopped,"MEMV");
     CHECK(wordOf(ctx,0)==1&&wordOf(ctx,2)==entry2[1]&&wordOf(ctx,3)==entry2[2]&&wordOf(ctx,6)==2);
     CHECK(wordOf(chunkOf(stopped,"PLST"),0)==2&&chunkOf(stopped,"PICT").size()==(thirdWords+fourthWords)*4);
     CHECK(chunkOf(stopped,"PRAM").size()==chunkOf(stopped,"PICT").size()&&chunkOf(stopped,"PRAM")!=chunkOf(stopped,"PICT"));
     CHECK(wordOf(memory,3)==3&&wordOf(memory,5)!=wordOf(memory,6));
     CHECK(wordOf(dmaProbe,0)==0x303&&wordOf(dmaProbe,4)==0x400c00&&wordOf(dmaProbe,13)==1);
-    const auto skip=readFile("sdmc:/3ds/DuskLight/gpu-skip.txt");
+    const auto skip=readFile("sdmc:/3ds/zeldatp/gpu-skip.txt");
     CHECK(skip.find("measurement-stop type=3")!=std::string::npos&&skip.find("transfer-stop")==std::string::npos);
     gpuCanaryHangPicture(false,true);
     try{gpuHang(transfer.data(),2,3,6000);}catch(const Restart&){}
-    CHECK(readFile("sdmc:/3ds/DuskLight/gpu-skip.txt").find("transfer-stop type=3")!=std::string::npos);
+    CHECK(readFile("sdmc:/3ds/zeldatp/gpu-skip.txt").find("transfer-stop type=3")!=std::string::npos);
     std::printf("hang-span-record: lists %u+%u words, memory ranges %u, invalidates %u\n",thirdWords,fourthWords,wordOf(memv,0),invalidates);
     return failures;
 }
 // The automatic test asks before the guard starts whether the last start
 // ended on a GPU stop (it must not retry that zone), and may ask again later.
 int previousStop(){
-    durableReplaceText("/3ds/DuskLight/gpu-session.txt","ended (GPU hang recorded)\n");
+    durableReplaceText("/3ds/zeldatp/gpu-session.txt","ended (GPU hang recorded)\n");
     CHECK(gpuCanaryPreviousStartStoppedGpu());
     initializeGpuCanary();
     CHECK(gpuCanaryPreviousStartStoppedGpu());CHECK(gpuCanaryPreviousEnd()==GpuPreviousEnd::gpuStop);
     previousLoaded=false;
-    durableReplaceText("/3ds/DuskLight/gpu-journal.txt","idle\n");
+    durableReplaceText("/3ds/zeldatp/gpu-journal.txt","idle\n");
     for(const char* text:{"ended\n","ended fatal: Original font pane allocation failed\n","running frame=900 stage=F_SP117\n"}){
-        durableReplaceText("/3ds/DuskLight/gpu-session.txt",text);CHECK(!gpuCanaryPreviousStartStoppedGpu());
+        durableReplaceText("/3ds/zeldatp/gpu-session.txt",text);CHECK(!gpuCanaryPreviousStartStoppedGpu());
     }
-    durableReplaceText("/3ds/DuskLight/gpu-journal.txt","running sig=0000abcd fmt=12345678 program=2\n");
+    durableReplaceText("/3ds/zeldatp/gpu-journal.txt","running sig=0000abcd fmt=12345678 program=2\n");
     CHECK(gpuCanaryPreviousStartStoppedGpu()); // froze on a draw that ran alone
     std::printf("previous-stop: checked\n");
     return failures;
 }
 int journalLearn(){
-    durableReplaceText("/3ds/DuskLight/gpu-journal.txt","running sig=0000abcd fmt=12345678 program=2 code=00000000 projected=0 draw=5\nsig=0000abcd\n");
+    durableReplaceText("/3ds/zeldatp/gpu-journal.txt","running sig=0000abcd fmt=12345678 program=2 code=00000000 projected=0 draw=5\nsig=0000abcd\n");
     initializeGpuCanary();
-    const auto skip=readFile("sdmc:/3ds/DuskLight/gpu-skip.txt");
+    const auto skip=readFile("sdmc:/3ds/zeldatp/gpu-skip.txt");
     CHECK(skip.find("hang 1 sig=0000abcd fmt=12345678 program=2 code=00000000 froze")!=std::string::npos);
     CHECK(skipCount==1&&skipSignatures[0]==0xabcd);CHECK(autoAdvance);
     std::printf("journal-learn: %s",skip.c_str());
@@ -763,7 +698,7 @@ int sessionWordCase(){
     gpuCanarySessionWord("core2");
     initializeGpuCanary();
     gpuCanarySessionFatal("Second-core worker test: fatal error on shape 300");
-    const auto written=readFile("sdmc:/3ds/DuskLight/gpu-session.txt");
+    const auto written=readFile("sdmc:/3ds/zeldatp/gpu-session.txt");
     CHECK(written.rfind("ended fatal core2: ",0)==0);
     std::snprintf(previousSession,sizeof(previousSession),"%s",written.c_str());
     CHECK(gpuCanaryPreviousSessionWord("core2"));
@@ -848,7 +783,7 @@ int watchdogOnly(){
     events.clear();
     auto a=stateA();
     draw(a);
-    const char* control="sdmc:/3ds/DuskLight/gpu-canary-packets-off.txt";
+    const char* control="sdmc:/3ds/zeldatp/gpu-canary-packets-off.txt";
     std::ofstream(control)<<"1\n";
     CHECK(!gpuCanaryReadPacketControl());draw(a);
     CHECK(std::remove(control)==0);CHECK(gpuCanaryReadPacketControl());
@@ -860,18 +795,202 @@ int watchdogOnly(){
     CHECK(shadow==reference::shadow);
     CHECK(currentSignature()==reference::signature());
     CHECK(countOf("journal running")==0);
-    CHECK(readFile("sdmc:/3ds/DuskLight/gpu-verified.bin").empty());
+    CHECK(readFile("sdmc:/3ds/zeldatp/gpu-verified.bin").empty());
     std::printf("watchdog-only: %llu draws, %llu canaries, %d completes\n",static_cast<unsigned long long>(counters.draws),
         static_cast<unsigned long long>(counters.canaries),completes);
     return failures;
 }
+// ---- I-PICA-35 and I-PICA-37 ---------------------------
+// Every stop runs in a process of its own, as a console start does, and the
+// next start is another process that only reads what the stop left on the
+// card. Fixed seeds; a failure prints a COUNTEREXAMPLE line with its case.
+std::string selfPath;
+std::string shellQuoted(const std::string& text){
+    std::string quoted="'";
+    for(const char c:text){if(c=='\'')quoted+="'\\''";else quoted+=c;}
+    return quoted+"'";
+}
+int runChild(const std::string& arguments){
+    std::fflush(stdout);
+    const int status=std::system((shellQuoted(selfPath)+" "+arguments).c_str());
+    return WIFEXITED(status)?WEXITSTATUS(status):-1;
+}
+// The stopped job apart from its type: a plain job, a list of the model-shadow
+// pass, a list of the HUD tape; `still` is a start whose last start stopped the
+// GPU and that stops again before 30 good pictures.
+enum : unsigned {kindPlain,kindShadow,kindTape,kindStill};
+constexpr const char* kindNames[]{"plain","shadow-list","tape-list","still-stopped"};
+std::string skipText(){return readFile("sdmc:/3ds/zeldatp/gpu-skip.txt");}
+std::string lastLine(const std::string& text){
+    const auto end=text.find_last_not_of('\n');if(end==std::string::npos)return {};
+    const auto begin=text.rfind('\n',end);return text.substr(begin==std::string::npos?0:begin+1,end-(begin==std::string::npos?0:begin+1)+1);
+}
+// The skip line each stop must leave (the classes of gpuHang): the one-draw
+// picture first, whatever the job was.
+std::string expectedLine(unsigned number,unsigned type,bool oneDraw,unsigned kind){
+    char line[96];
+    if(oneDraw)std::snprintf(line,sizeof(line),"hang %u measurement-stop type=%u\n",number,type);
+    else if(type==3||type==4)std::snprintf(line,sizeof(line),"hang %u transfer-stop type=%u\n",number,type);
+    else if(type==1&&kind==kindShadow)std::snprintf(line,sizeof(line),"hang %u shadow-stop\n",number);
+    else if(type==1&&kind==kindTape)std::snprintf(line,sizeof(line),"hang %u hud-tape-stop\n",number);
+    else if(type==1)std::snprintf(line,sizeof(line),"hang %u unattributed-list\n",number);
+    else std::snprintf(line,sizeof(line),"hang %u unattributed type=%u\n",number,type);
+    return line;
+}
+struct StopCase {unsigned type,kind,number;bool oneDraw,previousOneDraw;};
+StopCase stopCase{};std::string skipBefore,historyBefore;
+// I-PICA-35: at the first call of the hang path that can reach GSP, the
+// record the next start learns from, the readable record, the binary record
+// and the final session record are already on the card.
+void evidenceAtRestart(){
+    const auto& c=stopCase;
+    const auto skip=skipText(),history=readFile(sdPath(historyPath));
+    if(c.kind==kindStill){
+        // Nothing new to learn: the note only, no new skip line.
+        CHECK(skip==skipBefore);
+        CHECK(history.find("Start after hang",historyBefore.size())!=std::string::npos);
+        return;
+    }
+    const auto line=expectedLine(c.number,c.type,c.oneDraw,c.kind);
+    CHECK(skip.size()>=line.size()&&skip.compare(skip.size()-line.size(),line.size(),line)==0);
+    char heading[32];std::snprintf(heading,sizeof(heading),"Hang %u: job ",c.number);
+    CHECK(history.find(heading,historyBefore.size())!=std::string::npos);
+    char bin[64];std::snprintf(bin,sizeof(bin),"sdmc:/3ds/zeldatp/gpu-hang-%02u.bin",c.number);
+    const auto record=readFile(bin);
+    CHECK(record.compare(0,4,"ENTR")==0&&chunkOf(record,"GCTX").size()==7*4);
+    CHECK(readFile(sdPath(sessionPath)).rfind("ended (GPU hang recorded)",0)==0);
+    CHECK(readFile(sdPath(journalPath)).rfind("idle\n",0)==0);
+}
+// Child: one start that stops the GPU once. Arguments: type one-draw
+// previous-one-draw kind.
+int stopOne(int argc,char** argv){
+    if(argc<6)return 2;
+    stopCase={unsigned(std::atoi(argv[2])),unsigned(std::atoi(argv[5])),0,argv[3][0]=='1',argv[4][0]=='1'};
+    initializeGpuCanary();
+    // Thirty good pictures: no longer a start right after a stop.
+    if(stopCase.kind!=kindStill)gpuCanaryFrameEnd(30,"stop");
+    const u32 address=0x14000040u; // never read: no list words are given
+    if(stopCase.kind==kindShadow)shadowPassLists[0]=reinterpret_cast<const u32*>(std::uintptr_t(address));
+    if(stopCase.kind==kindTape)tapeLists[0]=reinterpret_cast<const u32*>(std::uintptr_t(address));
+    stopCase.number=priorHangs+1;
+    skipBefore=skipText();historyBefore=readFile(sdPath(historyPath));
+    const std::uint32_t entry[8]{0x01000100u|stopCase.type,address,0,0,0,0,0,1};
+    gpuCanaryHangPicture(stopCase.oneDraw,stopCase.previousOneDraw);
+    atRestart=evidenceAtRestart;
+    bool restarted=false;
+    try{gpuHang(entry,0,1,6000);}catch(const Restart&){restarted=true;}
+    CHECK(restarted&&!events.empty()&&events.back()=="restart"&&std::count(events.begin(),events.end(),std::string("restart"))==1);
+    return failures?1:0;
+}
+// Child: the next start reads the card. Exit code 64 + transfer level, + 4
+// when offscreen render targets are refused (duskNativeOffscreenRefused).
+int nextStart(){
+    initializeGpuCanary();
+    return 64+int(gpuCanaryTransferLevel())+4*int(duskNativeOffscreenRefused());
+}
+void clearGuardFiles(){
+    for(const char* name:{"gpu-skip.txt","gpu-skip-old.txt","gpu-hangs.txt","gpu-session.txt","gpu-journal.txt","gpu-resume.txt"})
+        std::remove((std::string("sdmc:/3ds/zeldatp/")+name).c_str());
+    for(unsigned n=1;n<=32;++n){char bin[64];std::snprintf(bin,sizeof(bin),"sdmc:/3ds/zeldatp/gpu-hang-%02u.bin",n);std::remove(bin);}
+}
+int stopChild(unsigned type,bool oneDraw,bool previousOneDraw,unsigned kind){
+    char arguments[64];std::snprintf(arguments,sizeof(arguments),"stop-one %u %d %d %u",type,int(oneDraw),int(previousOneDraw),kind);
+    return runChild(arguments);
+}
+int nextStartLevel(){const int code=runChild("next-start");return code>=64&&code<72?code-64:-1;}
+std::uint32_t p23State=1;
+std::uint32_t p23Random(){p23State^=p23State<<13;p23State^=p23State>>17;p23State^=p23State<<5;return p23State;}
+// I-PICA-37: a stop in a one-draw measurement picture is a measurement-stop and
+// leaves the transfer level of every later start as it was.
+int measurementStop(){
+    unsigned singles=0,histories=0,stops=0,bad=0;
+    // 1. Every stop class alone: 8 job types x one-draw x previous-one-draw x
+    // 3 job kinds, each from an empty card.
+    for(unsigned type=0;type<8;++type)for(unsigned one=0;one<2;++one)for(unsigned previous=0;previous<2;++previous)
+    for(unsigned kind=kindPlain;kind<kindStill;++kind){
+        clearGuardFiles();++singles;++stops;
+        const int child=stopChild(type,one,previous,kind);
+        const auto skip=skipText();const auto line=expectedLine(1,type,one,kind);
+        const int level=nextStartLevel(),want=(!one&&(type==3||type==4))?1:0;
+        if(child||skip.find(line)==std::string::npos||level!=want){
+            if(++bad<=10)std::printf("COUNTEREXAMPLE case=%u type=%u one-draw=%u previous-one-draw=%u job=%s: stop exit=%d skip line \"%s\" next start transfer level=%d (want %d)\n",
+                singles,type,one,previous,kindNames[kind],child,lastLine(skip).c_str(),level,want);
+        }
+    }
+    // 2. Random histories: up to five stops on one card, a start after each;
+    // the level is the number of ordinary-play transfer stops, at most 2, and
+    // offscreen targets are refused only at 2 (checked through the exit code).
+    for(std::uint32_t seed=1;seed<=30;++seed){
+        clearGuardFiles();++histories;p23State=seed*2654435761u;if(!p23State)p23State=1;
+        unsigned transfers=0;const unsigned length=1+p23Random()%5;
+        for(unsigned n=0;n<length;++n){
+            const unsigned type=p23Random()%8,kind=p23Random()%kindStill;const bool one=p23Random()&1,previous=p23Random()&1;
+            const int child=stopChild(type,one,previous,kind);++stops;
+            transfers+=!one&&(type==3||type==4);
+            const int code=runChild("next-start");
+            const int want=int(std::min(transfers,2u)),wantOffscreen=transfers>=2;
+            if(child||code<64||code>=72||(code-64)%4!=want||(code-64)/4!=wantOffscreen){
+                if(++bad<=10)std::printf("COUNTEREXAMPLE seed=%u stop=%u type=%u one-draw=%d previous-one-draw=%d job=%s: stop exit=%d next start code=%d (want level %d offscreen %d)\n",
+                    seed,n+1,type,int(one),int(previous),kindNames[kind],child,code,want,wantOffscreen);
+            }
+        }
+    }
+    std::printf("measurement-stop: %u single stops and %u random histories (%u stops), %u counterexamples; a stop in a one-draw picture %s\n",
+        singles,histories,stops,bad,bad?"MOVED the transfer level":"never moved the transfer level");
+    return bad?1:0;
+}
+// I-PICA-35: every stop class, then a start that stops again before 30 good
+// pictures (the PICA still stopped): the evidence is durable first.
+int hangEvidenceOrder(){
+    unsigned stops=0,still=0,bad=0;
+    for(unsigned type=0;type<8;++type)for(unsigned one=0;one<2;++one)for(unsigned kind=kindPlain;kind<kindStill;++kind){
+        clearGuardFiles();++stops;
+        const int child=stopChild(type,one,false,kind);
+        if(child&&++bad<=10)std::printf("COUNTEREXAMPLE type=%u one-draw=%u job=%s: evidence not durable before the restart (exit %d)\n",type,one,kindNames[kind],child);
+    }
+    for(unsigned type=0;type<8;++type){
+        clearGuardFiles();++stops;++still;
+        const int first=stopChild(1,false,false,kindPlain),second=stopChild(type,false,false,kindStill);
+        if((first||second)&&++bad<=10)std::printf("COUNTEREXAMPLE still-stopped type=%u: exits %d and %d\n",type,first,second);
+    }
+    std::printf("hang-evidence-order: %u stops (%u of them in a start right after a stop), %u counterexamples; skip line, history record, gpu-hang-NN.bin and final session record %s\n",
+        stops,still,bad,bad?"NOT all written before the first GSP-reaching call":"written before the first GSP-reaching call");
+    return bad?1:0;
+}
+int reusedListTag(){
+    initializeGpuCanary();
+    alignas(8) const u32 first[]{0,0};
+    alignas(8) const u32 second[]{0,0};
+    gpuCanaryHudTapeList();
+    gpuCanaryListSubmitted(first,sizeof(first));
+    gpuCanaryShadowPass(true);
+    gpuCanaryListSubmitted(second,sizeof(second));
+    gpuCanaryShadowPass(false);
+    CHECK(tapeList(first)&&!shadowPassList(first));
+    CHECK(shadowPassList(second)&&!tapeList(second));
+    gpuCanaryListSubmitted(first,sizeof(first));
+    CHECK(!tapeList(first)&&shadowPassList(second));
+    gpuCanaryListSubmitted(second,sizeof(second));
+    CHECK(!shadowPassList(second));
+    gpuCanaryHudTapeList();
+    gpuCanaryListSubmitted(first,sizeof(first));
+    CHECK(tapeList(first)&&!shadowPassList(first));
+    return failures?1:0;
+}
+
 int main(int argc,char** argv){
     const std::string name=argc>1?argv[1]:"";
+    selfPath=argc>0?argv[0]:"";
+    if(name=="stop-one")return stopOne(argc,argv);
+    if(name=="next-start")return nextStart();
+    if(name=="measurement-stop")return measurementStop();
+    if(name=="hang-evidence-order")return hangEvidenceOrder();
     if(name=="watchdog-only")return watchdogOnly();
     if(name=="hang-span-record")return hangSpanRecord();
     if(name=="previous-stop")return previousStop();
+    if(name=="reused-list-tag")return reusedListTag();
     // Every other case tests the canaries, opt-in since Alpha 11.
-    std::ofstream("sdmc:/3ds/DuskLight/gpu-canary-on.txt")<<"1\n";
+    std::ofstream("sdmc:/3ds/zeldatp/gpu-canary-on.txt")<<"1\n";
     if(name=="parse-equivalence")return parseEquivalence(argc,argv);
     if(name=="signature-groups")return signatureGroups();
     if(name=="verified-store")return verifiedStore();

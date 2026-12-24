@@ -11,14 +11,16 @@ extern "C" {
 #include <c3d/texenv.h>
 }
 #include <cstring>
+#include <bit>
 #include <cstdio>
 using namespace dusk::native;
 static C3D_TexEnv envs[6];static unsigned resetMask,bufferRgb,bufferAlpha;static u32 bufferColor;
+static unsigned dirtyStages;
 static std::array<unsigned,6> blendRegisters;
 void C3D_AlphaBlend(GPU_BLENDEQUATION rgb,GPU_BLENDEQUATION alpha,GPU_BLENDFACTOR src,GPU_BLENDFACTOR dst,GPU_BLENDFACTOR srcAlpha,GPU_BLENDFACTOR dstAlpha){
     blendRegisters={unsigned(rgb),unsigned(alpha),unsigned(src),unsigned(dst),unsigned(srcAlpha),unsigned(dstAlpha)};
 }
-C3D_TexEnv* C3D_GetTexEnv(int id){assert(id>=0&&id<6);return &envs[id];}
+C3D_TexEnv* C3D_GetTexEnv(int id){assert(id>=0&&id<6);dirtyStages|=1u<<id;return &envs[id];}
 void C3D_TexEnvBufUpdate(int mode,int mask){
     assert(mask>=0&&mask<16);
     if(mode==C3D_Both){assert(mask==0);++resetMask;bufferRgb=bufferAlpha=0;}
@@ -52,6 +54,51 @@ static gx::PicaMaterialPlan decode(const gx::PicaMaterialPlan& original){
     }
     for(unsigned t=p.stageCount;t<6;++t){C3D_TexEnv clean{};C3D_TexEnvInit(&clean);assert(!memcmp(&clean,&envs[t],sizeof(clean)));}
     return p;
+}
+static void materialTransitions(){
+    using namespace material_test;
+    gx::PicaMaterialPlan previous{};
+    previous.stageCount=1;
+    applyPicaMaterial(previous);
+    std::uint32_t seed=917;
+    unsigned writes=0,all=0;
+    for(unsigned n=0;n<65536;++n){
+        auto p=previous;
+        // Retain inactive bytes on purpose. A stage reactivated with its
+        // old settings still replaces the identity in the live registers.
+        if(n%3==0)p.stageCount=1+(randomWord(seed)>>16)%6;
+        if(n%4!=0){
+            auto& s=p.stages[(randomWord(seed)>>16)%p.stageCount];
+            auto& ch=(n%2?s.rgb:s.alpha);
+            ch.function=static_cast<gx::MaterialFunction>((randomWord(seed)>>16)%7);
+            ch.scale=(randomWord(seed)>>16)%3;
+            for(auto& c:s.constant)c=randomWord(seed)>>16;
+            for(auto& input:ch.inputs){
+                input.source=static_cast<gx::MaterialSource>((randomWord(seed)>>16)%7);
+                input.operand=static_cast<gx::MaterialOperand>(1+(randomWord(seed)>>16)%4);
+                input.inverse=(randomWord(seed)&1)!=0;
+            }
+        }
+        p.bufferUpdateRgb=(randomWord(seed)>>16)&15;
+        p.bufferUpdateAlpha=(randomWord(seed)>>16)&15;
+        for(auto& c:p.bufferConstant)c=randomWord(seed)>>16;
+        const auto full=preparePicaMaterial(p);
+        dirtyStages=0;
+        const auto changed=applyPicaMaterialChanges(previous,p);
+        assert(changed==unsigned(std::popcount(dirtyStages)));
+        assert((dirtyStages>>std::max(previous.stageCount,p.stageCount))==0);
+        if(n%4==0&&n%3!=0)assert(!changed);
+        assert(!memcmp(full.stages.data(),envs,sizeof(envs))&&full.bufferUpdateRgb==bufferRgb&&
+               full.bufferUpdateAlpha==bufferAlpha&&full.bufferColor==bufferColor);
+        if(n%512==0){
+            assert(verifyPicaMaterialStages(p));
+            envs[5].opAll^=1;assert(!verifyPicaMaterialStages(p));
+            applyPicaMaterial(p);assert(verifyPicaMaterialStages(p));
+        }
+        writes+=changed;all+=6;
+        previous=p;
+    }
+    std::printf("PASS TEV transitions: 65536 plans, %u changed stages of %u, 128 corruption controls\n",writes,all);
 }
 int main(){
     using namespace material_test;std::uint32_t seed=21;unsigned tested=0;
@@ -119,6 +166,7 @@ int main(){
         memset(envs,0xa5,sizeof(envs));applyPicaTev(p);assert(!memcmp(envs,expected,sizeof(envs))&&bufferRgb==0);
     }
     assert(resetMask==8704);
+    materialTransitions();
     // Actual CPU register packer, independent raw numeric decoding above.
     gx::PicaMaterialPlan carrier;assert(gx::planRasterCarrierMaterial(carrier_test::capturedMaterial(),carrier));
     assert(carrier.stageCount==3&&carrier.textureCount==1);

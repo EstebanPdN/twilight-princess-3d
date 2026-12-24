@@ -7,11 +7,14 @@ Submission Scene::draw(Renderer& r,std::span<const SceneItem> items){
     if(items.size()>capacity||items.size()>r.limits.drawsPerFrame-r.stats.frameDraws)return {0,Error::budget};
     // Complete CPU contract validation before the first backend state change.
     // No user callback runs between validation and native submission.
+    unsigned cost=0;
     for(const auto& item:items){
         if(!item.model||!item.parameters)return {0,Error::invalidAsset};
         if(item.model->renderer!=&r)return {0,Error::protocol};
         const auto error=item.model->preflightPart(item.part,*item.parameters);
         if(error!=Error::none)return {0,error};
+        cost+=item.model->drawCost(item.part,*item.parameters);
+        if(cost>r.limits.drawsPerFrame-r.stats.frameDraws)return {0,Error::budget};
     }
     std::array<std::uint16_t,capacity> sequence;
     for(unsigned n=0;n<items.size();++n)sequence[n]=std::uint16_t(n);

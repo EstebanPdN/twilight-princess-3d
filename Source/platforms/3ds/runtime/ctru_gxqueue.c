@@ -4,26 +4,28 @@ Original: https://github.com/devkitPro/libctru/blob/v2.7.0/libctru/source/gpu/gx
 Original body SHA-256: 9862fef36f458afefac753a31808f92eac5e59de9562c8145a4a9af0469535d5
 Local adaptation: CMake renames the IRQ entry to duskOriginalGxCmdQueueInterrupt
 so gpu_sync_ctru.cpp can serialize the public entry through its original
-callback. No SDK callback is replaced. Two DuskLight changes (2026-11-13), made
+callback. No SDK callback is replaced. Two DuskLight changes, made
 after three New 3DS runs hung where Azahar did not:
   1. One job in flight (upstream: 3). The engine queues many command lists per
      frame; upstream Citro3D queues one. Azahar executes each job at once and
      in order, so this is the model the engine was validated against.
   2. A job completes only on its own event (P3D, PPF, PSC0/PSC1, DMA), not on
      any interrupt, so a stray or missing event cannot shift the count.
-  3. (2026-11-15) A ring of the last jobs: the words sent to GSP, when each
+  3. A ring of the last jobs: the words sent to GSP, when each
      was submitted and when its event came. The GPU guard writes the last 32
      into the hang record and the dump all of them: Alpha 2 stopped on a
-     transfer whose words were not in any record. (2026-11-19) 512 records,
+     transfer whose words were not in any record. 512 records,
      so a dump taken with one draw per list (gpu-draw-times.txt) holds a
      whole picture's draws (Tools/3ds/gpu_jobs_report.py).
-  4. (2026-11-19) GPU time: with one job in flight, the time from a job's
+  4. GPU time: with one job in flight, the time from a job's
      submission to its event is the GPU's (plus the event's delivery), and the
      time between two jobs is idle. Summed by job kind and by a tag the
      renderer sets (the painter phase, gpu-phases.txt); a gap is "turnaround"
      when the next job was already queued and waited only for this handler,
      "idle" otherwise. duskGxJobTimesTake reads and restarts the sums once per
      picture (gpu_sync_ctru.cpp), splitting the job in flight at that moment.
+     The idle time before a picture's first job and before its
+     closing jobs is also summed on its own (duskGxGapKind).
 
 This software is provided 'as-is', without any express or implied
   warranty.  In no event will the authors be held liable for any
@@ -88,10 +90,15 @@ typedef struct {
 	u64 tagBusy[DUSK_GX_TAGS];
 	u32 jobs, lists;
 	u32 tagJobs[DUSK_GX_TAGS];
+	u64 idleFirst, idleLast; // parts of idle: see duskGxGapKind
 } duskGxJobTimes;
 static duskGxJobTimes duskTimes;
 static u64 duskMark;
 static bool duskInFlight, duskFromInterrupt;
+// What the next idle gap waited for: 1 the first job of a picture, 2 its
+// closing jobs, 0 anything between. Set by gpu_sync_ctru.cpp, spent by the
+// next job whatever ended the job before it.
+volatile u32 duskGxGapKind;
 static unsigned duskFlightKind, duskFlightTag;
 // The tag of each queue entry, taken from duskGxQueueTag when it is added.
 static u8 duskEntryTag[DUSK_GX_ENTRY_TAGS];
@@ -112,6 +119,15 @@ static u32 duskOwnerTicks[DUSK_GX_OWNERS];
 static u16 duskOwnerLists[DUSK_GX_OWNERS];
 static u32 duskOwnerPhaseTicks[DUSK_GX_TAGS];
 static u16 duskOwnerPhaseLists[DUSK_GX_TAGS];
+// The same measured lists by the texture and blend state they leave on the
+// PICA (gpu_sync_ctru.cpp gpuTextureClass, one draw per list): the class is
+// taken from duskGxQueueTexClass when the entry is added and kept in bits
+// 16-21 of the record's owner word (duskGxJobOwnersCopy masks them out).
+#define DUSK_GX_TEXCLASSES 64
+volatile u32 duskGxQueueTexClass;
+static u8 duskEntryTexClass[DUSK_GX_ENTRY_TAGS];
+static u32 duskTexClassTicks[DUSK_GX_TEXCLASSES];
+static u16 duskTexClassLists[DUSK_GX_TEXCLASSES];
 static unsigned duskJobKind(u32 word0)
 {
 	switch (word0 & 0xff)
@@ -131,7 +147,8 @@ static void duskJobSubmitted(const u32* data, unsigned entryIndex)
 	record->event = ~0u;
 	record->assumed = 0;
 	record->tag = duskEntryTag[entryIndex % DUSK_GX_ENTRY_TAGS] % DUSK_GX_TAGS;
-	record->owner = duskEntryOwner[entryIndex % DUSK_GX_ENTRY_TAGS];
+	record->owner = duskEntryOwner[entryIndex % DUSK_GX_ENTRY_TAGS] |
+		((u32)(duskEntryTexClass[entryIndex % DUSK_GX_ENTRY_TAGS] % DUSK_GX_TEXCLASSES) << 16);
 	duskJobsSubmitted++;
 	if (!duskInFlight)
 	{
@@ -139,7 +156,10 @@ static void duskJobSubmitted(const u32* data, unsigned entryIndex)
 		{
 			const u64 gap = record->submitted - duskMark;
 			if (duskFromInterrupt) duskTimes.turnaround += gap; else duskTimes.idle += gap;
+			if (!duskFromInterrupt && duskGxGapKind == 1) duskTimes.idleFirst += gap;
+			else if (!duskFromInterrupt && duskGxGapKind == 2) duskTimes.idleLast += gap;
 		}
+		duskGxGapKind = 0;
 		duskMark = record->submitted;
 		duskInFlight = true;
 		duskFlightKind = duskJobKind(data[0]);
@@ -170,7 +190,9 @@ static void duskJobCompleted(GSPGPU_Event irq)
 	{
 		const u32 owner = record->owner & (DUSK_GX_OWNER_TIMED - 1);
 		const u32 spent = (u32)(record->completed - record->submitted);
+		const u32 texClass = (record->owner >> 16) % DUSK_GX_TEXCLASSES;
 		duskOwnerTicks[owner] += spent; duskOwnerLists[owner]++;
+		duskTexClassTicks[texClass] += spent; duskTexClassLists[texClass]++;
 		duskOwnerPhaseTicks[record->tag % DUSK_GX_TAGS] += spent; duskOwnerPhaseLists[record->tag % DUSK_GX_TAGS]++;
 	}
 	if (kind == 0)
@@ -240,6 +262,14 @@ void duskGxOwnerTimesTake(u32* ownerTicks, u16* ownerLists, u32* phaseTicks, u16
 	memcpy(ownerLists, duskOwnerLists, sizeof(duskOwnerLists)); memset(duskOwnerLists, 0, sizeof(duskOwnerLists));
 	memcpy(phaseTicks, duskOwnerPhaseTicks, sizeof(duskOwnerPhaseTicks)); memset(duskOwnerPhaseTicks, 0, sizeof(duskOwnerPhaseTicks));
 	memcpy(phaseLists, duskOwnerPhaseLists, sizeof(duskOwnerPhaseLists)); memset(duskOwnerPhaseLists, 0, sizeof(duskOwnerPhaseLists));
+	LightLock_Unlock(&queueLock);
+}
+// Copies and clears the sums by texture class (DUSK_GX_TEXCLASSES of each).
+void duskGxTextureTimesTake(u32* ticks, u16* lists)
+{
+	LightLock_Lock(&queueLock);
+	memcpy(ticks, duskTexClassTicks, sizeof(duskTexClassTicks)); memset(duskTexClassTicks, 0, sizeof(duskTexClassTicks));
+	memcpy(lists, duskTexClassLists, sizeof(duskTexClassLists)); memset(duskTexClassLists, 0, sizeof(duskTexClassLists));
 	LightLock_Unlock(&queueLock);
 }
 // The owner and the painter-phase tag of the same records duskGxJobRingCopy
@@ -324,6 +354,7 @@ void gxCmdQueueAdd(gxCmdQueue_s* queue, const gxCmdEntry_s* entry)
 		svcBreak(USERBREAK_PANIC); // Shouldn't happen.
 	memcpy(&queue->entries[queue->numEntries], entry, sizeof(gxCmdEntry_s));
 	duskEntryTag[queue->numEntries % DUSK_GX_ENTRY_TAGS] = (u8)duskGxQueueTag;
+	duskEntryTexClass[queue->numEntries % DUSK_GX_ENTRY_TAGS] = (u8)duskGxQueueTexClass;
 	duskEntryOwner[queue->numEntries % DUSK_GX_ENTRY_TAGS] =
 		(u16)((duskGxQueueOwner < DUSK_GX_OWNERS ? duskGxQueueOwner : 0) | (duskGxOwnerTiming ? DUSK_GX_OWNER_TIMED : 0));
 	LightLock_Lock(&queueLock);
@@ -364,6 +395,13 @@ void gxCmdQueueStop(gxCmdQueue_s* queue)
 	} else
 		shouldStop = true;
 	LightLock_Unlock(&queueLock);
+}
+
+// Whether the queue is executing jobs. Jobs added to a stopped queue wait for
+// gxCmdQueueRun: pending jobs with this false are not GPU backpressure.
+bool duskGxQueueRunning(void)
+{
+	return isRunning;
 }
 
 bool gxCmdQueueWait(gxCmdQueue_s* queue, s64 timeout)

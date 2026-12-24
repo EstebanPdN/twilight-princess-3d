@@ -1,6 +1,29 @@
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../native/game_draw_api.hpp"
+#include "../native/image_pack.hpp"
+#include "../native/actor_fog.hpp"
+#include "../native/channel_default.hpp"
+#if defined(DUSK_GAME_DIAGNOSTICS)
+#include "../native/model_profile.hpp"
+#endif
+#include "../native/renderer.hpp"
+#include "d/d_native_lod.h"
+#endif
 #include "boot_options.hpp"
 #include "developer_script.hpp"
 #include "dump_io.hpp"
+#include "entry_window.hpp"
+#include "minimap_visibility.hpp"
+#include "map_span.hpp"
+#include "map_base.hpp"
+#include "companion_tiles.hpp"
+#include "logic_trial.hpp"
+#include "layout_lookup.hpp"
+#include "native_bloom.hpp"
+#include "environment_sample.hpp"
+#include "camera_buffer.hpp"
+#include "d/d_native_spike.h"
+#if !defined(DUSK_PICA_GAME_DRAW)
 #include "gx_state.hpp"
 #include "gx_profile.hpp"
 #include "gx_commands.hpp"
@@ -11,7 +34,12 @@
 #include "screen_tape.hpp"
 #include "../gx_command_draw.hpp"
 #include "../gx_pica.hpp"
+#endif
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "native_framebuffer.hpp"
+#else
 #include "gx_framebuffer.hpp"
+#endif
 #include "resource_archive.hpp"
 #include "helpers/native_effects.h"
 #include <3ds.h>
@@ -23,11 +51,26 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#if defined(DUSK_PICA_GAME_DRAW)
+namespace j2dnative {
+void setEnabled(bool on);
+void setPaneWalk(unsigned way);
+void setKeptPictures(unsigned way);
+}
+namespace jpanative {
+void setEnabled(bool on);
+void setLeftOnGx(unsigned short id);
+}
+void dKeptHeap_setMode(unsigned i_mode);
+#endif
 namespace dusk::native {
 namespace {
-constexpr char root[]="sdmc:/3ds/dusklight/";
+constexpr char root[]="sdmc:/3ds/zeldatp/";
 std::array<ScriptedInput,256> inputs{};unsigned inputCount{};
 std::array<std::uint64_t,64> captures{};unsigned captureCount{};
+// Pictures at which native 2D flips on/off (in-run 2D A/B on a still scene).
+std::array<std::uint64_t,64> native2dToggles{};unsigned native2dToggleCount{};bool native2dOn{true};
+std::array<std::uint64_t,64> particleToggles{};unsigned particleToggleCount{};bool nativeParticlesOn{true};
 std::array<std::uint64_t,16> dumps{};unsigned dumpCount{};
 std::array<std::uint64_t,16> depthAudits{};unsigned depthAuditCount{};
 std::array<std::uint64_t,16> retainedFrames{};unsigned retainedFrameCount{};
@@ -102,14 +145,17 @@ bool parseInputScriptLine(std::string_view line,ScriptedInput& out){
     out=parsed;return true;
 }
 void loadDeveloperScripts(){
-    const BootOptions options("sdmc:/3ds/dusklight");
+    const BootOptions options("sdmc:/3ds/zeldatp");
     // Explicit A/B switch for measuring instrumentation overhead with one binary.
+#if !defined(DUSK_PICA_GAME_DRAW)
     if(auto* profile=options.open("profile-all-frames.txt")){
         std::fclose(profile);gxProfileEveryFrame=true;
     }
+#endif
     // Development switches for the native fast paths: '0' turns the path off
     // (A/B measurement), 'v' keeps compiled lists on and checks every replay
     // against the interpreter.
+#if !defined(DUSK_PICA_GAME_DRAW)
     if(auto* lists=options.open("compiled-lists.txt")){
         const int c=std::fgetc(lists);std::fclose(lists);
         gx::setCompiledLists(c!='0',c=='v');
@@ -143,7 +189,7 @@ void loadDeveloperScripts(){
         OSReport("Native triangle fog: %s\n",c=='0'?"one pair of draws per triangle":"two whole-mesh passes");
     }
     // Alpha-union layers (gx_pica.cpp): '0' one pair of draws per triangle on
-    // the CPU vertex path (Alpha 6), '1' two whole-mesh passes on the CPU
+    // the CPU vertex path, '1' two whole-mesh passes on the CPU
     // vertex path; absent or '2', two whole-mesh passes on the GPU shaders.
     {int c='2';
     if(auto* unionFile=options.open("alpha-union.txt")){
@@ -184,14 +230,19 @@ void loadDeveloperScripts(){
     // Kept work outside J3D packets (kept_work.hpp): its parts and verify mode.
     kept::configureKeptWork();
     // HUD tape (hud_tape.hpp): pictures per recording of the 2D pass. '1'
-    // draws the pass in every picture (Alpha 6), '2' every second one (the
+    // draws the pass in every picture, '2' every second one (the
     // default since Alpha 7), up to '8'.
     if(auto* file=options.open("hud-tape.txt")){
         const int c=std::fgetc(file);std::fclose(file);
         if(c>='1'&&c<='8')setHudTapePictures(unsigned(c-'0'));
     }
+    // hudchange (hud_tape.hpp, features.txt hudchange): `refresh=N`, `verify`, `log`.
+    if(auto* file=options.open("hud-change.txt")){
+        char text[64]{};(void)std::fread(text,1,sizeof(text)-1,file);std::fclose(file);
+        hudchange::configure(text);
+    }
     // Retained 2D screens (screen_tape.hpp): '0' draws every screen in every
-    // picture (Alpha 7), '1' (no file) replays unchanged screens, 'v' draws
+    // picture, '1' (no file) replays unchanged screens, 'v' draws
     // them as well and compares the two command runs.
     if(auto* file=options.open("screen-tape.txt")){
         const int c=std::fgetc(file);std::fclose(file);
@@ -199,6 +250,17 @@ void loadDeveloperScripts(){
         else if(c=='v')setScreenTapeMode(ScreenTapeMode::verify);
         else if(c=='1')setScreenTapeMode(ScreenTapeMode::on);
     }
+#endif
+    // Native PICA build: 2D and particles are always native (no GX fallback to switch to).
+#if defined(DUSK_PICA_GAME_DRAW)
+    // setEnabled(true) is not only a switch: it installs the font-run hook
+    // (font_batch.hpp fontBatchNative, fontImageChanged). Without it every
+    // glyph run of JUTResFont is dropped (FontBatch::flush has no GX to fall
+    // back to) and all game text is missing: the A/B button words, prompts.
+    j2dnative::setEnabled(true);
+    jpanative::setEnabled(true);
+    OSReport("Native PICA 2D and particles: on (font runs drawn natively)\n");
+#else
     // Report only: each screen's pane tree timed once more without a fingerprint.
     if(auto* file=options.open("screen-walk.txt")){std::fclose(file);setScreenTapeWalkTiming(true);}
     // The two work together: in a picture the HUD tape records, the retained
@@ -223,13 +285,204 @@ void loadDeveloperScripts(){
         setCompactSingleAttribute(c!='0');
         OSReport("Native one-attribute formats: %s\n",c=='0'?"CPU vertex route":"multi-texture GPU route");
     }
+#endif
     if(auto* file=options.open("shadows.txt")){
         const int c=std::fgetc(file);std::fclose(file);
         if(c>='0'&&c<='2'){native_effects::shadows=c-'0';OSReport("Native shadows: %d (0 off, 1 blobs only, 2 blobs and model shadows)\n",c-'0');}
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    if(auto* file=options.open("shadow-replay-off.txt")){
+        std::fclose(file);
+        dusk::pica::game::setShadowReplay(false);
+        OSReport("Native shadow replay: off (shadow-replay-off.txt)\n");
+    }
+    if(auto* file=options.open("caster-fast-off.txt")){
+        std::fclose(file);
+        dusk::pica::game::setCasterFastPath(false);
+        OSReport("Native caster fast path: off (caster-fast-off.txt)\n");
+    }
+    if(auto* file=options.open("snapshot-show.txt")){
+        std::fclose(file);
+        native_effects::snapshotShow=true;
+        OSReport("Native frame snapshot: shown in the top-left corner (snapshot-show.txt)\n");
+    }
+    // Read directly: options.open() skips names missing from the SD listing,
+    // and the forge route serves this switch from its fopen wrapper.
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/fill-probe.txt","rb")){
+        std::fclose(file);
+        dusk::pica::fillProbe=4;
+        OSReport("Native fill probe: every target scissored to its top-left 1/16 (fill-probe.txt, timing diagnostic)\n");
+    }
+    // Read directly, as fill-probe.txt: the forge route serves it.
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/owner-spikes.txt","rb")){
+        unsigned ms=0;
+        if(std::fscanf(file,"%u",&ms)==1&&ms>=34&&ms<=1000){dusk::native::entry::spikeOwnersMs=ms;dNativeSpike::parts=true;}
+        std::fclose(file);
+        OSReport("Native owner spikes: owners of pictures over %u ms (owner-spikes.txt, timing diagnostic)\n",dusk::native::entry::spikeOwnersMs);
+    }
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/report-every.txt","rb")){
+        unsigned period=0;
+        if(std::fscanf(file,"%u",&period)==1&&period>=30&&period<=3000)dNativeLod::reportPeriod=period;
+        std::fclose(file);
+        OSReport("Native reports: every %u pictures (report-every.txt)\n",dNativeLod::reportPeriod);
+    }
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/fx-area.txt","rb")){
+        unsigned every=0;
+        if(std::fscanf(file,"%u",&every)==1)native_effects::emitterCostEvery=every;
+        std::fclose(file);
+        OSReport("Native particle areas: one picture in %u (fx-area.txt, 0 none)\n",native_effects::emitterCostEvery);
+    }
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/camera-buffer.txt","rb")){
+        const int mode=std::fgetc(file)-'0';
+        std::fclose(file);
+        if(!cameraBuffer.configure(mode))OSReport("DLCAPTURE reservation refused\n");
+    }
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/environment-trace.txt","rb")){
+        traceEnvironment=std::fgetc(file)=='1';
+        std::fclose(file);
+    }
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/scene-pass.txt","rb")){
+        using namespace dusk::pica::profile;
+        bootPass=std::fgetc(file)-'0';std::fclose(file);
+        continuousPass=bootPass==1;
+    }
+    // The control of a whole run: what waits for the queued draws, new looks
+    // (1), new images (2) or both (3).
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/flat-wait.txt","rb")){
+        const int mode=std::fgetc(file)-'0';
+        std::fclose(file);
+        dusk::pica::newLooksWait=(mode&1)!=0;dusk::pica::images::newImagesWait=(mode&2)!=0;
+        OSReport("Native first uses: looks wait=%d images wait=%d (flat-wait.txt)\n",int(dusk::pica::newLooksWait),
+                 int(dusk::pica::images::newImagesWait));
+    }
+    // A whole run that also makes what the 2D panes reuse, and compares: their
+    // places (1), the draws of the picture panes (2) or both (3).
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/pane-check.txt","rb")){
+        const int mode=std::fgetc(file)-'0';
+        std::fclose(file);
+        j2dnative::setPaneWalk(mode&1?2:0);j2dnative::setKeptPictures(mode&2?2:0);
+        OSReport("Native 2D panes: places checked=%d pictures checked=%d (pane-check.txt)\n",mode&1,mode>>1&1);
+    }
+    // The button prompt and the parts of the message windows in a whole run:
+    // made anew at every use, as the original does (1), or kept, and checked
+    // that nobody wrote what is kept of them (2).
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/prompt-mode.txt","rb")){
+        const int mode=std::fgetc(file)-'0';
+        std::fclose(file);
+        dKeptHeap_setMode(mode==1||mode==2?mode:0);
+        OSReport("Native kept heap: mode %d (prompt-mode.txt)\n",mode);
+    }
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/light-program.txt","rb")){
+        using namespace dusk::pica::profile;
+        bootLights=std::fgetc(file)-'0';std::fclose(file);
+        pointProgram.store(bootLights==1||bootLights==2,std::memory_order_relaxed);
+        distanceProgram.store(bootLights==2,std::memory_order_relaxed);
+    }
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/vertex-default.txt","rb")){
+        dusk::pica::vertexDefault.requested=true;
+        dusk::pica::vertexDefault.enabled=std::fgetc(file)=='1';
+        std::fclose(file);
+    }
+    // layout_lookup.hpp: on in every build (mode 1); layout-lookup.txt 0 off,
+    // 1 on, 2 compare.
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/layout-lookup.txt","rb")){
+        const int mode=std::fgetc(file);
+        std::fclose(file);
+        if(mode>='0'&&mode<='2')layout_lookup::totals.mode.store(unsigned(mode-'0'),std::memory_order_relaxed);
+    }
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/actor-light.txt","rb")){
+        dusk::pica::actorFog.watchLights=true;
+        dusk::pica::actorFog.restoreLights=std::fgetc(file)=='1';
+        std::fclose(file);
+    }
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/actor-fog.txt","rb")){
+        dusk::pica::actorFog.requested=true;
+        dusk::pica::actorFog.enabled=std::fgetc(file)=='1';
+        std::fclose(file);
+    }
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/i4-tiles.txt","rb")){
+        const int way=std::fgetc(file); // 0 texel by texel, 1 direct, 2 direct and compared with the other
+        dusk::pica::imagepack::tileTrial.requested=true;
+        dusk::pica::imagepack::tileTrial.enabled=way=='1'||way=='2';
+        dusk::pica::imagepack::tileTrial.both=way=='2';
+        std::fclose(file);
+    }
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/map-visible.txt","rb")){
+        minimapVisibility.enabled=std::fgetc(file)=='1';
+        std::fclose(file);
+    }
+    // companion_tiles.hpp: on in every build (mode 1); DLLOWERMAP in every
+    // diagnostic run, lower-tiles.txt 0 off, 1 on, 2 verify.
+    dusk::companion::tileTrial.requested=true;
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/lower-tiles.txt","rb")){
+        const int mode=std::fgetc(file);
+        dusk::companion::tileTrial.mode=mode>='0'&&mode<='2'?unsigned(mode-'0'):0;
+        std::fclose(file);
+    }
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/bloom-stack.txt","rb")){
+        dusk::native::bloomTrial.requested=true;
+        dusk::native::bloomTrial.enabled=std::fgetc(file)=='1';
+        std::fclose(file);
+    }
+    auto logicProbe=[](const char* name,dusk::native::logic_trial::Trial& trial){
+        if(auto* file=std::fopen(name,"rb")){
+            const int value=std::fgetc(file);
+            std::fclose(file);
+            trial.requested=true;
+            trial.mode=value>='0'&&value<='2'?unsigned(value-'0'):0;
+        }
+    };
+    logicProbe("sdmc:/3ds/zeldatp/attention-gate.txt",dusk::native::logic_trial::attention);
+    logicProbe("sdmc:/3ds/zeldatp/zero-layers.txt",dusk::native::logic_trial::layers);
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/map-span.txt","rb")){
+        map_span::trial.requested=true;
+        map_span::trial.enabled=std::fgetc(file)=='1';
+        std::fclose(file);
+    }
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/map-base.txt","rb")){
+        const int mode=std::fgetc(file);
+        map_base::totals.mode=mode=='2'?2u:mode=='1'?1u:0u;
+        std::fclose(file);
+    }
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/model-views.txt","rb")){
+        dusk::pica::reuseCheckedViews=std::fgetc(file)=='1';
+        std::fclose(file);
+        OSReport("Native single-load checked views=%d\n",int(dusk::pica::reuseCheckedViews));
+    }
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/model-vram.txt","rb")){
+        // 0 no copies, 1 copies nothing reads (the A/B's control), 2 copies in use.
+        const int level=std::fgetc(file);
+        std::fclose(file);
+        using dusk::pica::VideoImages;
+        dusk::pica::videoImages.store(level=='2'?VideoImages::read:level=='1'?VideoImages::made:VideoImages::off,std::memory_order_relaxed);
+        OSReport("Native images in video memory: level %c\n",level=='1'||level=='2'?level:'0');
+    }
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/mesh-vram.txt","rb")){
+        // KB of the place for copies of meshes, 0 none.
+        unsigned kb=0;
+        if(std::fscanf(file,"%u",&kb)!=1)kb=0;
+        std::fclose(file);
+        kb=std::min(kb,3072u);
+        dusk::pica::videoMeshPlace.store(kb<<10,std::memory_order_relaxed);
+        dusk::pica::videoMeshes.store(kb?dusk::pica::VideoMeshes::read:dusk::pica::VideoMeshes::off,std::memory_order_relaxed);
+        OSReport("Native meshes in video memory: a place of %u KB\n",kb);
+    }
+#endif
+    if(auto* file=options.open("native-order-off.txt")){
+        std::fclose(file);
+        dusk::pica::orderedMeshes=false;
+        OSReport("Native mesh order: off (native-order-off.txt); meshes keep the pack's triangle order\n");
+    }
+    if(auto* file=options.open("caster-fast-late.txt")){
+        std::fclose(file);
+        dusk::pica::game::setCasterFastLate(300);
+        OSReport("Native caster fast path: from the 300th caster pass (caster-fast-late.txt)\n");
+    }
+#endif
     if(auto* file=options.open("bloom.txt")){
         const int c=std::fgetc(file);std::fclose(file);
-        if(c>='0'&&c<='1'){native_effects::bloom=c-'0';OSReport("Native bloom: %s\n",c=='1'?"on":"off");}
+        if(c>='0'&&c<='2'){native_effects::bloom=c-'0';OSReport("Native bloom: %s\n",c=='2'?"eight taps at two scales":c=='1'?"on":"off");}
     }
     if(auto* file=options.open("particles.txt")){
         const int c=std::fgetc(file);std::fclose(file);
@@ -254,15 +507,18 @@ void loadDeveloperScripts(){
         float pixels=0.0f;const bool read=std::fscanf(file,"%f",&pixels)==1;std::fclose(file);
         if(read&&pixels>=0.0f&&pixels<=64.0f){native_effects::particleCullPixels=pixels;OSReport("Native particle size cull: emitters under %.2f pixels left out\n",double(pixels));}
     }
+#if !defined(DUSK_PICA_GAME_DRAW)
     if(auto* cls=options.open("profile-class.txt")){
         const int c=std::fgetc(cls);std::fclose(cls);
         if(c>='0'&&c<='3'){gxProfileClassFilter=c-'0';OSReport("Native profile class filter: %d (2 = orthographic only)\n",gxProfileClassFilter);}
     }
+#endif
     // Indirect warps as constant offsets on the GPU route (gx_indirect_gpu.hpp):
     // the largest accepted warp in destination texels. No file: every warp
-    // (water without its moving distortion, Alpha 8); 0: exact plans only,
-    // the rest on the CPU route with its animation (Alpha 7); negative:
+    // (water without its moving distortion); 0: exact plans only,
+    // the rest on the CPU route with its animation; negative:
     // every warped draw on the CPU route (wave 1).
+#if !defined(DUSK_PICA_GAME_DRAW)
     if(auto* file=options.open("indirect-constant.txt")){
         float texels=0;const int got=std::fscanf(file,"%f",&texels);std::fclose(file);
         if(got==1)gx::setIndirectConstantLimit(texels);
@@ -270,10 +526,15 @@ void loadDeveloperScripts(){
     OSReport("Native indirect constant offsets: %s, limit %.2f texels (indirect-constant.txt)\n",
         gx::indirectConstantLimit<0?"off":gx::indirectConstantLimit>0?"approximate":"exact only",double(gx::indirectConstantLimit));
     OSReport("Native detailed profiling: %s\n",gxProfileEveryFrame?"every frame":"one frame in 30");
+#endif
     const bool okay=eachLine(options,"input-script.txt",[](std::string_view line){
             ScriptedInput entry;if(inputCount>=inputs.size()||!parseInputScriptLine(line,entry))return false;
             inputs[inputCount++]=entry;return true;})&&
         frameList(options,"capture-frames.txt",captures,captureCount)&&
+#if !defined(DUSK_PICA_GAME_DRAW)
+        frameList(options,"native-2d-toggle-frames.txt",native2dToggles,native2dToggleCount)&&
+        frameList(options,"native-particles-toggle-frames.txt",particleToggles,particleToggleCount)&&
+#endif
         frameList(options,"dump-frames.txt",dumps,dumpCount)&&
         frameList(options,"depth-audit-frames.txt",depthAudits,depthAuditCount)&&
         frameList(options,"depth-retained-frames.txt",retainedFrames,retainedFrameCount)&&
@@ -293,13 +554,17 @@ void loadDeveloperScripts(){
         OSReport("Native developer scripts: inputs=%u captures=%u dumps=%u exit=%llu\n",inputCount,captureCount,dumpCount,
             static_cast<unsigned long long>(hasExit?exitFrame:0));
     diagnosticsRequested=inputCount||captureCount||dumpCount||depthAuditCount||retainedFrameCount||hasExit||
-        gxProfileEveryFrame||gxProfileClassFilter>=0;
+        
+#if !defined(DUSK_PICA_GAME_DRAW)
+        gxProfileEveryFrame||gxProfileClassFilter>=0||
+#endif
+        false;
     if(auto* file=options.open("diagnostics.txt")){std::fclose(file);diagnosticsRequested=true;}
     OSReport("Native diagnostics: %s\n",diagnosticsRequested?"detailed (developer run)":"off (ordinary play; telemetry kept in RAM)");
 }
 bool developerDiagnosticsRequested(){return diagnosticsRequested;}
 void runDeveloperCalibration(){
-    auto* file=std::fopen("sdmc:/3ds/dusklight/calibrate.txt","rb");if(!file)return;
+    auto* file=std::fopen("sdmc:/3ds/zeldatp/calibrate.txt","rb");if(!file)return;
     std::fclose(file);
     // Known instruction counts against the guest tick counter. Interprets
     // emulator "milliseconds" as instruction budgets; not hardware timing.
@@ -332,11 +597,15 @@ void applyScriptedCstick(std::int16_t& cstickX,std::int16_t& cstickY){
     }
 }
 bool developerCaptureRequested(std::uint64_t frame){return contains(captures,captureCount,frame);}
+void developerPictureBegins(std::uint64_t frame){
+    (void)frame; // the native build has no GX path to toggle to
+}
 bool developerExitRequested(std::uint64_t frame){return hasExit&&frame>=exitFrame;}
 bool developerDumpRequested(std::uint64_t frame){return contains(dumps,dumpCount,frame);}
 namespace {
 // Explicitly intrusive developer capture, outside the measured game frame.
 // Export only validated live registered images, never scan arbitrary memory.
+#if !defined(DUSK_PICA_GAME_DRAW)
 bool dumpDeveloperTextures(std::uint64_t frame){
     constexpr std::size_t budget=16*1024*1024;
     std::size_t bytes=24+8;std::uint32_t count=0;
@@ -395,6 +664,7 @@ bool dumpDeveloperTextures(std::uint64_t frame){
         static_cast<unsigned long>(expected),okay?"written":"FAILED");
     return okay;
 }
+#endif
 }
 bool dumpDeveloperMemory(std::uint64_t frame){
     if(!dumpData||!dumpBytes)return false;
@@ -403,7 +673,7 @@ bool dumpDeveloperMemory(std::uint64_t frame){
        !hasDumpSpace(std::uint64_t(space.clusterSize)*space.freeClusters,dumpBytes,16*1024*1024+4096)){
         OSReport("Native developer dump frame=%llu FAILED: insufficient SD reserve\n",static_cast<unsigned long long>(frame));return false;
     }
-    mkdir("sdmc:/3ds/dusklight/dumps",0777);
+    mkdir("sdmc:/3ds/zeldatp/dumps",0777);
     char path[96];std::snprintf(path,sizeof(path),"%sdumps/frame-%06llu-arena-%08lx.bin",root,
         static_cast<unsigned long long>(frame),static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(dumpData)));
     static std::array<unsigned char,64*1024> scratch{};std::uint32_t checksum{};
@@ -411,7 +681,11 @@ bool dumpDeveloperMemory(std::uint64_t frame){
     OSReport("Native developer dump frame=%llu bytes=%lu checksum=%08lx %s\n",static_cast<unsigned long long>(frame),
         static_cast<unsigned long>(dumpBytes),static_cast<unsigned long>(checksum),okay?"written":"FAILED");
     OSReport("Native developer dump coherence=chunked-live-memory-not-atomic; render-owner texture snapshot follows\n");
+#if !defined(DUSK_PICA_GAME_DRAW)
     const bool textures=dumpDeveloperTextures(frame);
+#else
+    const bool textures=true; // native images live in the engine cache, not in a GX registry
+#endif
     return okay&&textures;
 }
 bool developerDepthAuditRequested(std::uint64_t frame){
@@ -422,7 +696,7 @@ bool developerRetainedDepthDiagnosticFrame(std::uint64_t frame){
     return contains(retainedFrames,retainedFrameCount,frame)||(frame&&contains(retainedFrames,retainedFrameCount,frame-1));
 }
 namespace {
-bool writeDepthAudit(const char* phase,const gx::TargetExtent& extent,
+bool writeDepthAudit(const char* phase,const DeveloperTargetExtent& extent,
                      std::span<const std::byte> snapshot,
                      std::span<const FramebufferDepthQuery> queries,bool main){
     // Stable borrowed GPU readback; no game callback or next GPU read occurs
@@ -432,7 +706,7 @@ bool writeDepthAudit(const char* phase,const gx::TargetExtent& extent,
     FS_ArchiveResource space{};
     if(R_FAILED(FSUSER_GetSdmcArchiveResource(&space))||
        !hasDumpSpace(std::uint64_t(space.clusterSize)*space.freeClusters,snapshot.size(),8192))return false;
-    mkdir("sdmc:/3ds/dusklight/depth-audit",0700);
+    mkdir("sdmc:/3ds/zeldatp/depth-audit",0700);
     static std::uint64_t sequenceFrame{};static unsigned sequence{};
     if(sequenceFrame!=currentFrame){sequenceFrame=currentFrame;sequence=0;}
     const auto serial=sequence++;
@@ -578,7 +852,7 @@ void beginRetainedDepth(std::span<const std::byte> snapshot){
     if(R_FAILED(FSUSER_GetSdmcArchiveResource(&space))||
        !hasDumpSpace(std::uint64_t(space.clusterSize)*space.freeClusters,4*retainedDepthProbeBytes,16384))
         OSPanic(__FILE__,__LINE__,"Retained depth probe SD reserve unavailable");
-    mkdir("sdmc:/3ds/dusklight/depth-retained",0700);
+    mkdir("sdmc:/3ds/zeldatp/depth-retained",0700);
     if(!platformRetainDepthReadback(mainFramebuffer(),snapshot,retained.images))
         OSPanic(__FILE__,__LINE__,"Retained depth probe allocation/identity/ownership failure");
     retained.active=true;
@@ -620,7 +894,13 @@ void captureDeveloperDepthBoundary(bool afterRender){
     const bool captured=platformReadFramebufferDepthImage(mainFramebuffer(),snapshot);
     const bool probe=afterRender&&contains(retainedFrames,retainedFrameCount,currentFrame);
     if(probe&&!captured)OSPanic(__FILE__,__LINE__,"Retained depth original post capture failed");
-    const bool okay=captured&&writeDepthAudit(phase,gx::currentTargetExtent,snapshot,{},true);
+    const bool okay=captured&&writeDepthAudit(phase,
+#if defined(DUSK_PICA_GAME_DRAW)
+        currentTargetExtent(),
+#else
+        gx::currentTargetExtent,
+#endif
+        snapshot,{},true);
     // Preserve the ordinary post artifact before the extra B transfer. The
     // retained window starts after that existing synchronous SD export.
     if(probe){
@@ -630,7 +910,7 @@ void captureDeveloperDepthBoundary(bool afterRender){
     OSReport("Native developer depth-audit frame=%llu phase=%s %s\n",
              static_cast<unsigned long long>(currentFrame),phase,okay?"written":"FAILED");
 }
-void captureDeveloperDepthQueries(const gx::TargetExtent& extent,std::span<const std::byte> snapshot,
+void captureDeveloperDepthQueries(const DeveloperTargetExtent& extent,std::span<const std::byte> snapshot,
                                  std::span<const FramebufferDepthQuery> queries){
     if(!developerDepthAuditRequested(currentFrame))return;
     const bool okay=writeDepthAudit("peek",extent,snapshot,queries,activeFramebuffer()==mainFramebuffer());

@@ -12,6 +12,7 @@
 #include "f_op/f_op_camera_mng.h"
 #include "Z2AudioLib/Z2Instances.h"
 #include <cstring>
+extern void duskCompareActorInput(int);
 
 enum E_sf_RES_File_ID {
     /* BCK */
@@ -1496,6 +1497,7 @@ static void demo_camera(e_sf_class* i_this) {
 }
 
 static int daE_SF_Execute(e_sf_class* i_this) {
+    duskCompareActorInput(1);
     fopEn_enemy_c* a_this = (fopEn_enemy_c*)&i_this->actor;
     cXyz sp2c, sp38, sp44;
 
@@ -1852,6 +1854,7 @@ static cPhs_Step daE_SF_Create(fopAc_ac_c* a_this) {
         i_this->mTateSph.Set(tate_sph_src);
         i_this->mTateSph.SetStts(&i_this->mStts);
 
+        duskCompareActorInput(0);
         i_this->mFrameCounter = (int)cM_rndF(65535.0f) & 0xFF00;
         i_this->mSound.init(&a_this->current.pos, &a_this->eyePos, 3, 1);
         i_this->mSound.setEnemyName("E_sf");

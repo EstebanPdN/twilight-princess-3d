@@ -11,6 +11,12 @@
 #include "JSystem/JKernel/JKRAram.h"
 #include "JSystem/JKernel/JKRSolidHeap.h"
 #include "JSystem/JSupport/JSupport.h"
+#if defined(DUSK_TARGET_3DS)
+// A read the SD card refuses waits for the card in there: one failed read sets
+// hasErrored, and no music streams again until the game restarts.
+#include "helpers/disc_read.h"
+#define DVDReadPrio dusk::native::readDisc
+#endif
 
 DUSK_GAME_DATA JASTaskThread* JASAramStream::sLoadThread;
 
@@ -134,12 +140,28 @@ void JASAramStream::init(u32 aramAddress, u32 aramSize, StreamCallback i_callbac
 }
 
 bool JASAramStream::prepare(s32 param_0, int param_1) {
+#if defined(DUSK_TARGET_3DS)
+    // The GameCube's DVDFastOpen keeps no record, so the original never
+    // closes a stream's file. The native disc keeps one per DVDFileInfo and
+    // refuses to open a second file over a record still held. JAIStreams come
+    // from a pool, so the next stream sat at the last one's address and its
+    // open was refused for good: cutscene music after the first stream since
+    // boot never started (Zelda's tower, demo07_02). Drop any stale record.
+    DVDClose(&mDvdFileInfo);
+#endif
     if (!DVDFastOpen(param_0, &mDvdFileInfo)) {
+#if defined(DUSK_TARGET_3DS)
+        static u32 refusals;
+        if (refusals++ < 8) OSReport("Native music stream: disc entry %ld could not be opened\n", (long)param_0);
+#endif
         JUT_WARN(240, "%s", "DVDFastOpen Failed");
         return false;
     }
     if (!JASDriver::registerSubFrameCallback(channelProcCallback, this)) {
         JUT_WARN(245, "%s", "registerSubFrameCallback Failed");
+#if defined(DUSK_TARGET_3DS)
+        DVDClose(&mDvdFileInfo);
+#endif
         return false;
     }
     TaskData data;
@@ -149,6 +171,9 @@ bool JASAramStream::prepare(s32 param_0, int param_1) {
     if (!sLoadThread->sendCmdMsg(headerLoadTask, &data, sizeof(data))) {
         JUT_WARN(254, "%s", "sendCmdMsg headerLoadTask Failed");
         JASDriver::rejectCallback(channelProcCallback, this);
+#if defined(DUSK_TARGET_3DS)
+        DVDClose(&mDvdFileInfo);
+#endif
         return false;
     }
     return true;
@@ -230,6 +255,11 @@ void JASAramStream::loadToAramTask(void* i_this) {
 
 void JASAramStream::finishTask(void* i_this) {
     JASAramStream* _this = (JASAramStream*)i_this;
+#if defined(DUSK_TARGET_3DS)
+    // The last task of a stream (mIsCancelled is set, no read follows): give
+    // the native disc its file record back before the owner may be freed.
+    DVDClose(&_this->mDvdFileInfo);
+#endif
     if (!JASDriver::rejectCallback(channelProcCallback, _this)) {
         JUT_WARN(392, "%s", "rejectSubFrameCallback Failed");
     }
@@ -388,7 +418,11 @@ s32 JASAramStream::channelProcCallback(void* i_this) {
 }
 
 s32 JASAramStream::dvdErrorCheck(void* param_0) {
+#if defined(DUSK_TARGET_3DS)
+    s32 status = dusk::native::discStatus();
+#else
     s32 status = DVDGetDriveStatus();
+#endif
     switch (status) {
     case DVD_STATE_END:
         dvdHasErrored = false;
@@ -576,6 +610,9 @@ void JASAramStream::updateChannel(u32 i_callbackType, JASChannel* i_channel,
                     }
                 }
                 mLastSamplesLeft = i_dspChannel->mSamplesLeft + i_dspChannel->mSamplesPerBlock;
+#if defined(DUSK_GAME_DIAGNOSTICS)
+                dusk::native::noteMusicQueue(mPendingLoadTasks, mAramBlocksPerChannel - 2, mPauseFlags & PAUSE_UNDERFLOW);
+#endif
                 if (mPendingLoadTasks >= mAramBlocksPerChannel - 2) {
                     JUT_WARN_DEVICE(810, 1, "%s", "buffer under error");
                     mPauseFlags |= (u8)PAUSE_UNDERFLOW;

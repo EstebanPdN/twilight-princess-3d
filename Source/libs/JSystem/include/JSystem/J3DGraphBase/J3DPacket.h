@@ -19,6 +19,10 @@ class J3DShape;
 class J3DTexMtx;
 class J3DTexMtxObj;
 class J3DTexture;
+#if defined(DUSK_TARGET_3DS)
+namespace dusk::native::linknative { struct Notes; }
+struct J3DNativeValues;
+#endif
 
 enum J3DDiffFlag {
     J3DDiffFlag_MatColor         = 0x1,
@@ -127,6 +131,9 @@ public:
 
 #if defined(DUSK_TARGET_3DS)
     static thread_local GDLObj sGDLObj;
+    u32 nativeMaterialRevision();
+    u32 mNativeMaterialRevision = 0;
+    bool mNativeOwnsList = false;
 #else
     static DUSK_GAME_DATA GDLObj sGDLObj;
     static DUSK_GAME_DATA s32 sInterruptFlag;
@@ -244,12 +251,26 @@ public:
     // a material packet of a room model (daBg_c::createHeap). The padding of
     // the original layout holds it.
     enum { NATIVE_ROOM_MODEL = 0x01 };
-    /* 0x14 */ u32 mNativeFlags;
+    /* 0x14 */ u16 mNativeFlags;
+    // The texture number, plus one, that a material packet's own lists load
+    // in GX map 0 since a pattern (BTP) wrote it: J3DMaterial's
+    // takeNativePattern. 0: none did, the lists have the one at rest.
+    /* 0x16 */ u16 mNativePattern;
+#if defined(DUSK_PICA_GAME_DRAW)
+    // What a material packet's entry kept of the shared material, valid in
+    // the picture it names (J3DNativeValues.h).
+    /* 0x18 */ const J3DNativeValues* mNativeValues;
+    /* 0x1C */ u32 mNativeValuesPicture;
+#else
     // Packet tapes (platforms/3ds/runtime/packet_tape.hpp): the place of a
     // material packet's tape, plus one (0: none). The tape checks that it
     // still belongs to this packet.
     /* 0x18 */ u32 mNativeTape;
-    /* 0x1C */ char unk_0x1C[0x20 - 0x1C];
+    // The native Link's kept diff (J3DNativeLinkDiff.h): the place of a
+    // material packet's record, plus one (0: none). The record checks that
+    // it still belongs to this packet.
+    /* 0x1C */ u32 mNativeDiff;
+#endif
 #else
     /* 0x14 */ char unk_0x14[0x20 - 0x14];
 #endif
@@ -270,6 +291,9 @@ public:
     void drawFast();
 #if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
     int drawNativeDirect(); // drawFast as a direct record (J3DPacket.cpp): a J3DShape::NativeDirect
+    // drawFast as direct notes (the native Link, J3DPacket.cpp): 0, or a
+    // linknative::Fallback.
+    unsigned drawNativeLink(dusk::native::linknative::Notes* notes);
 #endif
 
     virtual ~J3DShapePacket();
@@ -291,6 +315,12 @@ public:
     J3DShape* getShape() const { return mpShape; }
     J3DModel* getModel() const { return mpModel; }
     Mtx* getBaseMtxPtr() const { return mpBaseMtxPtr; }
+#if defined(DUSK_PICA_GAME_DRAW)
+    // What J3DModel::setNativePixels left for the shape (pica::PixelOverride),
+    // 0 for the material's own. A shape packet has no other native flag.
+    void setNativePixels(u32 pixels) { mNativeFlags = pixels; }
+    u32 getNativePixels() const { return mNativeFlags; }
+#endif
 
 public:
     /* 0x28 */ J3DShape* mpShape;
@@ -299,6 +329,7 @@ public:
     /* 0x34 */ u32 mDiffFlag;
     /* 0x38 */ J3DModel* mpModel;
 #if defined(DUSK_TARGET_3DS)
+#if !defined(DUSK_PICA_GAME_DRAW)
     // Native levels of detail (platforms/3ds/runtime/model_lod.hpp): the
     // shape's levels and the level chosen for the scene when the model was
     // entered (m_Do_ext.cpp), valid only in draw phase mNativeLodPhase
@@ -307,10 +338,11 @@ public:
     const void* mNativeLodShape;
     u32 mNativeLodPhase;
     u8 mNativeLod;
+    u8 mRoomProxyLevel;
+#endif
     enum RoomDetail : u8 { originalRoomDetail, distantDecoration, distantBackdrop };
     RoomDetail mRoomDetail;
     u8 mRoomOpacity;
-    u8 mRoomProxyLevel;
 #endif
 };  // Size: 0x3C
 
@@ -354,6 +386,11 @@ public:
 #endif
 #if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
     bool drawNativeDirect(int kind);
+    // The native Link (platforms/3ds/runtime/link_native.hpp): the packet's
+    // notes written from J3D's data instead of captured from its GX calls.
+    // A linknative::End; anything but `shipped` leaves J3D's state as it was.
+    int drawNativeLink();
+    unsigned nativeLinkNotes(dusk::native::linknative::Notes* notes);
 #endif
 
 public:

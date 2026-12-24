@@ -16,6 +16,7 @@
 #include <cstring>
 
 #if TARGET_PC
+#include "dusk/game_clock.h"
 #include "helpers/string.hpp"
 #endif
 
@@ -831,6 +832,7 @@ void daNpc_Hanjo_c::drawOtherMdl() {
     if (mModel1 != NULL && cM3d_IsZero(field_0x1718) == false) {
         g_env_light.setLightTevColorType_MAJI(mModel1, &tevStr);
         mDoMtx_stack_c::copy(model->getAnmMtx(4));
+        DUSK_EACH_UNDRAWN_TICK cLib_chaseF(&field_0x1718, 1.0f, 0.15f);
         mDoMtx_stack_c::scaleM(field_0x1718, field_0x1718, field_0x1718);
         cMtx_copy(mDoMtx_stack_c::get(), mtx);
         mModel1->setBaseTRMtx(mtx);

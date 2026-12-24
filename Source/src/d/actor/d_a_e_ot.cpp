@@ -6,6 +6,8 @@
 #include "d/dolzel_rel.h" // IWYU pragma: keep
 
 #include "d/actor/d_a_e_ot.h"
+extern void duskCompareActorInput(int);
+
 #include "Z2AudioLib/Z2Instances.h"
 #include "f_op/f_op_actor_enemy.h"
 
@@ -341,6 +343,7 @@ void daE_OT_c::executeBorn() {
         if (mDemoMode == 3) {
             shape_angle.y = current.angle.y = 0;
         } else {
+            duskCompareActorInput(4);
             shape_angle.y = current.angle.y = cM_rndFX(0x8000);
         }
         mCcSph.SetTgType(0xd8fbfdff);
@@ -803,6 +806,7 @@ cPhs_Step daE_OT_c::create() {
             gravity = -5.0f;
             speedF = 15.0f;
             if (mpToadActor != NULL) {
+                duskCompareActorInput(3);
                 shape_angle.y = current.angle.y
                               = mpToadActor->shape_angle.y + -0x8000 + cM_rndFX(0x1000);
             }

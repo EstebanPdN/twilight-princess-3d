@@ -16,6 +16,16 @@ struct MaterialStage {
     bool textureEnabled{};
     std::uint32_t indirect{};
 };
+// GX_SetTevOrder can leave a texture selected while the combiner
+// reads only a constant or a previous result. Such a stage does not
+// consume the map's coordinate. The indirect planner still validates
+// every nonzero indirect instruction before any binding is considered.
+inline bool samplesTevTexture(const MaterialStage& stage){
+    if(!stage.textureEnabled)return false;
+    for(auto input:stage.color)if(input==8||input==9)return true;
+    for(auto input:stage.alpha)if(input==4)return true;
+    return false;
+}
 struct MaterialState {
     std::array<MaterialStage,16> stages{};
     std::array<std::array<std::int16_t,4>,4> colors{};

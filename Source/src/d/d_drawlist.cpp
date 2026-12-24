@@ -13,12 +13,15 @@
 #include "m_Do/m_Do_graphic.h"
 #include "m_Do/m_Do_lib.h"
 #include "m_Do/m_Do_mtx.h"
+#include "helpers/native_texobj.h"
+#include "helpers/native_gx_free.h"
 #if defined(DUSK_TARGET_3DS)
 #include "../../platforms/3ds/runtime/gx_framebuffer.hpp"
 #include "../../platforms/3ds/runtime/gx_copy_images.hpp"
 #include "../../platforms/3ds/runtime/shadow_casters.hpp"
 #include "../../platforms/3ds/runtime/shadow_floor_wire.hpp"
 #include "../../platforms/3ds/runtime/kept_work.hpp"
+#include "../../platforms/3ds/runtime/shadow_reuse.hpp"
 extern "C" bool duskNativeCanBatchShadowFloor();
 extern "C" void duskNativeStreamWrite(const void* data, unsigned size);
 #include "../../platforms/3ds/runtime/perf_features.hpp"
@@ -30,6 +33,16 @@ extern "C" void duskNativeStreamWrite(const void* data, unsigned size);
 #include "f_pc/f_pc_name.h"
 #include "JSystem/JUtility/JUTTexture.h"
 #include <dolphin/gx/GXAurora.h>
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../../platforms/3ds/native/game_draw_api.hpp"
+#include "../../platforms/3ds/native/image_cache.hpp"
+#include "../../platforms/3ds/native/image_pack.hpp"
+#include "../../platforms/3ds/native/solid_shapes.hpp"
+#include "../../platforms/3ds/native/model_profile.hpp"
+#include "JSystem/J2DGraph/J2DNative.h"
+#include "JSystem/J2DGraph/J2DNativeLook.h"
+void mDoExt_nativeWorldFog(dusk::pica::LinearFog& fog);
+#endif
 #include <cstdlib>
 #include <cstring>
 #endif
@@ -205,6 +218,35 @@ public:
     /* 0x3c */ dDlst_shadowPoly_c* mPoly;
 };
 
+#if defined(DUSK_PICA_GAME_DRAW)
+namespace {
+// The two-texture 2D draws (dDlst_2DM_c, dDlst_2Dm_c, dDlst_2DMt_c) send one
+// coordinate per texture with each corner. A corner carries one coordinate
+// here, so each texture's coordinate is generated from the corner's unit
+// position (0 or 1 along each side) by a 2x4 matrix: on these axis-aligned
+// quads every coordinate is a + u * b, exactly the values the original sent.
+struct UnitCoordinates {
+    f32 rows[2][4];
+    void set(f32 s0, f32 t0, f32 s1, f32 t1) {
+        rows[0][0] = s1 - s0; rows[0][1] = 0.0f; rows[0][2] = 0.0f; rows[0][3] = s0;
+        rows[1][0] = 0.0f; rows[1][1] = t1 - t0; rows[1][2] = 0.0f; rows[1][3] = t0;
+    }
+};
+// The quad's corners in the original's order, with unit coordinates.
+void unitQuad(j2dnative::Mesh<4>& mesh, f32 x0, f32 y0, f32 x1, f32 y1) {
+    mesh.clear();
+    mesh.pos(x0, y0);
+    mesh.st(0.0f, 0.0f);
+    mesh.pos(x1, y0);
+    mesh.st(1.0f, 0.0f);
+    mesh.pos(x1, y1);
+    mesh.st(1.0f, 1.0f);
+    mesh.pos(x0, y1);
+    mesh.st(0.0f, 1.0f);
+}
+}  // namespace
+#endif
+
 void dDlst_window_c::setViewPort(f32 xOrig, f32 yOrig, f32 width, f32 height, f32 nearZ, f32 farZ) {
     mViewport.x_orig = xOrig;
     mViewport.y_orig = yOrig;
@@ -239,6 +281,23 @@ void dDlst_2DTri_c::draw() {
         y[i] = field_0x6 + s16(f5 * f2 - f4 * f3);
         r8 -= 0x5555;
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    {
+        // Material colour, PASSCLR, blended, through the identity position.
+        j2dnative::Look look;
+        look.channel(false, false, field_0x8);
+        look.stages(1);
+        look.order(0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+        look.tevOp(0, GX_PASSCLR);
+        look.panePixel();
+        look.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+        j2dnative::Mesh<3> mesh;
+        for (int i = 0; i < 3; i++) {
+            mesh.pos(x[i], y[i]);
+        }
+        mesh.draw(look, cMtx_getIdentity(), j2dnative::Primitive::triangles);
+    }
+#else
     GXClearVtxDesc();
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_S16, 0);
@@ -257,6 +316,7 @@ void dDlst_2DTri_c::draw() {
     GXPosition3s16(x[1], y[1], 0);
     GXPosition3s16(x[2], y[2], 0);
     GXEnd();
+#endif
     dComIfGp_getCurrentGrafPort()->setup2D();
 }
 
@@ -264,6 +324,24 @@ void dDlst_2DQuad_c::draw() {
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    {
+        // Material colour, PASSCLR, blended; GX_S16 positions.
+        j2dnative::Look look;
+        look.channel(false, false, mColor);
+        look.stages(1);
+        look.order(0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+        look.tevOp(0, GX_PASSCLR);
+        look.panePixel();
+        look.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+        j2dnative::Mesh<4> mesh;
+        mesh.pos(s16((s32)mPosX), s16((s32)mPosY));
+        mesh.pos(s16((s32)mSizeX), s16((s32)mPosY));
+        mesh.pos(s16((s32)mSizeX), s16((s32)mSizeY));
+        mesh.pos(s16((s32)mPosX), s16((s32)mSizeY));
+        mesh.draw(look, cMtx_getIdentity(), j2dnative::Primitive::quads);
+    }
+#else
     GXClearVtxDesc();
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_S16, 0);
@@ -283,6 +361,7 @@ void dDlst_2DQuad_c::draw() {
     GXPosition3s16((s32)mSizeX, (s32)mSizeY, 0);
     GXPosition3s16((s32)mPosX, (s32)mSizeY, 0);
     GXEnd();
+#endif
     dComIfGp_getCurrentGrafPort()->setup2D();
 }
 
@@ -290,6 +369,27 @@ void dDlst_2DPoint_c::draw() {
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    {
+        // The PICA has no points: the point as the square it covers
+        // (GXSetPointSize is in sixths of a pixel; 2D units are pixels).
+        j2dnative::Look look;
+        look.channel(false, false, field_0x8);
+        look.stages(1);
+        look.order(0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+        look.tevOp(0, GX_PASSCLR);
+        look.panePixel();
+        look.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+        const f32 half = field_0xc / 12.0f;
+        const f32 x = field_0x4, y = field_0x6;
+        j2dnative::Mesh<4> mesh;
+        mesh.pos(x - half, y - half);
+        mesh.pos(x + half, y - half);
+        mesh.pos(x + half, y + half);
+        mesh.pos(x - half, y + half);
+        mesh.draw(look, cMtx_getIdentity(), j2dnative::Primitive::quads);
+    }
+#else
     GXClearVtxDesc();
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_S16, 0);
@@ -307,6 +407,7 @@ void dDlst_2DPoint_c::draw() {
     GXBegin(GX_POINTS, GX_VTXFMT0, 1);
     GXPosition3s16(field_0x4, field_0x6, 0);
     GXEnd();
+#endif
     dComIfGp_getCurrentGrafPort()->setup2D();
 }
 
@@ -324,6 +425,39 @@ void dDlst_2DT_c::draw() {
     u16 var3 = (field_0x1c + var11) / var5 * 32768.0f;
     u16 var4 = (field_0x20 + var12) / var6 * 32768.0f;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    {
+        // One MODULATE stage of the image and the material colour (white,
+        // alpha field_0xd); no blend, no depth, alpha always, no fog.
+        GXTexObj tex;
+        dtexobj::init(&tex, field_0x4, field_0xe, field_0x10, field_0xc, GX_CLAMP, GX_CLAMP, GX_FALSE);
+        dtexobj::initLOD(&tex, GX_LINEAR, GX_LINEAR, 0.0, 0.0, 0.0, GX_FALSE, GX_FALSE, GX_ANISO_1);
+        const GXColor color = {0xFF, 0xFF, 0xFF, field_0xd};
+        j2dnative::Look look;
+        look.channel(false, false, color);
+        look.texgens(1);
+        look.map(0, &tex);
+        look.stages(1);
+        look.order(0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
+        look.tevOp(0, GX_MODULATE);
+        look.panePixel();
+        look.zmode(false, GX_ALWAYS, false);
+        look.blend(GX_BM_NONE, GX_BL_ZERO, GX_BL_ZERO, GX_LO_SET);
+        look.alphaCompare(GX_ALWAYS, 0, GX_AOP_OR, GX_ALWAYS, 0);
+        look.cull(GX_CULL_NONE);
+        const f32 k = 1.0f / 32768.0f;  // GX_U16, 15 fraction bits
+        j2dnative::Mesh<4> mesh;
+        mesh.pos(field_0x12, field_0x14);
+        mesh.st(var1 * k, var2 * k);
+        mesh.pos(field_0x16, field_0x14);
+        mesh.st(var3 * k, var2 * k);
+        mesh.pos(field_0x16, field_0x18);
+        mesh.st(var3 * k, var4 * k);
+        mesh.pos(field_0x12, field_0x18);
+        mesh.st(var1 * k, var4 * k);
+        mesh.draw(look, cMtx_getIdentity(), j2dnative::Primitive::quads);
+    }
+#else
     TGXTexObj tex;
     GXInitTexObj(&tex, field_0x4, field_0xe, field_0x10, (GXTexFmt)field_0xc, GX_CLAMP, GX_CLAMP, GX_FALSE);
     GXInitTexObjLOD(&tex, GX_LINEAR, GX_LINEAR, 0.0, 0.0, 0.0, 0, 0, GX_ANISO_1);
@@ -368,6 +502,7 @@ void dDlst_2DT_c::draw() {
     GXTexCoord2u16(var1, var4);
     GXEnd();
     GXSetClipMode(GX_CLIP_ENABLE);
+#endif
     dComIfGp_getCurrentGrafPort()->setup2D();
 }
 
@@ -375,6 +510,35 @@ void dDlst_2DT2_c::draw() {
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    // No channel; C1..C0 by the texture (alpha A0, or A1..A0 by its alpha);
+    // blended, no depth, alpha > 0, no fog, no culling.
+    j2dnative::Look look;
+    look.noChannel();
+    look.color(GX_TEVREG0, field_0x3c);
+    look.color(GX_TEVREG1, field_0x40);
+    look.texgens(1);
+    look.map(0, mDoLib_nativeTexObjImage(&mTexObj));
+    look.stages(1);
+    look.order(0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
+    look.colorIn(0, GX_CC_C1, GX_CC_C0, GX_CC_TEXC, GX_CC_ZERO);
+    if (field_0x46) {
+        look.alphaIn(0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_A0);
+    } else {
+        look.alphaIn(0, GX_CA_A1, GX_CA_A0, GX_CA_TEXA, GX_CA_ZERO);
+    }
+    look.add(0);
+    look.panePixel();
+    look.zmode(false, GX_ALWAYS, false);
+    look.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+    look.alphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
+    look.cull(GX_CULL_NONE);
+    j2dnative::Mesh<16> mesh;
+#define D2T2_BEGIN(count) mesh.clear()
+#define D2T2_POS(x, y) mesh.pos(x, y)
+#define D2T2_ST(s, t) mesh.st(s, t)
+#define D2T2_END() mesh.draw(look, cMtx_getIdentity(), j2dnative::Primitive::quads)
+#else
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XY, GX_F32, 0);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_CLR_RGBA, GX_RGBA6, 0);
     GXClearVtxDesc();
@@ -406,6 +570,11 @@ void dDlst_2DT2_c::draw() {
     GXLoadPosMtxImm(cMtx_getIdentity(), GX_PNMTX0);
     GXSetClipMode(GX_CLIP_DISABLE);
     GXSetCurrentMtx(GX_PNMTX0);
+#define D2T2_BEGIN(count) GXBegin(GX_QUADS, GX_VTXFMT0, count)
+#define D2T2_POS(x, y) GXPosition2f32(x, y)
+#define D2T2_ST(s, t) GXTexCoord2f32(s, t)
+#define D2T2_END() GXEnd()
+#endif
     f32 f31 = field_0x24 + field_0x2c;
     f32 f30 = field_0x28 + field_0x30;
     if (field_0x44 && field_0x45) {
@@ -429,40 +598,40 @@ void dDlst_2DT2_c::draw() {
             f25 = 1.0f - 1.0f / mScaleY;
             f24 = 1.0f;
         }
-        GXBegin(GX_QUADS, GX_VTXFMT0, 16);
-        GXPosition2f32(field_0x24, field_0x28);
-        GXTexCoord2f32(f27, f25);
-        GXPosition2f32(f29, field_0x28);
-        GXTexCoord2f32(f26, f25);
-        GXPosition2f32(f29, f28);
-        GXTexCoord2f32(f26, f24);
-        GXPosition2f32(field_0x24, f28);
-        GXTexCoord2f32(f27, f24);
-        GXPosition2f32(f29, field_0x28);
-        GXTexCoord2f32(f26, f25);
-        GXPosition2f32(f31, field_0x28);
-        GXTexCoord2f32(f27, f25);
-        GXPosition2f32(f31, f28);
-        GXTexCoord2f32(f27, f24);
-        GXPosition2f32(f29, f28);
-        GXTexCoord2f32(f26, f24);
-        GXPosition2f32(field_0x24, f28);
-        GXTexCoord2f32(f27, f24);
-        GXPosition2f32(f29, f28);
-        GXTexCoord2f32(f26, f24);
-        GXPosition2f32(f29, f30);
-        GXTexCoord2f32(f26, f25);
-        GXPosition2f32(field_0x24, f30);
-        GXTexCoord2f32(f27, f25);
-        GXPosition2f32(f29, f28);
-        GXTexCoord2f32(f26, f24);
-        GXPosition2f32(f31, f28);
-        GXTexCoord2f32(f27, f24);
-        GXPosition2f32(f31, f30);
-        GXTexCoord2f32(f27, f25);
-        GXPosition2f32(f29, f30);
-        GXTexCoord2f32(f26, f25);
-        GXEnd();
+        D2T2_BEGIN(16);
+        D2T2_POS(field_0x24, field_0x28);
+        D2T2_ST(f27, f25);
+        D2T2_POS(f29, field_0x28);
+        D2T2_ST(f26, f25);
+        D2T2_POS(f29, f28);
+        D2T2_ST(f26, f24);
+        D2T2_POS(field_0x24, f28);
+        D2T2_ST(f27, f24);
+        D2T2_POS(f29, field_0x28);
+        D2T2_ST(f26, f25);
+        D2T2_POS(f31, field_0x28);
+        D2T2_ST(f27, f25);
+        D2T2_POS(f31, f28);
+        D2T2_ST(f27, f24);
+        D2T2_POS(f29, f28);
+        D2T2_ST(f26, f24);
+        D2T2_POS(field_0x24, f28);
+        D2T2_ST(f27, f24);
+        D2T2_POS(f29, f28);
+        D2T2_ST(f26, f24);
+        D2T2_POS(f29, f30);
+        D2T2_ST(f26, f25);
+        D2T2_POS(field_0x24, f30);
+        D2T2_ST(f27, f25);
+        D2T2_POS(f29, f28);
+        D2T2_ST(f26, f24);
+        D2T2_POS(f31, f28);
+        D2T2_ST(f27, f24);
+        D2T2_POS(f31, f30);
+        D2T2_ST(f27, f25);
+        D2T2_POS(f29, f30);
+        D2T2_ST(f26, f25);
+        D2T2_END();
     } else if (field_0x44) {
         f32 f28 = field_0x24 + field_0x2c * 0.5f;
         f32 f29;
@@ -483,24 +652,24 @@ void dDlst_2DT2_c::draw() {
             f24 = 0.5f - (1.0f / mScaleY) * 0.5f;
             stack_38 = (1.0f / mScaleY) * 0.5f + 0.5f;
         }
-        GXBegin(GX_QUADS, GX_VTXFMT0, 8);
-        GXPosition2f32(field_0x24, field_0x28);
-        GXTexCoord2f32(f29, f24);
-        GXPosition2f32(f28, field_0x28);
-        GXTexCoord2f32(f27, f24);
-        GXPosition2f32(f28, f30);
-        GXTexCoord2f32(f27, 1.0f);
-        GXPosition2f32(field_0x24, f30);
-        GXTexCoord2f32(f29, 1.0f);
-        GXPosition2f32(f28, field_0x28);
-        GXTexCoord2f32(f27, f24);
-        GXPosition2f32(f31, field_0x28);
-        GXTexCoord2f32(f29, f24);
-        GXPosition2f32(f31, f30);
-        GXTexCoord2f32(f29, 1.0f);
-        GXPosition2f32(f28, f30);
-        GXTexCoord2f32(f27, 1.0f);
-        GXEnd();
+        D2T2_BEGIN(8);
+        D2T2_POS(field_0x24, field_0x28);
+        D2T2_ST(f29, f24);
+        D2T2_POS(f28, field_0x28);
+        D2T2_ST(f27, f24);
+        D2T2_POS(f28, f30);
+        D2T2_ST(f27, 1.0f);
+        D2T2_POS(field_0x24, f30);
+        D2T2_ST(f29, 1.0f);
+        D2T2_POS(f28, field_0x28);
+        D2T2_ST(f27, f24);
+        D2T2_POS(f31, field_0x28);
+        D2T2_ST(f29, f24);
+        D2T2_POS(f31, f30);
+        D2T2_ST(f29, 1.0f);
+        D2T2_POS(f28, f30);
+        D2T2_ST(f27, 1.0f);
+        D2T2_END();
     } else if (field_0x45) {
         f32 f24 = field_0x28 + 0.5f * field_0x30;
         f32 f25;
@@ -521,24 +690,24 @@ void dDlst_2DT2_c::draw() {
             f27 = 1.0f - 1.0f / mScaleY;
             f28 = 1.0f;
         }
-        GXBegin(GX_QUADS, GX_VTXFMT0, 8);
-        GXPosition2f32(field_0x24, field_0x28);
-        GXTexCoord2f32(f25, f27);
-        GXPosition2f32(f31, field_0x28);
-        GXTexCoord2f32(f26, f27);
-        GXPosition2f32(f31, f24);
-        GXTexCoord2f32(f26, f28);
-        GXPosition2f32(field_0x24, f24);
-        GXTexCoord2f32(f25, f28);
-        GXPosition2f32(field_0x24, f24);
-        GXTexCoord2f32(f25, f28);
-        GXPosition2f32(f31, f24);
-        GXTexCoord2f32(f26, f28);
-        GXPosition2f32(f31, f30);
-        GXTexCoord2f32(f26, f27);
-        GXPosition2f32(field_0x24, f30);
-        GXTexCoord2f32(f25, f27);
-        GXEnd();
+        D2T2_BEGIN(8);
+        D2T2_POS(field_0x24, field_0x28);
+        D2T2_ST(f25, f27);
+        D2T2_POS(f31, field_0x28);
+        D2T2_ST(f26, f27);
+        D2T2_POS(f31, f24);
+        D2T2_ST(f26, f28);
+        D2T2_POS(field_0x24, f24);
+        D2T2_ST(f25, f28);
+        D2T2_POS(field_0x24, f24);
+        D2T2_ST(f25, f28);
+        D2T2_POS(f31, f24);
+        D2T2_ST(f26, f28);
+        D2T2_POS(f31, f30);
+        D2T2_ST(f26, f27);
+        D2T2_POS(field_0x24, f30);
+        D2T2_ST(f25, f27);
+        D2T2_END();
     } else {
         f32 f24;
         f32 f25;
@@ -558,18 +727,22 @@ void dDlst_2DT2_c::draw() {
             f26 = 0.5f - (1.0f / mScaleY * 0.5f);
             f27 = 0.5f + (1.0f / mScaleY * 0.5f);
         }
-        GXBegin(GX_QUADS, GX_VTXFMT0, 4);
-        GXPosition2f32(field_0x24, field_0x28);
-        GXTexCoord2f32(f24, f26);
-        GXPosition2f32(f31, field_0x28);
-        GXTexCoord2f32(f25, f26);
-        GXPosition2f32(f31, f30);
-        GXTexCoord2f32(f25, f27);
-        GXPosition2f32(field_0x24, f30);
-        GXTexCoord2f32(f24, f27);
-        GXEnd();
+        D2T2_BEGIN(4);
+        D2T2_POS(field_0x24, field_0x28);
+        D2T2_ST(f24, f26);
+        D2T2_POS(f31, field_0x28);
+        D2T2_ST(f25, f26);
+        D2T2_POS(f31, f30);
+        D2T2_ST(f25, f27);
+        D2T2_POS(field_0x24, f30);
+        D2T2_ST(f24, f27);
+        D2T2_END();
     }
-    GXSetClipMode(GX_CLIP_ENABLE);
+#undef D2T2_BEGIN
+#undef D2T2_POS
+#undef D2T2_ST
+#undef D2T2_END
+    DUSK_GX_ONLY(GXSetClipMode(GX_CLIP_ENABLE));
     dComIfGp_getCurrentGrafPort()->setup2D();
 }
 
@@ -701,12 +874,13 @@ void dDlst_2DT2_c::init(ResTIMG* i_timg, f32 param_1, f32 param_2, f32 param_3, 
     field_0x3c = COMPOUND_LITERAL(GXColor){0, 0, 0, 255};
 
     field_0x44 = param_6;
-    if (field_0x44 != 0 && GXGetTexObjWrapS(&mTexObj) == 2) {
+    // The object's wrap modes are the image's (mDoLib_setResTimgObj).
+    if (field_0x44 != 0 && DUSK_GX_PORT(GXGetTexObjWrapS(&mTexObj), i_timg->wrapS) == 2) {
         field_0x44 = 0;
     }
 
     field_0x45 = param_7;
-    if (field_0x45 != 0 && GXGetTexObjWrapT(&mTexObj) == 2) {
+    if (field_0x45 != 0 && DUSK_GX_PORT(GXGetTexObjWrapT(&mTexObj), i_timg->wrapT) == 2) {
         field_0x45 = 0;
     }
 
@@ -727,6 +901,45 @@ void dDlst_2DM_c::draw() {
     int r26 = field_0x34 * f3;
     s16 r25 = r27 + s16(field_0x1e * f4);
     s16 r24 = r26 + s16(field_0x20 * f3);
+#if defined(DUSK_PICA_GAME_DRAW)
+    {
+        // C1..C0 by texture 0, times texture 1 (alpha likewise); no channel;
+        // blended. GX_S16 coordinates with 8 fraction bits.
+        GXTexObj tex[2];
+        dtexobj::init(&tex[0], field_0x18, field_0x1e, field_0x20, field_0x1c, GX_CLAMP, GX_CLAMP, GX_FALSE);
+        dtexobj::initLOD(&tex[0], GX_LINEAR, GX_LINEAR, 0.0, 0.0, 0.0, GX_FALSE, GX_FALSE, GX_ANISO_1);
+        const GXTexWrapMode wrap = field_0xc ? GX_REPEAT : GX_CLAMP;
+        dtexobj::init(&tex[1], field_0x28, field_0x2e, field_0x30, field_0x2c, wrap, wrap, GX_FALSE);
+        dtexobj::initLOD(&tex[1], GX_LINEAR, GX_LINEAR, 0.0, 0.0, 0.0, GX_FALSE, GX_FALSE, GX_ANISO_1);
+        const f32 k = 1.0f / 256.0f;
+        UnitCoordinates coord[2];
+        coord[0].set(r31 * k, r30 * k, s16(r29) * k, s16(r28) * k);
+        coord[1].set(s16(r27) * k, s16(r26) * k, r25 * k, r24 * k);
+        j2dnative::Look look;
+        look.noChannel();
+        look.color(GX_TEVREG0, field_0xd);
+        look.color(GX_TEVREG1, field_0x11);
+        look.texgen(0, GX_TG_MTX2x4, GX_TG_TEX0, coord[0].rows);
+        look.texgen(1, GX_TG_MTX2x4, GX_TG_TEX0, coord[1].rows);
+        look.map(0, &tex[0]);
+        look.map(1, &tex[1]);
+        look.stages(2);
+        look.order(0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
+        look.colorIn(0, GX_CC_C1, GX_CC_C0, GX_CC_TEXC, GX_CC_ZERO);
+        look.alphaIn(0, GX_CA_A1, GX_CA_A0, GX_CA_TEXA, GX_CA_ZERO);
+        look.add(0);
+        look.order(1, GX_TEXCOORD1, GX_TEXMAP1, GX_COLOR_NULL);
+        look.colorIn(1, GX_CC_ZERO, GX_CC_TEXC, GX_CC_CPREV, GX_CC_ZERO);
+        look.alphaIn(1, GX_CA_ZERO, GX_CA_TEXA, GX_CA_APREV, GX_CA_ZERO);
+        look.add(1);
+        look.panePixel();
+        look.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+        j2dnative::Mesh<4> mesh;
+        unitQuad(mesh, field_0x4, field_0x6, field_0x8, field_0xa);
+        // The position matrix the 2D context left loaded (setup2D).
+        mesh.draw(look, j2dnative::position(), j2dnative::Primitive::quads);
+    }
+#else
     TGXTexObj tex[2];
     void** stack_1c = &field_0x18;
     GXInitTexObj(&tex[0], field_0x18, field_0x1e, field_0x20, GXTexFmt(field_0x1c), GX_CLAMP, GX_CLAMP, 0);
@@ -775,6 +988,7 @@ void dDlst_2DM_c::draw() {
     GXTexCoord2s16(r31, r28);
     GXTexCoord2s16(r27, r24);
     GXEnd();
+#endif
     dComIfGp_getCurrentGrafPort()->setup2D();
 }
 
@@ -787,6 +1001,49 @@ void dDlst_2Dm_c::draw() {
     s16 r30 = field_0x4a;
     int r29 = field_0x48 + 256.0f;
     int r28 = field_0x4a + 256.0f;
+#if defined(DUSK_PICA_GAME_DRAW)
+    {
+        // As dDlst_2DM_c with texture records (dtexobj). This class is never
+        // constructed in this game; indexed images with their own TLUT record
+        // have no native map here and are refused.
+        if (field_0x4c || field_0x80) {
+            return;
+        }
+        f32 f31 = field_0xc * 256.0f / dtexobj::width(&field_0x50);
+        f32 f30 = field_0x10 * 256.0f / dtexobj::height(&field_0x50);
+        int r27 = field_0x7c * f31;
+        int r26 = field_0x7e * f30;
+        s16 r25 = r27 + s16(f31 * dtexobj::width(&field_0x1c));
+        s16 r24 = r26 + s16(f30 * dtexobj::height(&field_0x1c));
+        const f32 k = 1.0f / 256.0f;
+        UnitCoordinates coord[2];
+        coord[0].set(r31 * k, r30 * k, s16(r29) * k, s16(r28) * k);
+        coord[1].set(s16(r27) * k, s16(r26) * k, r25 * k, r24 * k);
+        j2dnative::Look look;
+        look.noChannel();
+        look.color(GX_TEVREG0, field_0x14);
+        look.color(GX_TEVREG1, field_0x18);
+        look.texgen(0, GX_TG_MTX2x4, GX_TG_TEX0, coord[0].rows);
+        look.texgen(1, GX_TG_MTX2x4, GX_TG_TEX0, coord[1].rows);
+        look.map(0, &field_0x1c);
+        look.map(1, &field_0x50);
+        look.stages(2);
+        look.order(0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
+        look.colorIn(0, GX_CC_C1, GX_CC_C0, GX_CC_TEXC, GX_CC_ZERO);
+        look.alphaIn(0, GX_CA_A1, GX_CA_A0, GX_CA_TEXA, GX_CA_ZERO);
+        look.add(0);
+        look.order(1, GX_TEXCOORD1, GX_TEXMAP1, GX_COLOR_NULL);
+        look.colorIn(1, GX_CC_ZERO, GX_CC_TEXC, GX_CC_CPREV, GX_CC_ZERO);
+        look.alphaIn(1, GX_CA_ZERO, GX_CA_TEXA, GX_CA_APREV, GX_CA_ZERO);
+        look.add(1);
+        look.panePixel();
+        look.alphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
+        look.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+        j2dnative::Mesh<4> mesh;
+        unitQuad(mesh, field_0x4, field_0x6, field_0x8, field_0xa);
+        mesh.draw(look, cMtx_getIdentity(), j2dnative::Primitive::quads);
+    }
+#else
     f32 f31 = field_0xc * 256.0f / GXGetTexObjWidth(&field_0x50);
     f32 f30 = field_0x10 * 256.0f / GXGetTexObjHeight(&field_0x50);
     int r27 = field_0x7c * f31;
@@ -844,6 +1101,7 @@ void dDlst_2Dm_c::draw() {
     GXTexCoord2s16(r31, r28);
     GXTexCoord2s16(r27, r24);
     GXEnd();
+#endif
     dComIfGp_getCurrentGrafPort()->setup2D();
 }
 
@@ -852,6 +1110,47 @@ void dDlst_2DMt_c::draw() {
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    {
+        // Up to three textures, each times its colour register, summed; no
+        // channel; blended. This class is never constructed in this game;
+        // indexed images with their own TLUT record are refused.
+        j2dnative::Look look;
+        look.noChannel();
+        UnitCoordinates coord[3];
+        dDlst_2DMt_tex_c* tex = field_0x8;
+        int n = 0;
+        for (int i = 0; i < field_0x4; i++, tex++) {
+            if (!tex->check()) {
+                continue;
+            }
+            if (tex->getCI()) {
+                return;
+            }
+            coord[n].set(tex->getS(), tex->getT(), tex->getS() + tex->getSw(), tex->getT() + tex->getTw());
+            look.map(n, tex->getTexObj());
+            look.color(GX_TEVREG0 + n, *tex->getColor());
+            look.texgen(n, GX_TG_MTX2x4, GX_TG_TEX0, coord[n].rows);
+            look.order(n, n, n, GX_COLOR_NULL);
+            look.colorIn(n, GX_CC_ZERO, GX_CC_C0 + n * 2, GX_CC_TEXC, n ? GX_CC_CPREV : GX_CC_ZERO);
+            look.alphaIn(n, GX_CA_ZERO, GX_CA_A0 + n, GX_CA_TEXA, n ? GX_CA_APREV : GX_CA_ZERO);
+            look.add(n);
+            if (++n >= 3) {
+                break;
+            }
+        }
+        if (n != 0) {
+            look.stages(n);
+            look.panePixel();
+            look.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+            j2dnative::Mesh<4> mesh;
+            unitQuad(mesh, field_0xc, field_0xe, field_0x10, field_0x12);
+            mesh.draw(look, j2dnative::position(), j2dnative::Primitive::quads);
+            dComIfGp_getCurrentGrafPort()->setup2D();
+        }
+        return;
+    }
+#else
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_S16, 0);
     GXClearVtxDesc();
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
@@ -920,6 +1219,7 @@ void dDlst_2DMt_c::draw() {
         GXEnd();
         dComIfGp_getCurrentGrafPort()->setup2D();
     }
+#endif
 }
 
 // stand-in for a stripped function that calls J2DPicture::getTexture
@@ -996,6 +1296,27 @@ void dDlst_effectLine_c::draw() {
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The colour register C0 alone; blended, no depth, alpha always, no
+    // culling. The original's points go through the view matrix under the 2D
+    // list's orthographic projection, so they are the view-space points made
+    // here; each GX line (width in sixths of a 2D unit) is the quad it covers.
+    j2dnative::Look look;
+    look.channel(false, false);
+    look.color(GX_TEVREG0, mLineColor);
+    look.stages(1);
+    look.order(0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+    look.colorIn(0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_C0);
+    look.alphaIn(0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_A0);
+    look.add(0);
+    look.panePixel();
+    look.zmode(false, GX_LEQUAL, false);
+    look.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+    look.alphaCompare(GX_ALWAYS, 0, GX_AOP_OR, GX_ALWAYS, 0);
+    look.cull(GX_CULL_NONE);
+    j2dnative::Mesh<256> mesh;
+#endif
+#if !defined(DUSK_PICA_GAME_DRAW)
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
     GXClearVtxDesc();
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
@@ -1016,6 +1337,7 @@ void dDlst_effectLine_c::draw() {
     GXLoadPosMtxImm(j3dSys.getViewMtx(), GX_PNMTX0);
     GXSetClipMode(GX_CLIP_ENABLE);
     GXSetCurrentMtx(0);
+#endif
     int r31 = getRndValue(field_0x20, field_0x22);
     cXyz local_68;
     cXyz local_74;
@@ -1029,6 +1351,25 @@ void dDlst_effectLine_c::draw() {
         local_74.x = local_68.x + tmp * cM_ssin(r23);
         local_74.y = local_68.y + tmp * cM_scos(r23);
         local_74.z = field_0x10.z;
+#if defined(DUSK_PICA_GAME_DRAW)
+        tmp = getRndValue(field_0x24, field_0x26);
+        {
+            f32 dx = local_74.x - local_68.x, dy = local_74.y - local_68.y;
+            const f32 length = JMAFastSqrt(dx * dx + dy * dy);
+            if (length > 0.0f) {
+                const f32 half = tmp / 12.0f / length;
+                const f32 nx = -dy * half, ny = dx * half;
+                if (mesh.count + 4 > 256) {
+                    mesh.draw(look, cMtx_getIdentity(), j2dnative::Primitive::quads);
+                    mesh.clear();
+                }
+                mesh.pos(local_68.x + nx, local_68.y + ny, local_68.z);
+                mesh.pos(local_74.x + nx, local_74.y + ny, local_74.z);
+                mesh.pos(local_74.x - nx, local_74.y - ny, local_74.z);
+                mesh.pos(local_68.x - nx, local_68.y - ny, local_68.z);
+            }
+        }
+#else
         cMtx_multVec(dComIfGd_getInvViewMtx(), &local_68, &local_68);
         cMtx_multVec(dComIfGd_getInvViewMtx(), &local_74, &local_74);
         tmp = getRndValue(field_0x24, field_0x26);
@@ -1037,7 +1378,11 @@ void dDlst_effectLine_c::draw() {
         GXPosition3f32(local_68.x, local_68.y, local_68.z);
         GXPosition3f32(local_74.x, local_74.y, local_74.z);
         GXEnd();
+#endif
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    mesh.draw(look, cMtx_getIdentity(), j2dnative::Primitive::quads);
+#endif
 }
 
 void dDlst_effectLine_c::update(cXyz& param_0, GXColor& i_lineColor, u16 param_2, u16 param_3,
@@ -1057,6 +1402,42 @@ void dDlst_effectLine_c::update(cXyz& param_0, GXColor& i_lineColor, u16 param_2
     dComIfGd_set2DOpa(this);
 }
 
+#if defined(DUSK_TARGET_3DS)
+// Native New 3DS: every triangle of a caster is lifted by the same vector,
+// towards the light. The original lifts each one along its own normal: two
+// that share a side part there, and light lines cross a shadow on a rock. A
+// lift along the light keeps the shadow in its place, and what shared a corner
+// still does. A slanting triangle takes its place from the end of the array and
+// gives it to the first other one that finds none.
+int dDlst_shadowPoly_c::set(const cBgD_Vtx_t* i_vtx, int i_a, int i_b, int i_c, const cXyz& i_lift, bool i_slanting) {
+    const int max = getTriMax();
+    if (mCount + mSlanting >= max) {
+        if (i_slanting) {
+            return 1;
+        }
+        if (mSlanting == 0) {
+            return 0;
+        }
+        mSlanting--;
+    }
+    dDlst_shadowTri_c* dst = getTri() + (i_slanting ? max - ++mSlanting : mCount++);
+    const int corner[3] = {i_a, i_b, i_c};
+    for (int i = 0; i < 3; i++) {
+        const cBgD_Vtx_t& at = i_vtx[corner[i]];
+        dst->mPos[i].set(at.x + i_lift.x, at.y + i_lift.y, at.z + i_lift.z);
+    }
+    return 1;
+}
+
+// The slanting triangles behind the others: one list again.
+void dDlst_shadowPoly_c::close() {
+    if (mSlanting != 0) {
+        std::memmove(getTri() + mCount, getTri() + getTriMax() - mSlanting, sizeof(dDlst_shadowTri_c) * mSlanting);
+        mCount += mSlanting;
+        mSlanting = 0;
+    }
+}
+#else
 int dDlst_shadowPoly_c::set(cBgD_Vtx_t* i_vtx, u16 param_1, u16 param_2, u16 param_3,
                             cM3dGPla* i_plane) {
     if (mCount >= getTriMax()) {
@@ -1089,9 +1470,14 @@ int dDlst_shadowPoly_c::set(cBgD_Vtx_t* i_vtx, u16 param_1, u16 param_2, u16 par
     mCount++;
     return 1;
 }
+#endif
 
 
 void dDlst_shadowPoly_c::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native build: the floor triangles are drawn by dDlst_shadowControl_c::draw
+    // (native shadow image and flat draws); this GX sequence is never reached.
+#else
 #if TARGET_PC
     if (mCount == 0)
         return;
@@ -1111,6 +1497,7 @@ void dDlst_shadowPoly_c::draw() {
     }
 
     GXEnd();
+#endif
 }
 
 static J3DDrawBuffer* J3DDrawBuffer__create(u32 size) {
@@ -1132,6 +1519,10 @@ void dDlst_shadowReal_c::reset() {
 }
 
 void dDlst_shadowReal_c::imageDraw(Mtx param_0) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native build: casters are replayed into the native shadow image
+    // (dDlst_shadowControl_c::imageDraw/draw); this GX sequence is never reached.
+#else
 #ifdef TARGET_PC
     Mtx render_proj_mtx;
     if (dusk::interp::lookup_replacement(getInterpKey(mpModels[0], 2), render_proj_mtx)) {
@@ -1169,9 +1560,13 @@ void dDlst_shadowReal_c::imageDraw(Mtx param_0) {
 
         models++;
     }
+#endif
 }
 
 void dDlst_shadowReal_c::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native build: drawn by dDlst_shadowControl_c::draw (native); never reached.
+#else
     static GXColor l_color = {0, 0, 0, 64};
     l_color.a = field_0x1;
 
@@ -1195,6 +1590,7 @@ void dDlst_shadowReal_c::draw() {
         GXLoadTexMtxImm(mReceiverProjMtx, GX_TEXMTX0, GX_MTX3x4);
     }
     mShadowRealPoly.draw();
+#endif
 }
 
 #if defined(DUSK_TARGET_3DS)
@@ -1218,16 +1614,20 @@ struct RealPolyKept {
     u16 count;
     bool valid;
 };
-const int kRealPolyKept = 4;
+// Room for the five casters a picture shows (SHADOW_REAL_LIMIT), those that
+// lost their place to nearer ones after their search, and the old searches of
+// casters that walk: with four slots, five casters at rest each pushed out the
+// search the next one was about to ask for.
+const int kRealPolyKept = 8;
 RealPolyKept l_realPolyKept[kRealPolyKept];
 dDlst_shadowTri_c* l_realPolyKeptTris;  // kRealPolyKept x 256, C heap, first use
 u32 l_realPolyKeptUse, l_realPolyKeptHits, l_realPolyKeptSearches;
 
 // The receivers of a caster that moved under 1/8 of the box's reach across
 // (40 units for Link) and 3 up or down, whose box grew or shrank under 1 % and whose light turned under 1
-// degree. An idling Link breathes and a lamp flickers every picture; a
-// walking Link moves 5 to 20 units. The search box reaches 0.4 x the shadow
-// size (320 units for Link) past the caster on every side while the shadow
+// degree (runtime/shadow_reuse.hpp, tests/shadow_reuse_property_test.cpp).
+// An idling Link breathes and a lamp flickers every picture; a walking Link
+// moves 5 to 20 units. The search box reaches 0.4 x the shadow size (320 units for Link) past the caster on every side while the shadow
 // image stays near its middle, so the triangles that enter or leave the box
 // over 40 units lie where the image is empty. The receiver matrix is still
 // made every picture: the shadow follows the caster.
@@ -1235,14 +1635,30 @@ bool realPolySameInputs(const RealPolyKept& e, const cXyz& center, f32 size, f32
     if (!e.valid) {
         return false;
     }
-    const f32 dx = e.center.x - center.x, dy = e.center.y - center.y, dz = e.center.z - center.z;
-    const f32 dot = e.light.x * light.x + e.light.y * light.y + e.light.z * light.z;
-    const f32 across = 0.125f * size;  // 40 units for Link's 320
-    return dx * dx + dz * dz < across * across && std::fabs(dy) < 3.0f && std::fabs(e.size - size) <= 0.01f * size &&
-           std::fabs(e.height - height) < 1.0f && dot > 0.99985f;
+    return dusk::native::shadowSearchInputsClose(
+        {e.center.x, e.center.y, e.center.z, e.size, e.height, e.light.x, e.light.y, e.light.z},
+        {center.x, center.y, center.z, size, height, light.x, light.y, light.z});
 }
 }  // namespace
 #endif
+#if defined(DUSK_TARGET_3DS)
+// What psdRealCallBack asks of the polygon's plane. The original leaves out the
+// polygons less than 0.2 towards the light: a hole in the shadow on a rock,
+// where one face of many falls just short. Here they fade (nativeShadowSlant).
+static bool psdRealPlaneCheck(cBgS_ShdwDraw* param_0, cM3dGPla* param_5) {
+    ShdwDrawPoly_c* shdwDrawPoly = (ShdwDrawPoly_c*)param_0;
+    const cXyz* normal = param_5->GetNP();
+    if (shdwDrawPoly->getLightVec()->inprod(*normal) < 0.0f) {
+        cXyz* center = shdwDrawPoly->getCenter();
+        if (normal->x * center->x + normal->y * center->y + normal->z * center->z + param_5->GetD() > -90.f) {
+            return true;
+        }
+    }
+    ++l_realPolygonCalls;
+    return false;
+}
+#endif
+
 static int psdRealCallBack(cBgS_ShdwDraw* param_0, cBgD_Vtx_t* param_1, int param_2,
                                int param_3, int param_4, cM3dGPla* param_5) {
 #if defined(DUSK_TARGET_3DS)
@@ -1250,7 +1666,12 @@ static int psdRealCallBack(cBgS_ShdwDraw* param_0, cBgD_Vtx_t* param_1, int para
 #endif
     ShdwDrawPoly_c* shdwDrawPoly = (ShdwDrawPoly_c*)param_0;
     const cXyz* normal = param_5->GetNP();
+#if defined(DUSK_TARGET_3DS)
+    const f32 towards = shdwDrawPoly->getLightVec()->inprod(*normal);
+    if (towards < 0.0f) {
+#else
     if (shdwDrawPoly->getLightVec()->inprod(*normal) < -0.2f) {
+#endif
         cXyz* center = shdwDrawPoly->getCenter();
         if (normal->x * center->x + normal->y * center->y + normal->z * center->z + param_5->GetD() > -90.f) {
             const cXyz* min = shdwDrawPoly->GetBndP()->GetMinP();
@@ -1266,7 +1687,13 @@ static int psdRealCallBack(cBgS_ShdwDraw* param_0, cBgD_Vtx_t* param_1, int para
             || (vert1->z > max->z && vert2->z > max->z && vert3->z > max->z)) {
                 return 1;
             } else {
+#if defined(DUSK_TARGET_3DS)
+                // Two units up, as the original's floor.
+                const cXyz lift = *shdwDrawPoly->getLightVec() * (-2.0f / std::max(-shdwDrawPoly->getLightVec()->y, 0.5f));
+                return shdwDrawPoly->getPoly()->set(param_1, param_2, param_3, param_4, lift, towards >= -0.2f);
+#else
                 return shdwDrawPoly->getPoly()->set(param_1, param_2, param_3, param_4, param_5);
+#endif
             }
         }
     }
@@ -1313,6 +1740,7 @@ static BOOL realPolygonCheck(cXyz* param_0, f32 param_1, f32 param_2, cXyz* para
     shdwDrawPoly.setLightVec(param_3);
     shdwDrawPoly.setPoly(param_4);
 #if defined(DUSK_TARGET_3DS)
+    shdwDrawPoly.mNativePlaneCheck = psdRealPlaneCheck;
     l_realPolygonCalls = 0;
     if (l_realPolyKeptTris == NULL) {
         l_realPolyKeptTris = static_cast<dDlst_shadowTri_c*>(
@@ -1343,6 +1771,7 @@ static BOOL realPolygonCheck(cXyz* param_0, f32 param_1, f32 param_2, cXyz* para
 #endif
     dComIfG_Bgsp().ShdwDraw(&shdwDrawPoly);
 #if defined(DUSK_TARGET_3DS)
+    param_4->close();
     // Kept only from an empty list and when the world did not change during the walk.
     if (l_realPolyKeptTris != NULL && triMax <= 256 && countBefore == 0 && dBgS_NativeClock() == clockBefore) {
         // An empty slot, else the one used longest ago.
@@ -1368,7 +1797,7 @@ static BOOL realPolygonCheck(cXyz* param_0, f32 param_1, f32 param_2, cXyz* para
         std::memcpy(l_realPolyKeptTris + 256 * slot, param_4->getTri(), sizeof(dDlst_shadowTri_c) * e.count);
         e.valid = true;
     }
-    if (++l_realPolyKeptSearches % 300 == 0) {
+    if (++l_realPolyKeptSearches % 300 == 0 && dNativeLod::reportPeriod != 0) {
         OSReport("Native real shadow search kept: %u reused beside the last 300 searches\n", l_realPolyKeptHits);
         l_realPolyKeptHits = 0;
     }
@@ -1421,7 +1850,7 @@ u8 dDlst_shadowReal_c::setShadowRealMtx(cXyz* param_0, cXyz* param_1, f32 param_
     cXyz local_64 = *param_0 - *param_1;
     u8 r28 = 0;
     if (param_5) {
-        cLib_chaseUC(&param_5->field_0x385, param_3 > 50.0f ? 0 : 0xff, 60);
+        DUSK_EACH_TICK cLib_chaseUC(&param_5->field_0x385, param_3 > 50.0f ? 0 : 0xff, 60);
         r28 = param_5->field_0x385;
     }
     f32 f29 = local_64.abs2();
@@ -1546,6 +1975,10 @@ static MtxP get_simple_shadow_mtx(Mtx worldMtx, const void* key, Mtx storage) {
 #endif
 
 void dDlst_shadowSimple_c::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native build: blob shadows are drawn by dDlst_shadowControl_c::draw
+    // (native quads); this GX volume sequence is never reached.
+#else
     static GXColor l_color = {0, 0, 0, 64};
     l_color.a = mAlpha;
 
@@ -1596,6 +2029,7 @@ void dDlst_shadowSimple_c::draw() {
     GXSetCurrentMtx(GX_PNMTX0);
     GXCallDisplayList(l_clearMat, 0x40);
     GXCallDisplayList(l_shadowVolumeDL, 0x40);
+#endif
 }
 
 void dDlst_shadowSimple_c::set(cXyz* param_0, f32 param_1, f32 param_2, cXyz* param_3,
@@ -1701,11 +2135,16 @@ NativeShadowCaster l_nativeShadowCaster[8];
 // Shadow geometry is pulled towards the eye by this fraction of its distance
 // so it wins the depth test against the floor it lies on.
 constexpr f32 l_nativeShadowBias = 0.004f;
+// The floor of a model shadow comes this many units nearer besides: its lift
+// along the light leaves a face that the light grazes close to the rock. A
+// corner moves along the line to the eye, so it stays where it is in the picture.
+constexpr f32 l_nativeShadowNearer = 1.5f;
 
 struct NativeShadowPoint {
     f32 x, y, z, s, t;
 };
 
+#if !defined(DUSK_PICA_GAME_DRAW)
 void nativeShadowMaterial(bool textured) {
     GXSetNumChans(1);
     GXSetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHT_NULL, GX_DF_NONE,
@@ -1741,6 +2180,7 @@ inline void nativeShadowVertex(const Mtx view, const NativeShadowPoint& p, u8 al
         GXTexCoord2f32(s, t);
     }
 }
+#endif
 
 // Sutherland-Hodgman against one side of the unit square in (s,t).
 int nativeShadowClip(const NativeShadowPoint* in, int count, NativeShadowPoint* out, int axis,
@@ -1748,7 +2188,7 @@ int nativeShadowClip(const NativeShadowPoint* in, int count, NativeShadowPoint* 
     int n = 0;
     for (int i = 0; i < count; i++) {
         const NativeShadowPoint& a = in[i];
-        const NativeShadowPoint& b = in[(i + 1) % count];
+        const NativeShadowPoint& b = in[i + 1 < count ? i + 1 : 0];
         const f32 da = (axis ? a.t : a.s) - limit;
         const f32 db = (axis ? b.t : b.s) - limit;
         const bool ina = keepBelow ? da <= 0.0f : da >= 0.0f;
@@ -1768,6 +2208,273 @@ int nativeShadowClip(const NativeShadowPoint* in, int count, NativeShadowPoint* 
     }
     return n;
 }
+
+#if defined(DUSK_PICA_GAME_DRAW)
+// The original's list for the floor triangles leaves out their backs
+// (l_shadowProjMat, culling 1 of GEN_MODE): an eye behind a rock wall does not
+// see the shadow on its far side. The corners of a collision polygon turn to
+// the left seen from the side of its normal.
+bool nativeShadowSeen(const cXyz* p, const cXyz& eye) {
+    const f32 ax = p[1].x - p[0].x, ay = p[1].y - p[0].y, az = p[1].z - p[0].z;
+    const f32 bx = p[2].x - p[0].x, by = p[2].y - p[0].y, bz = p[2].z - p[0].z;
+    return (ay * bz - az * by) * (eye.x - p[0].x) + (az * bx - ax * bz) * (eye.y - p[0].y) +
+           (ax * by - ay * bx) * (eye.z - p[0].z) > 0.0f;
+}
+
+// How much of its shadow a floor triangle shows: all of it from 0.2 towards the
+// light, the original's limit, and less down to none along the light. A lift
+// along the light leaves the normal as it is.
+f32 nativeShadowSlant(const cXyz* p, const cXyz& light) {
+    const f32 ax = p[1].x - p[0].x, ay = p[1].y - p[0].y, az = p[1].z - p[0].z;
+    const f32 bx = p[2].x - p[0].x, by = p[2].y - p[0].y, bz = p[2].z - p[0].z;
+    const f32 x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx;
+    const f32 towards = -(x * light.x + y * light.y + z * light.z);
+    const f32 most = 0.04f * (x * x + y * y + z * z);
+    if (towards <= 0.0f) {
+        return 0.0f;
+    }
+    return towards * towards >= most ? 1.0f : towards / sqrtf(most);
+}
+
+// A triangle's part inside its caster's tile, `margin` from the edges: the
+// four sides in the order of the texture's s and t, low side first. A side
+// that cuts nothing would copy the points as they are and is left out.
+// `points` ends at the array, of the two, that holds the part.
+int nativeShadowClipToTile(NativeShadowPoint*& points, NativeShadowPoint* other, f32 margin) {
+    int count = 3;
+    for (int side = 0; side < 4 && count >= 3; side++) {
+        const int axis = side >> 1;
+        const bool keepBelow = (side & 1) != 0;
+        const f32 limit = keepBelow ? 1.0f - margin : margin;
+        bool cuts = false;
+        for (int i = 0; i < count && !cuts; i++) {
+            const f32 d = (axis ? points[i].t : points[i].s) - limit;
+            cuts = !(keepBelow ? d <= 0.0f : d >= 0.0f);
+        }
+        if (cuts) {
+            count = nativeShadowClip(points, count, other, axis, limit, keepBelow);
+            std::swap(points, other);
+        }
+    }
+    return count;
+}
+#endif
+
+#if defined(DUSK_PICA_GAME_DRAW)
+// The native shadow draws: the casters into the shadow image (the PICA
+// renderer remembers their parts as the scene draws them), then the floor
+// triangles and the blob quads as flat draws in the camera's view space.
+extern "C" unsigned long long svcGetSystemTick(void);
+namespace nativeShadow {
+namespace pica = dusk::pica;
+struct Statistics {
+    unsigned frames, casters, floorTriangles, blobs, refusedDraw, refusedImage, noImage;
+    unsigned long long gameTicks;
+};
+Statistics stats{};
+pica::CompiledSource programs[2]{};
+constexpr unsigned maxVertices = 252;
+pica::Vertex vertices[maxVertices];
+u16 indices[maxVertices * 3 / 2];
+unsigned used = 0, usedIndices = 0;
+pica::game::FlatDraw flat{};
+
+// GX: colour 0 from the raster (vertex colour, black), alpha the raster's
+// alpha times the texture's; blend src-alpha/inverse, depth LEQUAL without
+// update, alpha > 0, the world fog. The backs of the floor triangles are left
+// out before they get here (nativeShadowSeen).
+bool compile(int textured) {
+    pica::NativeProgram program;
+    pica::Stage& s = program.stages[0];
+    s = pica::Stage{};
+    s.rgbFunction = pica::Combine::replace;
+    s.rgb = {pica::Source::primary, pica::Source::primary, pica::Source::primary};
+    if (textured) {
+        s.alphaFunction = pica::Combine::modulate;
+        s.alpha = {pica::Source::texture0, pica::Source::primary, pica::Source::primary};
+        program.textureMask = 1;
+    } else {
+        s.alphaFunction = pica::Combine::replace;
+        s.alpha = {pica::Source::primary, pica::Source::primary, pica::Source::primary};
+        program.textureMask = 0;
+    }
+    program.stageCount = 1;
+    program.perDrawFog = true;
+    pica::SourcePixel pixel{};
+    pixel.blendType = 1;
+    pixel.blendSource = 4;
+    pixel.blendDestination = 5;
+    pixel.alphaCompare0 = 4;
+    pixel.alphaReference0 = 0;
+    pixel.alphaOp = 1;
+    pixel.alphaCompare1 = 4;
+    pixel.alphaReference1 = 0;
+    pixel.depthTest = true;
+    pixel.depthCompare = 3;
+    pixel.depthWrite = false;
+    pixel.cull = 0;
+    pixel.colorWrite = true;
+    pixel.alphaWrite = false;
+    pica::SourceError error;
+    return pica::game::compileFlatNative(program, pixel, programs[textured], &error) &&
+           !programs[textured].nothing;
+}
+
+void flush() {
+    if (usedIndices != 0 && !pica::game::drawFlat(flat, {vertices, used}, {indices, usedIndices})) {
+        ++stats.refusedDraw;
+    }
+    used = 0;
+    usedIndices = 0;
+}
+
+// Room for a primitive of `count` vertices and `indexCount` indices.
+void reserve(unsigned count, unsigned indexCount) {
+    if (used + count > maxVertices || usedIndices + indexCount > sizeof(indices) / sizeof(indices[0])) {
+        flush();
+    }
+}
+
+// The original's vertex: the floor point through `view`, pulled towards the
+// eye by the bias; texture coordinates with v up (native images).
+void vertex(const Mtx view, const NativeShadowPoint& p, u8 alpha, f32 s, f32 t, f32 nearer = 0.0f) {
+    const f32 z = view[2][0] * p.x + view[2][1] * p.y + view[2][2] * p.z + view[2][3];
+    f32 k = 1.0f - l_nativeShadowBias;
+    if (nearer != 0.0f && z < 0.0f) {
+        k -= nearer / std::max(-z, 50.0f);
+    }
+    pica::Vertex& v = vertices[used++];
+    v.position = {k * (view[0][0] * p.x + view[0][1] * p.y + view[0][2] * p.z + view[0][3]),
+                  k * (view[1][0] * p.x + view[1][1] * p.y + view[1][2] * p.z + view[1][3]), k * z};
+    v.normal = {0.0f, 0.0f, 0.0f};
+    v.uv[0] = {s, 1.0f - t};
+    v.color = {0, 0, 0, alpha};
+}
+
+void report() {
+    static unsigned pictures;
+    if (!dNativeLod::reportDue(pictures)) {
+        return;
+    }
+    const unsigned period = pictures;
+    pictures = 0;
+    struct {
+        unsigned remembered, drawn, overflow;
+        unsigned long long replayTicks;
+        unsigned replayCore, indices, whole, lost;
+    } casters;
+    pica::game::takeShadowStatistics(casters.remembered, casters.drawn, casters.overflow, casters.replayTicks,
+                                     casters.replayCore, casters.indices, casters.whole, casters.lost);
+    OSReport("Native PICA shadow time, last %u pictures, per picture: game thread %.3f ms, caster replay %.3f ms "
+             "(core %u)\n",
+             period, double(stats.gameTicks) / 268111.856 / period, double(casters.replayTicks) / 268111.856 / period,
+             casters.replayCore);
+    OSReport("Native PICA shadows, last %u pictures: frames %u casters %u (parts remembered %u drawn %u overflow %u, "
+             "lost %u, indices %u of %u) floor triangles %u blobs %u refused draws %u refused images %u unknown images %u, shadow image %s\n",
+             period, stats.frames, stats.casters, casters.remembered, casters.drawn, casters.overflow, casters.lost, casters.indices,
+             casters.whole, stats.floorTriangles, stats.blobs, stats.refusedDraw, stats.refusedImage, stats.noImage,
+             pica::game::shadowImage().value ? "on" : "refused");
+    // Indirect warps of 3D models (per vertex, as the GX build drew them).
+    const auto w = pica::game::takeWarpStatistics();
+    using Why = pica::WarpRefusal;
+    auto why = [&](Why reason) { return w.refused[unsigned(reason)]; };
+    static_assert(unsigned(Why::count) == 12, "name every WarpRefusal below");
+    OSReport("Native PICA warps, last %u pictures: draws %llu vertices %llu; draws with a warp left out: shared %u "
+             "form %u coordinate %u source %u image %u excess %u motion %u channels %u budget %u sample %u flush %u; "
+             "moved as a whole %u\n",
+             period, w.draws, w.vertices, why(Why::shared), why(Why::form), why(Why::coordinate), why(Why::source),
+             why(Why::image), why(Why::excess), why(Why::motion), why(Why::channels), why(Why::budget),
+             why(Why::sample), why(Why::flush), why(Why::whole));
+    // Blend-shape faces: the vertices written for them, and the draws left at
+    // rest (a bank converted before the deform maps, or no room).
+    const auto f = pica::game::takeDeformStatistics();
+    if (f.draws != 0 || f.atRest != 0) {
+        OSReport("Native PICA faces, last %u pictures: deformed draws %llu vertices %llu, left at rest %u\n",
+                 period, f.draws, f.vertices, f.atRest);
+    }
+    // Depth draws of see-through bodies (native/solid_shapes.hpp).
+    static unsigned asked, merged;
+    if (const auto& bodies = pica::solidShapes; bodies.asked != asked) {
+        OSReport("Native PICA bodies, last %u pictures: depth draws %u, left to the colour draw %u\n", period,
+                 bodies.asked - asked, bodies.merged - merged);
+        asked = bodies.asked;
+        merged = bodies.merged;
+    }
+    // Live colour registers below zero (native/signed_sum.hpp).
+    const auto below = pica::game::takeSignedStatistics();
+    if (below.stages != 0 || below.kept != 0) {
+        OSReport("Native PICA registers below zero, last %u pictures: stages %llu, left at zero %llu\n",
+                 period, below.stages, below.kept);
+    }
+    // Eyes, mouths and shards a texture pattern (BTP) changes; the ones left at
+    // rest have a number their bank does not (native/PATTERN_MAP_FORMAT.md).
+    const auto patterns = pica::game::takePatternStatistics();
+    if (patterns.draws != 0 || patterns.atRest != 0) {
+        OSReport("Native PICA texture patterns, last %u pictures: draws %llu, left at rest %u\n",
+                 period, patterns.draws, patterns.atRest);
+    }
+    // Command words of the direct path (native/pica_direct.hpp): per group,
+    // words, whole groups and changed-register groups.
+    const auto d = pica::game::takeDirectStatistics();
+    // Keep each record below OSReport's 255-byte text limit even when all
+    // counters have twenty digits. The next controller tick needs a newline.
+    OSReport("Native PICA direct commands, last %u pictures: %s, draws %llu (Citro3D flushed first %llu, handed back %llu)\n",
+             period, d.on ? "on" : "off", d.draws, d.flushes, d.fallbacks);
+    OSReport("Native PICA words buffers %llu (%llu whole/%llu changed) fragment %llu (%llu/%llu)\n",
+             d.words[0], d.full[0], d.delta[0], d.words[1], d.full[1], d.delta[1]);
+    OSReport("Native PICA words textures %llu (%llu/%llu) stages %llu (%llu/%llu) uniforms %llu draws %llu\n",
+             d.words[2], d.full[2], d.delta[2], d.words[3], d.full[3], d.delta[3], d.words[4], d.words[5]);
+    // What a draw costs before the GPU: its record, unpacked on core 2, and
+    // the palette rows that differ from the draw before.
+    OSReport("Native PICA per picture, last %u: draws %.1f, of 9 to 16 matrices %.1f, matrix rows sent %.1f, uniform words %.1f, queued record bytes %.0f\n",
+             period, double(d.draws) / period, double(d.largeDraws) / period, double(d.matrixRows) / period,
+             double(d.words[4]) / period, double(d.recordBytes) / period);
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    // The meshes the PICA reads from its own memory (native/mesh_choice.hpp).
+    const auto place = pica::game::meshPlaceReport();
+    OSReport("Native meshes in video memory: %u parts, %u KB, no gap %u times; of the indices drawn, vertices/lists a "
+             "place would hold: 256 KB %u/%u%%, 512 KB %u/%u, 1024 KB %u/%u, 1536 KB %u/%u, 2048 KB %u/%u, 3072 KB %u/%u\n",
+             place.parts, place.kb, place.gaps, place.held[0][0], place.held[0][1], place.held[1][0], place.held[1][1],
+             place.held[2][0], place.held[2][1], place.held[3][0], place.held[3][1], place.held[4][0], place.held[4][1],
+             place.held[5][0], place.held[5][1]);
+    // First uses of 2D and particle looks and images, and the drains of the
+    // draw queue that first uses still cost the game thread.
+    const auto news = pica::game::takeFlatNews();
+    OSReport("Native PICA first uses, last %u pictures: looks %u (in an older one's place %u, waited %u; held %u), "
+             "images %u (waited %u, refused beside the draws %u)\n",
+             period, news.looks, news.looksReplaced, news.looksWaited, news.looksHeld, news.images, news.imagesWaited,
+             news.imagesRefused);
+    OSReport("Native PICA queue drains for first uses, last %u pictures: %u, with draws left %u, %.2f ms\n", period,
+             news.drains, news.drainsLeft, double(news.drainTicks) / 268111.856);
+    // What the new images cost the game thread (native/image_pack.hpp).
+    const auto packed = pica::images::takePacking();
+    char again[96] = "";
+    if (pica::imagepack::tileTrial.both) {
+        std::snprintf(again, sizeof(again), "; texel by texel %.2f ms, longest %.2f, different %u",
+                      double(packed.slowTicks) / 268111.856, double(packed.slowLongest) / 268111.856, packed.different);
+    }
+    OSReport("Native PICA images packed, last %u pictures: %u, %u texels, %.2f ms, longest %.2f%s\n", period, packed.images,
+             packed.texels, double(packed.ticks) / 268111.856, double(packed.longest) / 268111.856, again);
+    unsigned panes[3], places, misplaced;
+    j2dnative::keptPictures(panes);
+    j2dnative::paneChecks(places, misplaced);
+    OSReport("Native 2D panes since the start: pictures sent again %u, made %u, different %u; places compared %u, "
+             "different %u\n", panes[0], panes[1], panes[2], places, misplaced);
+    // 2D and effect draws a fast path or the engine did not take, since the
+    // start: a room whose numbers move has something missing or drawn the
+    // slow way.
+    const auto& none = j2dnative::statistics();
+    const auto& weather = ::dusk::pica::profile::weatherRefusals;
+    OSReport("Native PICA refusals since the start: flat %lu; effects combiner %u pixel %u image %u queue %u indirect %u "
+             "corner %u; weather quads left out %u, as corners %u; other draws left out %u\n",
+             pica::game::flatStatistics().refused, none.combinerRefused, none.pixelRefused, none.imageRefused,
+             none.queueRefused, none.indirect, none.badGeometry, weather.leftOut, weather.asCorners,
+             pica::game::drawsLeftOut());
+#endif
+    stats = {};
+}
+}  // namespace nativeShadow
+#endif
 }  // namespace
 #else
 #define SHADOW_COPY_FILTER GX_TRUE
@@ -1789,19 +2496,24 @@ void dDlst_shadowControl_c::init() {
         timg->magFilter = GX_LINEAR;
         timg->mipmapCount = 1;
         timg->imageOffset = 0x20;
+#if !defined(DUSK_PICA_GAME_DRAW)
+        // GX translator: the image is a copy destination. The native build
+        // draws the caster tiles into the engine's own shadow image instead
+        // (pica::game::shadowImage), so nothing is registered.
         if (!dusk::native::registerCopyImage({l_nativeShadowImage, sizeof(l_nativeShadowImage)},
                                              l_nativeShadowImage + 0x20)) {
             OSPanic(__FILE__, __LINE__, "Native shadow image registration failed");
         }
+#endif
         l_registered = true;
     }
     mShadowTexObj[0].reset();
-    GXInitTexObj(&mShadowTexObj[0], l_nativeShadowImage + 0x20, l_nativeShadowWidth,
-                 l_nativeShadowHeight, GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_DISABLE);
-    GXInitTexObjLOD(&mShadowTexObj[0], GX_LINEAR, GX_LINEAR, 0.0f, 0.0f, 0.0f, GX_FALSE, GX_FALSE,
-                    GX_ANISO_1);
+    dtexobj::init(&mShadowTexObj[0], l_nativeShadowImage + 0x20, l_nativeShadowWidth,
+                  l_nativeShadowHeight, GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_DISABLE);
+    dtexobj::initLOD(&mShadowTexObj[0], GX_LINEAR, GX_LINEAR, 0.0f, 0.0f, 0.0f, GX_FALSE, GX_FALSE,
+                     GX_ANISO_1);
     return;
-#endif
+#else
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
     mTexResScale = dusk::getSettings().game.shadowResolutionMultiplier;
     // Increase shadow map resolution
@@ -1831,6 +2543,7 @@ void dDlst_shadowControl_c::init() {
         GXInitTexObjLOD(&mShadowTexObj[i], GX_LINEAR, GX_LINEAR, 0.0f, 0.0f, 0.0f, GX_FALSE,
                         GX_FALSE, GX_ANISO_1);
     }
+#endif
 }
 
 
@@ -1884,14 +2597,17 @@ void dDlst_shadowControl_c::imageDraw(Mtx param_0) {
             caster->field_0x3 = tile++;
             const u8 slot = (caster - mReal) + 1;
             for (u8 i = 0; i < caster->mModelNum; i++) {
-                caster->mpModels[i]->mNativeShadowSlot = slot;
+                u8& mark = caster->mpModels[i]->mNativeShadowSlot;
+                mark = slot | (mark & dusk::pica::shadowOnly);
                 caster->mpModels[i]->mNativeShadowUnitPixels = unitPixels;
             }
         }
     }
+#if !defined(DUSK_PICA_GAME_DRAW)
     if (tile != 0) {
         dusk::native::armGxShadowCasters();
     }
+#endif
     return;
 #else
 
@@ -1974,6 +2690,220 @@ void dDlst_shadowControl_c::draw(Mtx param_0) {
     if (dusk::native_effects::shadows == 0) {
         return;
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    {
+        namespace pica = dusk::pica;
+        using namespace nativeShadow;
+        ++stats.frames;
+        report();
+        struct Timed {
+            u64 start = svcGetSystemTick();
+            ~Timed() { stats.gameTicks += svcGetSystemTick() - start; }
+        } timed;
+        bool real = false;
+        cXyz eye;
+        if (dusk::native_effects::shadows >= 2) {
+            // Caster pass: every tagged model's remembered parts into its
+            // tile, seen from its light.
+            pica::ShadowTile tiles[8] = {};
+            Mtx inverse;
+            MTXInverse(param_0, inverse);
+            eye.set(inverse[0][3], inverse[1][3], inverse[2][3]);
+            bool tagged = false;
+            for (dDlst_shadowReal_c* i = field_0x4; i != NULL; i = i->getZsortNext()) {
+                if (!i->isUse() || i->field_0x3 >= SHADOW_REAL_LIMIT) {
+                    continue;
+                }
+                tagged = true;
+                for (u8 n = 0; n < i->mModelNum; n++) {
+                    // The lists after this one still have to know (J3DNativePass::posed).
+                    i->mpModels[n]->mNativeShadowSlot &= dusk::pica::shadowOnly;
+                    i->mpModels[n]->mNativeShadowUnitPixels = 0.0f;
+                }
+                if (i->mShadowRealPoly.mCount == 0) {
+                    continue;
+                }
+                const NativeShadowTile& area = l_nativeShadowTile[i->field_0x3];
+                pica::ShadowTile& tile = tiles[i - mReal];
+                Mtx toTile;
+                cMtx_concat(i->mReceiverProjMtx, inverse, toTile);
+                for (int c = 0; c < 4; c++) {
+                    tile.st[0][c] = toTile[0][c];
+                    tile.st[1][c] = toTile[1][c];
+                }
+                tile.x = area.x;
+                tile.y = area.y;
+                tile.size = area.size;
+                tile.used = true;
+                real = true;
+                ++stats.casters;
+            }
+            if (tagged && !pica::game::drawShadowCasters({tiles, 8})) {
+                real = false;
+            }
+        }
+        if (!real && mSimpleNum == 0) {
+            return;
+        }
+        pica::game::FlatDraw pass{};
+        if (!pica::game::frameActive() || !pica::game::prepareFlatCamera(pass)) {
+            ++stats.refusedDraw;
+            return;
+        }
+        mDoExt_nativeWorldFog(pass.fog);
+        const pica::TextureHandle image = pica::game::shadowImage();
+        if (real && image.value != 0 && compile(1)) {
+            // Floor triangles of every caster, cut to the caster's tile.
+            flat = pass;
+            flat.material = programs[1].material;
+            flat.textures[0] = image;
+            flat.samplers[0] = pica::Sampler{};
+            flat.samplerMask = 1;
+            const f32 invW = 1.0f / l_nativeShadowWidth;
+            const f32 invH = 1.0f / l_nativeShadowHeight;
+            for (dDlst_shadowReal_c* i = field_0x4; i != NULL; i = i->getZsortNext()) {
+                if (!i->isUse() || i->mShadowRealPoly.mCount == 0 || i->field_0x3 >= SHADOW_REAL_LIMIT) {
+                    continue;
+                }
+                dusk::native_effects::counters.realShadows++;
+                const NativeShadowTile& area = l_nativeShadowTile[i->field_0x3];
+                const f32 margin = 1.0f / area.size;
+                const u8 alpha = i->field_0x1;
+                const MtxP m = i->mReceiverProjMtx;
+                const cXyz light(-i->mViewMtx[2][0], -i->mViewMtx[2][1], -i->mViewMtx[2][2]);
+                const dDlst_shadowTri_c* tri = i->mShadowRealPoly.getTri();
+                for (int n = 0; n < i->mShadowRealPoly.mCount; n++, tri++) {
+                    if (!nativeShadowSeen(tri->mPos, eye)) {
+                        continue;
+                    }
+                    NativeShadowPoint a[8], b[8];
+                    for (int v = 0; v < 3; v++) {
+                        const cXyz& p = tri->mPos[2 - v];
+                        a[v].x = p.x;
+                        a[v].y = p.y;
+                        a[v].z = p.z;
+                        a[v].s = m[0][0] * p.x + m[0][1] * p.y + m[0][2] * p.z + m[0][3];
+                        a[v].t = m[1][0] * p.x + m[1][1] * p.y + m[1][2] * p.z + m[1][3];
+                    }
+                    NativeShadowPoint* inside = a;
+                    const int count = nativeShadowClipToTile(inside, b, margin);
+                    if (count < 3) {
+                        continue;
+                    }
+                    const u8 shown = u8(alpha * nativeShadowSlant(tri->mPos, light) + 0.5f);
+                    if (shown == 0) {
+                        continue;
+                    }
+                    reserve(count, 3 * (count - 2));
+                    const unsigned first = used;
+                    for (int c = 0; c < count; c++) {
+                        vertex(param_0, inside[c], shown, (area.x + inside[c].s * area.size) * invW,
+                               (area.y + inside[c].t * area.size) * invH, l_nativeShadowNearer);
+                    }
+                    for (int v = 1; v + 1 < count; v++) {
+                        indices[usedIndices++] = u16(first);
+                        indices[usedIndices++] = u16(first + v);
+                        indices[usedIndices++] = u16(first + v + 1);
+                        dusk::native_effects::counters.realShadowTriangles++;
+                        ++stats.floorTriangles;
+                    }
+                }
+            }
+            flush();
+        }
+
+        // Blob shadows: one draw for every run of quads with the same texture.
+        static u8 l_done[128];
+        for (int i = 0; i < mSimpleNum; i++) {
+            l_done[i] = 0;
+        }
+        for (int first = 0; first < mSimpleNum; first++) {
+            if (l_done[first]) {
+                continue;
+            }
+            TGXTexObj* tex = mSimple[first].mpTexObj;
+            f32 repeat = 1.0f;
+            f32 scaleU = 1.0f, scaleV = 1.0f;
+            flat = pass;
+            bool usable = true;
+            if (tex != NULL) {
+                const ResTIMG* timg = mDoLib_nativeTexObjImage(tex);
+                pica::images::View view;
+                pica::Sampler sampler;
+                if (timg == NULL) {
+                    ++stats.noImage;
+                    usable = false;
+                } else {
+                    j2dnative::Map map{};
+                    map.image = timg;
+                    map.wrapS = timg->wrapS;
+                    map.wrapT = timg->wrapT;
+                    map.minFilter = timg->minFilter;
+                    map.magFilter = timg->magFilter;
+                    if (!j2dnative::bindMap(map, view, sampler) || !compile(1)) {
+                        ++stats.refusedImage;
+                        usable = false;
+                    } else {
+                        flat.material = programs[1].material;
+                        flat.textures[0] = view.texture;
+                        flat.samplers[0] = sampler;
+                        flat.samplerMask = 1;
+                        scaleU = view.scaleU;
+                        scaleV = view.scaleV;
+                        if (timg->width != timg->height) {
+                            repeat = 2.0f;
+                        }
+                    }
+                }
+            } else if (compile(0)) {
+                flat.material = programs[0].material;
+            } else {
+                usable = false;
+                ++stats.refusedDraw;
+            }
+            int count = 0;
+            for (int i = first; i < mSimpleNum; i++) {
+                dDlst_shadowSimple_c& simple = mSimple[i];
+                if (simple.mpTexObj != tex) {
+                    continue;
+                }
+                l_done[i] = 1;
+                if (!usable) {
+                    continue;
+                }
+                // The quad is the original "seal": the unit square of the
+                // floor frame, one unit above the floor.
+                Mtx frame;
+                cMtx_concat(param_0, simple.mMtx, frame);
+                static const f32 l_corner[4][4] = {
+                    {-1.0f, -1.0f, 0.0f, 0.0f},
+                    {1.0f, -1.0f, 1.0f, 0.0f},
+                    {1.0f, 1.0f, 1.0f, 1.0f},
+                    {-1.0f, 1.0f, 0.0f, 1.0f},
+                };
+                reserve(4, 6);
+                const unsigned base = used;
+                for (int c = 0; c < 4; c++) {
+                    NativeShadowPoint p;
+                    p.x = l_corner[c][0];
+                    p.y = 1.0f;
+                    p.z = l_corner[c][1];
+                    vertex(frame, p, simple.mAlpha, l_corner[c][2] * repeat * scaleU, l_corner[c][3] * scaleV);
+                }
+                static const u8 l_quad[6] = {0, 1, 2, 0, 2, 3};
+                for (int c = 0; c < 6; c++) {
+                    indices[usedIndices++] = u16(base + l_quad[c]);
+                }
+                ++count;
+            }
+            flush();
+            dusk::native_effects::counters.simpleShadows += count;
+            dusk::native_effects::counters.simpleShadowDraws++;
+            stats.blobs += count;
+        }
+        return;
+    }
+#else
     bool real = false;
     if (dusk::native_effects::shadows >= 2) {
         for (dDlst_shadowReal_c* i = field_0x4; i != NULL; i = i->getZsortNext()) {
@@ -2200,6 +3130,7 @@ void dDlst_shadowControl_c::draw(Mtx param_0) {
     J3DShape::resetVcdVatCache();
     GXSetColorUpdate(GX_ENABLE);
     GXSetAlphaUpdate(GX_DISABLE);
+#endif
 }
 #else
 void dDlst_shadowControl_c::draw(Mtx param_0) {
@@ -2568,6 +3499,10 @@ void dDlst_peekZ_c::peekData() {
 #if defined(DUSK_TARGET_3DS)
     // This queue drain contains only sequential reads of the same EFB: capture
     // once without retaining a cache across any game draw, copy or target swap.
+    // A slot without a destination is the placeholder of a skipped exhibit
+    // insect peek (d_insect.h particleDepthDst, I-LOGIC-19): it took its place
+    // in the 64 slots as in the original and reads nothing (a queue of only
+    // placeholders makes no readback at all; peekFramebufferDepthBatch).
     dusk::native::FramebufferDepthQuery queries[64];
     for (int i = 0; i < mCount; i++) {
         queries[i] = {static_cast<u16>(mEntries[i].x), static_cast<u16>(mEntries[i].y), mEntries[i].dst};
@@ -2667,6 +3602,9 @@ dDlst_list_c::~dDlst_list_c() {
 
 void dDlst_list_c::reset() {
     IF_DUSK(dMenu_Collect3D_c::setViewPortOffsetY(-100.0f));
+#if defined(DUSK_PICA_GAME_DRAW)
+    dusk::pica::solidShapes.clear();
+#endif
     J3DDrawBuffer** buffer = mDrawBuffers;
     for (int i = 0; i < 21; i++) {
         J3DDrawBuffer* tmp = *buffer;

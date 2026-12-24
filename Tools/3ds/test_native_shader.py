@@ -17,11 +17,15 @@ AXIS.update(s=0,t=1,p=2,q=3)
 
 def f32(x):return struct.unpack('<f',struct.pack('<f',x))[0]
 
-def execute(source,vertices,uniforms):
+def execute(source,vertices,uniforms,bools=None,ints=None,temporaries=None,stats=None):
     """Execute this source's small instruction subset with host float32 math.
 
     This is deliberately NOT a PICA float24/rasterization emulator. It checks
     the actual shader algebra, source/destination masks, palette and UV ABI.
+    bools (b0-b15) and ints (i0-i3 as (x, y, z): x + 1 iterations, aL from y
+    in steps of z) feed `ifu` and `for`; temporaries sets r0-r15 first (a
+    vertex unit keeps them from the vertex before); stats['executed'] counts
+    the instructions run.
     """
     constants=[float(x) for x in re.search(r'\.constf k\(([^)]+)\)',source)[1].split(',')]
     body=source.split('.proc main',1)[1]
@@ -29,20 +33,27 @@ def execute(source,vertices,uniforms):
     lines=[x for x in lines if x]
     registers={f'r{i}':[0.]*4 for i in range(16)}
     registers.update({f'v{i}':list(v) for i,v in enumerate(vertices)})
-    registers.update(k=constants,a0=[0]*4)
+    registers.update(k=constants,a0=[0]*4,aL=[0]*4)
+    if temporaries:registers.update({f'r{i}':list(x) for i,x in enumerate(temporaries)})
+    loops=[]
     registers.update({name:[0.]*4 for name in ['outpos','outcolor','outtex0','outtex1','outtex2']})
     jumps={};stack=[]
     for i,line in enumerate(lines):
-        if line.startswith('ifc '):stack.append(i)
+        if line.startswith(('ifc ','ifu ','for ')):stack.append(i)
+        elif line=='.else':
+            jumps[stack.pop()]=i
+            stack.append(i)
         elif line=='.end' and stack:jumps[stack.pop()]=i
     assert not stack
     pattern=r'(u\[[^\]]+\]|[a-z][a-z0-9]*)(?:\.([xyzwstpq]+))?'
     def reference(token):
+        if token.startswith('-'):return [-x for x in reference(token[1:])]
         name,swizzle=re.fullmatch(pattern,token).groups()
         if name.startswith('u['):
             expression=name[2:-1]
-            index=int(registers['a0'][0])+int(expression[5:]) if expression.startswith('a0.x+') else int(expression)
-            assert 0<=index<len(uniforms)
+            index=int(registers['a0'][0])+int(expression[5:]) if expression.startswith('a0.x+') else \
+                  int(registers['aL'][0])+int(expression[3:]) if expression.startswith('aL+') else int(expression)
+            assert 0<=index<len(uniforms),(index,len(uniforms),token)
             values=uniforms[index]
         else:values=registers[name]
         swizzle=swizzle or 'xyzw'
@@ -52,32 +63,53 @@ def execute(source,vertices,uniforms):
     def store(token,value):
         name,mask=re.fullmatch(pattern,token).groups()
         for c in mask or 'xyzw':registers[name][AXIS[c]]=f32(value[AXIS[c]])
-    pc=0;condition=False
+    pc=0;condition=None
     while pc<len(lines):
         line=lines[pc];pc+=1
         if line=='end':break
-        if line=='.end':continue
+        if line=='.end':
+            if loops and loops[-1][0]==pc-1:
+                end,body,left,step=loops.pop()
+                if left:loops.append((end,body,left-1,step));registers['aL'][0]+=step;pc=body
+            continue
+        if line=='.else':pc=jumps[pc-1]+1;continue
         op,args=line.split(' ',1);args=[x.strip() for x in args.split(',')]
+        if stats is not None:stats['executed']=stats.get('executed',0)+1
+        if op=='ifu':
+            if not bools[int(args[0][1:])]:pc=jumps[pc-1]+1
+            continue
+        if op=='for':
+            count,start,step=ints[int(args[0][1:])][:3]
+            registers['aL'][0]=start;loops.append((jumps[pc-1],pc,count,step))
+            continue
         if op=='ifc':
-            assert args==['cmp.x']
-            if not condition:pc=jumps[pc-1]+1
+            assert condition is not None and args in (['cmp.x'],['cmp.y'])
+            if not condition[int(args[0]=='cmp.y')]:pc=jumps[pc-1]+1
             continue
         if op=='cmp':
-            a,b=reference(args[0])[0],reference(args[3])[0]
-            assert args[1]==args[2] and args[1] in ['lt','gt']
-            condition=a<b if args[1]=='lt' else a>b
+            lhs,rhs=reference(args[0]),reference(args[3])
+            condition=[]
+            for lane,kind in enumerate(args[1:3]):
+                a,b=lhs[lane],rhs[lane]
+                condition.append({'lt':a<b,'ge':a>=b,'le':a<=b,'gt':a>b,'eq':a==b,'ne':a!=b}[kind])
             continue
         a=reference(args[1]);b=reference(args[2]) if len(args)>2 else None
         if op in ['mov','mova']:value=a
         elif op=='add':value=[f32(x+y) for x,y in zip(a,b)]
         elif op=='mul':value=[f32(x*y) for x,y in zip(a,b)]
+        elif op=='mad':value=[f32(f32(x*y)+z) for x,y,z in zip(a,b,reference(args[3]))]
         elif op in ['dp3','dp4']:
             dot=0.
             for i in range(int(op[-1])):dot=f32(dot+f32(a[i]*b[i]))
             value=[dot]*4
+        elif op=='flr':value=[math.floor(x) for x in a]
+        elif op=='ex2':value=[f32(2**x) for x in a]
+        elif op=='rcp':value=[f32(1/x) for x in a]
         elif op=='rsq':value=[f32(1/math.sqrt(x)) for x in a]
         elif op=='max':value=[max(x,y) for x,y in zip(a,b)]
         elif op=='min':value=[min(x,y) for x,y in zip(a,b)]
+        elif op=='slt':value=[1. if x<y else 0. for x,y in zip(a,b)]
+        elif op=='sge':value=[1. if x>=y else 0. for x,y in zip(a,b)]
         else:raise AssertionError('Unexpected native instruction '+line)
         store(args[0],value)
     return registers

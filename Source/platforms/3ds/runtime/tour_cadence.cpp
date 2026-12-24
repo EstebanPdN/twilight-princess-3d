@@ -127,7 +127,7 @@ void recordTourCadence(const FrameTelemetryInput& in,std::uint8_t phase,std::uin
     row.dvdLockUs=microseconds(tourLoadCost.dvdLockTicks);
     row.linearFree=in.linearFree;row.gameHeapFree=in.gameHeapFree;
     if (measureDisappearCost) {
-        if (phase == 5 && !flags && !row.scene && row.elapsed > slowestItemFrame.interval) {
+        if (phase == 5 && !flags && !(row.scene&0x0f) && row.elapsed > slowestItemFrame.interval) {
             const auto& gpu=in.gpu;
             slowestItemFrame={row.elapsed,in.loopTicks,in.executionTicks,itemRenderJoinTicks,
                               gpu.beginWaitTicks+gpu.endWaitTicks+gpu.completeWaitTicks+gpu.presentWaitTicks,

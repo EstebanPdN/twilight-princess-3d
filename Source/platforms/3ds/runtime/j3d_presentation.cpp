@@ -6,6 +6,7 @@ class JPABaseEmitter;
 // These optional desktop interpolation hooks retain no history and never replace
 // current animation, deformation or material data. Actual J3D calculations run.
 namespace dusk::interp {
+#if !defined(DUSK_TARGET_3DS)  // inline in frame_interpolation.h on the 3DS
 bool is_enabled(){return false;}
 bool is_presentation_active(){return false;}
 bool lookup_replacement(const void*,Mtx){return false;}
@@ -13,6 +14,7 @@ bool lookup_concat_replacement(const void*,const void*,Mtx){return false;}
 void record_final_mtx(Mtx){}
 void record_final_mtx(Mtx,const void*){}
 void forget_mtx(const void*){}
+#endif
 namespace vertex {
 void capture(J3DVertexBuffer*,const J3DDeformData*){}
 void reset(const J3DVertexBuffer*){}

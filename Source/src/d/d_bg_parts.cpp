@@ -1,6 +1,9 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 
 #include "d/d_bg_parts.h"
+#if defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
+#include "../../platforms/3ds/runtime/environment_sample.hpp"
+#endif
 #include "d/d_s_play.h"
 #include "d/d_camera.h"
 #include "f_op/f_op_camera_mng.h"
@@ -24,6 +27,24 @@ void dBgp_c::modelMaterial_c::drawSimple() {
         OSReport_Warning("Share Material Nothing !!\n");
         return;
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native loose shapes (J3DModel.h): every member's shape with its own
+    // matrix and arrays, under this head material's parameters (the shared
+    // display list the GX draw below loads once); packet_c::draw set the
+    // ambient, lights and fog.
+    mpModelData->syncJ3DSysFlags();
+    J3DNativeLooseShape& loose = J3DNativeLoose();
+    loose.material = mpMaterial;
+    modelMaterial_c* member = this;
+    if (member->getMaterial()->getShape()->checkFlag(1)) {
+        member = member->getChild();
+    }
+    for (; member != NULL; member = member->getChild()) {
+        loose.data = member->getModelData();
+        MTXConcat(j3dSys.getViewMtx(), member->getMtx(), loose.viewModel);
+        J3DNativeLooseDraw(member->getMaterial()->getShape()->getIndex());
+    }
+#else
 
     mpMaterial->loadSharedDL();
     mpModelData->syncJ3DSysFlags();
@@ -68,6 +89,7 @@ void dBgp_c::modelMaterial_c::drawSimple() {
 
         modelMaterial = modelMaterial->getChild();
     } while (modelMaterial != NULL);
+#endif
 }
 
 bool dBgp_c::modelMaterial_c::isSame(dBgp_c::material_c* i_material) {
@@ -147,17 +169,35 @@ void dBgp_c::packet_c::draw() {
     GXColor ambcol;
     stage_pure_lightvec_info_class* lightvecInf = dComIfGp_roomControl_getStatusRoomDt(roomNo)->getLightVecInfo();
     dKy_setLight_nowroom(roomNo);
+#if defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
+    if (dusk::native::traceEnvironment)
+        dusk::native::sampleBackground(roomNo,-1,*roomTevstr,0,0,0,
+            [](const char* fmt,auto... args){OSReport(fmt,args...);});
+#endif
 
     ambcol.r = roomTevstr->AmbCol.r;
     ambcol.g = roomTevstr->AmbCol.g;
     ambcol.b = roomTevstr->AmbCol.b;
     ambcol.a = roomTevstr->AmbCol.a;
+#if defined(DUSK_PICA_GAME_DRAW)
+    dKy_setLight_again();
+    // What the GX draw sets around the shared lists, for the loose shapes.
+    static dKy_nativeLight lights[8];
+    J3DNativeLooseShape& loose = J3DNativeLoose();
+    loose.ambient[0] = ambcol.r / 255.0f;
+    loose.ambient[1] = ambcol.g / 255.0f;
+    loose.ambient[2] = ambcol.b / 255.0f;
+    loose.lights = lights;
+    loose.lightCount = dKy_nativeGlobalLights(lights, 8, 0xff);
+    dKy_nativeTevstrFog(roomTevstr, loose.fog);
+#else
     GXSetChanAmbColor(GX_COLOR0A0, ambcol);
     GXSetChanMatColor(GX_COLOR0A0, g_whiteColor);
 
     dKy_setLight_again();
     dKy_GxFog_tevstr_set(roomTevstr);
     J3DShape::resetVcdVatCache();
+#endif
 
     material_c** material = mpMaterials;
     for (int i = 64; i > 0; i--) {
@@ -166,6 +206,9 @@ void dBgp_c::packet_c::draw() {
         }
         material++;
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    J3DNativeLooseFinish();
+#endif
 }
 
 void dBgp_c::packet_c::reset() {
@@ -359,6 +402,7 @@ void dBgp_c::share_c::draw() {
         mModelData->simpleCalcMaterial((MtxP)j3dDefaultMtx);
         j3dSys.setTexture(mModelData->getTexture());
 
+#if !defined(DUSK_PICA_GAME_DRAW)
         for (u16 i = 0; i < mModelData->getMaterialNum(); i++) {
             J3DMaterial* material = mModelData->getMaterialNodePointer(i);
             J3DDisplayListObj* dlobj = material->getSharedDisplayListObj();
@@ -374,6 +418,7 @@ void dBgp_c::share_c::draw() {
 
             dlobj->endPatch();
         }
+#endif
     }
 }
 
@@ -492,7 +537,7 @@ void dBgp_c::create(s8 i_roomNo, void* i_data) {
         field_0x130 = 0;
         mDoExt_setCurrentHeap(prevHeap);
         u32 heapSize = mHeap->adjustSize();
-        printf("Room%02d Unit Memory <%d>\n", mPacket.getRoomNo(), heapSize);
+        OSReport("Room%02d Unit Memory <%d>\n", mPacket.getRoomNo(), heapSize);
     }
 }
 
@@ -642,7 +687,7 @@ int dBgp_c::execute(bool param_0) {
 
             mDoExt_setCurrentHeap(prevHeap);
             u32 heapSize = mHeap2->adjustSize();
-            printf("Room%02d Unit Memory <%d>\n", mPacket.getRoomNo(), heapSize);
+            OSReport("Room%02d Unit Memory <%d>\n", mPacket.getRoomNo(), heapSize);
         }
 
         if (!param_0) {
@@ -766,7 +811,7 @@ void dBgp_c::createShare() {
         JUT_ASSERT(1411, mShare != NULL);
 
         u32 heapSize = mDoExt_adjustSolidHeapToSystem(mShareHeap);
-        printf("Share Memory <%d>\n", heapSize);
+        OSReport("Share Memory <%d>\n", heapSize);
     }
 }
 

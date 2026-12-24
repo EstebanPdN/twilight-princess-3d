@@ -33,14 +33,23 @@ inline bool drawingQueuedShape(){const auto hook=gxWorkerConsumingHook;return ho
 // before it); a sync would hand all of them to the game thread instead.
 // False: not queued (no queue, or it does not accept now): the caller syncs
 // and does the work itself. `arguments` are copied.
-// Alpha 14: the bloom pass (gx_pica.cpp drawGxBloom: the game counts a pass
+// The bloom pass (gx_pica.cpp drawGxBloom: the game counts a pass
 // it queued), the start of a shadow caster list (armGxShadowCasters) and the
 // two ends of a conditional section (below) are jobs as well.
-// Alpha 15: the HUD tape's replay and the two ends of its recording
+// The HUD tape's replay and the two ends of its recording
 // (hud_tape.hpp runHudTapeJob) while the 2D passes go to the queue.
 // gxJobScreenTape: a retained screen's queued replay (screen_tape.hpp).
 enum : unsigned {gxJobShadowCasters=1,gxJobCopyTex,gxJobInvalidateTextures,gxJobBloom,gxJobShadowArm,gxJobSectionBegin,gxJobSectionEnd,gxJobHudTape,
-                 gxJobScreenTape,gxJobMistBatch};
+                 gxJobScreenTape,gxJobMistBatch,gxJobSceneComposite,gxJobNativeDraw,gxJobNativePassEnd};
+// gxJobNativeDraw: one native PICA shape record (native/game_draw_api.hpp
+// queueSourceShape), drawn by gxNativeDrawRunner with the drawing side's
+// target; nullptr on success, else the reason (fatal). gxJobNativePassEnd:
+// the end of a run of queued native shapes (the translator's PICA state
+// caches no longer hold). DUSK_PICA_GAME_DRAW builds install the runner.
+inline const char* (*gxNativeDrawRunner)(const void* record,std::size_t bytes,void* target)=nullptr;
+// The native renderer forgets the state it applied (a translated shape or a
+// job used the GPU context since its last record). Installed with the runner.
+inline void (*gxNativeDrawResume)()=nullptr;
 inline bool (*gxWorkerJobHook)(unsigned job,const void* arguments,std::size_t bytes)=nullptr;
 inline bool queueGxJob(unsigned job,const void* arguments,std::size_t bytes){const auto hook=gxWorkerJobHook;return hook&&hook(job,arguments,bytes);}
 // A conditional section: the game thread issues the draws between

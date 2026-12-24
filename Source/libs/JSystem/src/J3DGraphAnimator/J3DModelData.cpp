@@ -13,6 +13,8 @@
 void J3DModelData::clear() {
 #if defined(DUSK_PICA_GAME_DRAW)
     mNativeSource = {};
+    mNativeModels = 0;
+    mNativeDissolve = NULL;
 #endif
     mpRawData = 0;
     mFlags = 0;
@@ -46,6 +48,7 @@ s32 J3DModelData::newSharedDisplayList(u32 mdlFlags) {
 void J3DModelData::indexToPtr() {
     j3dSys.setTexture(getTexture());
 
+#if !defined(DUSK_PICA_GAME_DRAW)
 #if !defined(DUSK_TARGET_3DS)
     static BOOL sInterruptFlag = OSDisableInterrupts();
     OSDisableScheduler();
@@ -58,6 +61,9 @@ void J3DModelData::indexToPtr() {
         J3DMaterial* matNode = getMaterialNodePointer(i);
         J3DDisplayListObj* dl_obj = matNode->getSharedDisplayListObj();
 
+#if defined(DUSK_TARGET_3DS)
+        dl_obj->mNativeMaterialRevision = 0;
+#endif
         GDInitGDLObj(&gdl_obj, dl_obj->getDisplayList(0), dl_obj->getDisplayListSize());
         GDSetCurrent(&gdl_obj);
         matNode->getTevBlock()->indexToPtr();
@@ -68,15 +74,18 @@ void J3DModelData::indexToPtr() {
     OSEnableScheduler();
     OSRestoreInterrupts(sInterruptFlag);
 #endif
+#endif
 }
 
 void J3DModelData::makeSharedDL() {
     j3dSys.setTexture(getTexture());
 
+#if !defined(DUSK_PICA_GAME_DRAW)
     u16 matNum = getMaterialNum();
     for (u16 i = 0; i < matNum; i++) {
         getMaterialNodePointer(i)->makeSharedDisplayList();
     }
+#endif
 }
 
 void J3DModelData::simpleCalcMaterial(u16 idx, Mtx param_1) {

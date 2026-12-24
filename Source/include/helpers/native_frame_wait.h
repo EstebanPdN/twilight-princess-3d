@@ -10,6 +10,13 @@ std::uint32_t waitForFrameRetraces(OSMessageQueue*,unsigned interval,FrameRetrac
 // True once if the game's display wait ran since the last call. The frame loop
 // adds its own retrace wait only when an iteration never reached that wait.
 bool consumeFramePaced();
+// Refreshes from one picture to the next that the game's display wait asked for last.
+unsigned frameRetraceInterval();
+// The refresh at which that wait ended: the paint starts there.
+std::uint32_t framePaintRetrace();
+// Game thread, before logic and drawing. A paced frame dispatches retrace
+// callbacks in JFWDisplay and waits after rendering at LCD presentation.
+void setFramePresentationPaced(bool paced);
 // Native ticks the render owner slept in the display wait since the last call.
 std::uint64_t takeFramePaceTicks();
 void sleepGameTicks(std::int64_t ticks);

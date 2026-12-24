@@ -3,6 +3,7 @@
  * Main UI handler
  */
 
+#include "d/d_native_spike.h"
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "helpers/platform_features.h"
 
@@ -27,6 +28,9 @@
 #if TARGET_PC
 #include "dusk/memory.h"
 #endif
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/companion_bridge.hpp"
+#endif
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "dusk/memory.h"
@@ -45,6 +49,11 @@ f32 dGetUserHudScale() {
 #endif
 
 int dMeter2_c::_create() {
+#if defined(DUSK_TARGET_3DS)
+    // The companion reads the meter through dMeter2Info_getMeterClass(),
+    // which is set before construction finishes: never leave this dangling.
+    mpMeterDraw = NULL;
+#endif
     DUSK_DESKTOP_ONLY(mPresentationTargets = {});
     stage_stag_info_class* stag_info = dComIfGp_getStageStagInfo();
     u32 heapBytes=dStage_stagInfo_GetUpButton(stag_info)==1 ?
@@ -272,6 +281,9 @@ int dMeter2_c::_create() {
     mpSubContents = NULL;
     mpSubSubContents = NULL;
     mpEmpButton = NULL;
+#if defined(DUSK_PICA_GAME_DRAW)
+    mKeptButton.build();
+#endif
 
     mpHeap->getTotalFreeSize();
     field_0x11c = NULL;
@@ -289,6 +301,7 @@ int dMeter2_c::_execute() {
     }
 #endif
 
+    DUSK_SPIKE_TIMER("METER2");
     JKRHeap* heap = mDoExt_setCurrentHeap(mpHeap);
 
     if (!dComIfGs_isCollectMirror(0)
@@ -304,37 +317,62 @@ int dMeter2_c::_execute() {
     }
 
     checkStatus();
+    DUSK_SPIKE_MARK("checkStatus");
     mpMeterDraw->exec(mStatus);
+    DUSK_SPIKE_MARK("drawExec", int(mStatus));
 
     moveLife();
+    DUSK_SPIKE_MARK("moveLife");
     moveKantera();
+    DUSK_SPIKE_MARK("moveKantera");
     moveOxygen();
+    DUSK_SPIKE_MARK("moveOxygen");
     moveLightDrop();
+    DUSK_SPIKE_MARK("moveLightDrop");
     moveRupee();
+    DUSK_SPIKE_MARK("moveRupee");
     moveKey();
+    DUSK_SPIKE_MARK("moveKey");
     moveButtonXY();
+    DUSK_SPIKE_MARK("moveButtonXY");
     moveButtonA();
+    DUSK_SPIKE_MARK("moveButtonA");
     moveButtonB();
+    DUSK_SPIKE_MARK("moveButtonB");
     moveButtonR();
+    DUSK_SPIKE_MARK("moveButtonR");
     moveButtonZ();
+    DUSK_SPIKE_MARK("moveButtonZ");
     moveButton3D();
+    DUSK_SPIKE_MARK("moveButton3D");
     moveButtonC();
+    DUSK_SPIKE_MARK("moveButtonC");
     moveButtonS();
+    DUSK_SPIKE_MARK("moveButtonS");
     moveButtonCross();
+    DUSK_SPIKE_MARK("moveButtonCross");
     moveTouchSubMenu();
+    DUSK_SPIKE_MARK("moveTouchSubMenu");
     moveBombNum();
+    DUSK_SPIKE_MARK("moveBombNum");
     moveArrowNum();
+    DUSK_SPIKE_MARK("moveArrowNum");
     movePachinkoNum();
+    DUSK_SPIKE_MARK("movePachinkoNum");
     moveBottleNum();
+    DUSK_SPIKE_MARK("moveBottleNum");
 
     if (mpMap != NULL) {
         mpMap->_move(mStatus);
     } else {
         dMeterMap_c::meter_map_move(mStatus);
     }
+    DUSK_SPIKE_MARK("map");
 
     moveSubContents();
+    DUSK_SPIKE_MARK("moveSubContents");
     move2DContents();
+    DUSK_SPIKE_MARK("move2DContents");
 
     if (!dComIfGp_isPauseFlag() && !dComIfGp_event_runCheck()) {
         dMeter2Info_decHotSpringTimer();
@@ -349,6 +387,7 @@ int dMeter2_c::_execute() {
     dComIfGp_setNunCStatus(0, 0);
     dComIfGp_setBottleStatus(0, 0);
     dComIfGp_setCStickStatus(0, 0, 0);
+    DUSK_SPIKE_MARK("rest");
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
     if (mpMeterDraw != NULL) {
@@ -394,7 +433,20 @@ int dMeter2_c::_draw() {
         dComIfGd_set2DOpaTop(mpMeterDraw);
     }
 
-    if (mpEmpButton != NULL) {
+    bool empButton = mpEmpButton != NULL;
+#if defined(DUSK_TARGET_3DS)
+    // With the companion on the lower screen, a pause window (collection,
+    // map, options, ...; window status 1 and 3-10) shows no A/B guide on the
+    // top screen: the cluster sits in the screen's corner, over the window's
+    // frame. The item wheel (2) keeps its buttons.
+    {
+        const u8 window = dMeter2Info_getWindowStatus();
+        if (dusk::companion::hudOnLowerScreen() && window != 0 && window != 2) {
+            empButton = false;
+        }
+    }
+#endif
+    if (empButton) {
         dComIfGd_set2DOpaTop(mpEmpButton);
     }
 
@@ -450,6 +502,15 @@ int dMeter2_c::_delete() {
     fopMsgM_destroyExpHeap(mpSubHeap);
     fopMsgM_destroyExpHeap(mpHeap);
     emphasisButtonDelete();
+#if defined(DUSK_PICA_GAME_DRAW)
+    mKeptButton.release();
+#endif
+#if defined(DUSK_TARGET_3DS)
+    // The companion reads these globals every frame: clear them whenever this
+    // meter dies (stale pointers crashed it on stage changes and game over).
+    dMeter2Info_setMeterMapClass(NULL);
+    dMeter2Info_setMeterClass(NULL);
+#endif
     return 1;
 }
 
@@ -459,7 +520,12 @@ int dMeter2_c::emphasisButtonDelete() {
         mpEmpButton->hideAll();
 
         if (heap != NULL) {
-            JKR_DELETE(mpEmpButton);
+#if defined(DUSK_PICA_GAME_DRAW)
+            if (!mKeptButton.close(mpEmpButton))
+#endif
+            {
+                JKR_DELETE(mpEmpButton);
+            }
             mpEmpButton = NULL;
             heap->freeAll();
             dComIfGp_offHeapLockFlag(8);
@@ -1903,6 +1969,20 @@ void dMeter2_c::moveButtonXY() {
         spC[i] = 0;
     }
 
+#if defined(DUSK_TARGET_3DS)
+    // While the companion owns the lower screen the HUD partition hides the
+    // X/Y panes by hand, so their game-side visibility goes stale
+    // (drawButtonXY only re-asserts it on a status change). Redraw X/Y on
+    // every partition change so the game state rebuilds it.
+    static bool sXYOnLowerPrev = false;
+    const bool xyOnLower = dusk::companion::hudOnLowerScreen();
+    if (sXYOnLowerPrev != xyOnLower) {
+        sXYOnLowerPrev = xyOnLower;
+        sp8[0] = 1;
+        sp8[1] = 1;
+    }
+#endif
+
     if (field_0x33c != g_drawHIO.mButtonXScale) {
         field_0x33c = g_drawHIO.mButtonXScale;
         sp8[0] = 1;
@@ -2235,7 +2315,15 @@ void dMeter2_c::moveButtonCross() {
         temp_f31 = mpMap->getMapDispEdgeTop();
         temp_f1 = (temp_f31 - mpMeterDraw->getButtonCrossParentInitTransY()) - 15.0f;
 
-        if (mpMap->isDispPosInsideFlg()) {
+        // With the minimap on the companion there is nothing on the top
+        // screen to clear: hold the d-pad at its map-hidden position.
+        bool mapInside = mpMap->isDispPosInsideFlg();
+#if defined(DUSK_TARGET_3DS)
+        if (dusk::companion::hudOnLowerScreen()) {
+            mapInside = false;
+        }
+#endif
+        if (mapInside) {
             if (field_0x1b4 < g_drawHIO.mButtonCrossMoveFrame) {
                 field_0x1b4++;
                 draw_cross = true;
@@ -2541,6 +2629,9 @@ void dMeter2_c::checkSubContents() {
 }
 
 void dMeter2_c::check2DContents() {
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    const dNativeSpike::OpenClock clock("prompt", mpEmpButton);
+#endif
     if (mpEmpButton == NULL) {
         if ((dComIfGp_isHeapLockFlag() == 0 || dComIfGp_isHeapLockFlag() == 5) &&
             (dMeter2Info_isFloatingMessageVisible() || mpMeterDraw->isEmphasisA() ||
@@ -2556,7 +2647,13 @@ void dMeter2_c::check2DContents() {
                 field_0x108 = mDoExt_setCurrentHeap(dComIfGp_getSubHeap2D(8));
             }
 
-            mpEmpButton = JKR_NEW dMeterButton_c();
+#if defined(DUSK_PICA_GAME_DRAW)
+            mpEmpButton = mKeptButton.open(dComIfGp_getSubHeap2D(8));
+            if (mpEmpButton == NULL)
+#endif
+            {
+                mpEmpButton = JKR_NEW dMeterButton_c();
+            }
         }
     } else if (dComIfGp_isHeapLockFlag() == 5 && !dMeter2Info_isFloatingMessageVisible()) {
         if (!mpMeterDraw->isEmphasisA() && !mpMeterDraw->isEmphasisB() &&
@@ -2565,7 +2662,12 @@ void dMeter2_c::check2DContents() {
             !mpMeterDraw->isEmphasisS() && !mpMeterDraw->isEmphasisX() &&
             !mpMeterDraw->isEmphasisY() && !mpMeterDraw->isEmphasisBin() && mpEmpButton->isClose())
         {
-            JKR_DELETE(mpEmpButton);
+#if defined(DUSK_PICA_GAME_DRAW)
+            if (!mKeptButton.close(mpEmpButton))
+#endif
+            {
+                JKR_DELETE(mpEmpButton);
+            }
             mpEmpButton = NULL;
             dComIfGp_getSubHeap2D(8)->freeAll();
 

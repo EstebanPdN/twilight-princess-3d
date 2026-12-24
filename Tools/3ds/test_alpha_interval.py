@@ -18,7 +18,7 @@ import time
 ROOT=Path(__file__).resolve().parents[2]
 NATIVE=ROOT/'Source/platforms/3ds'
 AURORA=ROOT/'Source/extern/aurora'
-SDK=ROOT/'Upstream/extracted'
+SDK=Path(os.environ.get('DUSK_SDK_SOURCES',ROOT/'Upstream/extracted')).resolve()
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)

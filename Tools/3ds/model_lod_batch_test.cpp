@@ -62,15 +62,15 @@ unsigned arrayStride(unsigned attr, const modelprep::Model::Format& f) {
 
 int main(int argc, char** argv) {
     if (argc != 3) { std::fprintf(stderr, "usage: model_lod_batch_test zelda.twilight zelda.lod\n"); return 2; }
-    dusk::native::Disc disc;
-    if (disc.open(argv[1]) != dusk::native::DiscStatus::ready) { std::fprintf(stderr, "disc not readable\n"); return 1; }
+    dusk::native::DiscImage disc;
+    if (disc.open(argv[1]) != dusk::native::DiscImageStatus::ready) { std::fprintf(stderr, "disc not readable\n"); return 1; }
     std::vector<u8> vertices(64 * 1024);
     std::vector<u16> indices(16 * 1024), hash(8192), remap(4096);
     unsigned models = 0, lists = 0, skipped = 0, failures = 0;
     std::uint64_t draws = 0, triangles = 0;
     alignas(32) static u8 setup[4096];
-    dusk::native::DiscDirectory root;
-    if (disc.findDirectory("/", root) != dusk::native::DiscFileStatus::ready) return 1;
+    dusk::native::DiscImageDirectory root;
+    if (disc.findDirectory("/", root) != dusk::native::DiscImageFileStatus::ready) return 1;
     unsigned warped = 0;
     const bool walked = modelprep::walkAllModelsInFolders(disc, root, "", [&](const std::string& path, const modelprep::Bytes& original,
                                                                             std::uint32_t folder) {

@@ -54,6 +54,12 @@ struct J2DScrnBlockPictureParameter {
  * @ingroup jsystem-j2d
  * 
  */
+#if defined(DUSK_TARGET_3DS)
+namespace j2dnative {
+struct Corner;
+}
+#endif
+
 class J2DPicture : public J2DPane {
 public:
     virtual ~J2DPicture();
@@ -214,6 +220,11 @@ public:
     }
 #if TARGET_PC
     JUtility::TColor corner(size_t index) const { return mCornerColor[index]; }
+#endif
+#if defined(DUSK_TARGET_3DS)
+    // Native PICA 2D (J2DNative.h): the picture's setTevMode program drawn
+    // through `position` as one quad. False: not drawn (the GX path runs).
+    bool nativeDraw(const f32 (*position)[4], const j2dnative::Corner* corners);
 #endif
 
 protected:

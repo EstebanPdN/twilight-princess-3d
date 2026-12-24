@@ -213,10 +213,10 @@ int main(int argc,char** argv){
         else if(a=="--capacity")fixedCapacity=unsigned(std::stoul(argv[i+1]));
     }
     if(discPath.empty()){std::fprintf(stderr,"usage: model_prep_skin --disc zelda.twilight [--detail /res/Object/Kmdl.arc ...]\n");return 2;}
-    dusk::native::Disc disc;
-    if(disc.open(discPath.c_str())!=dusk::native::DiscStatus::ready){std::fprintf(stderr,"disc not readable\n");return 1;}
-    dusk::native::DiscDirectory root;
-    if(disc.findDirectory("/",root)!=dusk::native::DiscFileStatus::ready)return 1;
+    dusk::native::DiscImage disc;
+    if(disc.open(discPath.c_str())!=dusk::native::DiscImageStatus::ready){std::fprintf(stderr,"disc not readable\n");return 1;}
+    dusk::native::DiscImageDirectory root;
+    if(disc.findDirectory("/",root)!=dusk::native::DiscImageFileStatus::ready)return 1;
     Count all;
     std::map<std::string,Count> perArchive;
     std::map<std::string,std::vector<std::string>> lines;

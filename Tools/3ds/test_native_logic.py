@@ -33,6 +33,10 @@ def main():
     with (BUILD / 'build.log').open('w') as log:
         for command in commands:
             subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True)
+    # The census default follows the build flavour: the diagnostics one must hold too.
+    subprocess.run([*(x for x in command if x != str(BUILD / 'native-logic-test')),
+                    str(BUILD / 'native-logic-test-diagnostics'), '-DDUSK_GAME_DIAGNOSTICS=1'], cwd=ROOT, check=True)
+    subprocess.run([str(BUILD / 'native-logic-test-diagnostics')], cwd=ROOT, check=True, capture_output=True)
     result = subprocess.run([str(BUILD / 'native-logic-test')], cwd=ROOT, check=True,
                             env={**os.environ, 'UBSAN_OPTIONS': 'halt_on_error=1:print_stacktrace=1',
                                  'ASAN_OPTIONS': 'halt_on_error=1:abort_on_error=1'},
@@ -41,7 +45,7 @@ def main():
     # Exhaustive math proofs (billions of inputs): optimized, no sanitizers.
     exhaustive = BUILD / 'native-math-exhaustive-test'
     subprocess.run(['clang++', '-std=c++20', '-O2', '-ffp-contract=off', '-DTARGET_PC=1',
-                    '-I' + str(ROOT / 'Source/extern/aurora/include'),
+                    '-I' + str(ROOT / 'Source/extern/aurora/include'), '-I' + str(ROOT / 'Source/include'),
                     str(ROOT / 'Source/platforms/3ds/tests/native_math_exhaustive_test.cpp'),
                     '-o', str(exhaustive)], cwd=ROOT, check=True)
     math = subprocess.run([str(exhaustive)], cwd=ROOT, check=True, capture_output=True, text=True)

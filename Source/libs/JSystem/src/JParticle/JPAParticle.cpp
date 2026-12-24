@@ -23,6 +23,9 @@ void JPABaseParticle::init_p(JPAEmitterWorkData* work) {
     JPABaseShape* bsp = work->mpRes->getBsp();
     JPADynamicsBlock* dyn = work->mpRes->getDyn();
 
+#if defined(DUSK_TARGET_3DS)
+    mTwin = 0;
+#endif
     mAge = -1;
     mLifeTime = (1.0f - dyn->getLifetimeRndm() * emtr->get_r_f()) * emtr->mLifeTime;
     mTime = 0.0f;
@@ -112,7 +115,9 @@ void JPABaseParticle::init_p(JPAEmitterWorkData* work) {
 
     if (esp != NULL) {
         if (esp->isEnableRotateAnm()) {
-            mRotateAngle = esp->getRotateInitAngle() + esp->getRotateRndmAngle() * emtr->get_r_zh();
+            // Through s32 as the original does (fctiwz, sth): half of these angles are below
+            // zero, and ARM turns a negative float into u16 0.
+            mRotateAngle = (u16)(s32)(esp->getRotateInitAngle() + esp->getRotateRndmAngle() * emtr->get_r_zh());
             mRotateSpeed = esp->getRotateInitSpeed() *
                            (esp->getRotateRndmSpeed() * emtr->get_r_zp() + 1.0f);
             mRotateSpeed = emtr->get_r_zp() < esp->getRotateDirection() ?
@@ -132,6 +137,9 @@ void JPABaseParticle::init_c(JPAEmitterWorkData* work, JPABaseParticle* parent) 
     JPABaseEmitter* emtr = work->mpEmtr;
     JPAChildShape* csp = work->mpRes->getCsp();
 
+#if defined(DUSK_TARGET_3DS)
+    mTwin = 0;
+#endif
     mAge = -1;
     mLifeTime = csp->getLife();
     mTime = 0.0f;

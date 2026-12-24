@@ -10,7 +10,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 # devkitPro lives in the home folder on the build Mac; /opt is the installer default.
 DEVKITPRO = Path(os.environ.get('DEVKITPRO') or next((p for p in (Path.home()/'devkitpro',Path('/opt/devkitpro')) if p.is_dir()), '/opt/devkitpro'))
-OUT = ROOT / 'Diagnostics/implementation-18/geometry-layout'
+OUT = ROOT / 'Diagnostics/host/geometry-layout'
 
 
 def main():

@@ -26,6 +26,9 @@
 #include "Z2AudioLib/Z2Instances.h"
 #include "m_Do/m_Do_lib.h"
 #include "d/actor/d_a_movie_player.h"
+#if TARGET_PC
+#include "dusk/game_clock.h"
+#endif
 #if DEBUG
 #include "d/d_debug_viewer.h"
 #include <cstring>
@@ -717,6 +720,12 @@ int daDemo00_c::actPerformance(dDemo_actor_c* actor) {
             mModel.mpBlkAnm->play();
         }
 
+#if defined(DUSK_TARGET_3DS)
+        if (mModel.mpModelMorf != NULL) {
+            mModel.mpModelMorf->nativePoseSkipped(J3DModel::sNativeTickNoDraw);
+        }
+#endif
+
         if (actor->checkEnable(dDemo_actor_c::ENABLE_SCALE_e)) {
             scale = actor->getScale();
         }
@@ -1098,9 +1107,10 @@ inline int daDemo00_c::execute() {
                             break;
                         }
                         case 1:
-#if TARGET_PC
+#if TARGET_PC && !defined(DUSK_TARGET_3DS)
                             // Suppress demo22_01's M_077 write. On Dusklight, the transform flag
-                            // is set by the Shadow Crystal item.
+                            // is set by the Shadow Crystal item. The 3DS has no item service to
+                            // set it, so there the scene does, as in the original.
                             if (dSv_event_flag_c::saveBitLabels[sp0E] == dSv_event_flag_c::M_077) {
                                 break;
                             }
@@ -1193,9 +1203,9 @@ inline int daDemo00_c::execute() {
         // converting from short to degrees
         cutoff = shape_angle.z / DEG2S_CONSTANT;
         GXColor color;
-        color.r = scale.x;
-        color.g = scale.y;
-        color.b = scale.z;
+        color.r = (u8)(s32)scale.x;
+        color.g = (u8)(s32)scale.y;
+        color.b = (u8)(s32)scale.z;
         color.a = 0xFF;
         f32 f30 = shape_angle.x / DEG2S_CONSTANT;
         f32 f29 = shape_angle.y / DEG2S_CONSTANT;
@@ -1569,6 +1579,9 @@ int daDemo00_c::draw() {
                 } else {
                     mDad00_changeXluMaterial(material, 1);
                 }
+#if defined(DUSK_PICA_GAME_DRAW)
+                mModel.field_0x5d4->setNativePixels(material);
+#endif
             }
         }
 
@@ -1621,10 +1634,18 @@ int daDemo00_c::draw() {
             } else if (field_0x6a7 == 5) {
                 teduna_draw(mModel.field_0x5d4, &field_0x6bc, &tevStr, 0, 0, 0x13, field_0x6a7);
             } else if (field_0x6a7 == 8) {
-                if ((current.pos - field_0x291c).abs() > 200.0f) {
+                // 200 units is the most one tick moves without being a jump.
+                if ((current.pos - field_0x291c).abs() > 200.0f IF_DUSK(* dusk::game_clock::presentation_frames())) {
                     field_0x6b3 = 5;
                     for (int i = 0; i < 10; i++) {
                         ke_set(this);
+                    }
+                }
+
+                DUSK_EACH_UNDRAWN_TICK {
+                    ke_set(this);
+                    if (field_0x6b3 != 0) {
+                        field_0x6b3--;
                     }
                 }
 
@@ -1718,7 +1739,12 @@ int daDemo00_c::draw() {
             dBgS_CamGndChk_Wtr cam_gndchk;
             cXyz sp110;
 
+#if TARGET_PC
+            // The tick it falls on may not have been drawn.
+            if ((int)(g_Counter.mCounter0 & 0x1F) < dusk::game_clock::draw_ticks()) {
+#else
             if ((g_Counter.mCounter0 & 0x1F) == 0) {
+#endif
                 spf8 = eyePos;
                 if (field_0x6a8 == 10) {
                     sp110.x = 2.0f;
@@ -1781,7 +1807,7 @@ int daDemo00_c::draw() {
             dDbVw_Report(300, 0x19, "DEMO Depth %f", g_env_light.mDemoAttentionPoint);
             #endif
         } else {
-            cLib_addCalc(&g_env_light.mDemoAttentionPoint, 0.0f, 0.5f, 0.1f, 0.0001f);
+            DUSK_EACH_TICK cLib_addCalc(&g_env_light.mDemoAttentionPoint, 0.0f, 0.5f, 0.1f, 0.0001f);
         }
     }
 
@@ -1802,13 +1828,13 @@ int daDemo00_c::draw() {
             break;
 
         case 1:
-            if (g_env_light.mHousiCount < 200) {
+            DUSK_EACH_TICK if (g_env_light.mHousiCount < 200) {
                 g_env_light.mHousiCount += 3;
             }
             break;
 
         case 2:
-            if (g_env_light.mHousiCount > 3) {
+            DUSK_EACH_TICK if (g_env_light.mHousiCount > 3) {
                 g_env_light.mHousiCount -= 3;
             } else {
                 g_env_light.mHousiCount = 0;
@@ -1817,7 +1843,7 @@ int daDemo00_c::draw() {
     }
 
     if (field_0x69c != -1) {
-        if (field_0x694 != field_0x69c) {
+        DUSK_EACH_TICK if (field_0x694 != field_0x69c) {
             if (field_0x694 < field_0x69c) {
                 field_0x694++;
             } else {
@@ -1829,7 +1855,7 @@ int daDemo00_c::draw() {
     }
 
     if (field_0x69e != -1) {
-        if (field_0x698 != field_0x69e) {
+        DUSK_EACH_TICK if (field_0x698 != field_0x69e) {
             if (field_0x698 < field_0x69e) {
                 field_0x698++;
             } else {

@@ -1,6 +1,6 @@
 #pragma once
 // Native packets: the register work of J3D material packets leaves the game
-// thread (Alpha 12, stage 1: room models).
+// thread (stage 1: room models).
 //
 // A J3D material packet (J3DMatPacket::draw) loads its textures, calls its
 // material display list and, for each shape, its differential list (lights,
@@ -78,7 +78,7 @@
 // differs from the worker's replay (mirror) and packets whose final bank
 // differs from the seal's. Both must stay zero.
 //
-// Alpha 14: the seal. Alpha 12 folded every shipped packet into the overlay
+// The seal. Alpha 12 folded every shipped packet into the overlay
 // as it ended (a checksum and a parse of every list, every register word
 // stored): as much work on the game thread as running the lists. Now a
 // shipped packet's record stays where it was captured, its lists are only

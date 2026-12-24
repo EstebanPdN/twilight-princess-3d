@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Host regression tests for the production story route rules and receipt evaluator."""
 import csv
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -29,7 +30,14 @@ int main() {
     }
     for (const auto& step : steps) {
         assert(step.checkpoint != Checkpoint::none);
-        assert(ids.insert(step.id).second && step.start.point >= 0 && step.ticks > 0);
+        assert(ids.insert(step.id).second && step.ticks > 0);
+        // A spawn point of the room, or a place inside it (dStage_playerInit reads that one with point -1).
+        assert(step.chapter.spot ? step.start.point == -1 : step.start.point >= 0);
+        // The save's 0x80, the dungeon's 0x40, the room's 0x20 and 0x10 (dSv_info_c::onSwitch); no range from one into another.
+        for (const auto& starter : step.chapter.starters) {
+            assert(starter.table < 32 && starter.number >= 0 && starter.count >= 1 && starter.number + starter.count <= 0xF0);
+            assert(starter.number / 0x80 == (starter.number + starter.count - 1) / 0x80);
+        }
         if (!step.destination.stage) continue;
         ++transitions;
         Change change{};
@@ -73,7 +81,9 @@ int main() {
         assert(!matchesArrival(step, step.destination, 0, 5));
         assert(matchesArrival(step, step.destination, 5, 6));
         assert(!matchesArrival(step, step.start, 5, 6));
-        assert(std::string_view(outcome(step, requirements(step) & ~arrived, 12, 0)) == "outcome-missing");
+        assert(endsInReset(step) == !(requirements(step) & arrived));
+        assert(std::string_view(outcome(step, requirements(step) & ~arrived, 12, 0)) ==
+               (endsInReset(step) ? "pass" : "outcome-missing"));
     }
     assert(transitions >= 6);
 
@@ -162,6 +172,88 @@ class StoryBenchmarkTest(unittest.TestCase):
             with self.subTest(mutation=mutation):
                 self.assertNotEqual(evaluate_step(plan, {**receipt, **mutation}), 'pass')
 
+    def test_midna_model_state_at_story_entry(self):
+        # Exercise the real checkpoint writer. Record flags and transform
+        # levels, with unrelated inventory and dungeon operations stubbed.
+        header = (RUNTIME / 'story_chapter_checkpoint.hpp').read_text()
+        ids = sorted(set(re.findall(r'\b(?:dItemNo_\w+|dStage_SaveTbl_\w+|SELECT_ITEM_\w+|SLOT_\d+)\b', header)))
+        shims = r'''
+#include <cassert>
+#include <set>
+using u16 = unsigned short;
+using u8 = unsigned char;
+struct dSv_event_flag_c { enum {
+#include "d/d_save_bit_labels.inc"
+}; };
+static std::set<int> flags, levels;
+void dComIfGs_onEventBit(int i){ flags.insert(i); }
+void dComIfGs_offEventBit(int i){ flags.erase(i); }
+void dComIfGs_onTransformLV(int i){ levels.insert(i); }
+void dComIfGs_offTransformLV(int i){ levels.erase(i); }
+struct Save {
+    Save& getSavedata(){ return *this; }
+    Save& getSave(int){ return *this; }
+    Save& getBit(){ return *this; }
+    void onStageBossEnemy(){}
+} state;
+Save* dComIfGs_getSaveInfo(){ return &state; }
+void dComIfGs_initDan(int){}
+void dComIfGs_onDarkClearLV(int){}
+void dComIfGs_onSaveDunSwitch(int){}
+void dComIfGs_onSaveSwitch(int,int){}
+void dComIfGs_setEmptyBombBag(int,int){}
+void dComIfGs_setKeyNum(int,int){}
+void dComIfGs_setSelectEquipClothes(int){}
+void dComIfGs_setSelectItemIndex(int,int){}
+void dComIfGs_setTime(float){}
+void execItemGet(int){}
+'''
+        body = r'''
+#include "story_chapter_checkpoint.hpp"
+using namespace dusk::native::story;
+int main(){
+    using Flag = dSv_event_flag_c;
+    const auto enter=[](Checkpoint c){
+        flags.clear();levels.clear();
+        // Every wolf entry initially has M_067 from storyCheckpoint.
+        dComIfGs_onEventBit(Flag::M_067);
+        applyChapterCheckpoint(c);
+    };
+    enter(Checkpoint::prison);
+    assert(!flags.contains(Flag::M_067));
+    enter(Checkpoint::sewers);
+    assert(flags.contains(Flag::M_067));
+    enter(Checkpoint::zeldaReunion);
+    assert(flags.contains(Flag::M_067) && levels.contains(3));
+    assert(!flags.contains(Flag::F_0250));
+    enter(Checkpoint::grove);
+    assert(flags.contains(Flag::F_0250) && !flags.contains(Flag::M_067));
+    enter(Checkpoint::desert);
+    assert(flags.contains(Flag::F_0250) && flags.contains(Flag::M_067));
+    // A scene's state is the one it names plus and minus its own flags, through every state before it.
+    enter(Checkpoint::imprisoned);
+    assert(flags.contains(Flag::M_008) && !flags.contains(Flag::F_0630) && levels.contains(0));
+    enter(Checkpoint::metOrdona);
+    assert(flags.contains(Flag::M_012) && flags.contains(Flag::M_016) && !flags.contains(Flag::F_0800));
+    assert(!flags.contains(Flag::M_068) && !flags.contains(Flag::M_017));
+    enter(Checkpoint::faronTears);
+    assert(flags.contains(Flag::M_068) && flags.contains(Flag::M_017) && levels.contains(0));
+    assert(chapterBase(Checkpoint::faronTears) == Checkpoint::faron);
+    assert(chapterBase(Checkpoint::firstEvening) == Checkpoint::opening);
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / 'd').mkdir()
+            (work / 'd/d_com_inf_game.h').write_text(shims)
+            (work / 'd/d_item.h').write_text('enum { ' + ', '.join(ids) + ' };\n')
+            source, exe = work / 'checkpoint.cpp', work / 'checkpoint'
+            source.write_text(body)
+            subprocess.run(['clang++', '-std=c++20', '-Wall', '-Wextra', '-Werror',
+                            '-I', str(work), '-I', str(RUNTIME), '-I', str(ROOT / 'Source/include'),
+                            str(source), '-o', str(exe)], check=True)
+            subprocess.run([exe], check=True)
+
     def test_cpp_outcome_and_camera_relative_controls(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
@@ -241,6 +333,25 @@ class StoryBenchmarkTest(unittest.TestCase):
                         fields['playable_ticks'] = played
                     write_csv(tour / 'story.csv', fields, [fields])
                     self.assertEqual(evaluate(tour), [(plan['step'], expected)])
+
+    def test_patrol_is_witnessed_by_the_console(self):
+        # No chapter goal, the crossings are counted by the game.
+        plan = {**PLAN, 'chapter_goal': 'legacy', 'subject': '', 'ticks': 900, 'point': 22, 'layer': 0, 'form': 'human',
+                'required': 4103, 'to_stage': '', 'to_room': -1, 'to_point': -1, 'to_layer': -1, 'exit': -1}
+        receipt = {**RECEIPT, 'required': 4103, 'facts': 4103, 'origin_stage': plan['stage'],
+                   'origin_room': plan['room'], 'origin_point': 22, 'origin_layer': 0, 'origin_form': 'human'}
+        self.assertEqual(evaluate_step(plan, receipt), 'pass')
+        self.assertEqual(evaluate_step(plan, {**receipt, 'facts': 7}), 'missing chapter-action')
+
+    def test_the_end_resets_to_the_title(self):
+        # "OPENING" is replaced by the title's own place in the same tick.
+        plan = {**PLAN, 'chapter_goal': 'event', 'subject': 'demo31_29', 'ticks': 2500, 'stage': 'R_SP301', 'room': 0, 'point': 100,
+                'layer': 9, 'form': 'human', 'required': 4115, 'to_stage': 'OPENING', 'to_room': -1, 'to_point': 255, 'to_layer': -1, 'exit': 3}
+        receipt = {**RECEIPT, 'result': 'unexpected-transition', 'required': 4115, 'facts': 4107, 'from_stage': 'R_SP301', 'from_room': 0,
+                   'to_stage': 'F_SP102', 'to_room': 0, 'to_point': 100, 'to_layer': 10, 'exit': 3, 'demo_ticks': 2446, 'timeline_ticks': 2441}
+        self.assertEqual(evaluate_step(plan, receipt), 'pass')
+        for change in ({'to_stage': 'F_SP103'}, {'to_point': 0}, {'exit': 4}, {'demo_ticks': 2}, {'facts': 11}):
+            self.assertNotEqual(evaluate_step(plan, {**receipt, **change}), 'pass', change)
 
     def test_missing_crashed_and_duplicate_outcomes(self):
         with tempfile.TemporaryDirectory() as directory:

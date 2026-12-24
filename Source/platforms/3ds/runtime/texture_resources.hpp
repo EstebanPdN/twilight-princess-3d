@@ -30,9 +30,13 @@ void releaseTextureResources(const void* owner);
 // Same thread rules as releaseTextureResources. Returns the records released.
 std::size_t releaseTextureResourcesInRange(const void* begin,const void* end);
 bool collectTextureResources();
+// Game policy (strict-draws.txt off): an image this port cannot retain is left
+// unbound and its draws are left out and counted, instead of ending the game.
+inline bool skipUnavailableTextures{};
 // Alpha 15 (gx-overlap.txt 1 and 2): an owner that already holds an image is
 // answered without asking for the render owner (no sync with the worker).
 void setTextureRetainWithoutOwner(bool on);
+void setTextureHoldDuringRetirement(bool on);
 std::size_t textureResourceBytes();
 const char* textureResourceFailure();
 // Cumulative counters for the profiled report.
@@ -43,6 +47,8 @@ struct TextureResourceStatistics{
     unsigned images,owners;        // live image slots / owner records
     std::size_t bytes;
     unsigned long memoHits;        // repeated retains answered without a scan
+    unsigned long heldDuringRetirement; // existing borrows that bypassed an unrelated retirement
+    unsigned long sharedWithoutOwner; // shared immutable images that needed no render-owner query
 };
 TextureResourceStatistics textureResourceStatistics();
 }

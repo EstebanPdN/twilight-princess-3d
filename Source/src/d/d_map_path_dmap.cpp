@@ -12,10 +12,12 @@
 #include "d/d_map_path.h"
 #include "d/d_meter_HIO.h"
 #include "float.h"
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
 #include "../../platforms/3ds/runtime/gx_copy_images.hpp"
 #endif
-#if defined(DUSK_TARGET_3DS) && !DEBUG
+// The translator's cached area-map base (d_map_native_area_cache.inc).
+#if defined(DUSK_TARGET_3DS) && !DEBUG && !defined(DUSK_PICA_GAME_DRAW)
+#define DMAP_NATIVE_AREA_CACHE 1
 void invalidateNativeAreaBase();
 #endif
 
@@ -587,7 +589,7 @@ void dMpath_c::create() {
 static u8 data_80450636 = 0x01;
 
 void dMpath_c::reset() {
-#if defined(DUSK_TARGET_3DS) && !DEBUG
+#ifdef DMAP_NATIVE_AREA_CACHE
     invalidateNativeAreaBase();
 #endif
     if (data_80450636) {
@@ -609,7 +611,7 @@ void dMpath_c::reset() {
 }
 
 void dMpath_c::remove() {
-#if defined(DUSK_TARGET_3DS) && !DEBUG
+#ifdef DMAP_NATIVE_AREA_CACHE
     invalidateNativeAreaBase();
 #endif
     data_80450636 = 1;
@@ -652,8 +654,12 @@ void renderingDAmap_c::entry(f32 param_0, f32 param_1, f32 i_cmPerTexel, int i_r
     ++calls;
     const bool same = lastOwner == this && lastX == param_0 && lastZ == param_1 && lastCm == i_cmPerTexel &&
                       lastRoom == i_roomNoSingle && lastFloor == param_4;
-    if (mIsDraw && calls - rendered < (same ? 15u : 2u)) {
-        dusk::native::refreshCopyImagePalette(field_0x4);
+    // The colours too wait for the painter's copies, as the original's whole
+    // image did: here, in the draw phase, this picture's draws may still be
+    // sampling the texture that the palette is written into.
+    mPaletteOnly = mIsDraw && calls - rendered < (same ? 15u : 2u);
+    if (mPaletteOnly) {
+        dComIfGd_setCopy2D(this);
         return;
     }
     lastOwner = this;
@@ -685,6 +691,16 @@ bool renderingDAmap_c::isSwitch(dDrawPath_c::group_class const* i_group) {
 }
 
 void renderingDAmap_c::draw() {
+#if defined(DUSK_TARGET_3DS)
+    if (mPaletteOnly) {
+#if defined(DUSK_PICA_GAME_DRAW)
+        dMapNative::refreshPalette(field_0x4);
+#else
+        dusk::native::refreshCopyImagePalette(field_0x4);
+#endif
+        return;
+    }
+#endif
     renderingMap();
     mIsDraw = true;
 }
@@ -727,15 +743,21 @@ void renderingDAmap_c::preDrawPath() {
     sp8.z = 0.0f;
 
     mDoMtx_lookAt(m, &sp20, &sp14, &sp8, 0);
+#if defined(DUSK_PICA_GAME_DRAW)
+    dMapNative::setView(m);
+#else
     GXLoadPosMtxImm(m, GX_PNMTX0);
     GXClearVtxDesc();
     GXSetVtxDesc(GX_VA_POS, GX_INDEX16);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGB, GX_F32, 0);
     GXSetMisc(GX_MT_XF_FLUSH, 8);
+#endif
 }
 
 void renderingDAmap_c::postDrawPath() {
+#if !defined(DUSK_PICA_GAME_DRAW)
     GXSetMisc(GX_MT_XF_FLUSH, 0);
+#endif
 }
 
 int renderingDAmap_c::getRoomNoSingle() {
@@ -897,6 +919,15 @@ void renderingPlusDoor_c::drawDoor2() {
     drawDoorCommon(door_info->mDrTgData, door_info->mNum, false);
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// GX state the door and icon draws set before their quads: the texcoord
+// array (GXSETARRAY), the icon texture (GXLoadTexObj) and C1, C2.
+static const u8* s_doorTexCoords;
+static const u8* s_iconTexCoords;
+static int s_iconTexture;
+static GXColor s_iconColor1, s_iconColor2;
+#endif
+
 static const GXColor l_doorWhite = {100, 0, 0, 0};
 
 static const GXColor l_doorWhiteNoStay = {108, 0, 0, 0};
@@ -911,12 +942,16 @@ void renderingPlusDoor_c::drawDoorCommon(stage_tgsc_data_class const* i_doorData
     int prm0;
     int prm1;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    s_doorTexCoords = l_tex0;
+#else
     GXClearVtxDesc();
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
     GXSetVtxDesc(GX_VA_TEX0, GX_INDEX8);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGBA, GX_F32, 0);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_CLR_RGBA, GX_RGB565, 0);
     GXSETARRAY(GX_VA_TEX0, l_tex0, sizeof(l_tex0), 2, true);
+#endif
 
     setTevSettingIntensityTextureToCI();
 
@@ -925,7 +960,9 @@ void renderingPlusDoor_c::drawDoorCommon(stage_tgsc_data_class const* i_doorData
         prm1 = (i_doorData->base.parameters >> 0x13) & 0x3F;
 
         if (checkDispDoorS(prm0, prm1, i_doorData->base.position.y)) {
+#if !defined(DUSK_PICA_GAME_DRAW)
             GXLoadTexObj(dMpath_n::m_texObjAgg.getTexObjPointer(0), GX_TEXMAP0);
+#endif
             drawNormalDoorS(i_doorData, prm0, prm1, param_2);
         }
     }
@@ -962,6 +999,12 @@ static Vec const l_100x100BoxVertexList[4] = {
 
 void renderingPlusDoor_c::drawNormalDoorS(stage_tgsc_data_class const* i_doorData, int i_roomNo,
                                           int param_2, bool param_3) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    const bool stay =
+        i_roomNo == dComIfGp_roomControl_getStayNo() || param_2 == dComIfGp_roomControl_getStayNo();
+    const GXColor& c1 = stay ? l_doorWhite : l_doorWhiteNoStay;
+    const GXColor& c2 = stay ? l_doorWhite2 : l_doorWhiteNoStay2;
+#else
     if (i_roomNo == dComIfGp_roomControl_getStayNo() || param_2 == dComIfGp_roomControl_getStayNo())
     {
         GXSetTevColor(GX_TEVREG1, l_doorWhite);
@@ -970,6 +1013,7 @@ void renderingPlusDoor_c::drawNormalDoorS(stage_tgsc_data_class const* i_doorDat
         GXSetTevColor(GX_TEVREG1, l_doorWhiteNoStay);
         GXSetTevColor(GX_TEVREG2, l_doorWhiteNoStay2);
     }
+#endif
 
     BE(Vec) spC;
     spC.x = i_doorData->base.position.x;
@@ -987,12 +1031,22 @@ void renderingPlusDoor_c::drawNormalDoorS(stage_tgsc_data_class const* i_doorDat
     Vec sp18[4];
     mDoMtx_stack_c::multVecArray(l_100x100BoxVertexList, sp18, 4);
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    // z is 0 here: x, y are the map plane (the loaded lookAt drops z).
+    f32 xy[4][2];
+    for (int i = 0; i < 4; i++) {
+        xy[i][0] = sp18[i].x;
+        xy[i][1] = sp18[i].y;
+    }
+    dMapNative::texturedQuad(xy, s_doorTexCoords, 0, c1.r, c2.r);
+#else
     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
     for (u8 i = 0; i < 4; i++) {
         GXPosition3f32(sp18[i].x, sp18[i].y, sp18[i].z);
         GXTexCoord1x8(i);
     }
     GXEnd();
+#endif
 }
 
 bool renderingDAmap_c::isDrawRoomIcon(int param_0, int param_1) const {
@@ -1070,12 +1124,16 @@ void renderingPlusDoorAndCursor_c::drawTreasure() {
 
     const bool rend_all_room = isRendAllRoom();
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    s_iconTexCoords = l_iconTex0;
+#else
     GXClearVtxDesc();
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
     GXSetVtxDesc(GX_VA_TEX0, GX_INDEX8);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGB, GX_F32, 0);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_CLR_RGBA, GX_RGB565, 0);
     GXSETARRAY(GX_VA_TEX0, l_iconTex0, sizeof(l_iconTex0), 2, true);
+#endif
 
     setTevSettingIntensityTextureToCI();
 
@@ -1091,6 +1149,14 @@ void renderingPlusDoorAndCursor_c::drawTreasure() {
             f32 icon_size = getIconSize(tmp) * mCmPerTexel;
             f32 icon_size_2 = icon_size;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+            s_iconTexture = l_treasureDispList[i].field_0x4;
+            GXColor sp18;
+            sp18 = *l_treasureDispList[i].field_0x8;
+            s_iconColor1 = sp18;
+            sp18.r += (u8)4;
+            s_iconColor2 = sp18;
+#else
             GXInvalidateTexAll();
             GXLoadTexObj(dMpath_n::m_texObjAgg.getTexObjPointer(l_treasureDispList[i].field_0x4), GX_TEXMAP0);
             GXColor sp18;
@@ -1100,6 +1166,7 @@ void renderingPlusDoorAndCursor_c::drawTreasure() {
 
             sp18.r += (u8)4;
             GXSetTevColor(GX_TEVREG2, sp18);
+#endif
 
             for (int j = 0; j < group_num && typeGroupData_p != NULL; j++) {
                 const BE(Vec)* icon_pos = getIconPosition(typeGroupData_p);
@@ -1111,10 +1178,16 @@ void renderingPlusDoorAndCursor_c::drawTreasure() {
                         sp18 = l_treasureStartColor;
                     }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                    s_iconColor1 = sp18;
+                    sp18.r += (u8)4;
+                    s_iconColor2 = sp18;
+#else
                     GXSetTevColor(GX_TEVREG1, sp18);
 
                     sp18.r += (u8)4;
                     GXSetTevColor(GX_TEVREG2, sp18);
+#endif
                 }
 
                 if (isDrawAreaCheck(*icon_pos) &&
@@ -1144,12 +1217,16 @@ void renderingPlusDoorAndCursor_c::drawTreasureAfterPlayer() {
 
     const bool rend_all_room = isRendAllRoom();
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    s_iconTexCoords = l_iconTex0;
+#else
     GXClearVtxDesc();
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
     GXSetVtxDesc(GX_VA_TEX0, GX_INDEX8);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGB, GX_F32, 0);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_CLR_RGBA, GX_RGB565, 0);
     GXSETARRAY(GX_VA_TEX0, l_iconTex0, sizeof(l_iconTex0), 2, true);
+#endif
 
     setTevSettingIntensityTextureToCI();
 
@@ -1165,6 +1242,14 @@ void renderingPlusDoorAndCursor_c::drawTreasureAfterPlayer() {
             f32 icon_size = getIconSize(tmp) * mCmPerTexel;
             f32 icon_size_2 = icon_size;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+            s_iconTexture = l_treasureDispList[i].field_0x4;
+            GXColor sp18;
+            sp18 = *l_treasureDispList[i].field_0x8;
+            s_iconColor1 = sp18;
+            sp18.r += (u8)4;
+            s_iconColor2 = sp18;
+#else
             GXInvalidateTexAll();
             GXLoadTexObj(dMpath_n::m_texObjAgg.getTexObjPointer(l_treasureDispList[i].field_0x4), GX_TEXMAP0);
             GXColor sp18;
@@ -1174,6 +1259,7 @@ void renderingPlusDoorAndCursor_c::drawTreasureAfterPlayer() {
 
             sp18.r += (u8)4;
             GXSetTevColor(GX_TEVREG2, sp18);
+#endif
 
             for (int j = 0; j < group_num && typeGroupData_p != NULL; j++) {
                 const BE(Vec)* icon_pos = getIconPosition(typeGroupData_p);
@@ -1185,10 +1271,16 @@ void renderingPlusDoorAndCursor_c::drawTreasureAfterPlayer() {
                         sp18 = l_treasureStartColor;
                     }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                    s_iconColor1 = sp18;
+                    sp18.r += (u8)4;
+                    s_iconColor2 = sp18;
+#else
                     GXSetTevColor(GX_TEVREG1, sp18);
 
                     sp18.r += (u8)4;
                     GXSetTevColor(GX_TEVREG2, sp18);
+#endif
                 }
 
                 if (isDrawAreaCheck(*icon_pos) &&
@@ -1214,6 +1306,14 @@ void renderingPlusDoorAndCursor_c::drawIconSingle(Vec const& param_0, f32 param_
         {-50.0f, -50.0f},
     };
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    f32 xy[4][2];
+    for (int i = 0; i < 4; i++) {
+        xy[i][0] = param_0.x + param_1 * l_iconPosData[i][0];
+        xy[i][1] = param_0.z + param_2 * l_iconPosData[i][1];
+    }
+    dMapNative::texturedQuad(xy, s_iconTexCoords, s_iconTexture, s_iconColor1.r, s_iconColor2.r);
+#else
     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
     for (u8 i = 0; i < 4; i++) {
         GXPosition2f32(param_0.x + param_1 * l_iconPosData[i][0],
@@ -1222,6 +1322,7 @@ void renderingPlusDoorAndCursor_c::drawIconSingle(Vec const& param_0, f32 param_
     }
 
     GXEnd();
+#endif
 }
 
 void renderingPlusDoorAndCursor_c::drawCursor(Vec const& param_0, s16 param_1, int param_2,
@@ -1247,11 +1348,19 @@ void renderingPlusDoorAndCursor_c::drawCursor(Vec const& param_0, s16 param_1, i
         mDoMtx_stack_c::multVec(&l_offset[i], &offset[i]);
     }
 
+    l_cursorColor.r = param_2 * 4;
+#if defined(DUSK_PICA_GAME_DRAW)
+    f32 xy[3][2];
+    for (int i = 0; i < 3; i++) {
+        xy[i][0] = offset[i].x;
+        xy[i][1] = offset[i].z;
+    }
+    dMapNative::triangle(xy, l_cursorColor.r);
+#else
     GXClearVtxDesc();
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGB, GX_F32, 0);
 
-    l_cursorColor.r = param_2 * 4;
     GXSetTevColor(GX_TEVREG0, l_cursorColor);
 
     GXBegin(GX_TRIANGLES, GX_VTXFMT0, 3);
@@ -1260,6 +1369,7 @@ void renderingPlusDoorAndCursor_c::drawCursor(Vec const& param_0, s16 param_1, i
     }
 
     GXEnd();
+#endif
 }
 
 void renderingPlusDoor_c::beforeDrawPath() {}

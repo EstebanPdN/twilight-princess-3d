@@ -25,6 +25,8 @@ def main():
     for change in [lambda d:d.update(schema='bad'),lambda d:d['meshes'][0].update(id=3),lambda d:d['meshes'][0].update(id=0),
                    lambda d:d['meshes'][0].update(indices=[0,1,99]),lambda d:d['meshes'][0]['vertices'][0].update(position=[float('nan'),0,0]),
                    lambda d:d['meshes'][0]['vertices'][0].update(weights=[1,0,0,0]),lambda d:d['meshes'][0]['vertices'][0].update(bones=[8,0,0,0]),
+                   lambda d:d['meshes'][0]['vertices'][1].update(bones=[16,0,0,0]),lambda d:d['meshes'][0]['vertices'][0].update(bones=[0,8,0,0],weights=[0,255,0,0]),
+                   lambda d:d['meshes'][0]['vertices'][1].update(bones=[8,0,0,0]),
                    lambda d:d['meshes'][0]['vertices'][0].update(uv=[[0,0]]),lambda d:d['meshes'][0]['vertices'][0].update(color=[True,0,0,0])]:
         mutated=copy.deepcopy(document);change(mutated)
         try:pack.compile_pack(mutated)

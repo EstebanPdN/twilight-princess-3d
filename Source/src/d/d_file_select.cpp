@@ -4,6 +4,9 @@
  */
 
 #include "d/dolzel.h"  // IWYU pragma: keep
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../../platforms/3ds/native/stage_key.hpp"
+#endif
 
 #include "JSystem/J2DGraph/J2DAnmLoader.h"
 #include "JSystem/J2DGraph/J2DTextBox.h"
@@ -2998,6 +3001,7 @@ void dFile_select_c::ErrorMsgPaneMove() {
     if (isHeaderTxtChange == true && unaff_r30 == true && unaff_r29 == true && isModoruTxtDisp == true &&
         isKetteiTxtDisp == true && warningStatus == true)
     {
+        IF_DUSK(g_mDoMemCd_control.command_retry());
         field_0x0208 = 0;
         field_0x0209 = 0;
         field_0x03b1 = 0;
@@ -3949,6 +3953,8 @@ void dFile_select_c::setWakuAnm() {
 }
 
 void dFile_select_c::displayInit() {
+    // The game may have left the card with an error, or with an answer that nobody took.
+    IF_DUSK(g_mDoMemCd_control.command_attach());
     field_0x03b1 = 0;
     mIsSelectEnd = false;
     mWaitTimer = g_fsHIO.appear_display_wait_frames;
@@ -5509,6 +5515,7 @@ void dFile_select_c::MemCardErrMsgWaitNoSaveSel() {
         ketteiTxtDispAnmInit(1);
         mDataSelProc = DATASELPROC_TO_NAME_MOVE2;
     } else {
+        IF_DUSK(g_mDoMemCd_control.command_attach());
         mWindowCloseMsgDispCb = NULL;
         #if PLATFORM_GCN
         mNextCardCheckProc = MEMCARDCHECKPROC_STAT_CHECK;
@@ -5628,6 +5635,7 @@ void dFile_select_c::MemCardFormatWait() {
 void dFile_select_c::MemCardFormatCheck() {
     bool isErrorTxtChange = errorTxtChangeAnm();
     if (isErrorTxtChange == true) {
+        IF_DUSK(g_mDoMemCd_control.command_retry());
         mWindowCloseMsgDispCb = NULL;
         mKeyWaitMsgDispCb = NULL;
         mNextCardCheckProc = MEMCARDCHECKPROC_STAT_CHECK;
@@ -5719,6 +5727,7 @@ void dFile_select_c::MemCardMakeGameFileWait() {
 void dFile_select_c::MemCardMakeGameFileCheck() {
     bool isErrorTxtChange = errorTxtChangeAnm();
     if (isErrorTxtChange == true) {
+        IF_DUSK(g_mDoMemCd_control.command_retry());
         mWindowCloseMsgDispCb = NULL;
         mKeyWaitMsgDispCb = NULL;
 
@@ -6276,7 +6285,14 @@ void dFile_select3D_c::setJ3D(char const* param_0, char const* param_1, char con
     JUT_ASSERT(5285, bmdRes != NULL);
 
     void* bmdWork = make_work_copy(bmdRes);
+#if defined(DUSK_PICA_GAME_DRAW)
+    dusk::pica::SourceIdentity nativeSource;
+    (void)dusk::pica::identifyDeclaredSource(bmdWork, archive->getResSize(bmdRes), nativeSource);
+#endif
     modelData = J3DModelLoaderDataBase::load(bmdWork, 0x51020010);
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (modelData != NULL && nativeSource.bytes) modelData->setNativeSource(nativeSource);
+#endif
     JUT_ASSERT(5290, modelData != NULL);
 
     for (u16 i = 0; i < modelData->getMaterialNum(); i++) {

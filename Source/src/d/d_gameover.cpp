@@ -13,6 +13,10 @@
 #include "JSystem/J2DGraph/J2DTextBox.h"
 #include "JSystem/J2DGraph/J2DGrafContext.h"
 #include <cstring>
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/J2DGraph/J2DNativeLook.h"
+#include "helpers/native_gx_free.h"
+#endif
 
 #if TARGET_PC
 #include "dusk/game_clock.h"
@@ -37,6 +41,43 @@ public:
 static dGov_HIO_c l_HIO;
 
 void dDlst_Gameover_CAPTURE_c::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The EFB copy into the "Zbuffer" image has no native counterpart yet:
+    // the native frame snapshot serves one copy image (the frame buffer
+    // image), so the Zbuffer image keeps its last pixels.
+    // Then the frame buffer image over the whole viewport, written as is:
+    // its colour, alpha 0; no blend, no depth, alpha always, no fog.
+    Mtx44 m;
+    C_MTXOrtho(m, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 10.0f);
+    dnport::projection(m);
+    j2dnative::Look look;
+    look.noChannel();
+    look.texgens(1);
+    look.map(0, mDoGph_gInf_c::mFrameBufferTimg);
+    look.program.maps[0].wrapS = GX_CLAMP;
+    look.program.maps[0].wrapT = GX_CLAMP;
+    look.program.maps[0].minFilter = GX_LINEAR;
+    look.program.maps[0].magFilter = GX_LINEAR;
+    look.stages(1);
+    look.order(0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
+    look.colorIn(0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_TEXC);
+    look.alphaIn(0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO);
+    look.add(0);
+    look.zmode(false, GX_ALWAYS, false);
+    look.blend(GX_BM_NONE, GX_BL_ZERO, GX_BL_ZERO, GX_LO_OR);
+    look.alphaCompare(GX_ALWAYS, 0, GX_AOP_OR, GX_ALWAYS, 0);
+    look.cull(GX_CULL_NONE);
+    j2dnative::Mesh<4> mesh;
+    mesh.pos(0.0f, 0.0f, -5.0f);
+    mesh.st(0.0f, 0.0f);
+    mesh.pos(1.0f, 0.0f, -5.0f);
+    mesh.st(1.0f, 0.0f);
+    mesh.pos(1.0f, 1.0f, -5.0f);
+    mesh.st(1.0f, 1.0f);
+    mesh.pos(0.0f, 1.0f, -5.0f);
+    mesh.st(0.0f, 1.0f);
+    mesh.draw(look, g_mDoMtx_identity, j2dnative::Primitive::quads);
+#else
     TGXTexObj tex_obj;
     Mtx44 m;
 
@@ -95,6 +136,7 @@ void dDlst_Gameover_CAPTURE_c::draw() {
     GXTexCoord2s8(0, 1);
 
     GXEnd();
+#endif
 }
 
 typedef void (dGameover_c::*initFunc)();

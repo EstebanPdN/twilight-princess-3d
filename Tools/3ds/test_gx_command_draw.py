@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / 'Diagnostics/implementation-22/command-draw'
+OUT = ROOT / 'Diagnostics/host/command-draw'
 
 
 def main():
@@ -31,6 +31,7 @@ def main():
     headers.append(native/'runtime/gx_indirect.hpp')
     headers.append(native/'runtime/gx_early_alpha.hpp')
     headers.append(native/'runtime/gx_material_liveness.hpp')
+    headers.extend([native/'runtime/gx_spirit_masks.hpp',native/'runtime/gx_sun_mask.hpp'])
     headers.append(native/'runtime/gx_profile.hpp')
     headers.append(native/'runtime/gx_rigid_vertex.hpp')
     headers.append(native/'runtime/gx_clip_geometry.hpp')
@@ -60,6 +61,10 @@ def main():
         with (OUT/'build.log').open('w') as log:
             for command in commands:
                 subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=90)
+        cold = subprocess.run([str(OUT/'test'),'cold-player'], capture_output=True, text=True, timeout=60)
+        (OUT/'cold-player.log').write_text(cold.stdout+cold.stderr)
+        print(cold.stdout+cold.stderr,end='')
+        cold.check_returncode()
         result = subprocess.run([str(OUT/'test')], capture_output=True, text=True, timeout=60,
                                 env={**os.environ, 'ASAN_OPTIONS':'halt_on_error=1:abort_on_error=1',
                                      'UBSAN_OPTIONS':'halt_on_error=1:print_stacktrace=1'})

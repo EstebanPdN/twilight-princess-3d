@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the native typed vertex state and list ABI with the owner's title model in memory.
+"""Verify the native typed vertex state and list ABI with the title model of your disc in memory.
 
 Metadata-only receipts; no model/image payloads or ISO digest are saved.
 """
@@ -10,14 +10,14 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / 'Diagnostics/implementation-18/title-geometry'
+OUT = ROOT / 'Diagnostics/host/title-geometry'
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     native = ROOT / 'Source/platforms/3ds'
     aurora = ROOT / 'Source/extern/aurora'
-    sources = [native/'tests/title_geometry_probe.cpp',native/'runtime/gx_geometry.cpp',native/'runtime/gx_vertex_transform.cpp',native/'runtime/gx_pica_math.cpp', native/'runtime/disc.cpp',
+    sources = [native/'tests/title_geometry_probe.cpp',native/'runtime/gx_geometry.cpp',native/'runtime/gx_vertex_transform.cpp',native/'runtime/gx_pica_math.cpp', Path(__file__).with_name('disc_image.cpp'),
                native/'runtime/resource_archive.cpp', native/'runtime/gx_commands.cpp', native/'runtime/gx_vertex_commands.cpp',native/'runtime/gx_lighting_commands.cpp',native/'runtime/gx_transform_commands.cpp',native/'runtime/gx_tev_commands.cpp',native/'gx_api.cpp',native/'runtime/gx_state.cpp', native/'runtime/gx_stream.cpp', native/'gx_command_api.cpp', native/'runtime/gd_native.cpp', aurora/'lib/dolphin/gd/GDGeometry.cpp', native/'runtime/gx_vertex_decode.cpp', aurora/'lib/gx/dl.cpp', aurora/'lib/gx/attr_fmt.cpp']
     inputs = [*sources,native/'runtime/gx_geometry.hpp',native/'runtime/gx_vertex_transform.hpp',native/'runtime/gx_pica_math.hpp',native/'runtime/gx_vertex_commands.hpp',native/'runtime/gx_transform_commands.hpp',native/'runtime/gx_state.hpp', native/'runtime/gx_stream.hpp', native/'runtime/gx_commands.hpp', aurora/'include/dolphin/gd/GDBase.h', native/'runtime/gx_vertex_decode.hpp', aurora/'include/aurora/dl.hpp', aurora/'lib/gx/native_dl_support.hpp', Path(__file__).resolve()]
     hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}

@@ -104,6 +104,8 @@ public:
     void resetFader() { setFader(NULL); }
     JUTFader* getFader() const { return mFader; }
     void setClearColor(JUtility::TColor color) { mClearColor = color; }
+    JUtility::TColor getClearColor() const { return mClearColor; }
+    u32 getZClear() const { return mZClear; }
     int getEfbWidth() const { return JUTVideo::getManager()->getFbWidth(); }
     int getEfbHeight() const { return JUTVideo::getManager()->getEfbHeight(); }
     JUTXfb* getXfbManager() const { return mXfbManager; }

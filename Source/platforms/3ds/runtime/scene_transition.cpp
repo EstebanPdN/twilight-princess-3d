@@ -1,5 +1,9 @@
 #include "scene_transition.hpp"
 #include "entry_window.hpp"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../native/game_draw_api.hpp"
+#include "../native/model_requests.hpp"
+#endif
 #include "d/d_com_inf_game.h"
 #include "f_pc/f_pc_create_iter.h"
 #include "m_Do/m_Do_audio.h"
@@ -8,15 +12,14 @@
 #include <cstdio>
 
 extern "C" int duskNativeDvdPending;
+extern "C" bool duskNativeLoadLockstep;
 
 namespace {
 enum class State { idle, loading, warming };
 State state = State::idle;
 bool enabled = true;
 // loading
-std::uint64_t loadStart{}, lastProgress{};
-unsigned minCreates{};
-int lastDvd{};
+dusk::native::CurtainLoadHold hold{SYSCLOCK_ARM11};
 // warming
 dusk::native::CurtainWarmup warmup;
 bool paintedWorld{};
@@ -38,6 +41,13 @@ unsigned pendingCreates() {
     return count;
 }
 int pendingDvd() { return __atomic_load_n(&duskNativeDvdPending, __ATOMIC_ACQUIRE); }
+unsigned modelsRead() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    return dusk::pica::models::readSoFar();
+#else
+    return 0;
+#endif
+}
 }
 
 namespace dusk::native {
@@ -56,12 +66,27 @@ void sceneTransitionPaintedWorld() {
 
 TransitionEvent sceneTransitionPictureEnd(float loopMs,unsigned long long frame) {
     if (state != State::warming) return TransitionEvent::none;
-    const bool idleWork=paintedWorld&&pendingCreates()==0&&pendingDvd()==0;
+    bool idleWork=paintedWorld&&pendingCreates()==0&&pendingDvd()==0;
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The game DVD queue does not include native banks. Count deltas, not
+    // lifetime totals, and demand three consecutive complete world frames.
+    static unsigned previousPending{},previousDeferred{};
+    const auto assets=dusk::pica::game::frameCounters();
+    idleWork=idleWork && warmup.pictures && assets.pending==previousPending &&
+             assets.deferred==previousDeferred;
+    previousPending=assets.pending;
+    previousDeferred=assets.deferred;
+#endif
     warmup.observe(paintedWorld,idleWork,loopMs);
     paintedWorld=false;
     if(warmup.pictures==1)return TransitionEvent::warmingStarted;
     const float elapsed=ms(now()-warmStart);
-    if(!warmup.ready()&&!warmup.expired(elapsed))return TransitionEvent::none;
+    // load-lockstep.txt (test only): a fixed warm-up, so two builds run the
+    // same logic ticks behind the curtain whatever their picture times.
+    constexpr unsigned lockstepWarmPictures=12;
+    if(duskNativeLoadLockstep){
+        if(warmup.pictures<lockstepWarmPictures)return TransitionEvent::none;
+    }else if(!warmup.ready()&&!warmup.expired(elapsed))return TransitionEvent::none;
     OSReport("Native transition %u: load hold %.0f ms (%s), warm %u pictures / %.0f ms (%s), last picture %.1f ms, frame=%llu world=%u ready=%u\n",
              transitions, loadMs, loadReason, warmup.pictures, elapsed, warmup.ready()?"ready":"timeout",
              loopMs,frame,warmup.worldPictures,warmup.readyPictures);
@@ -76,36 +101,25 @@ extern "C" bool duskNativeTransitionMayOpen() {
     const std::uint64_t t = now();
     if (state != State::loading) {
         state = State::loading;
-        loadStart = lastProgress = t;
-        minCreates = ~0u;
-        lastDvd = -1;
+        hold.begin(t);
         ++transitions;
     }
     const unsigned creates = pendingCreates();
     const int dvd = pendingDvd();
-    // Progress: fewer creates pending than ever in this hold, or the DVD
-    // queue moved (spawners that keep re-creating do not count as progress).
-    if (creates < minCreates || dvd != lastDvd) {
-        if (creates < minCreates) minCreates = creates;
-        lastDvd = dvd;
-        lastProgress = t;
-    }
     const bool player = dComIfGp_getPlayer(0) != nullptr && dComIfGp_roomControl_getStayNo() >= 0;
-    const bool ready = creates == 0 && dvd == 0 && player;
-    // A create can wait for something only a running scene provides: no
-    // progress for a second (and no load in flight) lets the scene start.
-    const bool stalled = dvd == 0 && ms(t - lastProgress) >= 1000.0f;
-    const bool timeout = ms(t - loadStart) >= 10000.0f;
-    if (!(ready || stalled || timeout)) return false;
-    loadMs = ms(t - loadStart);
-    loadReason = ready ? "ready" : timeout ? "timeout" : "stalled";
+    // Progress, ready, stalled and timeout: CurtainLoadHold (scene_transition.hpp).
+    const auto release = hold.observe(t, creates, dvd, player, modelsRead());
+    if (release == CurtainLoadHold::Release::hold) return false;
+    const bool ready = release == CurtainLoadHold::Release::ready;
+    loadMs = ms(t - hold.start);
+    loadReason = ready ? "ready" : release == CurtainLoadHold::Release::timeout ? "timeout" : "stalled";
     if (!ready) {
         OSReport("Native transition %u: released while %u creates and %d DVD commands were pending (%s)\n", transitions,
                  creates, dvd, loadReason);
     }
     // Warm only behind an opaque curtain: a cut without a fade shows at once.
     JUTFader* fader = mDoGph_gInf_c::getFader();
-    // The first pictures of the new zone are the expensive ones (Alpha 27: 167
+    // The first pictures of the new zone are the expensive ones (167
     // draws in 306 ms): measure them, curtain or not (entry_window.hpp).
     entry::armEntryWindow(loadReason, loadMs, fader && fader->getStatus() == JUTFader::None);
     if (fader && fader->getStatus() == JUTFader::None) {

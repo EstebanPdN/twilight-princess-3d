@@ -5,6 +5,7 @@
 
 namespace dusk::native {
 bool platformIsMainThread() { return threadGetCurrent() == nullptr; }
+int platformCurrentCore() { return svcGetProcessorID(); }
 namespace { struct Trampoline{void(*entry)(void*);void* arg;}; void trampoline(void* p){
     const Trampoline t=*static_cast<Trampoline*>(p);delete static_cast<Trampoline*>(p);
     installExceptionLogger();t.entry(t.arg);} }
@@ -35,6 +36,10 @@ int platformGetThreadPriority(NativeThreadHandle input) {
     const auto handle = input ? input.kernel : CUR_THREAD_HANDLE;
     s32 priority;
     return R_SUCCEEDED(svcGetThreadPriority(&priority, handle)) ? priority : -1;
+}
+NativeThreadHandle platformShareMainThread() {
+    static Handle kernel; // libctru has no Thread for the main thread: this only marks a real handle.
+    return R_SUCCEEDED(svcDuplicateHandle(&kernel, CUR_THREAD_HANDLE)) ? NativeThreadHandle{&kernel, kernel} : NativeThreadHandle{};
 }
 void platformThreadSleep(std::int64_t nanoseconds) { svcSleepThread(nanoseconds); }
 std::uint64_t platformThreadTime() {

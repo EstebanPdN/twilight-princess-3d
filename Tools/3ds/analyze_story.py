@@ -40,6 +40,10 @@ def destination_matches(plan, actual, prefix):
 
 def chapter_witness(plan, result):
     goal = plan.get('chapter_goal', 'legacy')
+    if goal == 'legacy':
+        # Only patrols and deeds ask for this fact without a chapter's goal. The
+        # console counts the crossings and the deeds itself (dev_console.cpp).
+        return True
     if goal == 'ability':
         return integer(result, 'ability_ticks') >= 3 and (
             not plan.get('full_ability') or integer(result, 'playable_ticks') >= integer(plan, 'ticks')
@@ -76,6 +80,14 @@ def evaluate_step(plan, result):
         raise ValueError('invalid story evidence mask')
     if plan['step'] != result['step'] or required != integer(result, 'required'):
         raise ValueError('step or requirements differ from the plan')
+    # The last scene asks for "OPENING". That resets the game, which asks for the
+    # title at once (dComIfG_changeOpeningScene): the console sees this second name.
+    if (plan['to_stage'] == 'OPENING' and result['result'] == 'unexpected-transition'
+            and location(result, 'from_') == location(plan, '') and location(result, 'to_') == ('F_SP102', 0)
+            and integer(result, 'to_point') == 100 and integer(result, 'to_layer') == 10
+            and integer(result, 'exit') == integer(plan, 'exit')):
+        needed = required & ~(1 << FACTS.index('exit-request'))
+        return 'pass' if facts & needed == needed and chapter_witness(plan, result) else 'missing chapter-action'
     if result['result'] != 'pass':
         missing = [name for index, name in enumerate(FACTS) if required & (1 << index) and not facts & (1 << index)]
         return result['result'] + (f" (missing {', '.join(missing)})" if missing else '')
@@ -93,7 +105,8 @@ def evaluate_step(plan, result):
             and result['origin_form'] == plan['form']
         )
     scripted_reload = (plan.get('chapter_goal') == 'event' and integer(plan, 'point') >= 0
-                       and integer(plan, 'to_point') != integer(plan, 'point'))
+                       and (integer(plan, 'to_point') != integer(plan, 'point')
+                            or integer(plan, 'to_layer') not in (-1, integer(plan, 'layer'))))
     is_warp = integer(plan, 'to_point') == PLAYER_WARP_POINT
     if is_warp != bool(required & PLAYER_WARP):
         raise ValueError('player warp requires its own evidence bit and destination point')

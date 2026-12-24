@@ -1,4 +1,8 @@
 #include "JSystem/JSystem.h" // IWYU pragma: keep
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/J2DGraph/J2DNative.h"
+#include "../../../../platforms/3ds/native/game_draw_api.hpp"
+#endif
 
 #include "JSystem/J2DGraph/J2DOrthoGraph.h"
 #include <gx.h>
@@ -18,7 +22,12 @@ J2DOrthoGraph::J2DOrthoGraph(f32 x, f32 y, f32 width, f32 height, f32 far, f32 n
 void J2DOrthoGraph::setPort() {
     this->J2DGrafContext::setPort();
     C_MTXOrtho(mMtx44, mOrtho.i.y, mOrtho.f.y, mOrtho.i.x, mOrtho.f.x, mNear, mFar);
+#if defined(DUSK_PICA_GAME_DRAW)
+    dusk::pica::game::notifyCameraChange();
+    j2dnative::setProjection(mMtx44);
+#else
     GXSetProjection(mMtx44, GX_ORTHOGRAPHIC);
+#endif
 }
 
 void J2DOrthoGraph::setOrtho(JGeometry::TBox2<f32> const& bounds, f32 far, f32 near) {
@@ -29,7 +38,11 @@ void J2DOrthoGraph::setOrtho(JGeometry::TBox2<f32> const& bounds, f32 far, f32 n
 
 void J2DOrthoGraph::setLookat() {
     MTXIdentity(mPosMtx);
+#if defined(DUSK_PICA_GAME_DRAW)
+    j2dnative::setPosition(mPosMtx);
+#else
     GXLoadPosMtxImm(mPosMtx, 0);
+#endif
 }
 
 void J2DOrthoGraph::scissorBounds(JGeometry::TBox2<f32>* param_0,

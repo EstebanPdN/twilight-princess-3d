@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read the owner's local title model in memory; verify original DL optimization.
+"""Read the title model of your disc in memory; verify original DL optimization.
 
 Metadata-only receipts; no model/image payloads or ISO digest are saved.
 """
@@ -10,14 +10,14 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / 'Diagnostics/implementation-06/title-display-list'
+OUT = ROOT / 'Diagnostics/host/title-display-list'
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     native = ROOT / 'Source/platforms/3ds'
     aurora = ROOT / 'Source/extern/aurora'
-    sources = [native/'tests/title_display_list_probe.cpp', native/'runtime/disc.cpp',
+    sources = [native/'tests/title_display_list_probe.cpp', Path(__file__).with_name('disc_image.cpp'),
                native/'runtime/resource_archive.cpp', aurora/'lib/gx/dl.cpp', aurora/'lib/gx/attr_fmt.cpp']
     inputs = [*sources, aurora/'include/aurora/dl.hpp', aurora/'lib/gx/native_dl_support.hpp', Path(__file__).resolve()]
     hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}

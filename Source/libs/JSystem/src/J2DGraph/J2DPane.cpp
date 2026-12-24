@@ -1,4 +1,8 @@
 #include "JSystem/JSystem.h" // IWYU pragma: keep
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/J2DGraph/J2DNative.h"
+#include "../../../../platforms/3ds/native/game_draw_api.hpp"
+#endif
 
 #include "JSystem/J2DGraph/J2DPane.h"
 #include "JSystem/J2DGraph/J2DAnimation.h"
@@ -10,6 +14,7 @@
 #ifndef __MWERKS__
 #include "helpers/math.h"
 #endif
+#include <cstring>
 #if defined(DUSK_TARGET_3DS)
 #include "../../../../platforms/3ds/runtime/gx_profile.hpp"
 #endif
@@ -17,6 +22,47 @@
 #if defined(DUSK_TARGET_3DS)
 const J2DPane::NativeScreenHooks* J2DPane::sNativeHooks = NULL;
 unsigned J2DPane::sNativeDrawSelfCalls = 0;
+#endif
+
+#if defined(DUSK_PICA_GAME_DRAW)
+#if defined(__3DS__)
+static_assert(sizeof(J2DPane) == 0x100, "the marks take the place of members that were not used");
+#endif
+// On the other platforms 'n_43' panes are scaled to the port (placeUnder): the
+// walk would have to notice another port, and setUserInfo to leave a mark.
+static_assert(PLATFORM_GCN, "J2DPane::walk does not follow the port");
+namespace {
+#if !defined(__3DS__) || defined(DUSK_GAME_DIAGNOSTICS)
+enum PaneWalk : unsigned { shippedWalk, wholeWalk, checkedWalk };
+unsigned paneWalk = shippedWalk;
+enum { visitedPanes, placedPanes, drawnPanes, checkedPanes, differentPanes, paneCounts };
+unsigned paneCount[paneCounts];
+inline void countPane(unsigned what) {
+    ++paneCount[what];
+}
+#else
+enum { visitedPanes, placedPanes, drawnPanes };
+inline void countPane(unsigned) {}
+#endif
+}  // namespace
+
+#if !defined(__3DS__) || defined(DUSK_GAME_DIAGNOSTICS)
+void j2dnative::setPaneWalk(unsigned way) {
+    paneWalk = way;
+}
+void j2dnative::takePaneWalk(unsigned (&counts)[5]) {
+    static_assert(sizeof(counts) == sizeof(paneCount), "one count each");
+    static unsigned taken[paneCounts];
+    for (unsigned i = 0; i < paneCounts; i++) {
+        counts[i] = paneCount[i] - taken[i];
+        taken[i] = paneCount[i];
+    }
+}
+void j2dnative::paneChecks(unsigned& compared, unsigned& different) {
+    compared = paneCount[checkedPanes];
+    different = paneCount[differentPanes];
+}
+#endif
 #endif
 
 J2DPane::J2DPane() : mBounds(), mGlobalBounds(), mClipRect(), mPaneTree(this) {
@@ -228,6 +274,7 @@ bool J2DPane::appendChild(J2DPane* p_child) {
 
     const J2DPane* parent = p_child->getParentPane();
     bool result = mPaneTree.appendChild(&p_child->mPaneTree);
+    p_child->notePlace(markPlace);
 
     if (result && parent == NULL) {
         p_child->add(mBounds.i.x, mBounds.i.y);
@@ -245,6 +292,7 @@ bool J2DPane::insertChild(J2DPane* p_prev, J2DPane* p_child) {
 
     bool result =
         mPaneTree.insertChild(p_prev != NULL ? &p_prev->mPaneTree : NULL, &p_child->mPaneTree);
+    p_child->notePlace(markPlace);
 
     if (result && parent == NULL) {
         p_child->add(mBounds.i.x, mBounds.i.y);
@@ -254,7 +302,217 @@ bool J2DPane::insertChild(J2DPane* p_prev, J2DPane* p_child) {
     return result;
 }
 
+// The place of a pane below another: its box and its matrix over the whole screen.
+void J2DPane::placeUnder(const J2DPane* parent, const J2DGrafContext* p_grafCtx) {
+    mGlobalBounds = mBounds;
+    mGlobalBounds.addPos(JGeometry::TVec2<f32>(mTranslateX, mTranslateY));
+#if defined(DUSK_TARGET_3DS)
+    settleMtx();
+#endif
+    mGlobalBounds.addPos(JGeometry::TVec2<f32>(parent->mGlobalBounds.i.x - parent->mBounds.i.x, parent->mGlobalBounds.i.y - parent->mBounds.i.y));
+#if !PLATFORM_GCN
+#if defined(DUSK_TARGET_3DS)
+    // The widescreen scale below multiplies the first row; it is
+    // undone after the concatenation. The desktop code kept the first
+    // column ([1][0] and [2][0], never scaled) and left [0][1] and
+    // [0][2] scaled, so a rotated or sheared n_43 pane took the scale
+    // again in every draw: its matrix drifted from picture to picture
+    // (the screen-tape verify mode caught its recordings differing
+    // under an equal fingerprint). The first row is kept here.
+    f32 f28 = mPositionMtx[0][0];
+    f32 f27 = mPositionMtx[0][1];
+    f32 f26 = mPositionMtx[0][2];
+#else
+    f32 f28 = mPositionMtx[0][0];
+    f32 f27 = mPositionMtx[1][0];
+    f32 f26 = mPositionMtx[2][0];
+#endif
+    if (getUserInfo() == 'n_43' && p_grafCtx->getGrafType() == 1) {
+        JGeometry::TBox2<f32>* bounds = ((J2DOrthoGraph*)p_grafCtx)->getBounds();
+        const JGeometry::TBox2<f32>* ortho = ((J2DOrthoGraph*)p_grafCtx)->getOrtho();
+        f32 f31 = 608.0f / (ortho->f.x - ortho->i.x);
+        mPositionMtx[0][0] *= f31;
+        mPositionMtx[0][1] *= f31;
+        mPositionMtx[0][2] *= f31;
+    }
+#endif
+    MTXConcat(parent->mGlobalMtx, mPositionMtx, mGlobalMtx);
+#if !PLATFORM_GCN
+#if defined(DUSK_TARGET_3DS)
+    mPositionMtx[0][0] = f28;
+    mPositionMtx[0][1] = f27;
+    mPositionMtx[0][2] = f26;
+#else
+    mPositionMtx[0][0] = f28;
+    mPositionMtx[1][0] = f27;
+    mPositionMtx[2][0] = f26;
+#endif
+#endif
+}
+
+// The same of a pane without a parent, drawn at (x, y).
+void J2DPane::placeRoot(f32 x, f32 y, const J2DGrafContext* p_grafCtx) {
+    mGlobalBounds = mBounds;
+    mGlobalBounds.addPos(JGeometry::TVec2<f32>(mTranslateX, mTranslateY));
+#if !PLATFORM_GCN
+    f32 f25 = mScaleX;
+    f32 f24 = mTranslateX;
+    if (getUserInfo() != 'n_43' && p_grafCtx->getGrafType() == 1) {
+        JGeometry::TBox2<f32>* bounds = ((J2DOrthoGraph*)p_grafCtx)->getBounds();
+        const JGeometry::TBox2<f32>* ortho = ((J2DOrthoGraph*)p_grafCtx)->getOrtho();
+        f32 f30 = (ortho->f.x - ortho->i.x) / 608.0f;
+        f32 f29 = 304.0f;
+        mScaleX *= f30;
+        mTranslateX = f30 * (mTranslateX - f29) + f29;
+    }
+#endif
+    mGlobalBounds.addPos(JGeometry::TVec2<f32>(x, y));
+    makeMatrix(mTranslateX + x, mTranslateY + y);
+    MTXCopy(mPositionMtx, mGlobalMtx);
+#if !PLATFORM_GCN
+    mScaleX = f25;
+    mTranslateX = f24;
+#endif
+}
+
+#if defined(DUSK_PICA_GAME_DRAW)
+// Every write that can move a pane, or only what is below it, ends here: calcMtx
+// and the setters that call it, place, a change of the tree, setMtx and
+// makeMatrix, and those who write the global matrix themselves (getGlbMtx,
+// J2DPictureEx::drawRunQuad). All panes above one with a mark have markBelow,
+// or stop at a box that is not valid, which gets a mark when it becomes one.
+void J2DPane::notePlace(u32 marks) {
+    mPlaceMarks |= marks;
+    for (JSUTree<J2DPane>* above = mPaneTree.getParent(); above != NULL; above = above->getParent()) {
+        J2DPane* const pane = above->getObject();
+        if ((pane->mPlaceMarks & markBelow) != 0) {
+            break;
+        }
+        pane->mPlaceMarks |= markBelow;
+    }
+}
+
+struct J2DPane::Walk {
+    const J2DGrafContext* graf;
+    J2DGrafContext own;  // the copy the panes' draws take their matrix from
+    bool clips;          // every pane draws inside a scissor of its own
+};
+
+// The draw of the native build. The walk of the GX build (draw, below) places
+// every pane of the tree at every draw, also those below a hidden pane: 351 of
+// them for the play HUD, of which one or two moved since the last picture. This
+// one visits a pane when it is shown, when it or a pane below it has a mark
+// (notePlace), or when the pane above it moved, and places it in the last two
+// cases. It draws the same panes in the same order with the same values and
+// leaves the same values in all of them.
+void J2DPane::walk(Walk& state, f32 x, f32 y, bool shown, bool moved) {
+    countPane(visitedPanes);
+    if (!mBounds.isValid()) {
+        return;  // neither it nor what is below it is placed or drawn (place leaves a mark)
+    }
+    shown = shown && mVisible;
+    JSUTree<J2DPane>* const parentTree = mPaneTree.getParent();
+    const J2DPane* const parent = parentTree != NULL ? parentTree->getObject() : NULL;
+    const u32 marks = mPlaceMarks;
+    mPlaceMarks = 0;
+    // A pane without a parent is placed at every draw: where it is, is an argument.
+    if (moved || (marks & (markPlace | markRest)) != 0 || parent == NULL) {
+        moved = placeAgain(parent, x, y, state.graf) || (marks & markRest) != 0;
+    }
+
+    if (shown) {
+        rewriteAlpha();
+    }
+    if (parent == NULL) {
+        mClipRect = mGlobalBounds;
+        mColorAlpha = mAlpha;
+    } else if (shown) {
+        if (state.clips) {
+            mClipRect = mGlobalBounds;
+            mClipRect.intersect(parent->mClipRect);
+        } else {
+            mClipRect = mBounds;
+        }
+        mColorAlpha = mIsInfluencedAlpha ? (mAlpha * parent->mColorAlpha) / 255 : mAlpha;
+    }
+    if (shown && (!state.clips || mClipRect.isValid())) {
+        if (state.clips) {
+            JGeometry::TBox2<f32> scissorBounds;
+            ((J2DOrthoGraph*)state.graf)->scissorBounds(&scissorBounds, &mClipRect);
+            state.own.scissor(scissorBounds);
+            state.own.setScissor();
+        }
+        countPane(drawnPanes);
+        j2dnative::noteCull(u8(mCullMode));
+        drawSelf(x, y, &state.own.mPosMtx);
+    }
+
+    for (JSUTree<J2DPane>* tree = mPaneTree.getFirstChild(); tree != NULL; tree = tree->getNextChild()) {
+        J2DPane* const child = tree->getObject();
+        if (moved || child->mPlaceMarks != 0 || (shown && child->mVisible)) {
+            child->walk(state, 0.0f, 0.0f, shown, moved);
+        }
+    }
+}
+
+// Whether the panes below start from another place than at the last walk.
+bool J2DPane::placeAgain(const J2DPane* parent, f32 x, f32 y, const J2DGrafContext* p_grafCtx) {
+    countPane(placedPanes);
+    const JGeometry::TVec2<f32> corner = mGlobalBounds.i;
+    Mtx matrix;
+    MTXCopy(mGlobalMtx, matrix);
+    if (parent != NULL) {
+        placeUnder(parent, p_grafCtx);
+    } else {
+        placeRoot(x, y, p_grafCtx);
+    }
+    return std::memcmp(&corner, &mGlobalBounds.i, sizeof(corner)) != 0 ||
+           std::memcmp(matrix, mGlobalMtx, sizeof(matrix)) != 0;
+}
+
+#if !defined(__3DS__) || defined(DUSK_GAME_DIAGNOSTICS)
+// Every place below this pane worked out again, against the one the walk left.
+void J2DPane::checkPlaces(const J2DGrafContext* p_grafCtx) {
+    for (JSUTree<J2DPane>* tree = mPaneTree.getFirstChild(); tree != NULL; tree = tree->getNextChild()) {
+        J2DPane* const child = tree->getObject();
+        if (!child->mBounds.isValid() || (child->mPlaceMarks & (markPlace | markRest)) != 0) {
+            continue;  // not placed by this walk, nor what is below it
+        }
+        const JGeometry::TBox2<f32> bounds = child->mGlobalBounds;
+        Mtx matrix;
+        MTXCopy(child->mGlobalMtx, matrix);
+        child->placeUnder(this, p_grafCtx);
+        countPane(checkedPanes);
+        if (std::memcmp(&bounds, &child->mGlobalBounds, sizeof(bounds)) != 0 ||
+            std::memcmp(matrix, child->mGlobalMtx, sizeof(matrix)) != 0) {
+            if (paneCount[differentPanes] == 0) {
+                OS_REPORT("J2DPane: %08x%08x was not placed again\n", u32(child->mInfoTag >> 32), u32(child->mInfoTag));
+            }
+            countPane(differentPanes);
+        }
+        child->checkPlaces(p_grafCtx);
+    }
+}
+#endif
+#endif
+
 void J2DPane::draw(f32 x, f32 y, J2DGrafContext const* p_grafCtx, bool isOrthoGraf, bool param_4) {
+#if defined(DUSK_PICA_GAME_DRAW)
+#if !defined(__3DS__) || defined(DUSK_GAME_DIAGNOSTICS)
+    if (paneWalk != wholeWalk)
+#endif
+    {
+        Walk state = {p_grafCtx, *p_grafCtx, isOrthoGraf && p_grafCtx->getGrafType() == 1};
+        // Drawn without the panes above it, it may stand where none told it.
+        walk(state, x, y, param_4, true);
+#if !defined(__3DS__) || defined(DUSK_GAME_DIAGNOSTICS)
+        if (paneWalk == checkedWalk && mBounds.isValid()) {
+            checkPlaces(p_grafCtx);
+        }
+#endif
+        return;
+    }
+#endif
 #if defined(DUSK_TARGET_3DS)
     // Hidden by an ancestor: nothing of this pane can be drawn, and nothing
     // of it is measured (the ancestor's own bytes say so).
@@ -272,55 +530,13 @@ void J2DPane::draw(f32 x, f32 y, J2DGrafContext const* p_grafCtx, bool isOrthoGr
     }
 
     if (mBounds.isValid()) {
-        mGlobalBounds = mBounds;
-
-        mGlobalBounds.addPos(JGeometry::TVec2<f32>(mTranslateX, mTranslateY));
-
         if (param_4) {
             mClipRect = mBounds;
             rewriteAlpha();
         }
 
         if (parent != NULL) {
-            mGlobalBounds.addPos(JGeometry::TVec2<f32>(parent->mGlobalBounds.i.x - parent->mBounds.i.x, parent->mGlobalBounds.i.y - parent->mBounds.i.y));
-#if !PLATFORM_GCN
-#if defined(DUSK_TARGET_3DS)
-            // The widescreen scale below multiplies the first row; it is
-            // undone after the concatenation. The desktop code kept the first
-            // column ([1][0] and [2][0], never scaled) and left [0][1] and
-            // [0][2] scaled, so a rotated or sheared n_43 pane took the scale
-            // again in every draw: its matrix drifted from picture to picture
-            // (the screen-tape verify mode caught its recordings differing
-            // under an equal fingerprint). The first row is kept here.
-            f32 f28 = mPositionMtx[0][0];
-            f32 f27 = mPositionMtx[0][1];
-            f32 f26 = mPositionMtx[0][2];
-#else
-            f32 f28 = mPositionMtx[0][0];
-            f32 f27 = mPositionMtx[1][0];
-            f32 f26 = mPositionMtx[2][0];
-#endif
-            if (getUserInfo() == 'n_43' && p_grafCtx->getGrafType() == 1) {
-                JGeometry::TBox2<f32>* bounds = ((J2DOrthoGraph*)p_grafCtx)->getBounds();
-                const JGeometry::TBox2<f32>* ortho = ((J2DOrthoGraph*)p_grafCtx)->getOrtho();
-                f32 f31 = 608.0f / (ortho->f.x - ortho->i.x);
-                mPositionMtx[0][0] *= f31;
-                mPositionMtx[0][1] *= f31;
-                mPositionMtx[0][2] *= f31;
-            }
-#endif
-            MTXConcat(parent->mGlobalMtx, mPositionMtx, mGlobalMtx);
-#if !PLATFORM_GCN
-#if defined(DUSK_TARGET_3DS)
-            mPositionMtx[0][0] = f28;
-            mPositionMtx[0][1] = f27;
-            mPositionMtx[0][2] = f26;
-#else
-            mPositionMtx[0][0] = f28;
-            mPositionMtx[1][0] = f27;
-            mPositionMtx[2][0] = f26;
-#endif
-#endif
+            placeUnder(parent, p_grafCtx);
 
             if (param_4) {
                 if (isOrthoGraf) {
@@ -334,27 +550,9 @@ void J2DPane::draw(f32 x, f32 y, J2DGrafContext const* p_grafCtx, bool isOrthoGr
                 }
             }
         } else {
-#if !PLATFORM_GCN
-            f32 f25 = mScaleX;
-            f32 f24 = mTranslateX;
-            if (getUserInfo() != 'n_43' && p_grafCtx->getGrafType() == 1) {
-                JGeometry::TBox2<f32>* bounds = ((J2DOrthoGraph*)p_grafCtx)->getBounds();
-                const JGeometry::TBox2<f32>* ortho = ((J2DOrthoGraph*)p_grafCtx)->getOrtho();
-                f32 f30 = (ortho->f.x - ortho->i.x) / 608.0f;
-                f32 f29 = 304.0f;
-                mScaleX *= f30;
-                mTranslateX = f30 * (mTranslateX - f29) + f29;
-            }
-#endif
-            mGlobalBounds.addPos(JGeometry::TVec2<f32>(x, y));
-            makeMatrix(mTranslateX + x, mTranslateY + y);
-            MTXCopy(mPositionMtx, mGlobalMtx);
+            placeRoot(x, y, p_grafCtx);
             mClipRect = mGlobalBounds;
             mColorAlpha = mAlpha;
-#if !PLATFORM_GCN
-            mScaleX = f25;
-            mTranslateX = f24;
-#endif
         }
 
 #if defined(DUSK_TARGET_3DS)
@@ -373,7 +571,11 @@ void J2DPane::draw(f32 x, f32 y, J2DGrafContext const* p_grafCtx, bool isOrthoGr
                 tmpGraf.scissor(scissorBounds);
                 tmpGraf.setScissor();
             }
+#if defined(DUSK_PICA_GAME_DRAW)
+            j2dnative::noteCull(u8(mCullMode));
+#else
             GXSetCullMode((GXCullMode)mCullMode);
+#endif
 #if defined(DUSK_TARGET_3DS)
             static const auto selfIndex = dusk::native::registerGxNamedProfile("j2d.drawSelf");
             dusk::native::GxNamedProfileScope selfScope(selfIndex);
@@ -449,6 +651,7 @@ void J2DPane::place(JGeometry::TBox2<f32> const& box) {
         }
     }
     mBounds = tmpBox;
+    notePlace(markPlace | markRest);
 
     J2DPane* parent = getParentPane();
     if (parent != NULL) {
@@ -568,9 +771,15 @@ bool J2DPane::isUsed(const ResFONT* p_font) {
 }
 
 void J2DPane::makeMatrix(f32 param_0, f32 param_1, f32 param_2, f32 param_3) {
+    buildMatrix(param_0, param_1, param_2, param_3);
+    notePlace(markPlace);
+}
+
+void J2DPane::buildMatrix(f32 param_0, f32 param_1, f32 param_2, f32 param_3) {
     f32 tmpX = mRotateOffsetX - param_2;
     f32 tmpY = mRotateOffsetY - param_3;
 #if defined(DUSK_TARGET_3DS)
+    mMtxStale = false; // the last matrix written is the pane's, whoever asked for it
     if (mRotateX == 0.0f && mRotateY == 0.0f && mRotateZ == 0.0f) {
         const f32 pivotX = -tmpX * mScaleX;
         const f32 pivotY = -tmpY * mScaleY;

@@ -4,7 +4,7 @@
 // the btk/brk files beside them.
 #pragma once
 #include "model_prep_bmd.hpp"
-#include "../../Source/platforms/3ds/runtime/disc.hpp"
+#include "disc_image.hpp"
 #include "../../Source/platforms/3ds/runtime/resource_archive.hpp"
 #include <functional>
 #include <set>
@@ -22,9 +22,9 @@ struct RoomModel {
     bool hasBtk = false, hasBrk = false;
 };
 
-inline bool readDiscFile(dusk::native::Disc& disc, std::uint32_t index, Bytes& out) {
-    dusk::native::DiscFile file;
-    if (disc.openFile(index, file) != dusk::native::DiscFileStatus::ready) return false;
+inline bool readDiscFile(dusk::native::DiscImage& disc, std::uint32_t index, Bytes& out) {
+    dusk::native::DiscImageFile file;
+    if (disc.openFile(index, file) != dusk::native::DiscImageFileStatus::ready) return false;
     out.resize(file.size());
     return !file.size() || disc.readFile(file, 0, out.data(), out.size());
 }
@@ -65,18 +65,18 @@ inline void animationNames(const Bytes& f, std::set<std::string>& names) {
 }
 
 // Calls visit for every room model; returns false on a disc error.
-inline bool walkRoomModels(dusk::native::Disc& disc, const std::function<void(RoomModel&)>& visit,
+inline bool walkRoomModels(dusk::native::DiscImage& disc, const std::function<void(RoomModel&)>& visit,
                            unsigned& archives) {
     using namespace dusk::native;
-    DiscDirectory stages;
-    if (disc.findDirectory("/res/Stage", stages) != DiscFileStatus::ready) return false;
-    DiscDirectoryEntry stageEntry;
-    while (disc.readDirectory(stages, stageEntry) == DiscFileStatus::ready) {
+    DiscImageDirectory stages;
+    if (disc.findDirectory("/res/Stage", stages) != DiscImageFileStatus::ready) return false;
+    DiscImageDirectoryEntry stageEntry;
+    while (disc.readDirectory(stages, stageEntry) == DiscImageFileStatus::ready) {
         if (!stageEntry.directory) continue;
-        DiscDirectory dir;
-        if (disc.openDirectory(stageEntry.index, dir) != DiscFileStatus::ready) return false;
-        DiscDirectoryEntry e;
-        while (disc.readDirectory(dir, e) == DiscFileStatus::ready) {
+        DiscImageDirectory dir;
+        if (disc.openDirectory(stageEntry.index, dir) != DiscImageFileStatus::ready) return false;
+        DiscImageDirectoryEntry e;
+        while (disc.readDirectory(dir, e) == DiscImageFileStatus::ready) {
             if (e.directory) continue;
             const std::string name = e.name.data();
             unsigned room = 0;
@@ -173,15 +173,15 @@ inline void classifyModels(const std::string& path, Bytes& data, int depth,
                            const std::function<void(const std::string&, const Bytes&)>& visit) {
     classifyModelsInFolders(path, data, depth, [&](const std::string& p, const Bytes& b, std::uint32_t) { visit(p, b); });
 }
-inline bool walkAllModelsInFolders(dusk::native::Disc& disc, dusk::native::DiscDirectory& dir, const std::string& prefix,
+inline bool walkAllModelsInFolders(dusk::native::DiscImage& disc, dusk::native::DiscImageDirectory& dir, const std::string& prefix,
                                    const ModelInFolderVisit& visit) {
     using namespace dusk::native;
-    DiscDirectoryEntry e;
-    while (disc.readDirectory(dir, e) == DiscFileStatus::ready) {
+    DiscImageDirectoryEntry e;
+    while (disc.readDirectory(dir, e) == DiscImageFileStatus::ready) {
         const std::string path = prefix + "/" + e.name.data();
         if (e.directory) {
-            DiscDirectory child;
-            if (disc.openDirectory(e.index, child) != DiscFileStatus::ready || !walkAllModelsInFolders(disc, child, path, visit))
+            DiscImageDirectory child;
+            if (disc.openDirectory(e.index, child) != DiscImageFileStatus::ready || !walkAllModelsInFolders(disc, child, path, visit))
                 return false;
             continue;
         }
@@ -191,7 +191,7 @@ inline bool walkAllModelsInFolders(dusk::native::Disc& disc, dusk::native::DiscD
     }
     return true;
 }
-inline bool walkAllModels(dusk::native::Disc& disc, dusk::native::DiscDirectory& dir, const std::string& prefix,
+inline bool walkAllModels(dusk::native::DiscImage& disc, dusk::native::DiscImageDirectory& dir, const std::string& prefix,
                           const std::function<void(const std::string&, const Bytes&)>& visit) {
     return walkAllModelsInFolders(disc, dir, prefix, [&](const std::string& p, const Bytes& b, std::uint32_t) { visit(p, b); });
 }

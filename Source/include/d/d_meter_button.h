@@ -5,6 +5,9 @@
 #include "JSystem/J2DGraph/J2DScreen.h"
 #include "JSystem/J2DGraph/J2DTextBox.h"
 #include "d/d_drawlist.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "d/d_kept_heap.h"
+#endif
 
 class CPaneMgr;
 class dMsgString_c;
@@ -46,6 +49,13 @@ public:
     };
 
     dMeterButton_c();
+#if defined(DUSK_PICA_GAME_DRAW)
+    // For dMeterButtonKeep_c: what is the same in every prompt, then the rest.
+    enum EFixedPart { FIXED_PART_e };
+    explicit dMeterButton_c(EFixedPart);
+    void open(JKRHeap* i_heap);
+    void close();
+#endif
     int _create();
     int _execute(u32, bool, bool, bool, bool, bool, bool, bool, bool, bool, bool,
                                  bool, bool, bool, bool, bool, bool, bool, bool, bool, bool, bool,
@@ -74,7 +84,10 @@ public:
     bool alphaAnimeButtonNunC(u32, bool);
     bool alphaAnimeButtonBin(u32, bool);
     void screenInitButton();
+    void openButton();
     void screenInitText();
+    void removeText();
+    void removeMessage();
     void updateButton();
     void updateText(u32);
     void setAlphaButtonAAnimeMin();
@@ -348,5 +361,25 @@ public:
     u16 mBlinkButton = 0;
 #endif
 };
+
+#if defined(DUSK_PICA_GAME_DRAW)
+// The meter's prompt, made once with the meter, under the loading curtain, and
+// opened again and again. The original makes it anew every time, about three
+// times a room: 14 ms of one tick on the New 3DS (live tests), for
+// panes, materials and 21 images from ARAM that are the same every time. Here
+// opening puts the new prompt back as it was made and does what depends on the
+// moment.
+class dMeterButtonKeep_c {
+public:
+    void build();
+    dMeterButton_c* open(JKRHeap* i_heap);  // NULL: make one as the original does
+    bool close(dMeterButton_c* i_button);   // false: made as the original does, delete it
+    void release();
+
+private:
+    dKeptHeap_c mHeap;
+    dMeterButton_c* mpButton;  // NULL: none is kept
+};
+#endif
 
 #endif /* D_METER_D_METER_BUTTON_H */

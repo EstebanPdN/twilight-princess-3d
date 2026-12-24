@@ -4,7 +4,10 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <span>
+#include "stereo.hpp"
+#include "stereo_math.hpp"
 
 namespace dusk::native::gx::resident_cull {
 
@@ -24,6 +27,21 @@ using Uniform = std::array<float, 4>;
 struct Box {
     float center[3], extent[3];
 };
+
+// A box can only be outside if its centre is outside. Compute the support
+// radius and rounding allowance only for planes that can reject it.
+inline bool coarseOutside(const float (&plane)[4], const Box& box) {
+    const float x = plane[0] * box.center[0];
+    const float y = plane[1] * box.center[1];
+    const float z = plane[2] * box.center[2];
+    const float center = x + y + z + plane[3];
+    if (center <= 0.f) return false;
+    const float reach = std::fabs(plane[0]) * box.extent[0] +
+                        std::fabs(plane[1]) * box.extent[1] +
+                        std::fabs(plane[2]) * box.extent[2];
+    const float scale = std::fabs(x) + std::fabs(y) + std::fabs(z) + std::fabs(plane[3]) + reach;
+    return center - reach > scale * (1.f / 1024.f);
+}
 
 struct MatrixBox {
     Box box;
@@ -96,7 +114,31 @@ using Planes = std::array<Plane, 5>;
 inline constexpr unsigned sidePlanes = 0xf;
 inline constexpr unsigned allPlanes = 0x1f;
 
-inline bool makePlanes(std::span<const Uniform> uniforms, unsigned row, unsigned mask, Planes& planes) {
+// Both eyes consume the same index ranges. For visible w>0 the left
+// projection y'=y+t(w-d), t,d>=0, can bring y>w back by at most t*d
+// or y<-w back by at most t*w. Widen just those two half-spaces. This
+// covers triangles crossing the convergence depth with a single box test.
+struct EyePadding {
+    float offset{}, slope{};
+    bool operator==(const EyePadding&) const = default;
+    void extend(float* positive, float* negative, const float* w) const {
+        positive[3]-=offset;
+        for(unsigned j=0;j<4;++j)negative[j]-=slope*w[j];
+    }
+};
+
+// The same list supplies both views, including both passes of rigid
+// vertex fog. The projection alone determines whether stereo shifts it.
+inline EyePadding projectionPadding(const Uniform& w,stereo::Eye eye){
+    if(!stereo::perspective({w[0],w[1],w[2],w[3]}))return {};
+    return {eye.separation*eye.convergence,eye.separation};
+}
+inline EyePadding currentPadding(const Uniform& w){
+    return stereo::frameActive()?projectionPadding(w,stereo::eye()):EyePadding{};
+}
+
+inline bool makePlanes(std::span<const Uniform> uniforms, unsigned row, unsigned mask, Planes& planes,
+                       EyePadding pad={}) {
     if (uniforms.size() < 10 || row > uniforms.size() - 3) return false;
     const auto matrices = uniforms.subspan(row, 3);
     const auto projection = uniforms.subspan(6, 4);
@@ -127,9 +169,41 @@ inline bool makePlanes(std::span<const Uniform> uniforms, unsigned row, unsigned
             planes[i].magnitude[j] = clip[i / 2].magnitude[j] + clip[3].magnitude[j];
         }
     }
+    if(pad.slope){
+        pad.extend(planes[2].coeff.data(),planes[3].coeff.data(),clip[3].coeff.data());
+        planes[2].magnitude[3]+=pad.offset;
+        for(unsigned j=0;j<4;++j)planes[3].magnitude[j]+=pad.slope*clip[3].magnitude[j];
+    }
     if (mask & 0x10) planes[4] = clip[2];
     return true;
 }
+
+// Interleaved runs can revisit a bone after a different bone or a mixed
+// triangle. All runs of this draw see the same projection and palette.
+template<unsigned Rows, unsigned Matrices>
+struct DrawPlaneCache {
+    static_assert(Matrices <= 254);
+    std::array<std::uint8_t, Rows> slots{};
+    std::array<Planes, Matrices> planes;
+    unsigned count{}, reused{};
+    EyePadding padding{};
+
+    const Planes* find(std::span<const Uniform> uniforms, unsigned row, unsigned mask) {
+        if (row >= Rows) return nullptr;
+        auto& slot = slots[row];
+        if (slot > 1) {
+            ++reused;
+            return &planes[slot - 2];
+        }
+        if (slot == 1 || count == Matrices) return nullptr;
+        if (!makePlanes(uniforms, row, mask, planes[count], padding)) {
+            slot = 1;
+            return nullptr;
+        }
+        slot = count + 2;
+        return &planes[count++];
+    }
+};
 
 struct Classification {
     unsigned outside{}, crossing{};
@@ -159,13 +233,13 @@ inline Classification classify(const Planes& planes, const Box& box, unsigned ma
     return result;
 }
 
-inline bool outsidePalette(std::span<const Uniform> uniforms, std::span<const MatrixBox> boxes, unsigned mask) {
+inline bool outsidePalette(std::span<const Uniform> uniforms, std::span<const MatrixBox> boxes, unsigned mask, EyePadding pad={}) {
     if (boxes.empty()) return false;
     // A triangle can join vertices from different matrices. All rows must
     // exclude their vertices on one common plane to leave the list out.
     for (const auto& [box, row] : boxes) {
         Planes planes;
-        if (!makePlanes(uniforms, row, mask, planes)) return false;
+        if (!makePlanes(uniforms, row, mask, planes, pad)) return false;
         mask = classify(planes, box, mask).outside;
         if (!mask) return false;
     }
@@ -266,6 +340,35 @@ inline constexpr unsigned mixedRows = ~0u;
 struct PaletteRun {
     MatrixBox bound;
     unsigned end;
+};
+
+// A repeated list uses the same clip decision if its position transforms and
+// projection agree bit for bit. Lighting and TEV rows do not enter the test.
+struct PaletteClipInputs {
+    std::array<std::uint8_t,94> rows;
+    std::array<Uniform,94> values;
+    unsigned count{};
+
+    void save(std::span<const PaletteRun> runs,const std::array<Uniform,94>& uniforms) {
+        std::array<bool,94> used{};
+        for(unsigned n=6;n<10;++n) used[n]=true;
+        for(const auto& run:runs){
+            const auto row=run.bound.row;
+            if(row+std::uint64_t(3)<=used.size())
+                for(unsigned n=row;n<row+3;++n) used[n]=true;
+        }
+        count=0;
+        for(unsigned n=0;n<used.size();++n) if(used[n]){
+            rows[count]=n;
+            values[count++]=uniforms[n];
+        }
+    }
+
+    bool matches(const std::array<Uniform,94>& uniforms) const {
+        for(unsigned n=0;n<count;++n)
+            if(std::memcmp(&values[n],&uniforms[rows[n]],sizeof(Uniform)))return false;
+        return count!=0;
+    }
 };
 
 template<class Vertex>

@@ -38,6 +38,24 @@ public:
     /* 0x383 */ u8 Material_use_fg;
     /* 0x384 */ u8 field_0x384;
     /* 0x385 */ u8 field_0x385;
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The native painter reads the lights through this record, after every
+    // actor has drawn. An actor that sets it again for its next model
+    // (daB_YO_c::draw: the room 0x10, Blizzeta 0) would light the first one
+    // like the last, so the models of such a record keep their own values
+    // (J3DNativeValues.h). `picture`: the paint serial, marked so that a new
+    // record (zero) never looks taken.
+    static u8 nativePicture(u32 serial) { return 0x80 | (serial & 0x7F); }
+    void nativeSet(u32 serial) {
+        if (mNativeTaken == nativePicture(serial)) mNativeSetAgain = 1;
+    }
+    bool nativeTake(u32 serial) {
+        mNativeTaken = nativePicture(serial);
+        return mNativeSetAgain != 0;
+    }
+    /* 0x386 */ u8 mNativeTaken;
+    /* 0x387 */ u8 mNativeSetAgain;
+#endif
 };  // Size = 0x388
 
 STATIC_ASSERT(sizeof(dKy_tevstr_c) == 0x388);

@@ -405,23 +405,24 @@ bool CPaneMgr::colorAnime(s16 anmTimer, JUtility::TColor startBlack, JUtility::T
 #endif
 }
 
-Vec CPaneMgr::getGlobalVtx(J2DPane* p_pane, Mtx* param_1, u8 param_2, bool param_3,
-                                s16 param_4) {
-    Mtx m;
-    MtxP mp = (MtxP)param_1;
+// The matrix of a pane over the whole screen. The original took it from
+// getGlobalVtx of the pane above, which also worked out a corner nobody read.
+static void getGlobalMtx(J2DPane* p_pane, MtxP o_mtx) {
     J2DPane* parent = p_pane->getParentPane();
-
-    J2DOrthoGraph ortho(0.0f, 0.0f, FB_WIDTH, FB_HEIGHT, -1.0f, 1.0f);
-    ortho.setOrtho(mDoGph_gInf_c::getMinXF(), mDoGph_gInf_c::getMinYF(), mDoGph_gInf_c::getWidthF(), mDoGph_gInf_c::getHeightF(), -1.0f, 1.0f);
-
     if (parent != NULL) {
-        getGlobalVtx(parent, param_1, param_2, param_3, param_4);
-        MTXCopy(*param_1, m);
-        MTXConcat(m, *p_pane->getMtx(), *param_1);
+        Mtx m;
+        getGlobalMtx(parent, m);
+        MTXConcat(m, *p_pane->getMtx(), o_mtx);
     } else {
         p_pane->calcMtx();
-        MTXCopy(*p_pane->getMtx(), *param_1);
+        MTXCopy(*p_pane->getMtx(), o_mtx);
     }
+}
+
+Vec CPaneMgr::getGlobalVtx(J2DPane* p_pane, Mtx* param_1, u8 param_2, bool param_3,
+                                s16 param_4) {
+    MtxP mp = (MtxP)param_1;
+    getGlobalMtx(p_pane, mp);
 
     Vec outVec;
     if (param_2 >= 4) {
@@ -463,12 +464,11 @@ JGeometry::TBox2<f32>* CPaneMgr::getBounds(J2DPane* p_pane) {
     
     J2DPane* parent = p_pane->getParentPane();
     if (parent != NULL) {
-        JGeometry::TBox2<f32>* parentBounds = getBounds(parent);
-        f32 y = parentBounds->i.y;
+        // One call. The original asks for x and y apart, which doubles the calls
+        // at every level: 200 to 300 a picture for the HUD's button texts.
+        const JGeometry::TVec2<f32> corner = getBounds(parent)->i;
 
-        JGeometry::TBox2<f32>* parentBounds2 = getBounds(parent);
-
-        bounds.addPos(JGeometry::TVec2<f32>(parentBounds2->i.x, y));
+        bounds.addPos(corner);
     }
 
     f32 transX = -p_pane->getTranslateX();

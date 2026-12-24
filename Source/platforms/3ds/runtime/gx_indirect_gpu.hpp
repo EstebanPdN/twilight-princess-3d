@@ -19,8 +19,8 @@
 //    Default since Alpha 8: indirectConstantEveryWarp, every warp. The
 //    Alpha 7 console run drew 5,000-9,500 warped water vertices a picture on
 //    the CPU route in the Lakebed and Lake Hylia (107-189 ms of a picture);
-//    164,902 of its 190,985 refused plans were refused for D alone. The
-//    owner accepts water without the moving distortion (2026-11-17).
+//    164,902 of its 190,985 refused plans were refused for D
+//    alone. Water without the moving distortion is the accepted price.
 //  0 exact plans only (the Alpha 7 default): every warp has D = 0 (its map
 //    is uniform over the levels the vertex sampler reads), or the CPU route
 //    already leaves it out (a texture shared by two warps), and no unit is
@@ -30,7 +30,7 @@
 //    Other warps keep the CPU route and their animation.
 //  negative: off, every warped draw on the CPU route (Alpha 7 wave 1).
 //
-// Alpha 9: the constant is no longer the whole warp. planVertexWarp adds what
+// The constant is no longer the whole warp. planVertexWarp adds what
 // the map gives each vertex beyond its mean, sampled by the decoder and
 // carried in the record's second texture coordinate (RigidVertexPlan::
 // vertexWarp), so a warped unit gets the coordinates the CPU vertex route
@@ -81,7 +81,7 @@ inline bool computeIndirectImageStats(const Texture& t,IndirectImageStats& out){
         std::uint64_t start=entry::active()?gxProfileTick():0;
         ~Profile(){
             if(!start)return;
-            const unsigned thread=entry::gameThread?0:1;
+            const unsigned thread=entry::stack.gameThread?0:1;
             entry::add(entry::indirectStatsTicks[thread],std::uint32_t(gxProfileTick()-start));
             entry::add(entry::indirectStatsCalls[thread],1);
         }
@@ -290,7 +290,7 @@ inline bool planIndirectConstant(const CommandRegisters& r,const MaterialState& 
         int first=-1;bool plain=false;
         for(unsigned stage=0;stage<original.stageCount;++stage){
             const auto& s=original.stages[stage];
-            if(!s.textureEnabled||s.texture!=binding.map||s.coordinate!=binding.coordinate)continue;
+            if(s.texture!=binding.map||s.coordinate!=binding.coordinate||!samplesTevTexture(s))continue;
             if(first>=0&&indirect.stages[first].state!=indirect.stages[stage].state){
                 if(!allowSharedPlain)return refuse(IndirectConstantRefusal::shared);
                 plain=out.sharedPlain=true;
@@ -372,7 +372,7 @@ inline bool applyIndirectConstant(RigidVertexPlan& p,const IndirectConstantPlan&
 inline bool indirectConstantPerPixel(const RigidVertexPlan& p){
     return p.multiTexture&&p.multiProjected&&p.uniforms[multiUnitRow(0)+3][2]>0;
 }
-// The per-vertex part of the warps (Alpha 9). SD switch vertex-warp-off.txt:
+// The per-vertex part of the warps. SD switch vertex-warp-off.txt:
 // off, a warp is its constant offset alone, as in Alpha 8.
 inline bool vertexWarpEnabled{true};
 enum class VertexWarpRefusal : std::uint8_t {
@@ -605,6 +605,12 @@ inline void reportIndirectConstant(void(*sink)(const char*)){
             n(R::texture),n(R::units),n(R::projected),static_cast<unsigned long long>(indirectStatsCache.scans),
             static_cast<unsigned long long>(indirectStatsCache.hits));
         sink(line);
+        if(warpRecords){
+            std::snprintf(line,sizeof(line),"Native resident warp records=%llu replays=%llu refused=%llu probes=%llu\n",
+                static_cast<unsigned long long>(warpRecords),static_cast<unsigned long long>(warpReplays),
+                static_cast<unsigned long long>(warpReplayMisses),static_cast<unsigned long long>(warpProbes));
+            sink(line);
+        }
         {const auto& w=vertexWarpCounters;using W=VertexWarpRefusal;
          auto refused=[&](W why){return static_cast<unsigned long long>(w.refused[unsigned(why)]);};
          std::snprintf(line,sizeof(line),"Native vertex warps (%s): planned=%llu draws=%llu vertices=%llu without floats=%llu copied=%llu units=%llu "

@@ -1,8 +1,30 @@
 cmake_minimum_required(VERSION 3.25)
-project(dusklight_native_3ds LANGUAGES C CXX)
+project(dusklight_native_3ds LANGUAGES C CXX ASM)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+option(DUSK_EXPERIMENT_GC_SECTIONS "Request section garbage collection explicitly at link" OFF)
+option(DUSK_EXPERIMENT_HOT_OPT "Build J3D at -O3 and align hot GX stream/processor loops" OFF)
+option(DUSK_EXPERIMENT_MATH_LTO "Use LTO within the native matrix and vector library" OFF)
+option(DUSK_EXPERIMENT_HOT_ORDER "Place selected hot GX and J3D sections together at link" OFF)
+# Profile-guided optimization from a console run (runtime/pgo.hpp; the block
+# after DUSK_PICA_GAME_DRAW below).
+set(DUSK_PGO "" CACHE STRING "Profile-guided optimization: empty, generate or use")
+set_property(CACHE DUSK_PGO PROPERTY STRINGS "" generate use)
+if(DUSK_PGO AND NOT DUSK_PGO STREQUAL "generate" AND NOT DUSK_PGO STREQUAL "use")
+    message(FATAL_ERROR "DUSK_PGO is '${DUSK_PGO}': leave it empty or give generate or use")
+endif()
+# The full native PICA build (DUSK_GAME_STARTUP with DUSK_PICA_GAME_DRAW):
+# the game draws only through the native engine (native/game_draw_api.hpp),
+# so none of the GX translator is compiled or linked: no display-list
+# library, no GX entry points, no second painter, no GX worker.
+option(DUSK_GAME_STARTUP "Run original machine/process startup and game loop" OFF)
+option(DUSK_PICA_GAME_DRAW "Use native PICA draws for original game model packets (experimental)" OFF)
+set(DUSK_NATIVE_ONLY OFF)
+if(DUSK_GAME_STARTUP AND DUSK_PICA_GAME_DRAW)
+    set(DUSK_NATIVE_ONLY ON)
+    message(STATUS "Native PICA build: the GX translator is left out")
+endif()
 # Enums are int-sized, as the game code assumes (its GameCube original and the
 # PC port): it reads enums out of file data and keeps out-of-range values in
 # them. devkitARM defaults to -fshort-enums, which made every such read zero
@@ -11,6 +33,13 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # mirrors their few structs whose layout differs.
 add_compile_options(-fno-short-enums)
 add_link_options(-Wl,--no-enum-size-warning)
+# What an object's memory holds before its constructor and after its destructor
+# stays: the game writes to actors before it constructs them in place
+# (daKytag09_Create reads the kind of the Twilight's curtain and then calls
+# fopAcM_ct) and goes on using memory whose object it destroyed. GCC takes the
+# C++ rule that such values are nothing, and drops the writes; the GameCube's
+# compiler and clang do not. Tools/3ds/test_object_lifetimes.py.
+add_compile_options(-fno-lifetime-dse)
 get_filename_component(DUSK_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 get_filename_component(WORKSPACE "${DUSK_ROOT}/.." ABSOLUTE)
 set(DEVKITPRO "/opt/devkitpro" CACHE PATH "Existing devkitPro installation")
@@ -44,6 +73,17 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native_scene_rigid_shader
     COMMAND "${CMAKE_COMMAND}" "-DINPUT=${CMAKE_CURRENT_BINARY_DIR}/native_scene_rigid.shbin"
         "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/native_scene_rigid_shader.cpp" -DSYMBOL=native_scene_rigid_shader -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_shader.cmake"
     DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/native_scene_rigid.shbin" embed_shader.cmake VERBATIM)
+# Camera-facing quads built by the vertex unit (native/billboards.hpp,
+# renderer.cpp drawBillboards): every build.
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native_billboard.shbin"
+    COMMAND "${PICASSO}" -o "${CMAKE_CURRENT_BINARY_DIR}/native_billboard.shbin.unchecked" "${CMAKE_CURRENT_SOURCE_DIR}/native/billboard.v.pica"
+    COMMAND "${DUSK_SHADER_PYTHON}" -I "${DUSK_SHADER_CHECK}" "${CMAKE_CURRENT_BINARY_DIR}/native_billboard.shbin.unchecked"
+    COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_BINARY_DIR}/native_billboard.shbin.unchecked" "${CMAKE_CURRENT_BINARY_DIR}/native_billboard.shbin"
+    DEPENDS "${DUSK_SHADER_CHECK}" native/billboard.v.pica VERBATIM)
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native_billboard_shader.cpp"
+    COMMAND "${CMAKE_COMMAND}" "-DINPUT=${CMAKE_CURRENT_BINARY_DIR}/native_billboard.shbin"
+        "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/native_billboard_shader.cpp" -DSYMBOL=native_billboard_shader -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_shader.cmake"
+    DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/native_billboard.shbin" embed_shader.cmake VERBATIM)
 foreach(native_variant IN ITEMS uv rigid_uv projective rigid_projective)
     add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native_scene_${native_variant}.shbin"
         COMMAND "${PICASSO}" -o "${CMAKE_CURRENT_BINARY_DIR}/native_scene_${native_variant}.shbin.unchecked"
@@ -58,12 +98,16 @@ foreach(native_variant IN ITEMS uv rigid_uv projective rigid_projective)
         DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/native_scene_${native_variant}.shbin" embed_shader.cmake VERBATIM)
 endforeach()
 add_library(dusk_pica_engine STATIC EXCLUDE_FROM_ALL
-    native/contracts.cpp native/renderer.cpp native/quad_batch.cpp native/pack.cpp native/texture_pack.cpp native/material_pack.cpp native/model.cpp native/model_plan.cpp native/scene.cpp native/pose.cpp native/game_draw.cpp native/game_source.cpp native/asset_pack.cpp native/game_assets.cpp native/camera.cpp
+    native/contracts.cpp native/renderer.cpp native/quad_batch.cpp native/pack.cpp native/texture_pack.cpp native/material_pack.cpp native/model.cpp native/model_plan.cpp native/scene.cpp native/pose.cpp native/game_draw.cpp native/game_source.cpp native/asset_pack.cpp native/game_assets.cpp native/model_loader.cpp native/camera.cpp native/foliage.cpp native/sky.cpp native/source_material.cpp native/flat_programs.cpp native/look_bank.cpp native/image_bank.cpp native/image_pack.cpp native/image_cache.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/native_scene_shader.cpp" "${CMAKE_CURRENT_BINARY_DIR}/native_scene_rigid_shader.cpp"
     "${CMAKE_CURRENT_BINARY_DIR}/native_scene_uv_shader.cpp" "${CMAKE_CURRENT_BINARY_DIR}/native_scene_rigid_uv_shader.cpp"
-    "${CMAKE_CURRENT_BINARY_DIR}/native_scene_projective_shader.cpp" "${CMAKE_CURRENT_BINARY_DIR}/native_scene_rigid_projective_shader.cpp")
+    "${CMAKE_CURRENT_BINARY_DIR}/native_scene_projective_shader.cpp" "${CMAKE_CURRENT_BINARY_DIR}/native_scene_rigid_projective_shader.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/native_billboard_shader.cpp")
 target_include_directories(dusk_pica_engine PRIVATE "${DEVKITPRO}/libctru/include")
-target_compile_options(dusk_pica_engine PRIVATE -O2 -ffunction-sections -fdata-sections
+# -fno-strict-aliasing, as every other file of the image: the engine compares
+# and copies rows of floats, textures and colour stages as words. Without it
+# the guided build drew the plants white (I-BUILD-13).
+target_compile_options(dusk_pica_engine PRIVATE -O2 -ffunction-sections -fdata-sections -fno-strict-aliasing
     -Wall -Wextra -Werror -fno-exceptions -fno-rtti -fstack-usage)
 
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/preview.shbin"
@@ -120,23 +164,35 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gx_caster_shader.cpp"
         "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/gx_caster_shader.cpp" -DSYMBOL=gx_caster_shader -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_shader.cmake"
     DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/gx_caster.shbin" embed_shader.cmake VERBATIM)
 
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native_screen_pass.shbin"
+    COMMAND "${PICASSO}" -o "${CMAKE_CURRENT_BINARY_DIR}/native_screen_pass.shbin.unchecked" "${CMAKE_CURRENT_SOURCE_DIR}/native_screen_pass.v.pica"
+    COMMAND "${DUSK_SHADER_PYTHON}" -I "${DUSK_SHADER_CHECK}" "${CMAKE_CURRENT_BINARY_DIR}/native_screen_pass.shbin.unchecked"
+    COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_BINARY_DIR}/native_screen_pass.shbin.unchecked" "${CMAKE_CURRENT_BINARY_DIR}/native_screen_pass.shbin"
+    DEPENDS "${DUSK_SHADER_CHECK}" native_screen_pass.v.pica VERBATIM)
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native_screen_pass_shader.cpp"
+    COMMAND "${CMAKE_COMMAND}" "-DINPUT=${CMAKE_CURRENT_BINARY_DIR}/native_screen_pass.shbin"
+        "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/native_screen_pass_shader.cpp" -DSYMBOL=native_screen_pass_shader -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_shader.cmake"
+    DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/native_screen_pass.shbin" embed_shader.cmake VERBATIM)
+
 add_library(dusk_native_kernel OBJECT
     runtime/video_retrace.cpp
     runtime/bootstrap.cpp
     runtime/archive_bootstrap.cpp runtime/dvd_provider.cpp
+    runtime/disc_wait.cpp runtime/disc_reader.cpp
     runtime/jas_critical_section.cpp
     runtime/audio_control.cpp
-    runtime/pad_mapping.cpp runtime/pad_clamp.cpp runtime/pad_native.cpp runtime/pad_bootstrap.cpp
+    runtime/pad_mapping.cpp runtime/pad_clamp.cpp runtime/pad_native.cpp runtime/pad_bootstrap.cpp runtime/gyro_aim_ctru.cpp
     "${DUSK_ROOT}/libs/JSystem/src/JUtility/JUTGamePad.cpp"
     "${DUSK_ROOT}/src/m_Do/m_Do_controller_pad.cpp"
     runtime/game_clock_native.cpp runtime/stage_data.cpp "${DUSK_ROOT}/src/dusk/game_clock.cpp"
     "${DUSK_ROOT}/src/helpers/offset_ptr.cpp"
-    gx_api.cpp j2d_probe.cpp j2d_picture_probe.cpp
     "${DUSK_ROOT}/libs/JSystem/src/J2DGraph/J2DGrafContext.cpp"
     "${DUSK_ROOT}/libs/JSystem/src/J2DGraph/J2DOrthoGraph.cpp"
     "${DUSK_ROOT}/libs/JSystem/src/J2DGraph/J2DPicture.cpp"
     "${DUSK_ROOT}/libs/JSystem/src/J2DGraph/J2DPane.cpp"
     "${DUSK_ROOT}/libs/JSystem/src/J2DGraph/J2DScreen.cpp"
+    "${DUSK_ROOT}/libs/JSystem/src/J2DGraph/J2DNative.cpp"
+    "${DUSK_ROOT}/libs/JSystem/src/JParticle/JPANative.cpp"
     "${DUSK_ROOT}/libs/JSystem/src/J2DGraph/J2DManage.cpp"
     "${DUSK_ROOT}/libs/JSystem/src/JUtility/JUTTexture.cpp"
     "${DUSK_ROOT}/libs/JSystem/src/J3DGraphBase/J3DTexture.cpp"
@@ -156,6 +212,10 @@ add_library(dusk_native_kernel OBJECT
     "${DUSK_ROOT}/libs/JSystem/src/JKernel/JKRDvdFile.cpp"
     "${DUSK_ROOT}/libs/JSystem/src/JKernel/JKRDecomp.cpp"
     "${DUSK_ROOT}/libs/JSystem/src/JKernel/JKRDisposer.cpp")
+if(NOT DUSK_NATIVE_ONLY)
+    # The GX entry points and the bootstrap's J2D probes (translator side).
+    target_sources(dusk_native_kernel PRIVATE gx_api.cpp j2d_probe.cpp j2d_picture_probe.cpp)
+endif()
 target_include_directories(dusk_native_kernel PRIVATE
     "${DUSK_ROOT}/include" "${DUSK_ROOT}/libs/JSystem/include"
     "${DUSK_ROOT}/extern/aurora/include" "${DUSK_ROOT}/extern/aurora/include/dolphin"
@@ -179,7 +239,14 @@ target_include_directories(dusk_native_math PRIVATE "${DUSK_ROOT}/extern/aurora/
 target_compile_definitions(dusk_native_math PRIVATE TARGET_PC=1 DUSK_TARGET_3DS=1 MTX_USE_PS=1)
 
 # Original Aurora command parsing/batching, without desktop GPU dependencies.
-add_library(dusk_native_display_list OBJECT
+# The native PICA build keeps only the THP movie decoder in this library.
+set(dusk_thp_sources
+    "${DUSK_ROOT}/extern/aurora/lib/dolphin/thp/THPDec.cpp"
+    "${DUSK_ROOT}/extern/aurora/lib/dolphin/thp/THPAudio.cpp")
+if(DUSK_NATIVE_ONLY)
+    add_library(dusk_native_display_list OBJECT ${dusk_thp_sources})
+else()
+add_library(dusk_native_display_list OBJECT ${dusk_thp_sources}
     runtime/gd_native.cpp
     runtime/gx_rigid_decode.cpp runtime/gx_vertex_decode.cpp
     runtime/gx_vertex_transform.cpp
@@ -196,6 +263,7 @@ add_library(dusk_native_display_list OBJECT
     runtime/native_packets.cpp
     runtime/packet_tape.cpp
     runtime/pica_blocks.cpp
+    runtime/link_pica.cpp
     runtime/gx_stream.cpp
     runtime/gx_transform_commands.cpp
     runtime/gx_vertex_commands.cpp
@@ -210,8 +278,6 @@ add_library(dusk_native_display_list OBJECT
     runtime/gx_framebuffer.cpp runtime/gx_framebuffer_api.cpp
     runtime/gx_copy_pixels.cpp runtime/fused_color.cpp runtime/gx_copy_execution.cpp runtime/copy_lifecycle_probe.cpp
     runtime/gx_misc.cpp
-    "${DUSK_ROOT}/extern/aurora/lib/dolphin/thp/THPDec.cpp"
-    "${DUSK_ROOT}/extern/aurora/lib/dolphin/thp/THPAudio.cpp"
     runtime/gx_copy_commands.cpp
     runtime/gx_material.cpp
     runtime/gx_pica_material.cpp
@@ -222,18 +288,40 @@ add_library(dusk_native_display_list OBJECT
     "${DUSK_ROOT}/extern/aurora/lib/dolphin/gx/GXDraw.cpp"
     "${DUSK_ROOT}/extern/aurora/lib/gx/dl.cpp"
     "${DUSK_ROOT}/extern/aurora/lib/gx/attr_fmt.cpp")
+endif()
 target_include_directories(dusk_native_display_list PRIVATE "${DUSK_ROOT}/extern/aurora/include"
     "${DUSK_ROOT}/extern/aurora/include/dolphin" "${DUSK_ROOT}/libs/JSystem/include")
 target_compile_definitions(dusk_native_display_list PRIVATE TARGET_PC=1 DUSK_TARGET_3DS=1)
 
-add_executable(dusklight-native
-    main.cpp diagnostics.cpp preview.cpp gx_pica.cpp gx_texture_pica.cpp gx_material_pica.cpp gx_geometry_pica.cpp
+set(dusk_translator_executable_sources
+    preview.cpp gx_pica.cpp gx_texture_pica.cpp gx_material_pica.cpp gx_geometry_pica.cpp
     runtime/gx_state.cpp runtime/gx_pica_math.cpp runtime/gx_pica_tev.cpp
-    "${CMAKE_CURRENT_BINARY_DIR}/gx_color_shader.cpp" "${CMAKE_CURRENT_BINARY_DIR}/gx_rigid_shader.cpp" "${CMAKE_CURRENT_BINARY_DIR}/gx_rigid_mt_shader.cpp" "${CMAKE_CURRENT_BINARY_DIR}/gx_caster_shader.cpp" runtime/disc.cpp runtime/dump_io.cpp runtime/developer_script.cpp
-    runtime/resource_archive.cpp runtime/texture_ia8.cpp runtime/texture_i4.cpp runtime/texture_gx.cpp "${CMAKE_CURRENT_BINARY_DIR}/preview_shader.cpp"
-    runtime/os_sync.cpp runtime/os_thread.cpp runtime/thread_backend_ctru.cpp runtime/eh_globals.cpp
-    runtime/os_time.cpp runtime/os_arena.cpp runtime/primitives_ctru.cpp runtime/video_retrace_ctru.cpp runtime/gpu_sync_ctru.cpp runtime/gpu_list_capture_ctru.cpp runtime/gx_worker_ctru.cpp runtime/gx_front_ctru.cpp runtime/gx_front_wrap.cpp runtime/gpu_canary_ctru.cpp runtime/hud_tape_ctru.cpp runtime/screen_tape_ctru.cpp runtime/core_probe_ctru.cpp runtime/durable_file_ctru.cpp runtime/freeze_guard_ctru.cpp
-    runtime/gx_framebuffer_ctru.cpp runtime/font_pages.cpp runtime/font_batch.cpp runtime/texture_resources.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/gx_color_shader.cpp" "${CMAKE_CURRENT_BINARY_DIR}/gx_rigid_shader.cpp" "${CMAKE_CURRENT_BINARY_DIR}/gx_rigid_mt_shader.cpp" "${CMAKE_CURRENT_BINARY_DIR}/gx_caster_shader.cpp"
+    runtime/texture_gx.cpp "${CMAKE_CURRENT_BINARY_DIR}/preview_shader.cpp"
+    runtime/gpu_list_capture_ctru.cpp runtime/gx_worker_ctru.cpp runtime/gx_front_ctru.cpp runtime/gx_front_wrap.cpp runtime/hud_tape_ctru.cpp runtime/screen_tape_ctru.cpp
+    runtime/gx_framebuffer_ctru.cpp)
+# The native engine's own draw queue (core 2), render targets and screen passes.
+# Nothing of the GX translation is linked: combiner programs are converted
+# offline (native/look_bank.hpp, no gx_pica_material.cpp), and the game's own
+# images are packed on the console (native/image_pack.hpp) or converted
+# offline (native/image_bank.hpp, native/images.dni; no texture_gx.cpp).
+set(dusk_native_executable_sources
+    runtime/native_queue.cpp runtime/native_queue_ctru.cpp runtime/native_pass_ctru.cpp
+    runtime/native_framebuffer.cpp runtime/native_framebuffer_ctru.cpp runtime/native_screen_pass_ctru.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/native_screen_pass_shader.cpp")
+if(DUSK_NATIVE_ONLY)
+    set(dusk_render_executable_sources ${dusk_native_executable_sources})
+else()
+    set(dusk_render_executable_sources ${dusk_translator_executable_sources})
+endif()
+add_executable(dusklight-native
+    main.cpp diagnostics.cpp ${dusk_render_executable_sources}
+    runtime/data_file.cpp runtime/data_contiguous.cpp runtime/disc.cpp runtime/dump_io.cpp runtime/developer_script.cpp runtime/title_screen.cpp
+    runtime/resource_archive.cpp runtime/texture_ia8.cpp runtime/texture_i4.cpp
+    runtime/os_sync.cpp runtime/os_thread.cpp runtime/thread_backend_ctru.cpp runtime/loader_core.cpp runtime/eh_globals.cpp
+    runtime/memory_arm.S runtime/memory_overlap.cpp
+    runtime/side_job_ctru.cpp runtime/os_time.cpp runtime/os_arena.cpp runtime/primitives_ctru.cpp runtime/video_retrace_ctru.cpp runtime/gpu_sync_ctru.cpp runtime/stereo_ctru.cpp runtime/gpu_canary_ctru.cpp runtime/release.cpp runtime/core_probe_ctru.cpp runtime/core_idle_ctru.cpp runtime/durable_file_ctru.cpp runtime/freeze_guard_ctru.cpp runtime/linear_heap_ctru.cpp
+    runtime/font_pages.cpp runtime/font_batch.cpp runtime/texture_resources.cpp
     runtime/os_system.cpp runtime/os_system_ctru.cpp runtime/video_mode.cpp
     $<TARGET_OBJECTS:dusk_native_kernel> $<TARGET_OBJECTS:dusk_native_math>
     $<TARGET_OBJECTS:dusk_native_display_list>)
@@ -245,6 +333,34 @@ add_custom_target(dusk_check_ctru_abi
     COMMAND "${DUSK_SHADER_PYTHON}" -I "${DUSK_ABI_CHECK}" "${CMAKE_CURRENT_SOURCE_DIR}"
     COMMENT "Checking SDK struct access (enum size boundary)" VERBATIM)
 add_dependencies(dusklight-native dusk_check_ctru_abi)
+# The exact check behind the name gate: the compiler, with every moved SDK
+# member renamed in a shadow copy of the headers, compiles each platform source
+# with its flags from this build's compile_commands.json. About 7 s; it runs
+# again only when a platform source, an SDK header list or the gate changes.
+# It needs clang (the layout oracle targets armv6k); without clang it is left
+# out with a note and the name gate above still runs. forge.test builds
+# turn it off (DUSK_CTRU_ABI_EXACT=OFF): the forge port adds <3ds/svc.h> to two
+# game sources for its trace timers, which the exact check refuses outside
+# Source/platforms/3ds.
+option(DUSK_CTRU_ABI_EXACT "Run the exact SDK struct check (test_ctru_abi_gate.py) before linking" ON)
+find_program(DUSK_ABI_CLANG clang)
+if(DUSK_ABI_CLANG AND DUSK_CTRU_ABI_EXACT)
+    get_filename_component(DUSK_ABI_EXACT "${CMAKE_CURRENT_SOURCE_DIR}/../../../Tools/3ds/test_ctru_abi_gate.py" ABSOLUTE)
+    file(GLOB_RECURSE DUSK_ABI_SOURCES CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/*.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/*.hpp" "${CMAKE_CURRENT_SOURCE_DIR}/*.h")
+    list(FILTER DUSK_ABI_SOURCES EXCLUDE REGEX "/tests/")
+    add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ctru_abi_exact.stamp"
+        COMMAND ${CMAKE_COMMAND} -E env "DEVKITPRO=${DEVKITPRO}"
+                "${DUSK_SHADER_PYTHON}" -I "${DUSK_ABI_EXACT}" --compile-commands "${CMAKE_BINARY_DIR}/compile_commands.json"
+        COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_CURRENT_BINARY_DIR}/ctru_abi_exact.stamp"
+        DEPENDS ${DUSK_ABI_SOURCES} "${DUSK_ABI_EXACT}" "${DUSK_ABI_CHECK}"
+        COMMENT "Checking SDK struct access exactly (enum size boundary, compiler)" VERBATIM)
+    add_custom_target(dusk_check_ctru_abi_exact DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/ctru_abi_exact.stamp")
+    add_dependencies(dusklight-native dusk_check_ctru_abi_exact)
+else()
+    message(STATUS "exact SDK struct check (test_ctru_abi_gate.py) left out: clang missing or DUSK_CTRU_ABI_EXACT=OFF")
+endif()
 # Code that runs once per vertex must be part of its loop. Whether the
 # compiler inlines it depends on the size of the code around it, so the linked
 # image is what is checked (three silent regressions while Alpha 9 was written).
@@ -252,6 +368,17 @@ get_filename_component(DUSK_INLINING_CHECK "${CMAKE_CURRENT_SOURCE_DIR}/../../..
 add_custom_command(TARGET dusklight-native POST_BUILD
     COMMAND "${DUSK_SHADER_PYTHON}" -I "${DUSK_INLINING_CHECK}" "${CMAKE_NM}" "$<TARGET_FILE:dusklight-native>"
     COMMENT "Checking that per-vertex code is inlined" VERBATIM)
+get_filename_component(DUSK_HOT_TLS_CHECK "${CMAKE_CURRENT_SOURCE_DIR}/../../../Tools/3ds/check_hot_tls.py" ABSOLUTE)
+set_property(TARGET dusklight-native APPEND PROPERTY LINK_DEPENDS "${DUSK_HOT_TLS_CHECK}")
+# A profile-guided build inlines by its counts, so a body's call sites say
+# nothing about its hot path any more: there the check only reports.
+set(DUSK_HOT_TLS_MODE "")
+if(DUSK_PGO STREQUAL "use")
+    set(DUSK_HOT_TLS_MODE "--report")
+endif()
+add_custom_command(TARGET dusklight-native POST_BUILD
+    COMMAND "${DUSK_SHADER_PYTHON}" -I "${DUSK_HOT_TLS_CHECK}" ${DUSK_HOT_TLS_MODE} "${CMAKE_OBJDUMP}" "$<TARGET_FILE:dusklight-native>"
+    COMMENT "Checking thread-pointer call budgets in hot code" VERBATIM)
 # Every exception-state access of libstdc++ goes to the per-thread block of
 # runtime/eh_globals.cpp: concurrent unwinds (the worker barrier at exit)
 # aborted on the console with the shared one (Alpha 13, Alpha 15).
@@ -259,6 +386,12 @@ get_filename_component(DUSK_EH_GLOBALS_CHECK "${CMAKE_CURRENT_SOURCE_DIR}/../../
 add_custom_command(TARGET dusklight-native POST_BUILD
     COMMAND "${DUSK_SHADER_PYTHON}" -I "${DUSK_EH_GLOBALS_CHECK}" "$<TARGET_FILE:dusklight-native>"
     COMMENT "Checking that C++ exception state is per thread" VERBATIM)
+# memcpy, memmove, memset and memcmp are runtime/memory_arm.S's in every object
+# of the image, the libraries' too, and newlib's are not in it.
+get_filename_component(DUSK_MEMORY_CHECK "${CMAKE_CURRENT_SOURCE_DIR}/../../../Tools/3ds/check_memory_functions.py" ABSOLUTE)
+add_custom_command(TARGET dusklight-native POST_BUILD
+    COMMAND "${DUSK_SHADER_PYTHON}" -I "${DUSK_MEMORY_CHECK}" "$<TARGET_FILE:dusklight-native>"
+    COMMENT "Checking whose memory functions are linked" VERBATIM)
 target_include_directories(dusklight-native PRIVATE
     "${DUSK_ROOT}/include" "${DUSK_ROOT}/extern/aurora/include" "${DUSK_ROOT}/src" "${DEVKITPRO}/libctru/include")
 target_compile_definitions(dusklight-native PRIVATE TARGET_PC=1 DUSK_TARGET_3DS=1 DUSK_NATIVE_THREAD_RUNTIME=1)
@@ -272,28 +405,97 @@ foreach(target dusk_native_kernel dusk_native_math dusk_native_display_list dusk
 endforeach()
 # The native GX translation runs per draw and per vertex; small fixed loops
 # must unroll on the ARM11. Original game sources keep their -O2 build.
-foreach(target dusk_native_math dusk_native_display_list dusklight-native)
-    target_compile_options(${target} PRIVATE -O3 -fno-math-errno)
-endforeach()
+# DUSK_NATIVE_O2 (a trial, off): the same targets at the game's -O2; with a
+# console profile GCC knows the hot loops, and two sample files are 15 %
+# shorter.
+option(DUSK_NATIVE_O2 "Compile the native translation at -O2 instead of -O3" OFF)
+if(NOT DUSK_NATIVE_O2)
+    foreach(target dusk_native_math dusk_native_display_list dusklight-native)
+        target_compile_options(${target} PRIVATE -O3 -fno-math-errno)
+    endforeach()
+endif()
 target_link_directories(dusklight-native PRIVATE "${DEVKITPRO}/libctru/lib")
-target_link_options(dusklight-native PRIVATE -specs=3dsx.specs
+set(dusk_3dsx_specs 3dsx.specs)
+if(DUSK_EXPERIMENT_HOT_ORDER OR DUSK_PGO STREQUAL "use")
+    set(hot_order "${CMAKE_CURRENT_SOURCE_DIR}/compile/hot_functions.ld")
+    foreach(sdk_file IN ITEMS ld specs)
+        execute_process(COMMAND "${CMAKE_C_COMPILER}" "-print-file-name=3dsx.${sdk_file}"
+            OUTPUT_VARIABLE sdk_${sdk_file} OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    endforeach()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${hot_order}" "${sdk_ld}" "${sdk_specs}")
+    set(hot_sections "")
+    if(DUSK_EXPERIMENT_HOT_ORDER)
+        file(READ "${hot_order}" hot_sections)
+    endif()
+    if(DUSK_PGO STREQUAL "use")
+        # The SDK script takes every .text.* in the objects' order. With a
+        # profile GCC names its sections by how the code ran: what never ran
+        # and the cold halves of hot functions (.text.unlikely), then the hot
+        # code in one piece (.text.hot), as GNU ld's own scripts order them.
+        string(APPEND hot_sections "\n\t\t*(.text.unlikely .text.*_unlikely .text.unlikely.*)"
+            "\n\t\t*(.text.startup .text.startup.*)\n\t\t*(.text.hot .text.hot.*)")
+    endif()
+    file(READ "${sdk_ld}" sdk_script)
+    file(READ "${sdk_specs}" sdk_driver)
+    string(FIND "${sdk_script}" "*(.text.*)" text_sections)
+    string(FIND "${sdk_driver}" "3dsx.ld%s" driver_script)
+    if(text_sections LESS 0 OR driver_script LESS 0)
+        message(FATAL_ERROR "Cannot locate the SDK's ordinary text input sections or 3dsx.ld spec")
+    endif()
+    # Keep the SDK startup first at the .code entry address. Insert only
+    # before the wildcard for ordinary function sections.
+    string(REPLACE "*(.text.*)" "${hot_sections}\n\t\t*(.text.*)" ordered_script "${sdk_script}")
+    string(REPLACE "3dsx.ld%s" "dusk-ordered-3dsx.ld" ordered_driver "${sdk_driver}")
+    set(dusk_3dsx_specs "${CMAKE_CURRENT_BINARY_DIR}/dusk-ordered-3dsx.specs")
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/dusk-ordered-3dsx.ld" CONTENT "${ordered_script}")
+    file(GENERATE OUTPUT "${dusk_3dsx_specs}" CONTENT "${ordered_driver}")
+    set_property(TARGET dusklight-native APPEND PROPERTY LINK_DEPENDS
+        "${CMAKE_CURRENT_BINARY_DIR}/dusk-ordered-3dsx.ld" "${dusk_3dsx_specs}")
+endif()
+target_link_options(dusklight-native PRIVATE "-specs=${dusk_3dsx_specs}"
     "-Wl,--wrap=GX_BindQueue"
     "-Wl,--wrap=GX_ProcessCommandList"
     "-Wl,--wrap=C3D_DrawElements"
+    "-Wl,--wrap=gfxScreenSwapBuffers"
+    # runtime/gpu_sync_ctru.cpp: the refresh lock follows Citro3D's count of the refreshes.
+    "-Wl,--wrap=gspSetEventCallback"
+    # runtime/stereo_ctru.cpp: the stereo pair takes the main target's place.
+    "-Wl,--wrap=C3D_FrameDrawOn"
     # main.cpp: report silent process ends (abort, exit, _exit) in the log.
+    "-Wl,--wrap=__assert_func"
     "-Wl,--wrap=abort"
     "-Wl,--wrap=exit"
     "-Wl,--wrap=_exit"
     # runtime/disc.cpp: every SD read call timed by size (Native SD file reads).
     "-Wl,--wrap=FSFILE_Read"
+    # runtime/freeze_guard_ctru.cpp: a finished SD write of the game thread is progress for the freeze guard.
+    "-Wl,--wrap=FSFILE_Write"
     # runtime/eh_globals.cpp: the C++ exception state per thread (libstdc++
     # falls back to one block for the process without pthread keys).
     "-Wl,--wrap=__cxa_get_globals"
     "-Wl,--wrap=__cxa_get_globals_fast"
+    # runtime/linear_heap_ctru.cpp: one thread at a time in the linear heap
+    # (libctru has no lock there). Not linearGetSize: see the file.
+    "-Wl,--wrap=linearAlloc"
+    "-Wl,--wrap=linearMemAlign"
+    "-Wl,--wrap=linearFree"
+    "-Wl,--wrap=linearSpaceFree"
     "-Wl,-Map,${CMAKE_CURRENT_BINARY_DIR}/dusklight-native.map")
+if(DUSK_EXPERIMENT_GC_SECTIONS)
+    # Current devkitARM's 3dsx.specs already supplies this flag.
+    target_link_options(dusklight-native PRIVATE "-Wl,--gc-sections")
+endif()
+if(DUSK_EXPERIMENT_MATH_LTO)
+    # Only the pure Dolphin matrix, vector and quaternion sources are LTO
+    # input. Their symbols are absent from the GX/SDK --wrap lists. Retain
+    # native objects for inspection by the shared-state build gates.
+    target_compile_options(dusk_native_math PRIVATE -flto -ffat-lto-objects)
+    target_link_options(dusklight-native PRIVATE -flto=5)
+endif()
 # The second painter (runtime/gx_front_wrap.cpp): every GX entry point the
 # game reaches is wrapped. The names are read from the wrapper file's FRONT_
 # lines, so the list and the wrappers cannot part.
+if(NOT DUSK_NATIVE_ONLY)
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/runtime/gx_front_wrap.cpp" gx_front_lines REGEX "^FRONT_[A-Z0-9]+\\([A-Za-z_][A-Za-z0-9_]*")
 set(gx_front_wraps "")
 foreach(line IN LISTS gx_front_lines)
@@ -314,6 +516,7 @@ set_source_files_properties(runtime/gx_front_wrap.cpp runtime/gx_front_ctru.cpp 
 # none per vertex) at the game's own -O2: the second painter's written-object
 # views took it 14 KiB up at -O3.
 set_source_files_properties(runtime/gx_state.cpp PROPERTIES COMPILE_OPTIONS "-O2")
+endif()
 # Keep the pinned queue body unchanged. A strong public IRQ forwarding gate is
 # necessary: --wrap cannot intercept the event TU's co-located weak default.
 set_source_files_properties(runtime/ctru_gxqueue.c PROPERTIES
@@ -323,12 +526,17 @@ target_link_libraries(dusklight-native PRIVATE citro3d ctru m)
 # Packaging consumes only the owner-supplied icon. No ISO, cache or ROMFS content.
 set(ICON "${WORKSPACE}/assets/3ds/icon-48.png" CACHE FILEPATH "Owner-supplied icon")
 option(DUSK_GAME_DIAGNOSTICS "Boot the game with the test console on the lower screen" OFF)
-if(DUSK_GAME_STARTUP AND DUSK_GAME_DIAGNOSTICS)
-    set(smdh_title "DuskLight Alpha 27")
-    set(smdh_description "START+SELECT: Test everything, A: capture")
-elseif(DUSK_GAME_STARTUP)
-    set(smdh_title "DuskLight Public Beta 01")
-    set(smdh_description "Public Beta 01")
+set(release_header "${CMAKE_CURRENT_SOURCE_DIR}/runtime/release.hpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${release_header}")
+if(DUSK_GAME_STARTUP)
+    file(STRINGS "${release_header}" release_name REGEX "^#define DUSKLIGHT_RELEASE_UPPER ")
+    string(REPLACE "#define DUSKLIGHT_RELEASE_UPPER " "" release_name "${release_name}")
+    string(REPLACE "\"" "" release_name "${release_name}")
+    set(smdh_title "Twilight Princess 3D")
+    set(smdh_description "${release_name}")
+    if(DUSK_GAME_DIAGNOSTICS)
+        set(smdh_description "START+SELECT: Test everything, A: capture")
+    endif()
 else()
     set(smdh_title "Dusklight New3DS")
     set(smdh_description "Native diagnostic bootstrap - not gameplay")
@@ -336,7 +544,7 @@ endif()
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/dusklight-native.smdh"
     COMMAND "${SMDHTOOL}" --create "${smdh_title}" "${smdh_description}"
         "Twilit Realm / local port" "${ICON}" "${CMAKE_CURRENT_BINARY_DIR}/dusklight-native.smdh"
-    DEPENDS "${ICON}" VERBATIM)
+    DEPENDS "${ICON}" "${release_header}" "${CMAKE_CURRENT_LIST_FILE}" VERBATIM)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/dusklight-native.3dsx"
     COMMAND "${THREEDSXTOOL}" "$<TARGET_FILE:dusklight-native>"
         "${CMAKE_CURRENT_BINARY_DIR}/dusklight-native.3dsx"
@@ -417,6 +625,16 @@ if(DUSK_SCENE_STARTUP)
         "${DUSK_ROOT}/libs/JSystem/src/J3DU/J3DUMotion.cpp"
         "${DUSK_ROOT}/libs/JSystem/src/J3DU/J3DUShadow.cpp"
 )
+endif()
+
+if(DUSK_EXPERIMENT_HOT_OPT)
+    file(GLOB hot_j3d_sources CONFIGURE_DEPENDS
+        "${DUSK_ROOT}/libs/JSystem/src/J3DGraphBase/*.cpp"
+        "${DUSK_ROOT}/libs/JSystem/src/J3DGraphAnimator/*.cpp")
+    set_property(SOURCE ${hot_j3d_sources} APPEND PROPERTY COMPILE_OPTIONS "-O3")
+    # These two translation units already use -O3 in dusk_native_display_list.
+    set_property(SOURCE runtime/gx_stream.cpp runtime/gx_commands.cpp
+        APPEND PROPERTY COMPILE_OPTIONS "-falign-loops=16")
 endif()
 
 option(DUSK_SCENE_ENVIRONMENT_STARTUP "Link original environment owners and initialize room light state" OFF)
@@ -534,23 +752,45 @@ endif()
 if(DUSK_GAME_STARTUP)
     if(DUSK_GAME_DIAGNOSTICS)
         target_compile_definitions(dusk_native_kernel PRIVATE DUSK_GAME_DIAGNOSTICS=1)
+        # The command adapter belongs to the display-list library. It does
+        # not inherit definitions from the game or the final executable.
+        set_property(SOURCE gx_command_draw.cpp APPEND PROPERTY COMPILE_DEFINITIONS DUSK_GAME_DIAGNOSTICS=1)
         target_compile_definitions(dusklight-native PRIVATE DUSK_GAME_DIAGNOSTICS=1)
-    else()
-        add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/beta_face.cpp"
-            COMMAND "${CMAKE_COMMAND}" "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/native/beta_face.zst"
-                "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/beta_face.cpp" -DSYMBOL=beta_face
+        # The original game targets copied the kernel's definitions before this point, so game
+        # code that names the macro (the Zora water probe of d_a_bg_obj.cpp) gets it here
+        # (I-BUILD-11; Tools/3ds/check_diagnostics_off.py checks this order).
+        foreach(game_target dusk_original_gameplay dusk_original_environment)
+            if(TARGET ${game_target})
+                target_compile_definitions(${game_target} PRIVATE DUSK_GAME_DIAGNOSTICS=1)
+            endif()
+        endforeach()
+    endif()
+    # A native diagnostic title trial uses the real lower-screen artwork.
+    # Other diagnostic boots retain the console unless explicitly selected.
+    if(NOT DUSK_GAME_DIAGNOSTICS OR DUSK_PICA_GAME_DRAW)
+        add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/lower_screen.cpp"
+            COMMAND "${CMAKE_COMMAND}" "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/native/lower_screen.zst"
+                "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/lower_screen.cpp" -DSYMBOL=lower_screen
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_shader.cmake"
-            DEPENDS native/beta_face.zst embed_shader.cmake VERBATIM)
-        target_sources(dusk_native_kernel PRIVATE runtime/beta_screen.cpp "${CMAKE_CURRENT_BINARY_DIR}/beta_face.cpp")
+            DEPENDS native/lower_screen.zst embed_shader.cmake VERBATIM)
+        add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/dump_screen.cpp"
+            COMMAND "${CMAKE_COMMAND}" "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/native/dump_screen.zst"
+                "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/dump_screen.cpp" -DSYMBOL=dump_screen
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_shader.cmake"
+            DEPENDS native/dump_screen.zst embed_shader.cmake VERBATIM)
+        target_sources(dusk_native_kernel PRIVATE runtime/beta_screen.cpp "${CMAKE_CURRENT_BINARY_DIR}/lower_screen.cpp"
+            "${CMAKE_CURRENT_BINARY_DIR}/dump_screen.cpp")
         set_property(SOURCE runtime/beta_screen.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${DEVKITPRO}/portlibs/3ds/include")
     endif()
     set(DUSK_DUMP_BUILD_ID "unavailable-unsealed-native-integration" CACHE STRING
         "Private candidate/source fingerprint recorded in application RAM dumps")
     target_sources(dusk_native_kernel PRIVATE
-        runtime/application_dump.cpp runtime/application_dump_ctru.cpp runtime/dev_console.cpp runtime/memory_peaks_ctru.cpp)
+        runtime/application_dump.cpp runtime/application_dump_ctru.cpp runtime/dev_console.cpp runtime/memory_peaks_ctru.cpp
+        runtime/memory_census_ctru.cpp)
     set_property(SOURCE runtime/application_dump_ctru.cpp runtime/dev_console.cpp APPEND PROPERTY
         COMPILE_DEFINITIONS DUSK_DUMP_BUILD_ID="${DUSK_DUMP_BUILD_ID}")
-    set_property(SOURCE runtime/game_startup.cpp APPEND PROPERTY
+    set_property(SOURCE runtime/game_startup.cpp runtime/companion_game.cpp runtime/companion_map_game.cpp
+        runtime/companion_collect_game.cpp APPEND PROPERTY
         INCLUDE_DIRECTORIES "${DUSK_ROOT}/assets/GZ2E01")
     # Packed application dumps compress their blocks (zstd from portlibs).
     set_property(SOURCE runtime/application_dump_ctru.cpp APPEND PROPERTY
@@ -566,8 +806,15 @@ if(DUSK_GAME_STARTUP)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_audio.cmake"
         DEPENDS vendor/opendsp/opendsp.cdc embed_audio.cmake embed_shader.cmake VERBATIM)
     target_sources(dusk_native_kernel PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/opendsp_component.cpp")
-    target_sources(dusk_native_kernel PRIVATE runtime/model_lod.cpp runtime/model_lod_store.cpp)
-    target_sources(dusk_native_kernel PRIVATE runtime/game_startup.cpp runtime/scene_transition.cpp runtime/entry_window.cpp runtime/frame_telemetry.cpp runtime/tour_cadence.cpp runtime/fused_color_config.cpp runtime/aram.cpp runtime/gx_fifo.cpp runtime/card.cpp runtime/audio_ndsp.cpp
+    if(NOT DUSK_NATIVE_ONLY)
+        target_sources(dusk_native_kernel PRIVATE runtime/gx_fifo.cpp) # GX FIFO entry points
+        # zelda.lod: its index lists are cut for the draws the GX worker makes.
+        target_sources(dusk_native_kernel PRIVATE runtime/model_lod.cpp runtime/model_lod_store.cpp)
+    endif()
+    target_sources(dusk_native_kernel PRIVATE runtime/movie.cpp)
+    set_property(SOURCE "${DUSK_ROOT}/src/d/actor/d_a_movie_player.cpp" "${DUSK_ROOT}/src/d/d_com_inf_game.cpp"
+        APPEND PROPERTY COMPILE_DEFINITIONS DUSK_3DS_TITLE_MOVIE=1)
+    target_sources(dusk_native_kernel PRIVATE runtime/companion_bridge.cpp runtime/companion_game_hooks.cpp runtime/companion_game.cpp runtime/companion_view.cpp runtime/companion_map.cpp runtime/companion_map_game.cpp runtime/companion_collect.cpp runtime/companion_collect_game.cpp runtime/lower_canvas.cpp runtime/game_startup.cpp runtime/scene_transition.cpp runtime/entry_window.cpp runtime/frame_telemetry.cpp runtime/tour_cadence.cpp runtime/fused_color_config.cpp runtime/aram.cpp runtime/card.cpp runtime/audio_ndsp.cpp
         "${DUSK_ROOT}/src/dusk/audio/DuskDsp.cpp"
         "${DUSK_ROOT}/src/dusk/audio/Adpcm.cpp"
         "${DUSK_ROOT}/libs/freeverb/revmodel.cpp"
@@ -598,6 +845,24 @@ if(DUSK_GAME_STARTUP)
     # until both call chains are read (Tools/3ds/audit_shared_state.py).
     get_filename_component(DUSK_SHARED_STATE_TOOLS "${CMAKE_CURRENT_SOURCE_DIR}/../../../Tools/3ds" ABSOLUTE)
     get_filename_component(DUSK_TOOLCHAIN_BIN "${CMAKE_NM}" DIRECTORY)
+    # Not in a profile-guided build: it inlines functions the audit finds by
+    # name (its roots), and it compiles the sources the normal build audits.
+    if(NOT DUSK_PGO STREQUAL "use" AND DUSK_NATIVE_ONLY)
+    # The native draw queue (runtime/native_queue.hpp) against the game
+    # thread; no GX entry point is wrapped any more.
+    add_custom_command(TARGET dusklight-native POST_BUILD
+        COMMAND "${DUSK_SHADER_PYTHON}" -I "${DUSK_SHARED_STATE_TOOLS}/audit_shared_state.py" "${CMAKE_CURRENT_BINARY_DIR}"
+            --roots "${DUSK_SHARED_STATE_TOOLS}/shared_state_roots.tsv" --judged "${DUSK_SHARED_STATE_TOOLS}/shared_state_judged.tsv"
+            --cxxfilt "${DUSK_TOOLCHAIN_BIN}/arm-none-eabi-c++filt" --quiet
+        COMMENT "Checking the state shared with the native draw queue's thread" VERBATIM)
+    # The lower screen's painter (runtime/companion_game.cpp) on core 3, against
+    # the game thread: it draws from copies, so what both reach is short.
+    add_custom_command(TARGET dusklight-native POST_BUILD
+        COMMAND "${DUSK_SHADER_PYTHON}" -I "${DUSK_SHARED_STATE_TOOLS}/audit_shared_state.py" "${CMAKE_CURRENT_BINARY_DIR}"
+            --roots "${DUSK_SHARED_STATE_TOOLS}/shared_state_lower_roots.tsv" --judged "${DUSK_SHARED_STATE_TOOLS}/shared_state_lower_judged.tsv"
+            --cxxfilt "${DUSK_TOOLCHAIN_BIN}/arm-none-eabi-c++filt" --quiet
+        COMMENT "Checking the state shared with the lower screen's painter" VERBATIM)
+    elseif(NOT DUSK_PGO STREQUAL "use")
     add_custom_command(TARGET dusklight-native POST_BUILD
         COMMAND "${DUSK_SHADER_PYTHON}" -I "${DUSK_SHARED_STATE_TOOLS}/audit_shared_state.py" "${CMAKE_CURRENT_BINARY_DIR}"
             --roots "${DUSK_SHARED_STATE_TOOLS}/shared_state_roots.tsv" --judged "${DUSK_SHARED_STATE_TOOLS}/shared_state_judged.tsv"
@@ -613,6 +878,7 @@ if(DUSK_GAME_STARTUP)
             --cxxfilt "${DUSK_TOOLCHAIN_BIN}/arm-none-eabi-c++filt" --quiet
             --wrapped "${CMAKE_CURRENT_SOURCE_DIR}/runtime/gx_front_wrap.cpp"
         COMMENT "Checking the state shared with the second painter's front thread" VERBATIM)
+    endif()
     target_compile_definitions(dusk_native_kernel PRIVATE DUSK_GAME_STARTUP=1)
 endif()
 option(DUSK_SCENE_MATERIAL_INSPECTION "Inspect admitted scene meshes with unsupported materials omitted; not gameplay" OFF)
@@ -635,5 +901,170 @@ if(DUSK_GAME_STARTUP AND DUSK_PICA_GAME_DRAW)
             target_compile_definitions(${native_game_target} PRIVATE DUSK_PICA_GAME_DRAW=1)
         endif()
     endforeach()
+    # Programs generated from the scene sources. Each one passes the same PICA
+    # checks as the hand-written programs and goes only to the build folder.
+    function(dusk_probe_program probe generator kind)
+        set(generator_path "${CMAKE_CURRENT_SOURCE_DIR}/../../../Tools/3ds/${generator}.py")
+        set(probe_source "${CMAKE_CURRENT_SOURCE_DIR}/native/scene_${kind}.v.pica")
+        if(kind STREQUAL "weighted")
+            set(probe_source "${CMAKE_CURRENT_SOURCE_DIR}/native/scene.v.pica")
+        endif()
+        # Slot 8 must be the compact form of the *current* rigid world
+        # program. Generate both from exactly the same lighting equations.
+        if(probe STREQUAL "short" AND kind STREQUAL "rigid_projective")
+            set(probe_source "${CMAKE_CURRENT_BINARY_DIR}/native_points_rigid_projective.v.pica")
+        endif()
+        if(probe STREQUAL "paired")
+            set(probe_source "${CMAKE_CURRENT_BINARY_DIR}/native_points_${kind}.v.pica")
+        endif()
+        # The fast form of slot 8: built from the compact program itself.
+        if(probe STREQUAL "fast")
+            set(probe_source "${CMAKE_CURRENT_BINARY_DIR}/native_short_${kind}.v.pica")
+        endif()
+        if(probe STREQUAL "fogtable")
+            set(probe_source "${CMAKE_CURRENT_BINARY_DIR}/native_short_${kind}.v.pica")
+        endif()
+        if(probe STREQUAL "eachlight")
+            set(probe_source "${CMAKE_CURRENT_BINARY_DIR}/native_short_${kind}.v.pica")
+        endif()
+        set(probe_output "${CMAKE_CURRENT_BINARY_DIR}/native_${probe}_${kind}")
+        add_custom_command(OUTPUT "${probe_output}_shader.cpp" "${probe_output}.shbin" "${probe_output}.v.pica"
+            COMMAND "${DUSK_SHADER_PYTHON}" -I "${generator_path}" "${probe_source}" "${probe_output}.v.pica"
+            COMMAND "${PICASSO}" -o "${probe_output}.shbin" "${probe_output}.v.pica"
+            COMMAND "${DUSK_SHADER_PYTHON}" -I "${DUSK_SHADER_CHECK}" "${probe_output}.shbin"
+            COMMAND "${CMAKE_COMMAND}" "-DINPUT=${probe_output}.shbin" "-DOUTPUT=${probe_output}_shader.cpp"
+                    "-DSYMBOL=native_${probe}_${kind}_shader" -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_shader.cmake"
+            DEPENDS "${generator_path}" "${probe_source}" "${DUSK_SHADER_CHECK}" embed_shader.cmake VERBATIM)
+        target_sources(dusk_pica_engine PRIVATE "${probe_output}_shader.cpp")
+    endfunction()
+    # World-lit draws compute the cone term only for spot lights. The result is
+    # exact. A/B tests on the console measured GPU savings
+    # (native/renderer.cpp). Every build uses these programs.
+    foreach(kind IN ITEMS projective rigid_projective)
+        dusk_probe_program(points point_program "${kind}")
+    endforeach()
+    # Rigid draws skip the weight arithmetic of one full weight (six
+    # instructions, identical outputs: test_compact_rigid.py). Console A/B
+    # 102 saved 0.4 to 0.5 ms of GPU time in 167 and 214. Every build.
+    foreach(kind IN ITEMS rigid rigid_uv rigid_projective)
+        dusk_probe_program(short compact_rigid "${kind}")
+    endforeach()
+    # The rigid world program with bool and loop uniforms instead of its
+    # draw-constant compares (exact: Tools/3ds/test_fast_world.py; the renderer
+    # sets them from native/fast_world.hpp). Console A/B 107 saved 0.9 to 3.5
+    # ms of GPU time a picture. Regular slot 5, diagnostic slot 17. Every build.
+    dusk_probe_program(fast fast_world rigid_projective)
+    if(DUSK_GAME_DIAGNOSTICS)
+        target_compile_definitions(dusk_pica_engine PRIVATE DUSK_GAME_DIAGNOSTICS=1)
+        foreach(kind IN ITEMS projective rigid_projective)
+            dusk_probe_program(paired paired_lights "${kind}")
+        endforeach()
+        foreach(kind IN ITEMS projective rigid_projective)
+            dusk_probe_program(distance distance_program "${kind}")
+        endforeach()
+        foreach(kind IN ITEMS weighted rigid)
+            dusk_probe_program(mask caster_program "${kind}")
+        endforeach()
+        # The controls of A/B "fogtable" and "eachlight": the fast program with
+        # GX's fog table, and with every light on its own.
+        dusk_probe_program(fogtable fast_world rigid_projective)
+        dusk_probe_program(eachlight fast_world rigid_projective)
+    endif()
     target_link_libraries(dusklight-native PRIVATE dusk_pica_engine citro3d ctru m)
+endif()
+# Profile-guided optimization from a console run (runtime/pgo.hpp).
+# generate: the game's code counts its arcs and the automatic test writes them
+# to pgo.gcfn at its end; never in a build that is played.
+# use: compile from the .gcda files that `arm-none-eabi-gcov-tool merge-stream`
+# wrote beside this build folder's objects (the same folder that counted).
+option(DUSK_PGO_WHOLE_TRAINING "Profile-guided build: compile code the training runs never reached for size" OFF)
+if(DUSK_PGO)
+    foreach(pgo_target IN ITEMS dusklight-native dusk_native_kernel dusk_native_math
+            dusk_native_display_list dusk_original_gameplay dusk_original_environment dusk_pica_engine)
+        if(TARGET ${pgo_target})
+            if(DUSK_PGO STREQUAL "generate")
+                target_compile_options(${pgo_target} PRIVATE -fprofile-arcs -fprofile-info-section=duskgcov
+                    -fprofile-update=single)
+                target_compile_definitions(${pgo_target} PRIVATE DUSK_PGO_GENERATE=1)
+            else()
+                # -fprofile-partial-training: code the console run never
+                # reached is compiled as without a profile, not for size.
+                # -fprofile-correction: two threads count without atomics.
+                # The actor files counted nothing (see generate below) and
+                # -fprofile-use alone made them 9 % longer: they are compiled
+                # as in a normal build.
+                # -fno-unroll-loops -fno-tracer: -fprofile-use turns both on,
+                # and they are over half of what the profile adds to the code
+                # (ten sample files: +30 % with them, +13 % without).
+                # Loop peeling, which -O3
+                # has without a profile too, stays.
+                set(pgo_use_options -fprofile-use -fprofile-correction
+                    -fno-unroll-loops -fno-tracer
+                    -Wno-missing-profile -Wno-coverage-mismatch)
+                # DUSK_PGO_WHOLE_TRAINING (a trial, off): without
+                # -fprofile-partial-training GCC compiles what the console
+                # runs never reached for size (ten sample files: 9 % less
+                # code), which is only right if the runs reached every
+                # path that matters.
+                if(NOT DUSK_PGO_WHOLE_TRAINING)
+                    list(APPEND pgo_use_options -fprofile-partial-training)
+                endif()
+                if(pgo_target STREQUAL "dusk_original_gameplay")
+                    get_target_property(pgo_gameplay_sources dusk_original_gameplay SOURCES)
+                    foreach(pgo_source IN LISTS pgo_gameplay_sources)
+                        if(NOT pgo_source MATCHES "/src/d/actor/")
+                            set_property(SOURCE "${pgo_source}" APPEND PROPERTY COMPILE_OPTIONS ${pgo_use_options})
+                        endif()
+                    endforeach()
+                else()
+                    target_compile_options(${pgo_target} PRIVATE ${pgo_use_options})
+                endif()
+                # memory_budget.hpp: the longer image is paid by the libc heap.
+                target_compile_definitions(${pgo_target} PRIVATE DUSK_PGO_USE=1)
+            endif()
+        endif()
+    endforeach()
+    if(DUSK_PGO STREQUAL "generate")
+        # The 758 actor files are 8 MB of the game's 13 MB of code and 3 % of a
+        # console profile's samples (Build notes, alpha33): counted too, the
+        # image grows by 22 MB and no longer fits the application region.
+        # They count nothing and are compiled without a profile afterwards.
+        if(TARGET dusk_original_gameplay)
+            get_target_property(pgo_gameplay_sources dusk_original_gameplay SOURCES)
+            foreach(pgo_source IN LISTS pgo_gameplay_sources)
+                if(pgo_source MATCHES "/src/d/actor/")
+                    set_property(SOURCE "${pgo_source}" APPEND PROPERTY COMPILE_OPTIONS "-fno-profile-arcs")
+                endif()
+            endforeach()
+        endif()
+        target_sources(dusk_native_kernel PRIVATE runtime/pgo_dump.cpp)
+        set_source_files_properties(runtime/pgo_dump.cpp PROPERTIES COMPILE_OPTIONS "-fno-profile-arcs")
+        target_link_libraries(dusklight-native PRIVATE gcov)
+    endif()
+endif()
+# Function profiler for the console (runtime/profile.hpp): every game function
+# calls the profiler at entry. Never in a build that is played.
+option(DUSK_PROFILE "Compile the game with -pg for the console function profiler" OFF)
+if(DUSK_PROFILE)
+    foreach(profiled_target IN ITEMS dusklight-native dusk_native_kernel dusk_native_math
+            dusk_native_display_list dusk_original_gameplay dusk_original_environment dusk_pica_engine)
+        if(TARGET ${profiled_target})
+            target_compile_options(${profiled_target} PRIVATE -pg)
+            target_compile_definitions(${profiled_target} PRIVATE DUSK_PROFILE=1)
+        endif()
+    endforeach()
+    target_sources(dusk_native_kernel PRIVATE runtime/profile_sampler.cpp)
+endif()
+# A trial, off: the original actor files compiled for size. They are 8 MB of
+# the game's 13 MB of code and 3 % of a console profile's samples; ten of
+# them come out 26 % shorter at -Os. The
+# option follows the target's -O2 on the command line, so it is the one used.
+option(DUSK_ACTORS_FOR_SIZE "Compile the original actor files with -Os" OFF)
+if(DUSK_ACTORS_FOR_SIZE AND TARGET dusk_original_gameplay)
+    get_target_property(size_gameplay_sources dusk_original_gameplay SOURCES)
+    foreach(size_source IN LISTS size_gameplay_sources)
+        if(size_source MATCHES "/src/d/actor/")
+            set_property(SOURCE "${size_source}" APPEND PROPERTY COMPILE_OPTIONS "-Os")
+        endif()
+    endforeach()
 endif()

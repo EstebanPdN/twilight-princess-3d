@@ -15,7 +15,7 @@ namespace dusk::native {
 // match still opens the actual file and checks its access and contents.
 class BootOptions {
 public:
-    explicit BootOptions(const char* directory = "sdmc:/3ds/DuskLight") : root(directory) {
+    explicit BootOptions(const char* directory = "sdmc:/3ds/zeldatp") : root(directory) {
         auto* dir = opendir(root);
         if (!dir) return;
         while (count < names.size()) {

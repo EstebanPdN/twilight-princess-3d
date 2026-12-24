@@ -4,6 +4,7 @@
  */
 
 #include "d/dolzel.h" // IWYU pragma: keep
+#include "helpers/native_texobj.h"
 #include "helpers/platform_features.h"
 
 #include "d/d_map.h"
@@ -18,10 +19,13 @@
 #include <dolphin/gx/GXExtra.h>
 #endif
 #include <cstring>
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
 #include "../../platforms/3ds/runtime/gx_copy_images.hpp"
 #endif
-#if defined(DUSK_TARGET_3DS) && !DEBUG
+// The translator's cached area-map base; the native PICA build paints the
+// map on the CPU instead (d_map_path.cpp dMapNative).
+#if defined(DUSK_TARGET_3DS) && !DEBUG && !defined(DUSK_PICA_GAME_DRAW)
+#define DMAP_NATIVE_AREA_CACHE 1
 #include "d_map_native_area_cache.inc"
 #endif
 
@@ -385,7 +389,7 @@ void renderingAmap_c::draw() {
                                   dMap_HIO_prm_res_dst_s::m_res->field_0x1a7, tmp);
     setAmapPaletteColor(0x2E, temp_r31, temp_r30, temp_r29, temp_r28);
 
-#if defined(DUSK_TARGET_3DS) && !DEBUG
+#ifdef DMAP_NATIVE_AREA_CACHE
     beginAreaMapDraw(*this);
 #endif
     GX_DEBUG_GROUP(renderingDAmap_c::draw);
@@ -427,7 +431,7 @@ int renderingAmap_c::getDispType() const {
 }
 
 void renderingAmap_c::beforeDrawPath() {
-#if defined(DUSK_TARGET_3DS) && !DEBUG
+#ifdef DMAP_NATIVE_AREA_CACHE
     if (tryAreaBase(*this)) {
         return;
     }
@@ -521,7 +525,7 @@ void renderingAmap_c::rendering(dDrawPath_c::room_class const* i_room) {
 }
 
 void renderingAmap_c::drawPath() {
-#if defined(DUSK_TARGET_3DS) && !DEBUG
+#ifdef DMAP_NATIVE_AREA_CACHE
     drawNativeAreaPaths(*this);
 #else
     dDrawPath_c::drawPath();
@@ -1215,7 +1219,7 @@ dMap_c::dMap_c(int width, int height, int param_2, int param_3) {
         field_0x74 = dMap_HIO_prm_res_dst_s::m_res->field_0x1b0 / 6;
     }
 
-    int buffer_size = GXGetTexBufferSize(param_2, param_3, 9, GX_FALSE, 0);
+    int buffer_size = dtexobj::bufferSize(param_2, param_3, 9, GX_FALSE, 0);
     mImage_p = JKR_NEW_ARRAY_ARGS(u8, buffer_size, 0x20);
     JUT_ASSERT(2638, mImage_p != NULL);
 
@@ -1225,7 +1229,7 @@ dMap_c::dMap_c(int width, int height, int param_2, int param_3) {
     JUT_ASSERT(2647, mResTIMG != NULL);
 
     makeResTIMG(mResTIMG, mTexSizeX, mTexSizeY, mImage_p, (u8*)m_res, 0x33);
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
     if(!dusk::native::registerIndexedCopyImage({reinterpret_cast<const u8*>(mResTIMG),sizeof(ResTIMG)},mImage_p,
         buffer_size,{reinterpret_cast<const u8*>(m_res->palette_data),sizeof(m_res->palette_data)}))
         OSPanic(__FILE__,__LINE__,"Native minimap indexed capture registration");
@@ -1274,9 +1278,11 @@ bool dMap_c::refreshTextureSize() {
 
 void dMap_c::_remove() {
     if (mImage_p != NULL) {
-#if TARGET_PC
+#if defined(DUSK_PICA_GAME_DRAW)
+        dMapNative::forgetImage(mImage_p);
+#elif TARGET_PC
         GXDestroyCopyTex(mImage_p);
-#if defined(DUSK_TARGET_3DS) && !DEBUG
+#ifdef DMAP_NATIVE_AREA_CACHE
         releaseAreaBase(*this);  // GXDestroyCopyTex completed all GPU readers.
 #endif
 #endif

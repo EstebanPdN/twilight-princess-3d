@@ -47,6 +47,42 @@ public:
     void getBaseAxis(JGeometry::TVec3<f32>* vec) const { vec->set(mBaseAxis); }
 
 public:
+#if defined(DUSK_TARGET_3DS)
+    // In the order they are read, a cache line of 32 bytes each: every node of
+    // the pool starts one, with its two links (JPAEmitterManager). A particle
+    // off screen is told by its first line, and its base axis takes its step
+    // in the second; the third holds the rest of most draw functions.
+    JGeometry::TVec3<f32> mPosition;
+    f32 mParticleScaleX;
+    f32 mParticleScaleY;
+    u32 mStatus;
+
+    JGeometry::TVec3<f32> mVelocity;
+    JGeometry::TVec3<f32> mBaseAxis;
+    f32 mScaleOut;
+    f32 mTime;
+
+    GXColor mPrmClr;
+    GXColor mEnvClr;
+    u16 mRotateAngle;
+    s16 mRotateSpeed;
+    s16 mAge;
+    s16 mLifeTime;
+    u8 mTexAnmIdx;
+    u8 mAnmRandom;
+    u8 mPrmColorAlphaAnm;
+    u8 mTwin; // jpanative::Twin (JPANative.h): the drawing's, no part of the simulation
+    f32 mAlphaWaveRandom;
+    f32 mMoment;
+    f32 mDrag;
+
+    JGeometry::TVec3<f32> mLocalPosition;
+    JGeometry::TVec3<f32> mOffsetPosition;
+    JGeometry::TVec3<f32> mVelType1;
+    JGeometry::TVec3<f32> mVelType0;
+    JGeometry::TVec3<f32> mVelType2;
+    u32 field_0x78;
+#else
     /* 0x00 */ JGeometry::TVec3<f32> mPosition;
     /* 0x0C */ JGeometry::TVec3<f32> mLocalPosition;
     /* 0x18 */ JGeometry::TVec3<f32> mOffsetPosition;
@@ -73,6 +109,7 @@ public:
     /* 0x94 */ u8 mTexAnmIdx;
     /* 0x95 */ u8 mAnmRandom;
     /* 0x96 */ u8 mPrmColorAlphaAnm;
+#endif
 };
 
 /**
@@ -88,6 +125,9 @@ public:
     // Native particle batch: false when draw() does nothing, so the emitter's
     // particles can share one draw. Unknown callbacks keep one draw each.
     virtual bool drawsParticle() const { return true; }
+    // True when draw() only holds what it draws (jpanative::holdLeaf): the leaves of the emitters before
+    // it need not go out first.
+    virtual bool holdsDraws() const { return false; }
 #endif
 };
 

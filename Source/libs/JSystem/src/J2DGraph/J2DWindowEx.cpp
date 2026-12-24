@@ -4,6 +4,10 @@
 #include "JSystem/JUtility/JUTTexture.h"
 #include "JSystem/JSupport/JSURandomInputStream.h"
 #include "helpers/endian.h"
+#include "helpers/native_gx_free.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/J2DGraph/J2DNative.h"
+#endif
 
 struct J2DWindowExDef {
     BE(u32) field_0x0[4];
@@ -127,7 +131,7 @@ void J2DWindowEx::drawSelf(f32 param_0, f32 param_1, f32 (*param_2)[3][4]) {
     Mtx auStack_40;
     aTStack_50.addPos(JGeometry::TVec2<f32>(param_0, param_1));
     MTXConcat(*param_2, mGlobalMtx, auStack_40);
-    GXLoadPosMtxImm(auStack_40, 0);
+    DUSK_GX_PORT(GXLoadPosMtxImm(auStack_40, 0), dnport::position(auStack_40));
     draw_private(aTStack_50, field_0x114);
     clip(field_0x114);
 }
@@ -155,10 +159,12 @@ void J2DWindowEx::draw_private(JGeometry::TBox2<f32> const& param_0,
         JGeometry::TBox2<f32> aTStack_38(param_1);
         aTStack_38.addPos(param_0.i);
         drawContents(aTStack_38);
+#if !defined(DUSK_PICA_GAME_DRAW)
         GXClearVtxDesc();
         GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
         GXSetVtxDesc(GX_VA_CLR0, GX_DIRECT);
         GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+#endif
 
         if (!foundNullTexture) {
             f32 minX = param_0.i.x;
@@ -216,10 +222,12 @@ void J2DWindowEx::draw_private(JGeometry::TBox2<f32> const& param_0,
                              sp_2E, mFrameMaterial[2], false);
         }
 
+#if !defined(DUSK_PICA_GAME_DRAW)
         GXSetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
         GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
         GXSetNumTexGens(0);
         GXSetVtxDesc(GX_VA_TEX0, GX_NONE);
+#endif
     }
 }
 
@@ -227,6 +235,55 @@ static f32 dummy_literal() {
     return 0.0f;
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+void J2DWindowEx::drawContents(JGeometry::TBox2<f32> const& param_1) {
+    if (!param_1.isValid() || mContentsMaterial == NULL)  {
+        return;
+    }
+    if (!mContentsMaterial->isVisible()) {
+        return;
+    }
+    j2dnative::Program program;
+    if (!j2dnative::fromMaterial(*mContentsMaterial, program)) {
+        return;
+    }
+    JUtility::TColor TStack_b4(field_0x128);
+    JUtility::TColor TStack_b8(field_0x130);
+    JUtility::TColor TStack_bc(field_0x12C);
+    JUtility::TColor TStack_c0(field_0x134);
+    if (mContentsMaterial->getColorBlock()->getColorChan(1)->getMatSrc() == 1) {
+        if (mContentsMaterial->getMaterialAlphaCalc() == 1) {
+            TStack_b4.a = (TStack_b4.a * mColorAlpha) / 0xff;
+            TStack_b8.a = (TStack_b8.a * mColorAlpha) / 0xff;
+            TStack_bc.a = (TStack_bc.a * mColorAlpha) / 0xff;
+            TStack_c0.a = (TStack_c0.a * mColorAlpha) / 0xff;
+        }
+    } else if (mIsInfluencedAlpha) {
+        // GXSetChanMatColor(GX_ALPHA0, mColorAlpha): the alpha only.
+        program.materialColor = (program.materialColor & 0xffffff00) | mColorAlpha;
+    }
+    f32 s0 = 0.0f, t0 = 0.0f, s1 = 0.0f, t1 = 0.0f;
+    if (mContentsMaterial->getTevBlock() != NULL) {
+        if (JUTTexture* texture = mContentsMaterial->getTevBlock()->getTexture(0)) {
+            f32 dVar15 = texture->getWidth();
+            f32 dVar14 = texture->getHeight();
+            f32 dVar12 = param_1.getWidth();
+            f32 dVar13 = param_1.getHeight();
+            s0 = -(dVar12 / dVar15 - 1.0f) / 2;
+            t0 = -((dVar13 / dVar14) - 1.0f) / 2;
+            s1 = s0 + (dVar12 / dVar15);
+            t1 = t0 + (dVar13 / dVar14);
+        }
+    }
+    const j2dnative::Corner corners[4] = {
+        {param_1.i.x, param_1.i.y, 0.0f, TStack_b4, s0, t0},
+        {param_1.f.x, param_1.i.y, 0.0f, TStack_bc, s1, t0},
+        {param_1.f.x, param_1.f.y, 0.0f, TStack_c0, s1, t1},
+        {param_1.i.x, param_1.f.y, 0.0f, TStack_b8, s0, t1},
+    };
+    j2dnative::draw(program, j2dnative::position(), corners, 4, j2dnative::Primitive::quads);
+}
+#else
 void J2DWindowEx::drawContents(JGeometry::TBox2<f32> const& param_1) {
     if (!param_1.isValid() || mContentsMaterial == NULL)  {
         return;
@@ -303,6 +360,7 @@ void J2DWindowEx::drawContents(JGeometry::TBox2<f32> const& param_1) {
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_CLR_RGBA, GX_RGBX8, 0xf);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGBA, GX_RGBA4, 0);
 }
+#endif
 
 
 void J2DWindowEx::drawFrameTexture(f32 param_1, f32 param_2, f32 param_3, f32 param_4, u16 param_5,
@@ -311,9 +369,18 @@ void J2DWindowEx::drawFrameTexture(f32 param_1, f32 param_2, f32 param_3, f32 pa
     if (param_9 != NULL && param_9->isVisible()) {
         f32 dVar15 = param_1 + param_3;
         f32 dVar14 = param_2 + param_4;
+#if defined(DUSK_PICA_GAME_DRAW)
+        // Without param_10 the same material is still set: the look is
+        // param_9's either way.
+        j2dnative::Program program;
+        if (!j2dnative::fromMaterial(*param_9, program)) {
+            return;
+        }
+#else
         if (param_10) {
             param_9->setGX();
         }
+#endif
         JUtility::TColor aTStack_84(0xffffffff);
         J2DPane* parentPane = getParentPane();
         if (param_9->getColorBlock()->getColorChan(1)->getMatSrc() == 1) {
@@ -330,8 +397,26 @@ void J2DWindowEx::drawFrameTexture(f32 param_1, f32 param_2, f32 param_3, f32 pa
         } else if (parentPane != NULL && mIsInfluencedAlpha != 0 && param_10) {
             u8 matColorAlpha = param_9->getColorBlock()->getMatColor(0)->a;
             matColorAlpha = matColorAlpha * parentPane->mColorAlpha / 0xff;
-            GXSetChanMatColor(GX_ALPHA0, JUtility::TColor(matColorAlpha));
+            DUSK_GX_PORT(GXSetChanMatColor(GX_ALPHA0, JUtility::TColor(matColorAlpha)),
+                         program.materialColor = (program.materialColor & 0xffffff00) | matColorAlpha);
         }
+#if defined(DUSK_PICA_GAME_DRAW)
+        else if (parentPane != NULL && mIsInfluencedAlpha != 0) {
+            // The override the call that set this material made.
+            u8 matColorAlpha = param_9->getColorBlock()->getMatColor(0)->a;
+            matColorAlpha = matColorAlpha * parentPane->mColorAlpha / 0xff;
+            program.materialColor = (program.materialColor & 0xffffff00) | matColorAlpha;
+        }
+        const f32 unit = 1.0f / 32768.0f;  // GX_U16 coordinates with 15 fraction bits
+        const u32 color = aTStack_84;
+        const j2dnative::Corner corners[4] = {
+            {param_1, param_2, 0.0f, color, param_7 * unit, param_8 * unit},
+            {dVar15, param_2, 0.0f, color, param_5 * unit, param_8 * unit},
+            {dVar15, dVar14, 0.0f, color, param_5 * unit, param_6 * unit},
+            {param_1, dVar14, 0.0f, color, param_7 * unit, param_6 * unit},
+        };
+        j2dnative::draw(program, j2dnative::position(), corners, 4, j2dnative::Primitive::quads);
+#else
         GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGBA, GX_F32, 0);
         GXBegin(GX_QUADS, GX_VTXFMT0, 4);
         GXPosition3f32(param_1, param_2, 0.0f);
@@ -348,6 +433,7 @@ void J2DWindowEx::drawFrameTexture(f32 param_1, f32 param_2, f32 param_3, f32 pa
         GXTexCoord2u16(param_7, param_6);
         GXEnd();
         GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGBA, GX_RGBA4, 0);
+#endif
     }
 }
 
@@ -381,10 +467,11 @@ void J2DWindowEx::draw(JGeometry::TBox2<f32> const& param_1, JGeometry::TBox2<f3
     rewriteAlpha();
     mColorAlpha = mAlpha;
     makeMatrix(param_1.i.x, param_1.i.y, 0.0f, 0.0f);
-    GXLoadPosMtxImm(mPositionMtx, 0);
-    GXSetCurrentMtx(0);
+    DUSK_GX_PORT(GXLoadPosMtxImm(mPositionMtx, 0), dnport::position(mPositionMtx));
+    DUSK_GX_ONLY(GXSetCurrentMtx(0));
     JGeometry::TBox2<f32> aTStack_70(0.0f, 0.0f, param_1.getWidth(), param_1.getHeight());
     draw_private(aTStack_70, param_2);
+#if !defined(DUSK_PICA_GAME_DRAW)
     for (int i = GX_TEV_SWAP0; i < GX_MAX_TEVSWAP; i++) {
         GXSetTevSwapModeTable((GXTevSwapSel)i, GX_CH_RED, GX_CH_GREEN, GX_CH_BLUE, GX_CH_ALPHA);
     }
@@ -392,9 +479,10 @@ void J2DWindowEx::draw(JGeometry::TBox2<f32> const& param_1, JGeometry::TBox2<f3
     for (int i = GX_TEVSTAGE0; i < GX_MAX_TEVSTAGE; i++) {
         GXSetTevDirect((GXTevStageID)i);
     }
+#endif
     Mtx auStack_60;
     MTXIdentity(auStack_60);
-    GXLoadPosMtxImm(auStack_60, 0);
+    DUSK_GX_PORT(GXLoadPosMtxImm(auStack_60, 0), dnport::position(auStack_60));
 }
 
 void J2DWindowEx::setTevOrder(bool param_0) {

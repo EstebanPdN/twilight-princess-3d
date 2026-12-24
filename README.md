@@ -1,14 +1,14 @@
-<h1 align="center">DuskLight 3DS</h1>
+<h1 align="center">Twilight Princess 3D</h1>
 
 <p align="center">
-  <strong>Twilight Princess. A native New Nintendo 3DS project.</strong><br>
-  Experimental source port based on Dusklight.
+  <strong>All of Hyrule, on two screens and in 3D.</strong><br>
+  Twilight Princess, adapted for New Nintendo 3DS.
 </p>
 
 <p align="center">
-  <a href="https://github.com/EstebanPdN/dusklight-3ds/releases/tag/beta-02">Download beta-02</a> ·
-  <a href="#project-status">Status</a> ·
+  <a href="#download-and-installation">Download</a> ·
   <a href="#features">Features</a> ·
+  <a href="#performance">Performance</a> ·
   <a href="#documentation">Documentation</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="CONTRIBUTING.md">Contribute</a> ·
@@ -16,161 +16,221 @@
 </p>
 
 <p align="center">
-  <a href="docs/STATUS.md"><img src="docs/badges/status.svg" alt="Status: public beta" height="22"></a>
-  <a href="docs/COMPATIBILITY.md"><img src="docs/badges/platform.svg" alt="Target: New Nintendo 3DS" height="22"></a>
-  <a href="docs/STATUS.md"><img src="docs/badges/development.svg" alt="Experimental development" height="22"></a>
+  <a href="#download-and-installation"><img src="docs/badges/version.svg" alt="v1.0: coming soon" height="22"></a>
+  <a href="docs/COMPATIBILITY.md"><img src="docs/badges/platform.svg" alt="Platform: New Nintendo 3DS" height="22"></a>
+  <a href="#performance"><img src="docs/badges/speed.svg" alt="Speed: 30 FPS" height="22"></a>
   <a href="docs/legal/THIRD_PARTY_NOTICES.md"><img src="docs/badges/license.svg" alt="Component-specific licenses" height="22"></a>
 </p>
 
 <p align="center">
-  <img src="assets/images/logo.png" alt="DuskLight project wordmark" width="760">
+  <img width="1200" alt="Twilight Princess 3D on a New Nintendo 3DS XL: Link rides Epona across Hyrule Field, with the map on the lower screen" src="docs/images/showcase-rounded.webp">
 </p>
 
 <p align="center">
-  <a href="https://estebanpdn.github.io/dusklight.html"><img src="docs/images/website.svg" alt="Visit Esteban’s Forge" width="142" height="46"></a>
+  <a href="https://estebanpdn.github.io/twilight-princess-3d.html"><img src="docs/images/website.svg" alt="Visit Esteban’s Forge" width="142" height="46"></a>
   <a href="https://discord.com/servers/esteban-s-forge-1533248895663210506"><img src="docs/images/discord-official.svg" alt="Join our Discord community" width="166" height="46"></a>
   <!-- <a href="https://ko-fi.com/estebanpdn"><img src="docs/images/kofi.svg" alt="Support EstebanPdN on Ko-fi" width="190" height="46"></a> -->
   <a href="https://www.patreon.com/c/EstebanPdN"><img src="docs/images/patreon.svg" alt="Support EstebanPdN on Patreon" width="216" height="46"></a>
 </p>
 
-Native **New Nintendo 3DS** port work for *The Legend of Zelda: Twilight Princess*,
-based on [Dusklight](https://github.com/TwilitRealm/dusklight) and the
-[Twilight Princess decompilation](https://github.com/zeldaret/tp).
+*The Legend of Zelda: Twilight Princess*, the GameCube game, running natively on New Nintendo 3DS. The public betas were called DuskLight 3DS.
 
-This project was developed with the help of [OpenAI Codex](https://openai.com/codex/). Learn more about the development process [here](AI_DEVELOPMENT.md).
+This project was developed with the help of [OpenAI Codex](https://openai.com/codex/) and [Claude Code](https://claude.com/product/claude-code). Learn more about the development process [here](AI_DEVELOPMENT.md).
 
-[Public Beta 02](https://github.com/EstebanPdN/dusklight-3ds/releases/tag/beta-02) is available for New Nintendo 3DS. On a real New 3DS it averages 25.4 FPS per room across 295 measured rooms (cap 30); large overworld areas still drop to 16-20 FPS, and occasional graphical glitches remain. I'm still working on performance, graphics, and reliable save/reload.
+This project is based on open-source work from:
 
-## Requirements
+* [Dusklight](https://github.com/TwilitRealm/dusklight) — the reimplementation this port starts from
+* [zeldaret/tp](https://github.com/zeldaret/tp) — original decompilation
+* [igawa6's Dusklight Dual-Screen](https://github.com/igawa6/dusklight) — layout of the lower screen
 
-- **New Nintendo 3DS, New Nintendo 3DS XL, or New Nintendo 2DS XL**.
-- Your own *Twilight Princess* GameCube disc, USA (`GZ2E01`) or European/PAL (`GZ2P01`), revision 0.
-- For audio, a local DSP component at `sdmc:/3ds/dspfirm.cdc`. The beta also runs muted without it.
-
-## Installation
-
-1. Open [Forge 3DS Converter](https://github.com/EstebanPdN/forge-3ds-converter/releases/latest), select **DuskLight**, and choose the ISO or RVZ from your own disc.
-2. Copy the generated `zelda.twilight` to `sdmc:/3ds/DuskLight/`, and `zelda.lod` next to it if the converter made one (1.4 or newer). `zelda.lod` is optional: it lets far models and shadow casters use fewer triangles ([measured results](docs/STATUS.md)). Without it the game draws every model at full detail.
-3. For a HOME Menu install, use FBI to install the CIA from the SD card, or go to **Remote Install → Scan QR Code** in FBI and scan the release QR.
-
-[FBI installation QR](https://github.com/EstebanPdN/dusklight-3ds/releases/download/beta-02/QR-beta-02-github.png)
-
-## Verify the download
-
-Compare the SHA-256 of your download with [`SHA256SUMS.txt`](https://github.com/EstebanPdN/dusklight-3ds/releases/download/beta-02/SHA256SUMS.txt).
-
-## Beta feedback
-
-If the problem is visible, tap **DUMP** on the lower screen and wait for **DONE**.
-Keep the completed folder from `sdmc:/3ds/DuskLight/dumps/` for private follow-up. Include your console model, region, beta version and reproduction steps in a GitHub issue. Keep game files, saves and dumps out of public issues.
-
+No disc image or extracted Nintendo game assets are distributed with this project. You must provide your own legally obtained GameCube disc.
 
 ## Features
 
 <table>
   <tr>
-    <td width="50%" valign="top"><strong>Native ARM game integration</strong><br>Original game and JSystem code linked through a dedicated 3DS platform target.</td>
-    <td width="50%" valign="top"><strong>Native PICA200 renderer in development</strong><br>Prepared geometry, shaders, materials and textures submitted directly through Citro3D; whole-game migration remains incomplete.</td>
+    <td width="50%" valign="top"><strong>30 FPS</strong><br>The speed of the original, with a renderer written for the GPU of the New 3DS.</td>
+    <td width="50%" valign="top"><strong>Stereoscopic 3D</strong><br>The whole game in 3D. The 3D slider sets the depth.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><strong>3DS platform services</strong><br>Circle Pad and C-Stick mapping, NDSP audio, SD data access and application diagnostics.</td>
-    <td width="50%" valign="top"><strong>Inspectable development</strong><br>Source, synthetic host tests, pinned dependencies and maintained build and architecture guides.</td>
+    <td width="50%" valign="top"><strong>Aim by moving the console</strong><br>The gyroscope aims the bow, also on horseback, the slingshot, the clawshot, the Gale Boomerang, the Ball and Chain, the Dominion Rod and the hawk.</td>
+    <td width="50%" valign="top"><strong>Made for two screens</strong><br>Map, items and collection under your finger, with your rupees, the time of day and Midna always in sight.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><strong>Five languages</strong><br>English, German, French, Spanish and Italian with the European disc, chosen by the language of your console.</td>
+    <td width="50%" valign="top"><strong>One save everywhere</strong><br>The same file as Dusklight on a computer or a phone. Saves of the betas are converted at the first start.</td>
   </tr>
 </table>
 
-These are implemented development systems, with the validation limits described
-in [Compatibility](docs/COMPATIBILITY.md). The 400×240, 2D, 30 Hz target is a goal;
-sustained 30 FPS on physical hardware has not been established.
+### The lower screen
 
-## Project status
+<p align="center">
+  <img src="docs/images/lower-screen.webp" alt="The three pages of the lower screen: map, items and collection" width="990">
+</p>
 
-The [public beta](https://github.com/EstebanPdN/dusklight-3ds/releases/tag/beta-02) uses the retained GX compatibility renderer. The native model renderer is still in development. See the [native renderer roadmap](docs/NATIVE_RENDERER.md).
+* **Map:** the area around you with zoom, the floors of a dungeon, and warping.
+* **Items:** drag an item onto X, Y, I or II. I and II are two more buttons, on the touch screen.
+* **Collection:** sword, shield, clothes, Pieces of Heart, Poe Souls and the rest of what you have found.
 
-[Building](docs/BUILDING.md) covers the development builds. [Verification status](docs/STATUS.md) has dated results, and [Game data](docs/GAME_DATA.md) covers compatible discs, SD paths, saves and controls.
+### The picture
+
+Glow, blurred backgrounds, heat haze, light shafts, water, fur and the particles of the Twilight were each compared with the original. To keep the speed, shadows have a low resolution, grass fades with distance and there is no motion blur. [Known differences](docs/KNOWN_DIFFERENCES.md) lists the rest.
+
+## Performance
+
+Measured on a real New Nintendo 3DS, walking and fighting in each room.
+
+| Version | Average per room | Rooms measured | Slowest room |
+| --- | --- | --- | --- |
+| Beta 01 | 23.4 FPS | 277 | 12.5 FPS |
+| Beta 02 | 25.4 FPS | 295 | 15.1 FPS |
+| Beta 03 | 28.0 FPS | 80 | 17.9 FPS |
+| **v1.0** | **30 FPS** | **303** | **30 FPS** |
+
+Ten demanding places:
+
+| Place | Beta 01 | Beta 02 | Beta 03 | v1.0 |
+| --- | --- | --- | --- | --- |
+| Ordon Village | 18.0 | 19.1 | 22.8 | **30** |
+| Hyrule Field | 18.3 | 18.8 | 24.3 | **30** |
+| Kakariko Village | 20.7 | 21.8 | 27.9 | **30** |
+| Zora's Domain | 18.6 | 23.3 | 26.9 | **30** |
+| Forest Temple | 14.8 | 18.5 | 25.5 | **30** |
+| Goron Mines | 15.5 | 20.9 | 23.8 | **30** |
+| Lakebed Temple | 16.7 | 19.4 | 21.7 | **30** |
+| Mirror Chamber | 12.5 | 17.3 | 22.8 | **30** |
+| City in the Sky | 18.4 | 17.4 | 20.2 | **30** |
+| Palace of Twilight | 17.2 | 19.2 | 17.9 | **30** |
+
+The 3D was off. With the slider at the top, the three places tested so far (Ordon Village, Kakariko Village and the Forest Temple) also run at 30 FPS. The Beta 01 figures come from a build made a few days after it. [Status and measurements](docs/STATUS.md) has the details, and 282 scenes of the story.
+
+<a id="installation"></a>
+
+## Download and installation
+
+**v1.0 is coming soon.** Its CIA and the QR code for FBI will be here. Until then you can play [Beta 03](https://github.com/EstebanPdN/twilight-princess-3d/releases/tag/beta-03), which has its own instructions and uses [converter 1.6](https://github.com/EstebanPdN/forge-3ds-converter/releases/tag/v1.6).
+
+You need:
+
+* a **New Nintendo 3DS, New Nintendo 3DS XL or New Nintendo 2DS XL** with custom firmware;
+* an ISO or RVZ of your own *Twilight Princess* **GameCube disc, revision 0**: the **European** one (`GZ2P01`) for the five languages, or the **USA** one (`GZ2E01`), only in English;
+* about 1.3 GB free on the SD card, or 2.6 GB for the first start if the card is very fragmented.
+
+1. Install the CIA with FBI.
+
+2. Make `data.twilight` from your disc image with [Forge 3DS Converter](https://github.com/EstebanPdN/forge-3ds-converter/releases/latest) 2.0, on a Mac with Apple silicon: choose Twilight Princess 3D and drop the ISO or RVZ on it. It takes 10 to 40 minutes. [Game data](docs/GAME_DATA.md) has the command for other setups.
+
+3. Copy it to this folder on your SD card:
+
+```text
+sdmc:/3ds/zeldatp/data.twilight
+```
+
+### Coming from a beta
+
+Install v1.0 over it and make `data.twilight`: this version does not read `zelda.twilight` or `zelda.lod`. The first start finds your save and converts it, and your old file stays as `old_native-card0.bin`.
+
+The save is now `sdmc:/3ds/zeldatp/USA/Card A/01-GZ2E-gczelda2.gci`, or `EUR/Card A/01-GZ2P-gczelda2.gci` with the European disc. Keep a copy of it before you change files.
+
+### Audio
+
+Audio requires a working Nintendo 3DS DSP firmware setup, `sdmc:/3ds/dspfirm.cdc`. If there is no sound, open the Luma3DS Rosalina Menu and use:
+
+```text
+Miscellaneous options > Dump DSP firmware
+```
+
+### 3D and gyroscope
+
+To switch one of them off for good, put an empty file in `sdmc:/3ds/zeldatp/`: `stereo-off.txt` or `gyro-off.txt`.
+
+## Diagnostics
+
+If you find a graphical bug, a slow place or anything unusual, press this while it is on the screen:
+
+```text
+L + R + SELECT
+```
+
+The game stops for a moment and writes a diagnostic dump. The lower screen shows how far it is. Dumps are saved under:
+
+```text
+sdmc:/3ds/zeldatp/dumps/
+```
+
+It contains the memory of the game, so share it in private and keep game files, saves and dumps out of public issues. [Diagnostics](docs/DIAGNOSTICS.md) explains what it holds.
+
+## Releases
+
+Each release has the installable CIA, its QR code for FBI and its SHA-256 checksums. The three public betas stay on the [releases page](https://github.com/EstebanPdN/twilight-princess-3d/releases).
 
 ## Documentation
 
 | Guide | Purpose |
 | --- | --- |
 | [Documentation index](docs/README.md) | Start with the guide for your task. |
-| [Repository map](docs/REPOSITORY.md) | Source ownership, directory layout and maintenance rules. |
-| [Building](docs/BUILDING.md) | Toolchain, clean checkout, diagnostic and full integration builds. |
-| [Native renderer](docs/NATIVE_RENDERER.md) | Current implementation, ten-step roadmap, build/test commands and open gates. |
-| [Architecture](docs/ARCHITECTURE.md) | Engine boundary, rendering, audio, storage and lifecycle. |
-| [Compatibility](docs/COMPATIBILITY.md) | Target systems, implemented paths and remaining acceptance gates. |
-| [Game data and controls](docs/GAME_DATA.md) | Local data preparation, SD paths, save format and input mapping. |
-| [Configuration](docs/CONFIGURATION.md) | CMake options, profiles and experiment boundaries. |
-| [Testing](docs/TESTING.md) | Synthetic host checks, target compilation and runtime evidence. |
-| [Diagnostics](docs/DIAGNOSTICS.md) | Local reports, dump verification and useful bug reports. |
-| [Verification status](docs/STATUS.md) | Checks performed for this source publication. |
-| [Source provenance](docs/UPSTREAM.md) | Upstream pins, vendored changes and attribution. |
+| [Game data and controls](docs/GAME_DATA.md) | Compatible discs, SD paths, saves and controls. |
+| [Compatibility](docs/COMPATIBILITY.md) | Consoles, what was checked and known limitations. |
+| [Status and measurements](docs/STATUS.md) | Speed and checks, with dates. |
+| [Known differences](docs/KNOWN_DIFFERENCES.md) | Where the picture differs from the original, and why. |
+| [Native renderer](docs/NATIVE_RENDERER.md) | How the picture is prepared and drawn. |
+| [Architecture](docs/ARCHITECTURE.md) | What happens in a picture, cores, memory and loading. |
+| [Building](docs/BUILDING.md) | Toolchain and commands. |
+| [Testing](docs/TESTING.md) | Tests on a computer, and what only a console shows. |
+| [Repository map](docs/REPOSITORY.md) | Where everything is. |
+| [Upstream sources](docs/UPSTREAM.md) | The projects this port starts from. |
+| [Contributing](CONTRIBUTING.md) | Development guidance. |
 
-## Development
+## Building
+
+Requirements:
+
+* devkitPro with devkitARM, libctru and Citro3D
+* CMake
+* Python 3.12 or later, and a C++20 compiler for the tests
 
 ```sh
-git clone https://github.com/EstebanPdN/dusklight-3ds.git
-cd dusklight-3ds
+git clone https://github.com/EstebanPdN/twilight-princess-3d.git
+cd twilight-princess-3d
 python3 Tools/3ds/check_publication.py
 python3 Tools/3ds/test_public_host.py
-```
-
-The source and pinned dependencies are included as ordinary files; a recursive
-submodule download is not required. Host checks use Python 3 and a C++20 compiler
-with AddressSanitizer and UndefinedBehaviorSanitizer. A target build also needs
-devkitARM, libctru, Citro3D, CMake and the devkitPro 3DS tools.
-
-<details>
-<summary><strong>Build the native integration locally</strong></summary>
-
-```sh
 export DEVKITPRO=/opt/devkitpro
-export DEVKITARM="$DEVKITPRO/devkitARM"
-python3 Tools/3ds/build_public.py --profile game
+python3 Tools/3ds/build_public.py --profile game \
+  --cmake-option=-DDUSK_PICA_GAME_DRAW=ON
 ```
 
-Outputs stay in `Build/public-game/`. Building does not upload anything or create
-a release. See [Building](docs/BUILDING.md) for the diagnostic profile, exact
-configuration, prerequisites and current limitations.
-
-</details>
-
-## Community and bug reports
-
-[Join the project Discord](https://discord.com/servers/esteban-s-forge-1533248895663210506) for discussion and
-[open a GitHub issue](https://github.com/EstebanPdN/dusklight-3ds/issues) for a
-reproducible source problem. Include the commit, build profile, toolchain,
-console or emulator version and concise reproduction steps.
-See [Diagnostics](docs/DIAGNOSTICS.md) before sharing captures.
+The build is written to `Build/public-game/` and does not include any game data. [Building](docs/BUILDING.md) has the options.
 
 ## Credits
 
-- [Twilit Realm and Dusklight contributors](https://github.com/TwilitRealm/dusklight) — upstream reimplementation.
-- [zeldaret/tp](https://github.com/zeldaret/tp) and the GameCube/Wii decompilation community — reconstructed engine and research.
-- [Aurora contributors](https://github.com/encounter/aurora) — GX compatibility and native integration foundations.
-- [devkitPro](https://devkitpro.org/) — devkitARM, libctru and Citro3D.
-- [Cellenseres / OpenDSP](https://github.com/Cellenseres/OpenDSP) — open-source NDSP component.
-- Esteban PDN — New Nintendo 3DS adaptation, project artwork and maintenance, with help from Codex.
-- Nintendo — the original game and its associated names and content.
+* [Twilit Realm and Dusklight contributors](https://github.com/TwilitRealm/dusklight) — upstream reimplementation
+* [zeldaret/tp](https://github.com/zeldaret/tp) and the GameCube/Wii decompilation community — reconstructed engine and research
+* [Aurora contributors](https://github.com/encounter/aurora) — GX compatibility and native integration foundations
+* [igawa6 / Dusklight Dual-Screen](https://github.com/igawa6/dusklight) — the lower-screen interface layout (CC0)
+* [devkitPro](https://devkitpro.org/) — devkitARM, libctru and Citro3D
+* [Cellenseres / OpenDSP](https://github.com/Cellenseres/OpenDSP) — open-source NDSP component
+* Esteban PDN — New Nintendo 3DS port, project artwork and release maintenance
 
-Full dependency scope is in [Third-party notices](docs/legal/THIRD_PARTY_NOTICES.md).
-This is an independent fan project and is not affiliated with or endorsed by
-Nintendo or Twilit Realm. Upstream project links identify the original authors;
-the 3DS adaptation and its development process are maintained independently.
+## License and Legal Notice
 
-## License and legal notice
+Dusklight and original port contributions follow the upstream [CC0 1.0 dedication](LICENSE.md). Dependencies keep their own licenses and notices, listed in [Third-party notices](docs/legal/THIRD_PARTY_NOTICES.md).
 
-Dusklight and original port contributions follow the upstream
-[CC0 1.0 dedication](LICENSE.md). Dependencies retain their own licenses and
-notices; the root dedication does not relicense them or Nintendo game content.
-See [Third-party notices](docs/legal/THIRD_PARTY_NOTICES.md) and
-[Artwork](docs/images/README.md).
+Nintendo owns *The Legend of Zelda*, *Twilight Princess*, and all associated game content. The artwork of this page is described in [Artwork](docs/images/README.md).
+
+This is an unofficial fan-made project and is not affiliated with or endorsed by Nintendo or Twilit Realm.
+
+No disc image, extracted Nintendo game assets, save data, or firmware is distributed with this project.
+
+## Community and bug reports
+
+[Join the project Discord](https://discord.com/servers/esteban-s-forge-1533248895663210506) for updates, testing, suggestions and support. Use [GitHub issues](https://github.com/EstebanPdN/twilight-princess-3d/issues) for reproducible reports, including your version, console model and steps to reproduce the problem.
 
 ---
 
 <p align="center">
   <a href="https://estebanpdn.github.io/">Esteban’s Forge</a> ·
   <a href="https://discord.com/servers/esteban-s-forge-1533248895663210506">Discord</a> ·
-  <a href="docs/README.md">Documentation</a> ·
-  <a href="docs/legal/THIRD_PARTY_NOTICES.md">Credits and notices</a><br>
-  <sub>Twilight Princess belongs to Nintendo. This is an independent fan project.</sub>
+  <a href="#documentation">Documentation</a> ·
+  <a href="docs/legal/THIRD_PARTY_NOTICES.md">License and notices</a><br>
+  <sub>An independent fan project. Game names and content belong to their respective owners.</sub>
 </p>

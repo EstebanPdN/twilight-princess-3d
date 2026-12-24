@@ -6,7 +6,7 @@
 #include "JSystem/J3DGraphAnimator/J3DShapeTable.h"
 #include "JSystem/J3DGraphBase/J3DVertex.h"
 #if defined(DUSK_PICA_GAME_DRAW)
-#include "../../../../../platforms/3ds/native/game_source.hpp"
+#include "../../../../../platforms/3ds/native/game_draw_api.hpp"
 #endif
 
 class JUTNameTab;
@@ -30,7 +30,12 @@ public:
     bool needsInterpCallBack() const;
 #endif
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Loose shapes (J3DModel.h J3DNativeLooseShape) bind by model data.
+    virtual ~J3DModelData() { dusk::pica::game::forget(this); }
+#else
     virtual ~J3DModelData() {}
+#endif
 
     void simpleCalcMaterial(Mtx mtx) { simpleCalcMaterial(0, mtx); }
     J3DMaterialTable& getMaterialTable() { return mMaterialTable; }
@@ -78,6 +83,20 @@ public:
 #if defined(DUSK_PICA_GAME_DRAW)
     const dusk::pica::SourceIdentity& getNativeSource() const { return mNativeSource; }
     void setNativeSource(const dusk::pica::SourceIdentity& source) { mNativeSource = source; }
+    // Whether each model's entry keeps its own material values
+    // (J3DNativeValues.h): from the second model made of this data on. A model
+    // whose heap is freed runs no destructor, so none is counted down.
+    bool keepsNativeValues() const { return mNativeModels > 1; }
+    void countNativeModel() { mNativeModels++; }
+    // For one model whose values change again between its entry and the paint.
+    void keepNativeValues() {
+        if (mNativeModels < 2) mNativeModels = 2;
+    }
+    // The image (ResTIMG) the models of this data dissolve by, or NULL: the
+    // stage that d_resorce.cpp onWarpMaterial adds to their materials is not
+    // in the converted ones (J3DNativePass.h).
+    const void* getNativeDissolve() const { return mNativeDissolve; }
+    void setNativeDissolve(const void* image) { mNativeDissolve = image; }
 #endif
     bool checkBumpFlag() const { return mbHasBumpArray == 1; }
     void setBumpFlag(u32 flag) { mbHasBumpArray = flag; }
@@ -130,6 +149,8 @@ private:
     /* 0x88 */ J3DVertexData mVertexData;
 #if defined(DUSK_PICA_GAME_DRAW)
     dusk::pica::SourceIdentity mNativeSource{}; // Captured original bytes; no GPU ownership.
+    u32 mNativeModels; // Made of this data since it was loaded.
+    const void* mNativeDissolve;
 #endif
 };  // Size: 0xE4
 

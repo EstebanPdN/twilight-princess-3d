@@ -12,7 +12,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'Source'
-OUT = ROOT / 'Diagnostics/implementation-05/archive'
+OUT = ROOT / 'Diagnostics/host/archive'
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -20,7 +20,7 @@ def sha(path):
 def main():
     global OUT
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--private-disc', type=Path)
+    parser.add_argument('--private-disc', type=Path, help='a real data.twilight')
     parser.add_argument('--output',type=Path,default=OUT)
     args = parser.parse_args()
     OUT=args.output
@@ -44,7 +44,7 @@ def main():
                'platforms/3ds/runtime/bootstrap.cpp', 'platforms/3ds/runtime/os_sync.cpp',
                'platforms/3ds/runtime/os_arena.cpp', 'platforms/3ds/runtime/os_time.cpp',
                'platforms/3ds/runtime/archive_bootstrap.cpp', 'platforms/3ds/runtime/dvd_provider.cpp',
-               'platforms/3ds/runtime/disc.cpp', 'platforms/3ds/runtime/resource_archive.cpp',
+                'platforms/3ds/runtime/disc_wait.cpp', 'platforms/3ds/runtime/disc.cpp', 'platforms/3ds/runtime/data_file.cpp', 'platforms/3ds/runtime/resource_archive.cpp',
                'src/helpers/string.cpp','src/dusk/version.cpp', 'libs/JSystem/src/JSupport/JSUList.cpp']
     sources += ['libs/JSystem/src/JKernel/' + name + '.cpp' for name in
                 ['JKRHeap', 'JKRExpHeap', 'JKRSolidHeap', 'JKRDisposer', 'JKRArchivePri',
@@ -65,6 +65,7 @@ def main():
                'header_sha256': {p: sha(SOURCE / p) for p in [
                    'platforms/3ds/runtime/archive_bootstrap.hpp', 'platforms/3ds/runtime/dvd_provider.hpp',
                    'platforms/3ds/runtime/resource_archive.hpp', 'platforms/3ds/runtime/disc.hpp',
+                   'platforms/3ds/runtime/data_file.hpp', 'platforms/3ds/tests/data_fixture.hpp',
                    'libs/JSystem/include/JSystem/JKernel/JKRArchive.h',
                    'libs/JSystem/include/JSystem/JKernel/JKRMemArchive.h']},
                'private_disc': 'not requested', 'payload_output': 'none'}

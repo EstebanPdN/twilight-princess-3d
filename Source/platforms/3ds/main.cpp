@@ -1,11 +1,26 @@
 #include "runtime/durable_file.hpp"
 #include "runtime/freeze_guard.hpp"
+#if !defined(DUSK_PICA_GAME_DRAW)
 #include "runtime/copy_lifecycle_probe.hpp"
 #include "gx_geometry_pica.hpp"
 #include "gx_command_probe.hpp"
+#endif
 #include "scene_bootstrap.hpp"
 #if defined(DUSK_PICA_GAME_DRAW)
 #include "native/game_draw_api.hpp"
+#include "native/game_setup.hpp"
+#include "native/foliage.hpp"
+#include "native/sky.hpp"
+#include "native/look_bank.hpp"
+#include "runtime/data_contiguous.hpp"
+#include "runtime/data_file.hpp"
+// m_Do/m_Do_ext.h (game types kept out of this file).
+extern bool mDoExt_nativeClothIndexed;
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "runtime/side_job.hpp"
+extern int g_kyrEvilJobMode;
+extern int g_kyrEvilJobBootMode;
+#endif
 #endif
 #include "runtime/beta_screen.hpp"
 #include <3ds.h>
@@ -15,6 +30,7 @@
 #include "runtime/bootstrap.hpp"
 #ifdef DUSK_GAME_STARTUP
 #include "runtime/application_dump_ctru.hpp"
+#include "runtime/audio_control.hpp"
 #include "runtime/frame_telemetry.hpp"
 #include "runtime/benchmark_input.hpp"
 #endif
@@ -22,7 +38,13 @@
 #include "runtime/video_retrace.hpp"
 #include "runtime/gpu_sync.hpp"
 #include "runtime/gpu_canary.hpp"
+#if !defined(DUSK_PICA_GAME_DRAW)
 #include "runtime/gx_framebuffer.hpp"
+#include "runtime/gx_worker_sync.hpp"
+#else
+#include "runtime/native_framebuffer.hpp"
+#endif
+#include "runtime/stereo.hpp"
 #include "runtime/video_mode.hpp"
 #include "runtime/game_startup.hpp"
 #include "runtime/os_thread.hpp"
@@ -30,11 +52,19 @@
 #include "runtime/clock.hpp"
 #include "dusk/game_clock.h"
 #include "runtime/disc.hpp"
+#if defined(DUSK_GAME_DIAGNOSTICS)
+#include "runtime/tev_probe.hpp"
+#endif
 #include "runtime/memory_budget.hpp"
+#if !defined(DUSK_PICA_GAME_DRAW)
 #include "gx_pica.hpp"
+#include "gx_geometry_pica.hpp"
 #include "gx_texture_pica.hpp"
 #include "j2d_picture_probe.hpp"
 #include "runtime/gx_state.hpp"
+#else
+#include "runtime/native_queue_sync.hpp"
+#endif
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -43,6 +73,9 @@
 #include <cstring>
 #include <cstdlib>
 #include <malloc.h>
+
+// forge.test's exit (device/port.c), linked only into forge.test builds.
+extern "C" void ft_abort(const char* detail) __attribute__((weak));
 
 // Both heaps are counted within application memory; no 178 MiB mode is
 // requested. The sizes and their evidence: runtime/memory_budget.hpp.
@@ -80,6 +113,7 @@ void onApt(APT_HookType type, void*) {
     // Do not wait for VBlank here: Citro3D disables those callbacks on suspend.
     if (kernelReady) setClockPaused(suspended() || dumpBusy());
 }
+#if !defined(DUSK_PICA_GAME_DRAW)
 void panel(const DiagnosticSnapshot& s, unsigned page, const DumpArm& arm, bool workerStarted) {
 #ifdef DUSK_SCENE_STARTUP
     std::printf("\x1b[2JOrdon original J3D geometry\nTextures/actors pending\n%.90s\nFrame %llu | %.2f ms\nCircle pad: camera\nSTART: exit\n",nativeSceneStatus(),static_cast<unsigned long long>(s.frame),s.frameMs);
@@ -126,10 +160,8 @@ void panel(const DiagnosticSnapshot& s, unsigned page, const DumpArm& arm, bool 
         } else {
             std::printf("Audio/NDSP: not initialized\nRate/voices/underruns: n/a\nSaving: disabled; no save writes\nL+R+A: quick (no RAM)\nL+R+B: full private app RAM\nHold 1 second, release to rearm\nReserve: >=8 MiB, preflight\nPRIVATE - NEVER UPLOAD OR COMMIT\n");
         }
-        const auto discText = s.discStatus < 0 ? "validation pending" :
-            s.discStatus == static_cast<int>(DiscStatus::missing) ? "Missing zelda.twilight on SD" :
-            discStatusText(static_cast<DiscStatus>(s.discStatus));
-        std::printf("\nISO: %.34s\n%.39s\n%.39s\n", discText, startupResourceStatus(), j2dPictureProbeStatus());
+        const auto discText = s.discStatus < 0 ? "validation pending" : data::statusText(static_cast<DiscStatus>(s.discStatus));
+        std::printf("\nData: %.33s\n%.39s\n%.39s\n", discText, startupResourceStatus(), j2dPictureProbeStatus());
         std::printf("Buttons: %08lx\n", static_cast<unsigned long>(s.buttons));
         const auto pad = nativePadSnapshot();
         std::printf("Original PAD %08lx / %08lx\nCP %.2f %.2f | CS %.2f %.2f\n",
@@ -146,10 +178,11 @@ void panel(const DiagnosticSnapshot& s, unsigned page, const DumpArm& arm, bool 
     // Bottom console uses an unbuffered RGB565 surface; flush only after refresh.
     GSPGPU_FlushDataCache(gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, nullptr, nullptr), 320 * 240 * 2);
 }
+#endif
 }
 namespace dusk::native {
 // Hardware diagnosis: the native log is kept in a RAM ring and written to
-// sdmc:/3ds/DuskLight/log.txt only by the main thread (flushNativeLog from the
+// sdmc:/3ds/zeldatp/log.txt only by the main thread (flushNativeLog from the
 // frame loop) or on fatal/exception. Per-line SD writes from many threads made
 // the system FS module fault on hardware.
 // The ring lives in the linear heap: the executable's static size must stay at
@@ -161,7 +194,7 @@ LightLock flushLock=1; u64 lastFlushTick{};
 struct { unsigned calls,writes; std::uint64_t bytes,ticks,longest; } flushStats{};
 // Each start keeps the logs of the three before it (log-1.txt is the last
 // one): a console that froze and was switched off keeps its evidence.
-void openSdLog(){ if(sdLogTried)return; sdLogTried=true; durableRotate("/3ds/DuskLight/log","txt",3); durableLogOpen(sdLog,"/3ds/DuskLight/log.txt"); }
+void openSdLog(){ if(sdLogTried)return; sdLogTried=true; durableRotate("/3ds/zeldatp/log","txt",3); durableLogOpen(sdLog,"/3ds/zeldatp/log.txt"); }
 // Ring bytes [from, from+n) into out; logLock held.
 void copyRing(std::size_t from,char* out,std::size_t n){
     const auto at=from%logRingBytes,first=std::min(n,logRingBytes-at);
@@ -203,6 +236,9 @@ void flushNativeLog(){
     // per 4 KiB. Each write is on the card when it returns (FS flush), even if
     // the console has to be switched off next.
     LightLock_Lock(&flushLock);
+#ifdef DUSK_GAME_STARTUP
+    drainAudioReports();
+#endif
     const u64 start=svcGetSystemTick();
     openSdLog();
     char fallback[2048];
@@ -295,8 +331,12 @@ void containShutdownFailure(const char* format,...){
     // An unjoined worker may own the ordinary log's locks. Issue the debug
     // string and a separate FS_WRITE_FLUSH receipt without acquiring either.
     svcOutputDebugString(line,std::strlen(line));
-    durableAppendText("/3ds/DuskLight/shutdown-errors.txt",line);
+    durableAppendText("/3ds/zeldatp/shutdown-errors.txt",line);
     gpuCanarySessionFatal(reason);
+    // forge.test runs: back to the receiver with kernel calls only; a
+    // worker that never joined may hold any C library lock.
+    std::snprintf(line,sizeof(line),"Shutdown failure (guard last resort): %s",reason);
+    freezeGuardLeaveNow(line);
     svcExitProcess();
 }
 bool kickNativeSdWriterAsync(){
@@ -321,8 +361,8 @@ void writeNativeLogSince(std::size_t mark,std::FILE* file){
     if(logHead-mark>logRingBytes)mark=logHead-logRingBytes;
     char chunk[1024];
     while(file&&logRing&&mark<logHead){
-        std::size_t n=0;
-        while(n<sizeof(chunk)&&mark+n<logHead){chunk[n]=logRing[(mark+n)%logRingBytes];++n;}
+        const auto n=std::min<std::size_t>(sizeof(chunk),logHead-mark);
+        copyRing(mark,chunk,n);
         std::fwrite(chunk,1,n,file);mark+=n;
     }
     LightLock_Unlock(&logLock);
@@ -416,6 +456,11 @@ void setFatalUnattended(bool unattended){fatalUnattended=unattended;}
             hidScanInput(); if (hidKeysDown() & KEY_START) break;
 #endif
             gfxFlushBuffers(); gspWaitForVBlank();
+#if defined(DUSK_GAME_STARTUP) && defined(DUSK_PICA_GAME_DRAW)
+            // Preserve the first native failure while the diagnostic screen
+            // is responsive. A stalled input scan or display wait still trips.
+            freezeGuardResultsRefresh();
+#endif
         }
     }
     // A fatal path can still have live game workers, stacks and GPU consumers.
@@ -444,6 +489,18 @@ void reportProcessEnd(const char* what,int code,void* caller){
 }
 }
 extern "C" {
+// newlib prints assertion details to stderr before calling abort. On the
+// console the game log otherwise contains only the address inside newlib.
+[[noreturn]] void __real___assert_func(const char*,int,const char*,const char*);
+[[noreturn]] void __wrap___assert_func(const char* file,int line,const char* function,const char* condition){
+    char message[384];
+    const auto* base=file?std::strrchr(file,'/'):nullptr;
+    std::snprintf(message,sizeof(message),"Native assertion: %.80s:%d %.80s caller=%p condition=%.140s\n",
+        base?base+1:file?file:"?",line,function?function:"?",__builtin_return_address(0),condition?condition:"?");
+    logText(message);
+    flushNativeLog();
+    __real___assert_func(file,line,function,condition);
+}
 [[noreturn]] void __real_abort();
 [[noreturn]] void __real_exit(int);
 [[noreturn]] void __real__exit(int);
@@ -460,9 +517,9 @@ extern "C" {
     if (graphicsReady) {
         // Restarting the title does not reset a stopped PICA (CIA g: the next
         // start stopped on its first clear), so ask for a power cycle.
-        std::printf("\x1b[2JDuskLight: the GPU stopped.\n%.300s\n\nSaved on the SD card.\n%s\n", text,
-            restart ? "\nHold POWER until the console\nswitches off, switch it on and\nopen DuskLight again: it goes on\nwithout that draw."
-                    : "\nPlease send the /3ds/DuskLight\nfolder. Hold POWER to switch off.");
+        std::printf("\x1b[2JTwilight Princess 3D: the GPU stopped.\n%.300s\n\nSaved on the SD card.\n%s\n", text,
+            restart ? "\nHold POWER until the console\nswitches off, switch it on and\nopen the game again: it goes on\nwithout that draw."
+                    : "\nPlease send the /3ds/zeldatp\nfolder. Hold POWER to switch off.");
         gfxFlushBuffers();
         for (;;) svcSleepThread(1000000000LL);
     }
@@ -539,9 +596,12 @@ int main() {
     // 20 MiB linear heap; the least free linear memory seen in Alpha 6 was
     // 5.9 MiB. SD switch gpu-arena-256k.txt restores the old size for an A/B.
     unsigned commandBytes=1024*1024;
-    if(auto* small=std::fopen("sdmc:/3ds/DuskLight/gpu-arena-256k.txt","rb")){std::fclose(small);commandBytes=C3D_DEFAULT_CMDBUF_SIZE;}
+    if(auto* small=std::fopen("sdmc:/3ds/zeldatp/gpu-arena-256k.txt","rb")){std::fclose(small);commandBytes=C3D_DEFAULT_CMDBUF_SIZE;}
 #else
     constexpr unsigned commandBytes=C3D_DEFAULT_CMDBUF_SIZE;
+#endif
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    dusk::native::tev_probe::run(+[](const char* text){logText(text);},+[]{flushNativeLog();});
 #endif
     if (!C3D_Init(commandBytes)) fatal("Citro3D initialization failed");
     {
@@ -561,42 +621,134 @@ int main() {
     logText(retraceLog);
     auto* target = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
     if (!target) fatal("Top render target allocation failed");
-    if(!initializeFramebuffers(target,400,240))fatal("Native framebuffer registration failed");
     constexpr u32 transfer = GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0) | GX_TRANSFER_RAW_COPY(0) |
         GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8) |
         GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO);
-    C3D_RenderTargetSetOutput(target, GFX_TOP, GFX_LEFT, transfer);
+#ifdef DUSK_GAME_STARTUP
+    // Stereoscopic 3D (runtime/stereo.hpp): the main target becomes the right
+    // eye's half of an 800-line pair, before anything records its buffers.
+    dusk::native::stereo::configure(target, transfer);
+#endif
+    if(!initializeFramebuffers(target,400,240))fatal("Native framebuffer registration failed");
+    dusk::native::stereo::linkTop(target, transfer);
+#if !defined(DUSK_PICA_GAME_DRAW)
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/geometry-extra.txt","rb")){
+        std::fclose(file);
+        requestExtraGxGeometry();
+    }
+#endif
     if (!initializeGxPica()) fatal(gxPicaFailure()); // Transitional immediate UI/effects only.
+#else
+    // Bloom, movie and stereo composite passes (native_screen_pass_ctru.cpp).
+    if(!dusk::native::initializeScreenPasses())fatal("Native screen passes failed to start");
+#endif
 #if defined(DUSK_PICA_GAME_DRAW)
-    if(!dusk::pica::game::initialize(target))fatal(dusk::pica::game::failure());
+    if(!dusk::pica::game::initialize(target,commandBytes,platformEnsureGpuWords,+[]{
+        return platformReserveGpuEntries(2,500000000)==GpuCompletion::complete;
+    },platformPrepareGpuDraw))fatal(dusk::pica::game::failure());
+    // Before each command list reaches the GPU queue: the transient bytes of
+    // deferred draws and screen passes (one cache flush per list each; probe
+    // 119). On unless one-flush-off.txt (one flush per draw).
+    dusk::native::setGpuListPublish(+[]{dusk::pica::game::publishPendingTransient();flushScreenPasses();});
+    {
+        auto present=[](const char* path){
+            if(auto* f=std::fopen(path,"rb")){std::fclose(f);return true;}
+            return false;
+        };
+        const bool oneFlush=!present("sdmc:/3ds/zeldatp/one-flush-off.txt");
+        dusk::pica::game::setDeferredPublish(oneFlush);
+        deferScreenPassFlush(oneFlush);
+        // The lit cloths drawn indexed; cloth-corners.txt draws
+        // them corner by corner.
+        mDoExt_nativeClothIndexed=!present("sdmc:/3ds/zeldatp/cloth-corners.txt");
+        logText(oneFlush?"Native transient publication: one cache flush per command list (one-flush-off.txt: per draw)\n":
+                         "Native transient publication: one cache flush per draw (one-flush-off.txt)\n");
+        logText(mDoExt_nativeClothIndexed?"Native lit cloths: indexed, each corner lit once (cloth-corners.txt: corner by corner)\n":
+                                          "Native lit cloths: corner by corner (cloth-corners.txt)\n");
+#if defined(DUSK_PICA_GAME_DRAW)
+        // The dark mist's particles prepared on core 3 in every
+        // build ("mistverify" compares the records): the draws take core 3's
+        // records; mist-job-off.txt runs the passes on the game thread.
+        const bool sideThread=dusk::native::side::start();
+        g_kyrEvilJobMode=g_kyrEvilJobBootMode=sideThread&&!present("sdmc:/3ds/zeldatp/mist-job-off.txt")?2:0;
+        logText(g_kyrEvilJobMode?"Native dark mist: particles prepared on core 3 (mist-job-off.txt: on the game thread)\n":
+                                 "Native dark mist: particles on the game thread (mist-job-off.txt or no side thread)\n");
+#endif
+    }
+    if(const auto status=dusk::native::data::open();status!=dusk::native::data::Status::ready)
+        fatal(dusk::native::data::statusText(status));
+    if(!dusk::native::data::prepareData()){logText("Native entry: the player left while data.twilight was copied\n");flushNativeLog();svcExitProcess();}
+    const auto need=[](bool ready,const char* why){
+        if(ready)return;
+        const auto failure=dusk::native::data::failure();
+        fatal(failure==dusk::native::data::Status::ready?why:dusk::native::data::statusText(failure));
+    };
+    need(dusk::pica::foliage::initialize(),"data.twilight: grass and flowers missing or invalid");
+    need(dusk::pica::sky::initialize(),"data.twilight: cloud layers missing or invalid");
+    need(dusk::pica::looks::initialize(),"data.twilight: look bank missing or invalid");
+    // Flat draws (2D, text, effects) drawn on this thread when the queue
+    // does not take them: the queue drawn first, the translator's state
+    // forgotten afterwards, the current target.
+    // Nothing else uses the PICA state the native renderer applied: no
+    // translator state to forget after a flat draw on this thread.
+    dusk::pica::game::logLine=+[](const char* text){logText(text);};
+    if(const char* why=dusk::pica::game::useReadyModels())fatal(why);
+    // Images of the formats the console does not pack (CMPR, RGB565, palettes).
+    need(dusk::pica::images::openBank(),"data.twilight: image bank missing or invalid");
+    dusk::pica::game::setFlatHooks(+[]{dusk::native::syncDrawQueue();},+[]{},
+        +[]()->void*{return dusk::native::activeFramebuffer();});
     logText("Renderer: native model dispatch selected; prepared asset bindings required; legacy model packet fallback disabled\n");
 #endif
+#if !defined(DUSK_PICA_GAME_DRAW)
     copyprobe::initialize(); // One fixed private SD opt-in; no render-loop I/O.
+#endif
 #ifdef DUSK_GAME_STARTUP
     const int gameResult=runOriginalGame();
+    dusk::native::freezeGuardExitStep("freeze guard stop");
     dusk::native::freezeGuardStop();
     // runOriginalGame has joined audio and every managed game worker. Targets
     // and GPU/service workers must also be stopped before libc unmaps heaps.
+    dusk::native::freezeGuardExitStep("SD writer stop");
     stopNativeSdWriter();
     const auto remaining=threadStats();
-    if(remaining.workers||remaining.stackBytes||remaining.waitingQueues||sdWriter||!alphaIntervalCopySafe()){
+    if(remaining.workers||remaining.stackBytes||remaining.waitingQueues||sdWriter
+#if !defined(DUSK_PICA_GAME_DRAW)
+       ||!alphaIntervalCopySafe()
+#endif
+       ){
         containShutdownFailure("retained workers or unsafe framebuffer");
     }
+    dusk::native::freezeGuardExitStep("graphics stop (C3D_Fini)");
     logText("Native shutdown phase=graphics stop\n");
+#if !defined(DUSK_PICA_GAME_DRAW)
     releaseCopyImages();
+#endif
     C3D_Fini();
 #if defined(DUSK_PICA_GAME_DRAW)
+    dusk::native::releaseScreenPasses();
     if(!dusk::pica::game::releaseAfterContextDestroyed())containShutdownFailure("graphics resource release failed");
 #endif
     releaseFramebufferReadback(); releaseFramebufferRecords();
+#if !defined(DUSK_PICA_GAME_DRAW)
     destroyPreview(); destroyGxPica(); destroyJ2dPictureProbe(); destroyCommandProbe();
     copyprobe::writeReport(true); // After all copy/cache destruction; outside game timing.
+#endif
+    dusk::native::freezeGuardExitStep("gfxExit");
     gfxExit(); graphicsReady=false;
     // No heartbeat writer, GPU work or graphics owner can still race the final record.
     gpuCanarySessionEnd();
+    dusk::native::freezeGuardExitStep("shutdown complete, back to the port");
     logText("Native shutdown complete: workers=0 stackBytes=0 waitingQueues=0 graphics=stopped\n");
+    // A forge.test close order: the hardware is stopped now, so the port's exit with its reason
+    // (record, then the receiver) is safe (freeze_guard.hpp freezeGuardCloseOrder).
+    if(const char* closed=dusk::native::freezeGuardClosedReason()){
+        dusk::native::freezeGuardExitStep("close order: back to the receiver");
+        if(ft_abort)ft_abort(closed);
+    }
     return gameResult;
 #endif
+#if !defined(DUSK_PICA_GAME_DRAW) // the bootstrap shell: the native game build returned above
     // Retained until process exit: JKR root itself resides inside this allocation.
     void* arena = memalign(32, 8 * 1024 * 1024);
     if (!arena || !initializeKernel(arena, 8 * 1024 * 1024)) fatal("JKernel bootstrap failed");
@@ -783,4 +935,5 @@ int main() {
     if (workerStarted) stopDiagnosticWorker();
     gfxExit();
     return 0;
+#endif
 }

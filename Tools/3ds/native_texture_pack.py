@@ -2,7 +2,7 @@
 import struct
 import zlib
 
-FORMATS={'rgba8':0,'rgb565':1,'etc1':2,'etc1a4':3}
+FORMATS={'rgba8':0,'rgb565':1,'etc1':2,'etc1a4':3,'la8':4,'l8':5}
 MAX_FILE=64<<20
 
 def extent(width,height,levels,kind):
@@ -12,7 +12,7 @@ def extent(width,height,levels,kind):
     for n in range(levels):
         w,h=width>>n,height>>n
         if min(w,h)<8:raise ValueError('Native mip below 8 texels')
-        sizes.append(w*h*4 if kind=='rgba8' else w*h*2 if kind=='rgb565' else w*h//2 if kind=='etc1' else w*h)
+        sizes.append(w*h*4 if kind=='rgba8' else w*h*2 if kind in ('rgb565','la8') else w*h//2 if kind=='etc1' else w*h)
     return sizes
 
 def tile_rgba8(rgba,width,height):

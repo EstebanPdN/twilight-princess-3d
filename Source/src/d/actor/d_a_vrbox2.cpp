@@ -13,6 +13,9 @@
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
 #include "SSystem/SComponent/c_math.h"
 #include <cstring>
+#if TARGET_PC
+#include "dusk/game_clock.h"
+#endif
 
 static int daVrbox2_color_set(vrbox2_class* param_0);
 
@@ -194,6 +197,7 @@ static int daVrbox2_Draw(vrbox2_class* i_this) {
             mDoMtx_stack_c::transS(sp14.x, sp14.y, sp14.z);
             mDoMtx_stack_c::YrotM((s16)temp_r18);
             mDoMtx_stack_c::XrotM(0x7FFF + -temp_r19);
+            DUSK_EACH_UNDRAWN_TICK ANGLE_ADD(mangZ, 483.0f + cM_rndF(100.0f));
             mDoMtx_stack_c::ZrotM(mangZ);
 
             mDoMtx_stack_c::scaleM(scale, scale + 0.15f, scale);
@@ -272,13 +276,13 @@ static int daVrbox2_color_set(vrbox2_class* i_this) {
 
         if (material_0->getTexMtx(0) != NULL) {
             mtx_info = &material_0->getTexMtx(0)->getTexMtxInfo();
-            mtx_info->mSRT.mTranslationX += var_f29;
+            DUSK_EACH_TICK mtx_info->mSRT.mTranslationX += var_f29;
             texScrollCheck(mtx_info->mSRT.mTranslationX);
         }
 
         if (material_0->getTexMtx(1) != NULL) {
             mtx_info = &material_0->getTexMtx(1)->getTexMtxInfo();
-            mtx_info->mSRT.mTranslationX += var_f29 * 1.75f;
+            DUSK_EACH_TICK mtx_info->mSRT.mTranslationX += var_f29 * 1.75f;
             texScrollCheck(mtx_info->mSRT.mTranslationX);
         }
     }
@@ -287,13 +291,13 @@ static int daVrbox2_color_set(vrbox2_class* i_this) {
     if (material_0 != NULL) {
         if (material_0->getTexMtx(0) != NULL) {
             mtx_info = &material_0->getTexMtx(0)->getTexMtxInfo();
-            mtx_info->mSRT.mTranslationX += var_f29 * 4.4f;
+            DUSK_EACH_TICK mtx_info->mSRT.mTranslationX += var_f29 * 4.4f;
             texScrollCheck(mtx_info->mSRT.mTranslationX);
         }
 
         if (material_0->getTexMtx(1) != NULL) {
             mtx_info = &material_0->getTexMtx(1)->getTexMtxInfo();
-            mtx_info->mSRT.mTranslationX += var_f29 * 2.2f;
+            DUSK_EACH_TICK mtx_info->mSRT.mTranslationX += var_f29 * 2.2f;
             texScrollCheck(mtx_info->mSRT.mTranslationX);
         }
     }
@@ -365,9 +369,9 @@ static int daVrbox2_color_set(vrbox2_class* i_this) {
 
                 if (i == 1) {
                     if (g_env_light.daytime > 255.0f || g_env_light.daytime < 97.5f) {
-                        cLib_addCalc(&sun_p->field_0x64, 1.0f, 0.2f, 0.1f, 0.0001f);
+                        DUSK_EACH_TICK cLib_addCalc(&sun_p->field_0x64, 1.0f, 0.2f, 0.1f, 0.0001f);
                     } else {
-                        cLib_addCalc(&sun_p->field_0x64, 0.0f, 0.2f, 0.1f, 0.0001f);
+                        DUSK_EACH_TICK cLib_addCalc(&sun_p->field_0x64, 0.0f, 0.2f, 0.1f, 0.0001f);
                     }
 
                     color.a = sun_p->field_0x64 * 255.0f * sun_p->mSunAlpha;

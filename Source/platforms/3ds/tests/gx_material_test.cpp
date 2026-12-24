@@ -1,3 +1,4 @@
+#include "host_geometry_hint.hpp"
 #include "../runtime/gx_material.hpp"
 #include "../runtime/gx_commands.hpp"
 #include <dolphin/gd.h>

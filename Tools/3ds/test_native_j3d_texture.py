@@ -13,7 +13,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'Source'
-OUT = ROOT / 'Diagnostics/implementation-21/j3d-texture'
+OUT = ROOT / 'Diagnostics/host/j3d-texture'
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -21,7 +21,7 @@ def sha(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build-only', action='store_true')
-    parser.add_argument('--private-disc', type=Path)
+    parser.add_argument('--private-disc', type=Path, help='a real data.twilight')
     parser.add_argument('--output', type=Path, help='Fresh evidence directory; preserve prior session results')
     args = parser.parse_args()
     out = args.output.resolve() if args.output else OUT / ('private' if args.private_disc else 'synthetic')
@@ -55,7 +55,8 @@ def main():
             ['J2DGrafContext', 'J2DOrthoGraph', 'J2DPane', 'J2DPicture', 'J2DScreen', 'J2DManage']]
     cpp += ['libs/JSystem/src/JUtility/' + name + '.cpp' for name in ['JUTTexture', 'JUTPalette']]
     cpp += ['platforms/3ds/runtime/archive_bootstrap.cpp', 'platforms/3ds/runtime/dvd_provider.cpp',
-            'platforms/3ds/runtime/disc.cpp']
+            'platforms/3ds/runtime/disc.cpp', 'platforms/3ds/runtime/data_file.cpp',
+            'platforms/3ds/tests/host_thread_backend.cpp']
     cpp += ['libs/JSystem/src/JKernel/' + name + '.cpp' for name in
             ['JKRArchivePri', 'JKRArchivePub', 'JKRMemArchive', 'JKRFileFinder', 'JKRDecomp']]
     math = json.loads((SOURCE / 'platforms/3ds/compile/math_sources.json').read_text())['sources']

@@ -6,6 +6,10 @@
 #include "JSystem/J2DGraph/J2DScreen.h"
 #include "d/d_com_inf_game.h"
 #include "d/d_pane_class.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/J2DGraph/J2DNative.h"
+#include "JSystem/J2DGraph/J2DPictureEx.h"
+#endif
 
 #if TARGET_PC
 #include "dusk/interp/user_interface.h"
@@ -119,7 +123,7 @@ static dMsgScrnLight_HIO_c g_MsgScrnLight_HIO_c;
 
 static u8 l_lightCount;
 
-dMsgScrnLight_c::dMsgScrnLight_c(u8 i_colorType, u8 param_1) {
+void dMsgScrnLight_c::open(u8 i_colorType, u8 param_1) {
     mColorType = i_colorType;
     field_0x21 = param_1;
 
@@ -129,6 +133,14 @@ dMsgScrnLight_c::dMsgScrnLight_c(u8 i_colorType, u8 param_1) {
     l_lightCount++;
 
     g_MsgScrnLight_HIO_c.updateColor(i_colorType);
+}
+
+void dMsgScrnLight_c::close() {
+    l_lightCount--;
+}
+
+dMsgScrnLight_c::dMsgScrnLight_c(u8 i_colorType, u8 param_1) {
+    open(i_colorType, param_1);
 
     mpScreen = JKR_NEW J2DScreen();
     JUT_ASSERT(0, mpScreen != NULL);
@@ -157,7 +169,7 @@ dMsgScrnLight_c::dMsgScrnLight_c(u8 i_colorType, u8 param_1) {
 }
 
 dMsgScrnLight_c::~dMsgScrnLight_c() {
-    l_lightCount--;
+    close();
 
     JKR_DELETE(mpScreen);
     mpScreen = NULL;
@@ -176,11 +188,14 @@ dMsgScrnLight_c::~dMsgScrnLight_c() {
 bool dMsgScrnLight_c::canGroupGlyphs() const {
     // The retail halo layout is a transparent screen, a plain root and one picture.
     // A different layout can set other GX state between glyphs.
+    // The debug colours are per letter.
     J2DPane* root = mpScreen->getFirstChildPane();
     J2DPane* picture = mpParent_c->getPanePtr();
-    return !mpScreen->mScissor && mpScreen->mColor.a == 0 && root &&
+    return !g_MsgScrnLight_HIO_c.mDebugON &&
+           !mpScreen->mScissor && mpScreen->mColor.a == 0 && root &&
            root->getKind() == 'PAN2' && !root->getNextChildPane() &&
            root->getFirstChildPane() == picture && picture->getKind() == 'PIC2' &&
+           picture->getUserInfo() != 'n_43' &&
            !picture->getNextChildPane() && !picture->getFirstChildPane();
 }
 #endif
@@ -269,6 +284,11 @@ void dMsgScrnLight_c::drawCommon(f32 i_posX, f32 i_posY, f32 i_scaleX, f32 i_sca
 #endif
     J2DGrafContext* graf_ctx = dComIfGp_getCurrentGrafPort();
 #if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (pass != GlyphPass::continueRun) {
+        j2dnative::endRun();
+    }
+#endif
     if (pass == GlyphPass::standalone) {
         graf_ctx->setup2D();
     }
@@ -297,7 +317,11 @@ void dMsgScrnLight_c::drawCommon(f32 i_posX, f32 i_posY, f32 i_scaleX, f32 i_sca
     if (mPlayAnim) {
         mpBck->setFrame(mBckFrame);
         mpBpk->setFrame(mBpkFrame);
+#if !defined(DUSK_TARGET_3DS)
+        // Not on 3DS: the screen's animation places the same pane again, at
+        // the same frame.
         mpParent_c->getPanePtr()->animationTransform();
+#endif
         mpScreen->animation();
     }
 
@@ -310,6 +334,12 @@ void dMsgScrnLight_c::drawCommon(f32 i_posX, f32 i_posY, f32 i_scaleX, f32 i_sca
     if (pass == GlyphPass::continueRun) {
         // The caller set up 2D before the run. Keep drawing the animated pane
         // tree, then let the last screen draw restore the standard GX state.
+#if defined(DUSK_PICA_GAME_DRAW)
+        // Of the tree only the picture's place and colour differ from letter
+        // to letter: from the second on, its quad joins the first one's draw.
+        j2dnative::beginRun();
+        if (!static_cast<J2DPictureEx*>(mpParent_c->getPanePtr())->drawRunQuad(graf_ctx->mPosMtx))
+#endif
         mpScreen->J2DPane::draw(0.0f, 0.0f, graf_ctx, false, true);
     } else
 #endif

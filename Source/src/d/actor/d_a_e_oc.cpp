@@ -14,6 +14,7 @@
 #include "d/d_cc_uty.h"
 #include "f_op/f_op_actor_enemy.h"
 #include "f_op/f_op_camera_mng.h"
+#include "f_pc/f_pc_named_search.h"
 #include <cstring>
 
 
@@ -259,7 +260,7 @@ void daE_OC_c::searchOtherOc() {
         E_OC_n::m_damage_oc = NULL;
         E_OC_n::m_death_oc = NULL;
         E_OC_n::m_talk_oc = NULL;
-        fpcM_Search(s_other_oc, this);
+        fpcM_SearchNamed(s_other_oc, this, fpcNm_E_OC_e);
         mpBattle = E_OC_n::m_battle_oc;
         if (field_0x6c6 == 0 && (mActionMode == E_OC_ACTION_WAIT || mActionMode == E_OC_ACTION_WALK)) {
             mpTalk = E_OC_n::m_talk_oc;
@@ -2639,7 +2640,9 @@ int daE_OC_c::execute() {
     return 1;
 }
 
+extern void duskCompareActorInput(int);
 static int daE_OC_Execute(daE_OC_c* i_this) {
+    duskCompareActorInput(6);
     return i_this->execute();
 }
 
@@ -2742,6 +2745,7 @@ cPhs_Step daE_OC_c::create() {
     if (phase == cPhs_COMPLEATE_e) {
         phase = dComIfG_resLoad(&mPhaseReqs[1], "E_ocb");
         if (phase == cPhs_COMPLEATE_e) {
+            duskCompareActorInput(5);
             OS_REPORT("E_OC PARAM %x\n", fopAcM_GetParam(this));
             if (!fopAcM_entrySolidHeap(this, useHeapInit, 0x2e40)) {
                 return cPhs_ERROR_e;

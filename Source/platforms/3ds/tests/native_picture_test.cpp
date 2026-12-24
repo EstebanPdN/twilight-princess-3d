@@ -1,6 +1,11 @@
 #include "../runtime/bootstrap.hpp"
 #include "../runtime/clock.hpp"
 #include "../runtime/gx_state.hpp"
+#include "host_geometry_hint.hpp"
+#include "../runtime/gpu_sync.hpp"
+#include "../runtime/gx_copy_images.hpp"
+#include "../runtime/screen_tape.hpp"
+#include "../runtime/hud_tape.hpp"
 #include "JSystem/J2DGraph/J2DOrthoGraph.h"
 #include "JSystem/J2DGraph/J2DPicture.h"
 #include "JSystem/JKernel/JKRHeap.h"
@@ -19,7 +24,24 @@
 #include <new>
 #include <vector>
 
+// This test inspects emitted commands. The screen and HUD must always
+// execute their original packet paths and never replay a retained tape.
+extern "C" int duskScreenTapeBegin(const void*,unsigned long,unsigned long,int){return 0;}
+extern "C" int duskScreenTapeEnd(){std::abort();}
+extern "C" void duskScreenTapeRest(const void*){}
 namespace dusk::native {
+ScreenTapeMode screenTapeMode(){return ScreenTapeMode::off;}
+bool screenTapeTextureSum(const gx::Texture&,std::uint64_t&){return false;}
+namespace hudchange {
+unsigned source{};
+void collect(const void*,std::size_t){}
+void uncovered(unsigned){}
+}
+OSThread* platformGpuOwner(){return OSGetCurrentThread();}
+GpuCompletion platformCompleteGpu(std::uint64_t){return GpuCompletion::complete;}
+bool releaseGxTexture(gx::TextureHandle){return true;}
+// No registered framebuffer copies, hence no changed copy palettes.
+bool refreshCopyImagePalette(const void*){return true;}
 void logText(const char* text) { std::fputs(text, stderr); }
 [[noreturn]] void fatal(const char* text) { logText(text); std::abort(); }
 void waitForRetrace() { std::atomic_thread_fence(std::memory_order_seq_cst); }

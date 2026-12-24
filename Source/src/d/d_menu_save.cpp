@@ -1137,6 +1137,8 @@ void dMenu_save_c::closeSelect() {
         }
         mMenuProc = PROC_SAVE_WAIT;
     } else {
+        // The next "Yes" comes without the attach of _open().
+        IF_DUSK(g_mDoMemCd_control.command_attach());
         field_0x1bf = 1;
         field_0x21a2 = 0;
         mMenuProc = PROC_BACK_SAVE_QUESTION;
@@ -1400,6 +1402,7 @@ void dMenu_save_c::memCardMakeGameFileWait() {
 
 void dMenu_save_c::memCardCommandEnd() {
     if (errorTxtChangeAnm() == true) {
+        IF_DUSK(g_mDoMemCd_control.command_retry());
         mpErrFunc = NULL;
         mErrProc = PROC_MEMCARD_CHECK;
         mMenuProc = PROC_MEMCARD_ERRMSG_WAIT_KEY;
@@ -1414,6 +1417,7 @@ void dMenu_save_c::memCardCommandEnd2() {
     u32 check = mWarning->getStatus();
 
     if (headerTxtChanged == true && ketteiDispAnm == true && modoruDispAnm == true && check == 1) {
+        IF_DUSK(g_mDoMemCd_control.command_retry());
         mpErrFunc = NULL;
         mErrProc = PROC_MEMCARD_CHECK;
         mMenuProc = PROC_MEMCARD_ERRMSG_WAIT_KEY;
@@ -1463,7 +1467,7 @@ void dMenu_save_c::memCardDataSaveWait() {
             dusk::mods::svc::save_slot_written(mSelectedFile);
         }
 #endif
-        printf("save cmdState %d\n", mCmdState);
+        OSReport("save cmdState %d\n", mCmdState);
         mMenuProc = PROC_MEMCARD_DATA_SAVE_WAIT2;
     }
 }

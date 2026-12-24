@@ -5,6 +5,9 @@
 #include "JSystem/JSystem.h" // IWYU pragma: keep
 
 #include "JSystem/J2DGraph/J2DTextBoxEx.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/J2DGraph/J2DNative.h"
+#endif
 #include "JSystem/J2DGraph/J2DPrint.h"
 #include "JSystem/JSupport/JSURandomInputStream.h"
 #include "JSystem/JUtility/JUTResFont.h"
@@ -105,6 +108,30 @@ void J2DTextBoxEx::drawSelf(f32 param_0, f32 param_1, Mtx* p_mtx) {
                    mWhiteColor);
     print.setFontSize((int)mFontSizeX, (int)mFontSizeY);
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native text: the material is the glyphs' program (map 0 the font page).
+    if (mMaterial != NULL) {
+        MTXConcat(*p_mtx, mGlobalMtx, m);
+        j2dnative::setPosition(m);
+        print.locate(param_0 + mBounds.i.x, param_1 + mBounds.i.y);
+        if (mMaterial->isVisible() && mStringPtr != NULL) {
+            j2dnative::Program program;
+            if (j2dnative::fromMaterial(*mMaterial, program)) {
+                u8 alpha = 255;
+                if (mMaterial->getColorBlock()->getColorChan(1)->getMatSrc() == 1) {
+                    if (mMaterial->getMaterialAlphaCalc() == 1) {
+                        alpha = mColorAlpha;
+                    }
+                } else if (mIsInfluencedAlpha) {
+                    program.materialColor = (program.materialColor & 0xffffff00) | mColorAlpha;
+                }
+                j2dnative::setTextProgram(program);
+                print.printReturn(mStringPtr, (int)(mBounds.getWidth() + 0.0001f), (int)mBounds.getHeight(),
+                                  getHBinding(), getVBinding(), field_0x10c, field_0x110, alpha);
+            }
+        }
+    }
+#else
     if (mMaterial != NULL) {
         mMaterial->setGX();
         MTXConcat(*p_mtx, mGlobalMtx, m);
@@ -132,6 +159,7 @@ void J2DTextBoxEx::drawSelf(f32 param_0, f32 param_1, Mtx* p_mtx) {
                             getHBinding(), getVBinding(), field_0x10c, field_0x110, alpha);
         }
     }
+#endif
 }
 
 void J2DTextBoxEx::draw(f32 posX, f32 posY) {
@@ -148,6 +176,27 @@ void J2DTextBoxEx::draw(f32 posX, f32 posY) {
         print.setFontSize(mFontSizeX, mFontSizeY);
         mColorAlpha = mAlpha;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+        if (mMaterial != NULL) {
+            makeMatrix(posX, posY, 0.0f, 0.0f);
+            if (!mMaterial->isVisible()) {
+                return;
+            }
+            // Native text: the material is the glyphs' program (map 0 the font page).
+            j2dnative::setPosition(mPositionMtx);
+            j2dnative::Program program;
+            if (mStringPtr != NULL && j2dnative::fromMaterial(*mMaterial, program)) {
+                j2dnative::setTextProgram(program);
+                u8 alpha = 255;
+                if (mMaterial->getMaterialAlphaCalc() == 1) {
+                    alpha = mColorAlpha;
+                }
+                print.print(0.0f, 0.0f, alpha, "%s", mStringPtr);
+            }
+            MTXIdentity(m);
+            j2dnative::setPosition(m);
+        }
+#else
         if (mMaterial != NULL) {
             mMaterial->setGX();
             makeMatrix(posX, posY, 0.0f, 0.0f);
@@ -186,6 +235,7 @@ void J2DTextBoxEx::draw(f32 posX, f32 posY) {
             MTXIdentity(m);
             GXLoadPosMtxImm(m, 0);
         }
+#endif
     }
 }
 
@@ -203,6 +253,28 @@ void J2DTextBoxEx::draw(f32 posX, f32 posY, f32 param_2, J2DTextBoxHBinding hBin
         print.setFontSize(mFontSizeX, mFontSizeY);
         mColorAlpha = mAlpha;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+        if (mMaterial != NULL) {
+            makeMatrix(posX, posY, 0.0f, 0.0f);
+            if (!mMaterial->isVisible()) {
+                return;
+            }
+            // Native text: the material is the glyphs' program (map 0 the font page).
+            j2dnative::setPosition(mPositionMtx);
+            j2dnative::Program program;
+            if (mStringPtr != NULL && j2dnative::fromMaterial(*mMaterial, program)) {
+                j2dnative::setTextProgram(program);
+                u8 alpha = 255;
+                if (mMaterial->getMaterialAlphaCalc() == 1) {
+                    alpha = mColorAlpha;
+                }
+                print.printReturn(mStringPtr, param_2, 0.0f, hBind, VBIND_TOP, 0.0f, -mFontSizeY,
+                                alpha);
+            }
+            MTXIdentity(m);
+            j2dnative::setPosition(m);
+        }
+#else
         if (mMaterial != NULL) {
             mMaterial->setGX();
             makeMatrix(posX, posY, 0.0f, 0.0f);
@@ -242,6 +314,7 @@ void J2DTextBoxEx::draw(f32 posX, f32 posY, f32 param_2, J2DTextBoxHBinding hBin
             MTXIdentity(m);
             GXLoadPosMtxImm(m, 0);
         }
+#endif
     }
 }
 

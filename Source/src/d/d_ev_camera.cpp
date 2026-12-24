@@ -3969,7 +3969,14 @@ bool dCamera_c::hintTalkEvCamera() {
 
 bool dCamera_c::bspTransEvCamera() {
     BspTransData* bspTrans = (BspTransData*)mWork;
+#if AVOID_UB
+    // mBase keeps this address for the whole move. The original points it at a
+    // local array and relies on every later call having it at the same place
+    // of the stack: one call from another depth sends the camera away.
+    static f32 local_7c[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+#else
     f32 local_7c[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+#endif
 
     if (mCurCamStyleTimer == 0) {
         mStyleSettle.mFinished = true;

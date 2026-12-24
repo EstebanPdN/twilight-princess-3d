@@ -19,6 +19,9 @@
 #include "res/Object/Always.h"
 #include <cstdio>
 #include <cstring>
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../../platforms/3ds/native/model_requests.hpp"
+#endif
 
 #ifndef __MWERKS__
 #include "dusk/extras.h"
@@ -196,6 +199,9 @@ static void addWarpMaterial(J3DModelData* i_modelData) {
 }
 
 void dRes_info_c::onWarpMaterial(J3DModelData* i_modelData) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    i_modelData->setNativeDissolve(dComIfG_getObjectRes("Always", dRes_ID_ALWAYS_BTI_WARP_TEX_e));
+#endif
     for (u16 i = 0; i < i_modelData->getMaterialNum(); i++) {
         J3DMaterial* material = i_modelData->getMaterialNodePointer(i);
         J3DTevBlock* tevBlock = material->getTevBlock();
@@ -212,6 +218,9 @@ void dRes_info_c::onWarpMaterial(J3DModelData* i_modelData) {
 }
 
 void dRes_info_c::offWarpMaterial(J3DModelData* i_modelData) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    i_modelData->setNativeDissolve(NULL);
+#endif
     for (u16 i = 0; i < i_modelData->getMaterialNum(); i++) {
         J3DMaterial* material = i_modelData->getMaterialNodePointer(i);
         J3DTevBlock* tevBlock = material->getTevBlock();
@@ -325,6 +334,18 @@ J3DModelData* dRes_info_c::loaderBasicBmd(u32 i_tag, void* i_data) {
 
     return (J3DModelData*)i_data;
 }
+
+#if defined(DUSK_PICA_GAME_DRAW)
+// The archive's models are read ahead of their first draw. One that will take
+// images from the stage (mDoExt_setupStageTexture) is announced with them.
+static void holdNativeModel(dRes_info_c* i_info, dusk::pica::SourceIdentity i_source) {
+    dRes_info_c* stage = dComIfG_getStageResInfo("Stg_00");
+    if (stage != NULL && stage->getArchive() != NULL && dusk::pica::knownSources.staged) {
+        dusk::pica::knownSources.staged(i_source, stage->getArchive()->mEntryNum);
+    }
+    dusk::pica::models::hold(i_info, i_source, strncmp(i_info->getArchiveName(), "Demo", 4) == 0);
+}
+#endif
 
 int dRes_info_c::loadResource() {
     JUT_ASSERT(709, mRes == NULL);
@@ -561,6 +582,11 @@ int dRes_info_c::loadResource() {
                 }
 #endif
                 mRes[fileIndex] = res;
+#if defined(DUSK_PICA_GAME_DRAW)
+                if (nativeSource.bytes && res) {
+                    holdNativeModel(this, nativeSource);
+                }
+#endif
             }
             fileIndex++;
         }
@@ -572,6 +598,9 @@ int dRes_info_c::loadResource() {
 
 void dRes_info_c::deleteArchiveRes() {
     JUT_ASSERT(1118, mArchive != NULL);
+#if defined(DUSK_PICA_GAME_DRAW)
+    dusk::pica::models::release(this);
+#endif
 
     JKRArchive::SDIDirEntry* nodes = mArchive->mNodes;
     for (int i = 0; i < mArchive->countDirectory(); i++) {
@@ -617,6 +646,9 @@ int dRes_info_c::setRes(JKRArchive* i_archive, JKRHeap* i_heap) {
     mArchive = i_archive;
     heap = i_heap;
     mDataHeap = NULL;
+#if defined(DUSK_PICA_GAME_DRAW)
+    dusk::pica::models::enter(this);
+#endif
 
     int rt = loadResource();
     JUT_ASSERT(1204, rt >= 0);
@@ -644,6 +676,9 @@ int dRes_info_c::setRes() {
             OSReport_Error("<%s.arc> setRes: archive mount error !!\n", mArchiveName);
             return -1;
         }
+#if defined(DUSK_PICA_GAME_DRAW)
+        dusk::pica::models::enter(this);
+#endif
 
         u32 r28;
 
@@ -713,6 +748,11 @@ int dRes_info_c::setRes() {
 #endif
     }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (!dusk::pica::models::arrived(this)) {
+        return 1;
+    }
+#endif
     return 0;
 }
 
@@ -1017,6 +1057,11 @@ int dRes_control_c::syncAllRes(dRes_info_c* i_resInfo, int i_infoNum) {
         i_resInfo++;
     }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (!dusk::pica::models::arrived(NULL)) {
+        return 1;
+    }
+#endif
     return 0;
 }
 

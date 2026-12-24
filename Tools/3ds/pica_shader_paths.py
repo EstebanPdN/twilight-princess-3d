@@ -86,7 +86,7 @@ class Explorer:
     """Walks every path of one program. Stack entries: (kind, final, back, count, increment, start)
     with kind 'if', 'call' or 'loop'; `final` is the address after the block's last instruction."""
 
-    def __init__(self, code, descs, program, bools=None, int_uniforms=None):
+    def __init__(self, code, descs, program, bools=None, int_uniforms=None, memo=None):
         self.code, self.descs, self.program = code, descs, program
         self.bools = bools            # None: every ifu/callu both ways
         self.ints = int_uniforms      # None: every loop once or twice
@@ -99,13 +99,19 @@ class Explorer:
                 self.ints[register] = value
         self.findings = set()
         self.depth = {'call': 0, 'if': 0, 'loop': 0}
-        self.memo = {}
+        # State -> loop registers read from there to the end -> their values ->
+        # (instructions, findings). Runs of one program with the same bools and other
+        # loop counts may share one memo; `depth` then counts new states only.
+        self.memo = {} if memo is None else memo
+        self.read = set()
+        self.tested = 0               # bool registers looked at, a bit each
 
     def note(self, text):
         self.findings.add(text)
 
     def bool_choices(self, word):
         index = word >> 22 & 0xf
+        self.tested |= 1 << index
         if self.bools is None:
             return (False, True)
         return (bool(self.bools >> index & 1),)
@@ -143,8 +149,21 @@ class Explorer:
 
     def walk(self, pc, stack, writes, last_mova, guard):
         key = (pc, stack, writes, last_mova)
-        if key in self.memo:
-            return self.memo[key]
+        for registers, results in self.memo.get(key, {}).items():
+            known = results.get(tuple(self.ints[r][0] for r in registers) if self.ints else ())
+            if known:
+                self.findings |= known[1]
+                self.read.update(registers)
+                return known[0]
+        findings, read, self.findings, self.read = self.findings, self.read, set(), set()
+        steps = self.follow(pc, stack, writes, last_mova, guard)
+        registers = tuple(sorted(self.read)) if self.ints else ()
+        self.memo.setdefault(key, {}).setdefault(registers, {})[tuple(self.ints[r][0] for r in registers)] = steps, frozenset(self.findings)
+        self.findings |= findings
+        self.read |= read
+        return steps
+
+    def follow(self, pc, stack, writes, last_mova, guard):
         if guard > 200000:
             self.note('path longer than 200000 instructions (endless?) at address %d' % pc)
             return 0
@@ -152,7 +171,6 @@ class Explorer:
         while True:
             if pc >= len(self.code) or pc < 0:
                 self.note('execution runs past the code at address %d' % pc)
-                self.memo[key] = executed
                 return executed
             word = self.code[pc]
             op = word >> 26
@@ -163,7 +181,6 @@ class Explorer:
             last_mova = is_mova
             if op == END:
                 self.check_end(pc, writes)
-                self.memo[key] = executed
                 return executed
             branches = None   # list of (pc, stack) to continue with
             if op in (IFC, IFU):
@@ -189,6 +206,7 @@ class Explorer:
             elif op == LOOP:
                 dst = word >> 10 & 0xfff
                 index = word >> 22 & 3
+                self.read.add(index)
                 counts = (0, 1) if self.ints is None else (self.ints[index][0],)
                 branches = [(pc + 1, self.push(stack, ('loop', dst + 1, dst + 1, count, 0, pc + 1))) for count in counts]
             elif op in (JMPC, JMPU):
@@ -199,7 +217,6 @@ class Explorer:
                 loops = [i for i, e in enumerate(stack) if e[0] == 'loop']
                 if not loops:
                     self.note('break outside a loop at address %d' % pc)
-                    self.memo[key] = executed
                     return executed
                 inner = loops[-1]
                 out = (stack[inner][1], stack[:inner])
@@ -208,12 +225,14 @@ class Explorer:
                 longest = 0
                 for next_pc, next_stack in branches:
                     longest = max(longest, self.walk(next_pc, next_stack, writes, last_mova, guard + executed))
-                self.memo[key] = executed + longest
                 return executed + longest
             written = destination(word, self.descs)
             if written is not None:
                 writes = self.record(writes, written)
+            turns = stack[-1][3] if stack else 0
             pc, stack = self.leave_blocks(pc + 1, stack)
+            if stack and stack[-1][0] == 'loop' and stack[-1][3] == turns - 1:   # a loop's way back
+                return executed + self.walk(pc, stack, writes, last_mova, guard + executed)
 
     @staticmethod
     def record(writes, written):

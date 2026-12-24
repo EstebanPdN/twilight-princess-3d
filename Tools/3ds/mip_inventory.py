@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mip inventory of the disc (Mac only, private data): which textures are
+"""Mip inventory of the disc (runs on the Mac, reads your own game data): which textures are
 authored without mip levels, their PICA bytes, and how the game samples them
 (mip_inventory.cpp). Reads the disc only; prints the report.
 
@@ -15,9 +15,9 @@ import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 RUNTIME = ROOT / 'Source/platforms/3ds/runtime'
-SOURCES = [RUNTIME / f for f in ('pretexture_store.cpp', 'texture_gx.cpp', 'disc.cpp', 'resource_archive.cpp')]
+SOURCES = [RUNTIME / f for f in ('pretexture_store.cpp', 'texture_gx.cpp', '../../../../Tools/3ds/disc_image.cpp', 'resource_archive.cpp')]
 INPUTS = [HERE / 'mip_inventory.cpp', HERE / 'pretexture_walk.hpp', *SOURCES,
-          *(RUNTIME / f for f in ('pretexture_store.hpp', 'texture_gx.hpp', 'disc.hpp', 'resource_archive.hpp'))]
+          *(RUNTIME / f for f in ('pretexture_store.hpp', 'texture_gx.hpp', '../../../../Tools/3ds/disc_image.hpp', 'resource_archive.hpp'))]
 
 
 def build(tools):

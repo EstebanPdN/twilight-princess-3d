@@ -7,7 +7,7 @@ bool readFusedColorCopyConfigFromSd(){
     if(read)return enabled;
     read=true;
     const char* reason="missing/unreadable";
-    if(auto* file=std::fopen("sdmc:/3ds/dusklight/fused-color-copy.txt","rb")){
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/fused-color-copy.txt","rb")){
         char text[11]; // Exact 10-byte token plus one byte to detect any suffix.
         const auto size=std::fread(text,1,sizeof(text),file);
         bool valid=!std::ferror(file);

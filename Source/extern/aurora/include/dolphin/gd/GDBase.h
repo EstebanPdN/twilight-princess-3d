@@ -27,6 +27,10 @@ extern _Thread_local GDLObj* __GDCurrentDL;
 void GDNativeCheck(u32 size);
 // logic.txt gdwrite=0: every byte through __GDWrite, as before Alpha 21 (A/B).
 extern unsigned char dusk_native_gd_bytewise;
+// logic.txt tlscache=1 enables caching the list slot in bounded native writes.
+extern unsigned char dusk_native_tls_cache;
+void GDNativeWriteSlow(GDLObj** current, const u8* data, u32 count);
+int GDNativeTryWrite(const u8* data, u32 count);
 u32 GDNativeGetOffset(const GDLObj* dl);
 void GDNativeSetOffset(u32 offset);
 void GDSetCurrent(GDLObj* dl);
@@ -41,6 +45,19 @@ void GDOverflowed(void);
 void GDSetOverflowCallback(GDOverflowCb callback);
 GDOverflowCb GDGetOverflowCallback(void);
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// Native PICA build: there are no GX display lists. J3DDisplayListObj::beginDL,
+// J3DShape::makeVcdVatCmd and the material list builders open none, so no
+// thread ever has a current list (the GX build's gd_native.cpp panicked on a
+// write without one). The GD writers stay for the code that still names
+// them and write nothing; the GX reference build keeps them below.
+inline static void GDOverflowCheck(u32 size) { (void)size; }
+inline static void __GDWrite(u8 data) { (void)data; }
+inline static void __GDWriteBytes(const u8* data, u32 count) {
+    (void)data;
+    (void)count;
+}
+#else
 inline static void GDOverflowCheck(u32 size) {
 #if defined(DUSK_TARGET_3DS)
     // Inline bound test; the out-of-line check (full validation, overflow
@@ -75,20 +92,22 @@ inline static void __GDWrite(u8 data) {
 // bytes do not all fit, each one takes __GDWrite's checked path as before, so
 // the overflow callback and its failures see the same calls.
 inline static void __GDWriteBytes(const u8* data, u32 count) {
-    GDLObj* const dl = __GDCurrentDL;
+    GDLObj** const current = &__GDCurrentDL;
+    GDLObj* const dl = *current;
     if (!dusk_native_gd_bytewise && dl && dl->ptr < dl->top && (u32)(dl->top - dl->ptr) >= count) {
         u8* const at = dl->ptr;
         for (u32 i = 0; i < count; i++) at[i] = data[i];
         dl->ptr = at + count;
         return;
     }
-    for (u32 i = 0; i < count; i++) __GDWrite(data[i]);
+    GDNativeWriteSlow(current, data, count);
 }
 #else
 inline static void __GDWriteBytes(const u8* data, u32 count) {
     for (u32 i = 0; i < count; i++) __GDWrite(data[i]);
 }
 #endif
+#endif  // DUSK_PICA_GAME_DRAW
 
 inline static void GDWrite_data(const void* data, u32 length) {
     GDOverflowCheck(length);
@@ -198,6 +217,13 @@ inline static void GDSetCurrent(GDLObj* dl) {
 }
 #endif
 
+#if defined(DUSK_PICA_GAME_DRAW)
+static inline u32 GDGetCurrOffset(void) { return 0; }
+static inline void GDSetCurrOffset(u32 offset) { (void)offset; }
+static inline void* GDGetCurrPointer(void) { return NULL; }
+static inline u8* GDGetCurrPointer2(void) { return NULL; }
+static inline u32 GDGetGDLObjOffset(const GDLObj* dl) { return (u32)(dl->ptr - dl->start); }
+#else
 static inline u32 GDGetCurrOffset(void) {
 #if defined(DUSK_TARGET_3DS)
     return GDNativeGetOffset(__GDCurrentDL);
@@ -235,6 +261,7 @@ static inline u32 GDGetGDLObjOffset(const GDLObj* dl) {
     return (u32)(dl->ptr - dl->start);
 #endif
 }
+#endif  // DUSK_PICA_GAME_DRAW
 
 #ifdef __cplusplus
 }

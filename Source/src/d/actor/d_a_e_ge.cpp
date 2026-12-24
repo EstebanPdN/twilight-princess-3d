@@ -10,6 +10,7 @@
 #include "d/d_cc_d.h"
 #include "f_op/f_op_actor_enemy.h"
 #include "f_op/f_op_camera_mng.h"
+#include "f_pc/f_pc_named_search.h"
 
 
 class daE_GE_HIO_c : public JORReflexible {
@@ -331,7 +332,7 @@ cXyz daE_GE_c::calcCircleFly(cXyz* i_src, cXyz* i_vec, s16 i_angle, f32 param_3,
 }
 
 void daE_GE_c::executeWait() {
-    fpcM_Search(s_arrow_sub, this);
+    fpcM_SearchNamed(s_arrow_sub, this, fpcNm_ARROW_e);
 
     switch (mMode) {
     case 0:
@@ -947,7 +948,7 @@ void daE_GE_c::setCaw() {
 }
 
 void daE_GE_c::executeCaw() {
-    fpcM_Search(s_arrow_sub, this);
+    fpcM_SearchNamed(s_arrow_sub, this, fpcNm_ARROW_e);
 
     daPy_py_c* player = daPy_getPlayerActorClass();
     // Also not sure if this is in debug since debug doesn't show a ctor

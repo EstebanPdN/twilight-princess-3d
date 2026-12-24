@@ -194,6 +194,29 @@ void dBgS_NativeTouchMask(const cBgS& bgs, const dBgS_NativeColumn& c, u32 o_mas
 bool dBgS_NativeUnchanged(const cBgS& bgs, u32 i_clock, const u32 i_mask[8], int i_end,
                           const dBgS_NativeColumn& c, int* o_slot);
 void dBgS_NativeReportChanges(f32 perPicture);
+// The slot, object and actor id the wall scan of a CrrPos leaves in the acch
+// (SetNowActorInfo of the last slot visited; slot -1: none visited, or the
+// scan does not run). Part of a stored call's key (collision_reuse::lastVisited).
+class dBgS;
+class dBgS_Acch;
+struct dBgS_NativeScanMark {
+    int slot;
+    const void* object;
+    u32 actor;
+};
+dBgS_NativeScanMark dBgS_NativeWallScanMark(const cBgS& bgs, const dBgS_Acch& acch, bool wallScan);
+// The collision world round an object whose whole tick changed nothing
+// (logic.txt objrest, d_bg_s_acch.cpp): while it holds, a correction from the
+// same place and a query straight down or up beside it meet the same again.
+struct dBgS_NativeStill {
+    u32 clock;
+    u32 mask[8];
+    int end;
+    dBgS_NativeScanMark scan;
+
+    bool note(dBgS& bgs, const dBgS_Acch& acch, u32 i_clockBefore);
+    bool holds(dBgS& bgs, const dBgS_Acch& acch);
+};
 #endif
 
 class dBgS : public cBgS {

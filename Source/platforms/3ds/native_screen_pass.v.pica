@@ -1,0 +1,26 @@
+; Full-target passes of the native build (runtime/native_screen_pass_ctru.cpp):
+; the bloom, the monochrome filter, the heat haze, the movie frame and the
+; stereo reduced scene's composite. Positions are clip coordinates already;
+; the colour is white; three texture coordinates pass through.
+.constf ones(1.0, 1.0, 1.0, 1.0)
+.out outpos position
+.out outcolor color
+.out outtex0 texcoord0
+.out outtex1 texcoord1
+.out outtex2 texcoord2
+.proc main
+    mov r0, v0
+    mov r1, ones
+    mov r2, v1
+    mov r3, v2
+    mov r4, v3
+    ; Outputs: the console PICA takes each component of each output register
+    ; exactly once (3dbrew, GPU/Pitfalls; Tools/3ds/check_pica_shader.py).
+    ; Every output is built in a register and written once, whole.
+    mov outpos, r0
+    mov outcolor, r1
+    mov outtex0, r2
+    mov outtex1, r3
+    mov outtex2, r4
+    end
+.end

@@ -4,6 +4,9 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#if defined(DUSK_TARGET_3DS)
+#include "d/d_native_actor_fade.h"
+#endif
 
 #include "d/actor/d_a_obj_flag2.h"
 #include "JSystem/J3DGraphBase/J3DDrawBuffer.h"
@@ -12,6 +15,7 @@
 #include "d/d_a_obj.h"
 #include "d/d_cc_d.h"
 #include "d/d_com_inf_game.h"
+#include "helpers/native_texobj.h"
 
 #if DEBUG
 class daObjFlag2_Hio_c : public JORReflexible {
@@ -261,8 +265,37 @@ void FlagCloth_c::execute() {
 }
 
 void FlagCloth_c::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native PICA build: the same cloth (l_pennant_flagDL, both sides) lit
+    // per vertex with the tevstr light and the global lights, in the stage,
+    // pixel operations and tevstr fog the GX code below loads.
+    const dNativeLod::PacketFadeScope nativeFade(mNativeFade);
+    dKy_setLight_again();
+    mDoExt_nativeCloth cloth;
+    mDoExt_nativeClothState(cloth, &mTevStr, true);
+    g_env_light.settingTevStruct(0x10, mpFlagPosition, &mTevStr);
+    Mtx viewModelMtx;
+    cMtx_concat(j3dSys.getViewMtx(), mModelMtx, viewModelMtx);
+    cloth.image = &mTexObj;
+    cloth.matrix = viewModelMtx;
+    cloth.normalMatrix = NULL;
+    cloth.pos = getPos();
+    cloth.uv = static_cast<const f32*>(mpTexCoord);
+    cloth.displayList = l_pennant_flagDL;
+    cloth.displayListSize = 0x80;
+    cloth.reg0 = COMPOUND_LITERAL(GXColor){0, 0, 0, 0xff};
+    cloth.konst0 = COMPOUND_LITERAL(GXColor){0, 0, 0, 0xff};
+    cloth.nrm = getNormal();
+    cloth.cull = GX_CULL_BACK;
+    mDoExt_nativeClothDraw(cloth);
+    cloth.nrm = getNormalBack();
+    cloth.cull = GX_CULL_FRONT;
+    mDoExt_nativeClothDraw(cloth);
+#else
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
+#else
+    const dNativeLod::PacketFadeScope nativeFade(mNativeFade);
 #endif
     j3dSys.reinitGX();
     GXSetNumIndStages(0);
@@ -311,6 +344,7 @@ void FlagCloth_c::draw() {
     GXSetCullMode(GX_CULL_FRONT);
     GXCallDisplayList(l_pennant_flagDL, 0x80);
     J3DShape::resetVcdVatCache();
+#endif
 }
 
 void daObjFlag2_c::create_init() {
@@ -378,6 +412,17 @@ int daObjFlag2_c::createHeap() {
         current.angle.setall(0);
         ResTIMG* image = (ResTIMG*)dComIfG_getObjectRes(mFlagName, "flag.bti");
         JUT_ASSERT(838, image != NULL);
+#if defined(DUSK_PICA_GAME_DRAW)
+        dtexobj::init(mFlagCloth.getImageTexObj(), (u8*)image + image->imageOffset, image->width,
+                     image->height, (GXTexFmt)image->format, (GXTexWrapMode)image->wrapS,
+                     (GXTexWrapMode)image->wrapT, image->mipmapCount > 1 ? GX_TRUE : GX_FALSE);
+        if (image->mipmapCount > 1) {
+            dtexobj::initLOD(mFlagCloth.getImageTexObj(), (GXTexFilter)image->minFilter,
+                            (GXTexFilter)image->magFilter, image->minLOD * 0.125f,
+                            image->maxLOD * 0.125f, image->LODBias * 0.01f, image->biasClamp,
+                            image->doEdgeLOD, (GXAnisotropy)image->maxAnisotropy);
+        }
+#else
         GXInitTexObj(mFlagCloth.getImageTexObj(), (u8*)image + image->imageOffset, image->width,
                      image->height, (GXTexFmt)image->format, (GXTexWrapMode)image->wrapS,
                      (GXTexWrapMode)image->wrapT, image->mipmapCount > 1 ? GX_TRUE : GX_FALSE);
@@ -387,6 +432,7 @@ int daObjFlag2_c::createHeap() {
                             image->maxLOD * 0.125f, image->LODBias * 0.01f, image->biasClamp,
                             image->doEdgeLOD, (GXAnisotropy)image->maxAnisotropy);
         }
+#endif
 #if defined(DUSK_TARGET_3DS)
         mDoLib_retainNativeTexture(image, mFlagCloth.getImageTexObj());
 #endif
@@ -439,7 +485,11 @@ int daObjFlag2_c::draw() {
     g_env_light.setLightTevColorType_MAJI(mModel, &tevStr);
     mDoExt_modelUpdateDL(mModel);
     if (mFlagValid) {
+#if defined(DUSK_TARGET_3DS)
+        dNativeLod::entryFadedPacket(&mFlagCloth, mFlagCloth.mNativeFade);
+#else
         j3dSys.getDrawBuffer(0)->entryImm(&mFlagCloth, 0);
+#endif
     }
     dComIfGd_setList();
     return 1;

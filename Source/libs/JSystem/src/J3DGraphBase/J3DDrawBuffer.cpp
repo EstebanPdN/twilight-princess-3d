@@ -15,8 +15,68 @@
 #endif
 #endif
 
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "J3DNativePass.h"
+#if defined(DUSK_GAME_DIAGNOSTICS)
+#include "../../../../platforms/3ds/runtime/mirror_draw_probe.hpp"
+#include "../../../../platforms/3ds/native/model_profile.hpp"
 #include "../../../../platforms/3ds/runtime/gx_profile.hpp"
+#include "../../../../platforms/3ds/runtime/paint_peak.hpp"
+#endif
+#include <cstring>
+namespace {
+// The 3DS build lacks RTTI. Use the same exact class test as the material
+// joiner, reading the vptr as bytes to avoid aliasing.
+const J3DMatPacket& matPacketProbe() {
+    static const J3DMatPacket probe;
+    return probe;
+}
+void drawPicaPacket(J3DNativePass& pass, J3DPacket* packet) {
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    // DLPACKET: on the pictures the painter records, each
+    // packet's time by type (its vtable). Model shapes, and what a pass's
+    // end submits of them, count as J3DMatPacket.
+    auto& picture = dusk::native::paint::picture;
+    const bool timed = picture.recording;
+    std::uint64_t start = timed ? dusk::native::gxProfileTick() : 0;
+    const void* const matType = *reinterpret_cast<const void* const*>(&matPacketProbe());
+    // A per-packet mirror probe must see the material's virtual draw.
+    // Ordinary tests can also exercise the release batch boundary.
+    if (dusk::pica::profile::continuousPass && !dusk::native::mirrorDrawProbe.owner)
+#endif
+    {
+        if (std::memcmp(static_cast<const void*>(packet), static_cast<const void*>(&matPacketProbe()),
+                        sizeof(void*)) == 0) {
+#if defined(DUSK_GAME_DIAGNOSTICS)
+            ++dusk::pica::profile::continuedPackets;
+#endif
+            pass.material(*static_cast<J3DMatPacket*>(packet));
+#if defined(DUSK_GAME_DIAGNOSTICS)
+            if (timed) picture.packet(matType, dusk::native::gxProfileTick() - start);
+#endif
+            return;
+        }
+    }
+    pass.finish();
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    if (timed) {
+        const std::uint64_t now = dusk::native::gxProfileTick();
+        picture.packet(matType, now - start);
+        start = now;
+    }
+#endif
+    packet->draw();
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    if (timed) picture.packet(*reinterpret_cast<void* const*>(packet), dusk::native::gxProfileTick() - start);
+#endif
+}
+}
+#define J3D_DRAW_LIST_END() ((void)0)
+#elif defined(DUSK_TARGET_3DS)
+#include "../../../../platforms/3ds/runtime/gx_profile.hpp"
+#if defined(DUSK_GAME_DIAGNOSTICS)
+#include "../../../../platforms/3ds/runtime/paint_peak.hpp"
+#endif
 // The label of what is drawn next, on this thread and on the second
 // painter's front thread (platforms/3ds/runtime/gx_front_wrap.cpp).
 extern "C" void duskNativePaintOwner(unsigned owner);
@@ -35,6 +95,12 @@ static inline void nativeDrawPacket(J3DPacket* packet) {
         ++gxProcessCalls[2][owner];
         // The painter pass around this packet charges its own time less this.
         gxPacketTicksSum += ticks;
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        // DLPACKET: a packet that drew no model shape, by type.
+        if (owner == 0 || owner >= gxUnownedBase) {
+            paint::picture.packet(*reinterpret_cast<void* const*>(packet), ticks);
+        }
+#endif
         return;
     }
     packet->draw();
@@ -473,7 +539,13 @@ void J3DDrawBuffer::drawHead() const {
     u32 size = mEntryTableSize;
     J3DPacket** buf = mpBuffer;
 
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+    J3DNativePass pass;
+    for (u32 i = 0; i < size; i++) {
+        for (J3DPacket* packet = buf[i]; packet; packet = packet->getNextPacket())
+            drawPicaPacket(pass, packet);
+    }
+#elif defined(DUSK_TARGET_3DS)
     NativeJoinModel cache = {NULL, NULL};
     for (u32 i = 0; i < size; i++) {
         for (J3DPacket* packet = buf[i]; packet != NULL;) {
@@ -494,7 +566,13 @@ void J3DDrawBuffer::drawTail() const {
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+    J3DNativePass pass;
+    for (int i = mEntryTableSize - 1; i >= 0; i--) {
+        for (J3DPacket* packet = mpBuffer[i]; packet; packet = packet->getNextPacket())
+            drawPicaPacket(pass, packet);
+    }
+#elif defined(DUSK_TARGET_3DS)
     NativeJoinModel cache = {NULL, NULL};
     for (int i = mEntryTableSize - 1; i >= 0; i--) {
         for (J3DPacket* packet = mpBuffer[i]; packet != NULL;) {

@@ -157,7 +157,7 @@ bool dump() {
     const char config[] = "profile=diagnostic\nresolution=400x240\nstereo=off\ngame_input=canonical-private-ISO\nmods=off\nnetwork=off\nsave_writes=off\n";
     char log[256]; std::snprintf(log, sizeof(log), "Allowlisted startup summary only\nJKR=%s\nworker_TLS_heap=%s\ndisc=%s\nresource=%s\npreview_uploaded=%u\n",
         snapshot.kernelOkay ? "pass" : "failed", snapshot.workerOkay ? "pass" : "failed",
-        discStatusText(static_cast<DiscStatus>(snapshot.discStatus)), resourceText, snapshot.previewReady);
+        data::statusText(static_cast<DiscStatus>(snapshot.discStatus)), resourceText, snapshot.previewReady);
     bool okay = writeFile("build.txt", build, sizeof(build) - 1, manifest) &&
                 writeFile("config.txt", config, sizeof(config) - 1, manifest) &&
                 writeFile("startup.txt", log, std::strlen(log), manifest) &&
@@ -206,7 +206,7 @@ void* run(void*) {
     const bool attached = workerOkay && attachKernelWorker();
     workerOkay = workerOkay && attached;
     ArchiveBootstrap archive;
-    { Disc image; discStatus = image.open(gameImagePath);
+    { Disc image; discStatus = image.open();
       if (attached) loadStartupResource(image, archive);
       else std::strcpy(resourceText, "Loading-worker heap unavailable"); }
     state.store(idle, std::memory_order_release);

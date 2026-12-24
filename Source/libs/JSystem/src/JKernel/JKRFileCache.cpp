@@ -22,7 +22,7 @@ namespace {
 // API, one locked call per entry. The minigame timer (d_timer.cpp setTimer)
 // changes its 12 digit textures by name in every logic tick, even while the
 // pause menu is open: about 7,500 directory reads per tick, 46-55 ms per tick
-// on the console (Alpha 12, F_SP00 goat herding and its save screen), and the
+// on the console (F_SP00 goat herding and its save screen), and the
 // core-2 audio mixer waited behind the same DVD service lock meanwhile
 // (DVDGetDriveStatus in JASAramStream::dvdErrorCheck, every subframe).
 // The disc's file table never changes once opened, so a complete walk that
@@ -152,6 +152,7 @@ JKRFileCache* JKRFileCache::mount(const char* path, JKRHeap* heap, const char* p
         return NULL;
     }
 
+    JKR_VOLUME_LIST_GUARD();
     for (JSUListIterator<JKRFileLoader> iterator = sVolumeList.getFirst(); iterator != sVolumeList.getEnd(); ++iterator) {
         if (iterator->getVolumeType() == 'CASH') {
             JKRFileCache* fileCache = (JKRFileCache*)iterator.operator->();
@@ -206,7 +207,7 @@ JKRFileCache::JKRFileCache(const char* path, const char* volume) {
         mVolumeName = mVolumePath;
     }
 
-    sVolumeList.prepend(&mFileLoaderLink);
+    { JKR_VOLUME_LIST_GUARD(); sVolumeList.prepend(&mFileLoaderLink); JKR_NOTE_VOLUME_LIST_CHANGE(); }
     mIsMounted = true;
 }
 
@@ -222,7 +223,7 @@ JKRFileCache::~JKRFileCache() {
     if (mVolumePath)
         JKRFreeToSysHeap(mVolumePath);
 
-    sVolumeList.remove(&mFileLoaderLink);
+    { JKR_VOLUME_LIST_GUARD(); sVolumeList.remove(&mFileLoaderLink); JKR_NOTE_VOLUME_LIST_CHANGE(); }
 }
 
 bool JKRFileCache::becomeCurrent(const char* path) {

@@ -1,5 +1,5 @@
 #include "../runtime/stage_data.hpp"
-#include "../runtime/disc.hpp"
+#include "../../../../Tools/3ds/disc_image.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -56,8 +56,8 @@ void synthetic() {
     assert(inspectStageEnvironment({stage.data(),stage.size()},{room.data(),room.size()},0,15,layout)==ResourceStatus::malformed);
     std::puts("PASS bounded original DZS/DZR table and consumed record extents; bytes immutable");
 }
-std::vector<unsigned char> inspect(Disc& disc,const char* arcName,const char* resourceName) {
-    DiscFile f;assert(disc.findFile(arcName,f)==DiscFileStatus::ready && f.size()<=8*1024*1024);
+std::vector<unsigned char> inspect(DiscImage& disc,const char* arcName,const char* resourceName) {
+    DiscImageFile f;assert(disc.findFile(arcName,f)==DiscImageFileStatus::ready && f.size()<=8*1024*1024);
     std::vector<unsigned char> archive(f.size());assert(disc.readFile(f,0,archive.data(),archive.size()));
     std::vector<unsigned char> expanded;
     if(archive.size()>=4 && !std::memcmp(archive.data(),"Yaz0",4)) {
@@ -81,7 +81,7 @@ std::vector<unsigned char> inspect(Disc& disc,const char* arcName,const char* re
 int main(int argc,char** argv) {
     synthetic();
     if(argc==2) {
-        Disc disc;assert(disc.open(argv[1])==DiscStatus::ready);
+        DiscImage disc;assert(disc.open(argv[1])==DiscImageStatus::ready);
         auto stage=inspect(disc,"/res/Stage/F_SP103/STG_00.arc","stage.dzs");
         auto room=inspect(disc,"/res/Stage/F_SP103/R00_00.arc","room.dzr");
         StageEnvironmentLayout layout;

@@ -8,6 +8,17 @@ static bool data_804514B8;
 
 DUSK_GAME_DATA JUTGraphFifo* JUTGraphFifo::sCurrentFifo;
 
+#if defined(JUT_NATIVE_FIFO)
+JUTGraphFifo::JUTGraphFifo(u32 size) {
+    mSize = ROUND(size, 0x20);
+    mFifo = NULL;
+    mBase = NULL;
+    if (!data_804514B8) {
+        data_804514B8 = true;
+        sCurrentFifo = this;
+    }
+}
+#else
 JUTGraphFifo::JUTGraphFifo(u32 size) {
     mSize = ROUND(size, 0x20);
     if (data_804514B8) {
@@ -25,6 +36,7 @@ JUTGraphFifo::JUTGraphFifo(u32 size) {
         sCurrentFifo = this;
     }
 }
+#endif
 
 DUSK_GAME_DATA bool JUTGraphFifo::mGpStatus[5];
 
@@ -38,5 +50,7 @@ JUTGraphFifo::~JUTGraphFifo() {
     if (sCurrentFifo == this) {
         sCurrentFifo = NULL;
     }
+#if !defined(JUT_NATIVE_FIFO)
     JKRFreeToSysHeap(mBase);
+#endif
 }

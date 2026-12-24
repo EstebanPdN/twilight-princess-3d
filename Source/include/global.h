@@ -268,6 +268,25 @@ using std::isnan;
 #define DUSK_CONST IF_DUSK(const)
 #define DUSK_CONSTEXPR IF_DUSK(constexpr)
 
+// State the original advances inside a draw (an animation frame, a fade, a
+// cLib_addCalc). The GameCube draws at every logic tick; the 3DS draws once per
+// picture, which can stand for several (f_pc_manager.cpp), and that state ran
+// at two thirds of its speed at 20 pictures per second. DUSK_EACH_TICK runs the
+// statement after it once per tick of the picture; DUSK_EACH_UNDRAWN_TICK once
+// per tick before the drawn one, ahead of original code that stays as it is
+// (an animation is entered, then played). One tick per picture, and any call
+// outside the draw and paint phases, runs the original once. The file includes
+// dusk/game_clock.h.
+#if defined(DUSK_TARGET_3DS)
+#define DUSK_EACH_TICK                                                                             \
+    for (int dusk_tick = dusk::game_clock::draw_ticks(); dusk_tick > 0; dusk_tick--)
+#define DUSK_EACH_UNDRAWN_TICK                                                                     \
+    for (int dusk_tick = dusk::game_clock::draw_ticks(); dusk_tick > 1; dusk_tick--)
+#else
+#define DUSK_EACH_TICK
+#define DUSK_EACH_UNDRAWN_TICK if (false)
+#endif
+
 #if TARGET_PC && defined(DUSK_BUILDING_GAME) && !defined(DUSK_TARGET_3DS)
 #include "dusk/mods/item.hpp"
 #define DUSK_ITEM_CHECK(name, item_no, giver)                                                      \

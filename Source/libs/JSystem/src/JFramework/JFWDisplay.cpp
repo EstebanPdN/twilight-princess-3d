@@ -12,10 +12,16 @@
 #include "global.h"
 #include <stdint.h>
 #include "helpers/gx_helper.h"
+#include "helpers/native_gx_free.h"
 #if defined(DUSK_TARGET_3DS)
 #include "helpers/native_frame_wait.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "helpers/native_frame.h"
+#include "helpers/native_movie.h"
+#else
 #include "../../../../platforms/3ds/runtime/gx_framebuffer.hpp"
 #include "../../../../platforms/3ds/runtime/gx_stream.hpp"
+#endif
 #endif
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
@@ -98,6 +104,12 @@ static void callDirectDraw() {
 }
 
 void JFWDisplay::prepareCopyDisp() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The display copy's registers: the native presentation takes the clear
+    // colour and depth itself (dnframe::present), nothing else applies.
+    VIFlush();
+    return;
+#else
     u16 width = JUTVideo::getManager()->getFbWidth();
     u16 height = JUTVideo::getManager()->getEfbHeight();
     u16 xfbHeight = JUTVideo::getManager()->getXfbHeight();
@@ -118,6 +130,7 @@ void JFWDisplay::prepareCopyDisp() {
     if (mEnableAlpha) {
         GXSetAlphaUpdate(GX_ENABLE);
     }
+#endif
 }
 
 void JFWDisplay::drawendXfb_single() {
@@ -126,7 +139,7 @@ void JFWDisplay::drawendXfb_single() {
     if (manager->getDrawingXfbIndex() >= 0) {
         prepareCopyDisp();
         JFWDrawDoneAlarm();
-        GXFlush();
+        DUSK_GX_ONLY(GXFlush());
         idx = manager->getDrawingXfbIndex();
         manager->setDrawnXfbIndex(idx);
     }
@@ -142,10 +155,10 @@ void JFWDisplay::exchangeXfb_double() {
             }
 
             prepareCopyDisp();
-            GXCopyDisp(xfbMng->getDrawingXfb(), GX_TRUE);
+            DUSK_GX_PORT(GXCopyDisp(xfbMng->getDrawingXfb(), GX_TRUE), dnframe::present(mClearColor, mZClear));
             if (mDrawDoneMethod == UNK_METHOD_0) {
                 xfbMng->setDrawnXfbIndex(xfbMng->getDrawingXfbIndex());
-                GXDrawDone();
+                DUSK_GX_PORT(GXDrawDone(), dnframe::drawDone());
                 JUTVideo::dummyNoDrawWait();
             } else {
                 JUTVideo::drawDoneStart();
@@ -192,12 +205,15 @@ void JFWDisplay::copyXfb_triple() {
             field_0x44();
         }
         prepareCopyDisp();
-        GXCopyDisp(xfbMng->getDrawingXfb(), GX_TRUE);
-        GXPixModeSync();
+        DUSK_GX_PORT(GXCopyDisp(xfbMng->getDrawingXfb(), GX_TRUE), dnframe::present(mClearColor, mZClear));
+        DUSK_GX_ONLY(GXPixModeSync());
     }
 }
 
 void JFWDisplay::preGX() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // GX caches and the EFB pixel format: the native engine states its own.
+#else
     GXInvalidateTexAll();
     GXInvalidateVtxCache();
 
@@ -213,6 +229,7 @@ void JFWDisplay::preGX() {
             GXSetDither(GX_DISABLE);
         }
     }
+#endif
 }
 
 void JFWDisplay::endGX() {
@@ -251,7 +268,7 @@ void JFWDisplay::endGX() {
     if (mDrawDoneMethod != UNK_METHOD_0 || JUTXfb::getManager()->getBufferNum() == 1) {
         JUTAssertion::flushMessage_dbPrint();
     }
-    GXFlush();
+    DUSK_GX_ONLY(GXFlush());
 }
 
 void JFWDisplay::beginRender() {
@@ -344,11 +361,11 @@ void JFWDisplay::endFrame() {
             break;
         case 2:
             JFWDrawDoneAlarm();
-            GXFlush();
+            DUSK_GX_ONLY(GXFlush());
             break;
         case 3:
             JFWDrawDoneAlarm();
-            GXFlush();
+            DUSK_GX_ONLY(GXFlush());
             break;
         default:
             break;
@@ -401,6 +418,9 @@ static void waitForTick(u32 p1, u16 p2) {
             interval = 1;
         }
     }
+#if defined(__3DS__) && defined(DUSK_PICA_GAME_DRAW)
+    interval=dusk::native::movie::retraceInterval(interval);
+#endif
     dusk::native::waitForFrameRetraces(JUTVideo::getManager()->getMessageQueue(), interval, deadline);
     return;
 #endif
@@ -513,7 +533,11 @@ void JFWDisplay::clearEfb(GXColor color) {
 }
 
 void JFWDisplay::clearEfb(int param_0, int param_1, int param_2, int param_3, GXColor color) {
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Every original caller clears the complete picture.
+    (void)param_0;(void)param_1;(void)param_2;(void)param_3;
+    dnframe::clear(color);
+#elif defined(DUSK_TARGET_3DS)
     // The stream first: it brings the front end back to this thread if the
     // second painter's thread still owns it, with the current render target.
     auto* stream=dusk::native::gx::commandStream();
@@ -620,7 +644,9 @@ void JFWDisplay::calcCombinationRatio() {
 }
 
 static void JFWDrawDoneAlarm() {
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+    dnframe::drawDone();
+#elif defined(DUSK_TARGET_3DS)
     // The native DrawDone waits on Citro3D's real queue with a 500 ms deadline.
     // PPC interrupt masking and the console XF-stall recovery are not applicable
     // to PICA. A failed native fence routes through the actual OSPanic backend.
@@ -640,6 +666,7 @@ static void JFWDrawDoneAlarm() {
 #endif
 }
 
+#if !defined(DUSK_TARGET_3DS)  // the GameCube GP hang recovery (an alarm the 3DS build never sets)
 static void JFWGXAbortAlarmHandler(OSAlarm* param_0, OSContext* param_1) {
     diagnoseGpHang();
     GXAbortFrame();
@@ -699,3 +726,4 @@ static void diagnoseGpHang() {
         OSReport("GP is in unknown state.\n");
     }
 }
+#endif

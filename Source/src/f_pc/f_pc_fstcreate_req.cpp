@@ -8,6 +8,9 @@
 #include "f_pc/f_pc_layer.h"
 #include "f_pc/f_pc_load.h"
 #include "SSystem/SComponent/c_phase.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../../platforms/3ds/native/model_requests.hpp"
+#endif
 
 int fpcFCtRq_Do(fast_create_request* i_createReq) {
     if (i_createReq->create_func != NULL &&
@@ -44,6 +47,9 @@ base_process_class* fpcFCtRq_Request(layer_class* i_layer, s16 i_procname,
             request->base.process = proc;
             request->base.id = proc->id;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+            const dusk::pica::models::AtOnce atOnce; // There is no second step to wait in.
+#endif
             if (fpcBs_SubCreate(proc) == 2) {
                 request->create_func = i_createFunc;
                 request->data = i_createData;

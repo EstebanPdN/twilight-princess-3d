@@ -277,6 +277,9 @@ void dCcS::SetCoGObjInf(bool i_co1Set, bool i_co2Set, cCcD_GObjInf* i_co1Obj, cC
         dCcD_HitCallback cb = co1Obj->GetCoHitCallback();
 
         if (cb != NULL) {
+#if defined(DUSK_TARGET_3DS)
+            sNativeHitCallback = true;
+#endif
             cb(co1Obj->GetAc(), co1Obj, co2Obj->GetAc(), co2Obj);
         }
     }
@@ -285,6 +288,9 @@ void dCcS::SetCoGObjInf(bool i_co1Set, bool i_co2Set, cCcD_GObjInf* i_co1Obj, cC
         dCcD_HitCallback cb = co2Obj->GetCoHitCallback();
 
         if (cb != NULL) {
+#if defined(DUSK_TARGET_3DS)
+            sNativeHitCallback = true;
+#endif
             cb(co2Obj->GetAc(), co2Obj, co1Obj->GetAc(), co1Obj);
         }
     }

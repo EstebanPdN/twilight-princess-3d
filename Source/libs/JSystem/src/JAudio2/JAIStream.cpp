@@ -141,6 +141,10 @@ void JAIStream::prepare_() {
 
 void JAIStream::prepare_startStream_() {
     if (inner_.aramStream_.start()) {
+#if defined(DUSK_TARGET_3DS)
+        // One line per streamed track (cutscene music): a dump shows what played.
+        OSReport("Native music stream %08x plays\n", (unsigned)getID().id_.composite_);
+#endif
         field_0x2c6 = 0;
         field_0x2c4 = 0;
         field_0x290 = 4;

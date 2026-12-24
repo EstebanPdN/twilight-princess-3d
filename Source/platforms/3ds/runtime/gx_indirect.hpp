@@ -196,7 +196,7 @@ inline bool planVertexIndirect(const CommandRegisters& r,const MaterialState& m,
         // bound textures at every GXBegin, J3D display lists write the same
         // sizes). This port leaves the SDK update out (gx-auto-su77.txt, off
         // by default), so for typed GX draws (J2D) the registers are stale:
-        // Alpha 13 console dump 007, file select, 304x224 on coordinate 0
+        // in a console dump of file select, 304x224 on coordinate 0
         // while the selected-slot light (mat_w_bk_l00_v) warps its 72x96
         // mask there. The mask shrank into the pane's corner and the rest of
         // the quad sampled past the image (a whitish rectangle with bands).

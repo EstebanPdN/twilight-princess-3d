@@ -5,8 +5,8 @@ namespace dusk::native {
 // Elapsed time of an automatic test after a restart (crash, stuck zone, power
 // cycle). saved is the figure tour-state.txt kept at the last zone start;
 // the wall clock since the test's first start also counts the zone that ended
-// the previous launch and the relaunch, but after a freeze the owner may
-// restart the console hours later, and those hours are not test time. The
+// the previous launch and the relaunch, but after a freeze the console may
+// be restarted hours later, and those hours are not test time. The
 // wall clock is believed up to resumeGapLimit seconds past the saved figure:
 // one zone at its worst (150 s load limit, phases at 400 % scale, the dump)
 // plus the relaunch. Beyond it the saved figure plus the limit is used.

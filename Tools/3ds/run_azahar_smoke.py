@@ -164,6 +164,12 @@ def validate_native_card(data):
         raise ValueError('Native card filename termination or payload length mismatch')
 
 
+def validate_gci(data):
+    """The GCI file that the game makes of the seed at its first start: see card.cpp."""
+    if len(data) < 64 or data[8:17] != b'gczelda2\0' or len(data) != 64 + int.from_bytes(data[56:58], 'big') * 8192:
+        raise ValueError('Not a complete GCI file of the game')
+
+
 def seed_native_card(sd, data, expected):
     """Verified private temporary + atomic no-clobber link, before launch only."""
     destination = sd / 'saves/native-card0.bin'
@@ -216,8 +222,10 @@ def final_native_card(path):
     except (ValueError, OSError) as exc:
         return {**record, 'status': 'unavailable', 'error': error_record(exc)}
     try:
-        validate_native_card(data)
+        gci = path.suffix == '.gci'
+        (validate_gci if gci else validate_native_card)(data)
         record['native_structure_valid'] = True
+        record['payload_sha256'] = hashlib.sha256(data[64 if gci else NATIVE_CARD_HEADER:]).hexdigest()
     except ValueError as exc:
         record['native_structure_valid'] = False
         record['validation_error'] = str(exc)
@@ -519,9 +527,9 @@ def main(argv=None):
                         help='Explicit DSVCARD1 snapshot from project Diagnostics/Saves/Build; requires --private-disc or --data-bundle')
     parser.add_argument('--boot-stage', help='Explicit native development entry: STAGE,ROOM,POINT,LAYER')
     parser.add_argument('--sd-file', action='append', default=[], metavar='NAME=TEXT',
-                        help='Extra private SD switch file under 3ds/DuskLight (\\n in TEXT becomes a newline)')
+                        help='Extra private SD switch file under 3ds/zeldatp (\\n in TEXT becomes a newline)')
     parser.add_argument('--sd-copy', action='append', default=[], metavar='NAME=PATH',
-                        help='Copy a host file (binary) to 3ds/DuskLight/NAME, e.g. the GPU guard files of a console run')
+                        help='Copy a host file (binary) to 3ds/zeldatp/NAME, e.g. the GPU guard files of a console run')
     parser.add_argument('--exit-on-shutdown', action='store_true', help='End the run when the game shuts down by itself (a test started by hand that exits at its end)')
     parser.add_argument('--tour', help='Unattended automatic test, e.g. "mode=0 scale=30 limit=6" (mode 0 main, 1 stages, 2 rooms)')
     parser.add_argument('--gui-empty', action='store_true', help='Open isolated GUI, then load the expected image through its native file dialog')
@@ -531,7 +539,7 @@ def main(argv=None):
     movie.add_argument('--movie-record', action='store_true', help='Record actual emulator HID polls to this run evidence directory')
     movie.add_argument('--movie-play', type=Path, help='Replay a private CTM input fixture from this project')
     parser.add_argument('--image', type=Path, default=ROOT / 'Build/new3ds-native/dusklight-diagnostic.cxi')
-    parser.add_argument('--evidence-root', type=Path, default=ROOT / 'Diagnostics/implementation-43/emulator')
+    parser.add_argument('--evidence-root', type=Path, default=ROOT / 'Diagnostics/host/emulator')
     args = parser.parse_args(argv)
     # The child runs in its isolated SD workspace, not the caller's cwd.
     args.azahar = args.azahar.resolve()
@@ -630,7 +638,7 @@ def main(argv=None):
             if not has_data or not(0<=room<=63 and -32768<=point<=32767 and -1<=layer<=15):raise ValueError()
         except ValueError:parser.error('Invalid boot stage; requires private-disc or data-bundle and bounded STAGE,ROOM,POINT,LAYER')
         stage_text=f'{parts[0]} {room} {point} {layer}\n'
-    # One emulator at a time: several Azahar instances exhaust the owner's RAM.
+    # One emulator at a time: several Azahar instances exhaust the computer's memory.
     running = subprocess.run(['pgrep', '-f', '[Aa]zahar.app/Contents/MacOS/azahar'], capture_output=True, text=True).stdout.split()
     if running:
         parser.error('Another Azahar instance is running (PID ' + ', '.join(running) + '); run one at a time')
@@ -675,13 +683,13 @@ def main(argv=None):
                                f'profiles\\1\\button_{button}\\default=false\n')
     source_stat = (ROOT / 'twilight.iso').stat() if args.private_disc else None
     if has_data:
-        sd = user / ('sdmc/3ds/DuskLight' if bundle_record else 'sdmc/3ds/dusklight')
+        sd = user / ('sdmc/3ds/zeldatp' if bundle_record else 'sdmc/3ds/zeldatp')
         sd.mkdir(parents=True)
         if bundle_record:
             (sd / 'zelda.twilight').symlink_to(bundle_record['path'])
             # On case-sensitive hosts, mirror FAT's case-insensitive directory
             # lookup for legacy save/config paths without staging an ISO.
-            legacy = user / 'sdmc/3ds/dusklight'
+            legacy = user / 'sdmc/3ds/zeldatp'
             if not legacy.exists():
                 legacy.symlink_to('DuskLight', target_is_directory=True)
         else:
@@ -901,11 +909,12 @@ def main(argv=None):
             if bundle_record is not None:
                 finalize_step('bundle_integrity_check', lambda: inspect_data_bundle(args.data_bundle, expected=bundle_record))
             if initial_card_record is not None:
+                gci_file = sd / 'USA/Card A/01-GZ2E-gczelda2.gci'
                 initial_card_record['final'] = (
-                    final_native_card(sd / 'saves/native-card0.bin') if process.returncode is not None
+                    final_native_card(gci_file if gci_file.exists() else sd / 'saves/native-card0.bin') if process.returncode is not None
                     else {'status': 'unavailable', 'reason': 'owned process stop not established'})
                 final = initial_card_record['final']
-                final['matches_seed_snapshot'] = (final.get('sha256') == input_record['sha256']
+                final['matches_seed_snapshot'] = (final.get('payload_sha256') == hashlib.sha256(initial_card_data[NATIVE_CARD_HEADER:]).hexdigest()
                                                   if final.get('sha256') else None)
             def copy_guest_log():
                 nonlocal guest_exit, guest_failure, final_log_scanned, shutdown_complete_reported
@@ -926,7 +935,7 @@ def main(argv=None):
             finalize_step('guest_log_copy', copy_guest_log)
 
             def convert_captures():
-                capture_dir = user / 'sdmc/3ds/dusklight/captures'
+                capture_dir = user / 'sdmc/3ds/zeldatp/captures'
                 for capture in sorted(capture_dir.glob('*.rgba')):
                     target = out / (capture.stem + '.png')
 
@@ -937,11 +946,11 @@ def main(argv=None):
             finalize_step('capture_listing', convert_captures)
 
             def copy_tour():
-                tour_dir = user / 'sdmc/3ds/DuskLight/tour'
+                tour_dir = user / 'sdmc/3ds/zeldatp/tour'
                 if tour_dir.is_dir():
                     shutil.copytree(tour_dir, out / 'tour', dirs_exist_ok=True)
             finalize_step('tour_copy', copy_tour)
-            dump_dir = user / 'sdmc/3ds/dusklight/dumps'
+            dump_dir = user / 'sdmc/3ds/zeldatp/dumps'
 
             def list_dumps():
                 dumps.extend(sorted(str(path.relative_to(runtime)) for path in dump_dir.iterdir()

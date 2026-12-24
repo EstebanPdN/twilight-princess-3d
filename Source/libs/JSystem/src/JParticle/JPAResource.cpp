@@ -1,11 +1,24 @@
 #include "helpers/platform_features.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/JParticle/JPANative.h"
+#include "../../../../platforms/3ds/native/game_draw_api.hpp"
+#include "../../../../platforms/3ds/native/model_profile.hpp"
+#endif
+#ifndef DUSK_PAINT_SPAN
+#define DUSK_PAINT_SPAN(var, part)
+#endif
+#ifndef DUSK_PAINT_COUNT
+#define DUSK_PAINT_COUNT(...) ((void)0)
+#endif
 #include "JSystem/JSystem.h" // IWYU pragma: keep
 
 #include "JSystem/JParticle/JPAResource.h"
+#include "JSystem/JMath/JMath.h"
 #include "JSystem/JKernel/JKRHeap.h"
 #include "JSystem/JParticle/JPABaseShape.h"
 #include "JSystem/JParticle/JPAChildShape.h"
 #include "JSystem/JParticle/JPAEmitter.h"
+#include "JSystem/JParticle/JPAEmitterManager.h"
 #include "JSystem/JParticle/JPAExTexShape.h"
 #include "JSystem/JParticle/JPAExtraShape.h"
 #include "JSystem/JParticle/JPAFieldBlock.h"
@@ -31,6 +44,7 @@
 #include "JSystem/JParticle/JPANativeCull.h"
 #include "JSystem/JParticle/JPATexture.h"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #endif
@@ -61,7 +75,7 @@ JPAResource::JPAResource() {
     mUsrIdx = fldNum = keyNum = texNum = mpCalcEmitterFuncListNum = mpDrawEmitterFuncListNum = mpDrawEmitterChildFuncListNum = mpCalcParticleFuncListNum = mpDrawParticleFuncListNum = mpCalcParticleChildFuncListNum = mpDrawParticleChildFuncListNum = 0;
 }
 
-// const (3DS port, Alpha 15): see jpa_dl in JPABaseShape.cpp.
+// const (3DS port): see jpa_dl in JPABaseShape.cpp.
 ATTRIBUTE_ALIGN(32) static const u8 jpa_pos[324] = {
     0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0x32, 0xCE, 0x00, 0x00, 0xCE, 0x00, 0xE7, 0x00, 0x00, 0x19,
     0x00, 0x00, 0x19, 0xCE, 0x00, 0xE7, 0xCE, 0x00, 0xCE, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xCE,
@@ -118,6 +132,13 @@ void JPAResource::initBatchInfo() {
         } else if (func == static_cast<DrawParticleFunc>(JPALoadTexAnm)) { // overloaded
             mBatchInfo.hasPtclTex = true;
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+        } else if (func == JPADrawPoint || func == JPADrawLine) {
+            // Native: drawn as screen-sized quads (JPABaseShape.cpp).
+            hasDrawFunc = true;
+        } else if (func == static_cast<DrawParticleFunc>(JPASetPointSize) ||
+                   func == static_cast<DrawParticleFunc>(JPASetLineWidth)) {
+#endif
         } else {
             // JPADrawPoint, JPADrawLine, JPADrawDBillboard, JPALoadTexAnm,
             // JPASetPointSize, JPASetLineWidth
@@ -151,6 +172,48 @@ void JPAResource::initBatchInfo() {
 }
 
 #if defined(DUSK_TARGET_3DS)
+// What the native batch asks of every particle, worked out once: twice the
+// largest template corner covers the pivot shift and any rotation.
+static void initNativeBatch(JPAResource::BatchInfo& info, JPAResource::DrawParticleFunc const* funcs, int funcNum) {
+    using Func = JPAResource::DrawParticleFunc;
+    f32 radius = 0.0f;
+    for (int i = 0; i < info.vtxCount; i++) {
+        radius = std::max(radius, std::sqrt(info.vtxPos[i][0] * info.vtxPos[i][0] + info.vtxPos[i][1] * info.vtxPos[i][1] +
+                                            info.vtxPos[i][2] * info.vtxPos[i][2]));
+    }
+    info.radius = radius * 2.0f;
+    info.grown = 1.0f;
+    for (int first = 0; first < info.vtxCount; first += 4) {
+        const f32 (*pos)[3] = info.vtxPos + first;
+        int flat = 0; // the axis all four corners are zero on
+        while (flat < 2 && (pos[0][flat] != 0.0f || pos[1][flat] != 0.0f || pos[2][flat] != 0.0f || pos[3][flat] != 0.0f)) {
+            flat++;
+        }
+        const u8 u = flat == 0 ? 1 : 0, v = flat == 2 ? 1 : 2;
+        info.axis[first / 4][0] = u;
+        info.axis[first / 4][1] = v;
+        for (int k = 0; k < 4; k++) {
+            info.edge[first + k][0] = pos[k][u];
+            info.edge[first + k][1] = pos[k][v];
+        }
+    }
+    for (int i = funcNum - 1; i >= 1; i--) {
+        const Func func = funcs[i];
+        if (func == JPADrawParticleCallBack) {
+            continue;
+        }
+        const bool look = func == static_cast<Func>(JPALoadTexAnm) || func == JPARegistAlpha || func == JPARegistPrmAlpha ||
+                          func == JPARegistPrmAlphaEnv || func == JPARegistAlphaEnv || func == static_cast<Func>(JPARegistEnv);
+        if (look && info.lookCount < 2) {
+            info.look[info.lookCount++] = func;
+        } else if (!look && info.other == nullptr) {
+            info.other = func;
+        } else {
+            info.supported = false; // no list the init below builds
+        }
+    }
+}
+
 // Child particles: same quad templates as setCTev, same per-particle rules.
 static void initChildBatchInfo(JPAResource* res) {
     JPAResource::BatchInfo& info = res->mChildBatchInfo;
@@ -177,6 +240,15 @@ static void initChildBatchInfo(JPAResource* res) {
                 return;
             }
             hasDrawFunc = true;
+#if defined(DUSK_PICA_GAME_DRAW)
+        } else if (func == JPADrawPoint || func == JPADrawLine) {
+            if (i != 0) {
+                return;
+            }
+            hasDrawFunc = true;
+        } else if (func == static_cast<JPAResource::DrawParticleFunc>(JPASetPointSize) ||
+                   func == static_cast<JPAResource::DrawParticleFunc>(JPASetLineWidth)) {
+#endif
         } else if (func == JPADrawParticleCallBack) {
         } else if (func == JPARegistPrmAlphaEnv) {
             info.hasPtclColor = true;
@@ -204,6 +276,7 @@ static void initChildBatchInfo(JPAResource* res) {
         info.vtxUv[i][1] = crd[crdIdx * 2 + 1];
     }
     info.supported = true;
+    initNativeBatch(info, res->mpDrawParticleChildFuncList, res->mpDrawParticleChildFuncListNum);
 }
 #endif
 #endif
@@ -862,8 +935,21 @@ void JPAResource::init(JKRHeap* heap) {
         if (!(first == JPADrawBillboard || first == JPADrawRotBillboard ||
               first == JPADrawYBillboard || first == JPADrawRotYBillboard ||
               first == JPADrawDirection || first == JPADrawRotDirection ||
-              first == JPADrawRotation || first == JPADrawDBillboard)) {
+              first == JPADrawRotation || first == JPADrawDBillboard
+#if defined(DUSK_PICA_GAME_DRAW)
+              || first == JPADrawPoint || first == JPADrawLine
+#endif
+              )) {
             mBatchInfo.supported = false;
+        }
+        initNativeBatch(mBatchInfo, mpDrawParticleFuncList, mpDrawParticleFuncListNum);
+        if (is_enable_scale_anm) {
+            const jpa_native::Growth growth = {pEsp->getScaleInTiming(), pEsp->getScaleOutTiming(),
+                                               {pEsp->getScaleInValueX(), pEsp->getScaleInValueY()},
+                                               {pEsp->getScaleOutValueX(), pEsp->getScaleOutValueY()}};
+            const bool burst = pDyn->getMaxFrame() > 0 && pDyn->getMaxFrame() < pDyn->getLifetime();
+            mBatchInfo.grown = std::sqrt(jpa_native::fullestGrowth(
+                growth, burst ? f32(pDyn->getMaxFrame()) / f32(pDyn->getLifetime()) : 1.0f));
         }
     }
     initChildBatchInfo(this);
@@ -931,7 +1017,18 @@ bool JPAResource::calc(JPAEmitterWorkData* work, JPABaseEmitter* emtr) {
             }
         }
 
+#if defined(DUSK_TARGET_3DS)
+        work->mNativeNoSteps = sNativeNoDraw;
+        if (sNativeNoDraw != (emtr->checkStatus(JPAEmtrStts_NativeStepsOwed) != 0)) {
+            emtr->mStatus ^= JPAEmtrStts_NativeStepsOwed;
+            emtr->mpEmtrMgr->mNativeOwed += sNativeNoDraw ? 1 : -1;
+        }
+#endif
+
         JPANode<JPABaseParticle>* next = NULL;
+#if defined(DUSK_TARGET_3DS)
+        if (!nativeCalcParticles(work))
+#endif
         for (JPANode<JPABaseParticle>* node = emtr->mAlivePtclBase.getFirst(); node != emtr->mAlivePtclBase.getEnd(); node = next) {
             next = node->getNext();
             if (node->getObject()->calc_p(work)) {
@@ -973,7 +1070,7 @@ static bool native_refraction_resource(JPAEmitterWorkData* work) {
 }
 
 namespace dusk::native_effects {
-// Frame-copy ("dummy") particles: 0 = left out (Alpha 6); 1 = those the
+// Frame-copy ("dummy") particles: 0 = left out; 1 = those the
 // original draws without a warp; 2 = also the warped ones, with a sway in
 // place of the warp (default). At 1 and 2 they are drawn only in frames where
 // another draw (the refracting water) has already sampled the frame copy, so
@@ -1024,6 +1121,7 @@ static struct {
 // issues it: with the second-core worker on the water may still be queued
 // (gx_worker.hpp), so what is queued is drawn first. Without that the answer
 // was "not made" and the ripples around Link stayed out (Ordon Spring).
+#if !defined(DUSK_PICA_GAME_DRAW)
 static bool native_frame_copy_made() {
     namespace gx = dusk::native::gx;
     // Once the copy is known to be made, it stays made for the rest of the
@@ -1050,6 +1148,7 @@ static bool native_frame_copy_made() {
     }
     return made;
 }
+#endif
 
 // `conditional`: the answer to "frame copy made?" is left to the thread that
 // draws (a conditional section, gx_worker_sync.hpp): the resource is drawn
@@ -1059,7 +1158,8 @@ static bool native_frame_copy_made() {
 // left out still run (draw() below), and their draws must not be dropped
 // with it (dPa_followEcallBack and dPa_simpleEcallBack, the ones that follow
 // an actor, draw nothing; a particle callback that draws is left out anyway).
-static NativeRefraction native_refraction_plan(JPAEmitterWorkData* work, JPABaseEmitter* emtr, bool& conditional) {
+static NativeRefraction native_refraction_plan(JPAEmitterWorkData* work, JPABaseEmitter* emtr, bool& conditional,
+                                               bool snapshot = false) {
     conditional = false;
     if (!native_refraction_resource(work)) {
         return {NativeRefraction::none, nullptr, 0.0f, 0.0f};
@@ -1095,6 +1195,17 @@ static NativeRefraction native_refraction_plan(JPAEmitterWorkData* work, JPABase
         const f32 peak = std::ldexp(127.0f * 0.93f, ets->getExpScale());
         plan = {NativeRefraction::sway, nullptr, rowS * peak / 304.0f, rowT * peak / 224.0f};
     }
+    // Native: the frame snapshot is taken whenever a draw samples it
+    // (game_draw takeSnapshot), so no GX copy has to be made first.
+    if (snapshot) {
+        return plan;
+    }
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native build: there is no GX frame copy; a refraction resource the
+    // native particles do not take has nothing to sample.
+    (void)conditional;
+    return {NativeRefraction::leftOut, sNoFrameCopy, 0.0f, 0.0f};
+#else
     if (mode < 3) {
         if ((emtr->mpEmtrCallBack == NULL || emtr->mpEmtrCallBack->drawsNothing()) &&
             (emtr->mpPtclCallBack == NULL || !emtr->mpPtclCallBack->drawsParticle()) &&
@@ -1108,6 +1219,7 @@ static NativeRefraction native_refraction_plan(JPAEmitterWorkData* work, JPABase
         }
     }
     return plan;
+#endif
 }
 
 // One log line per resource and outcome, the first 48 per particle scene
@@ -1183,7 +1295,11 @@ static void native_particle_report_after_profiled_frame() {
     }
     profiled = false;
     if (sNativeBatchTiming.ends != 0) {
+#if defined(DUSK_PICA_GAME_DRAW)
+        OSReport("Native particle batch close (profiled frame): %.3f ms in %u draws for %u particles\n",
+#else
         OSReport("Native particle batch GXEnd (profiled frame): %.3f ms in %u draws for %u particles\n",
+#endif
                  double(sNativeBatchTiming.endTicks) * 1000.0 / double(dusk::native::nativeTickFrequency),
                  sNativeBatchTiming.ends, sNativeBatchTiming.particles);
     }
@@ -1204,19 +1320,48 @@ static void native_particle_report_after_profiled_frame() {
                  e.drawn, e.runEmitters, e.runs, e.culled, e.small);
     }
     sNativeLoopCounts = {};
+#if defined(DUSK_PICA_GAME_DRAW)
+    {
+        const jpanative::Statistics& n = jpanative::statistics();
+        OSReport("Native PICA particles (total): draws=%u particles=%u vertices=%u refused compile=%u image=%u "
+                 "draw=%u no-camera=%u batch=%u; resources refused=%u\n",
+                 n.draws, n.particles, n.vertices, n.refusedCompile, n.refusedImage, n.refusedDraw, n.noCamera,
+                 n.refusedBatch, n.refusedResources);
+    }
+#endif
 }
 
 void JPANativeBatchEnd() {
     if (sNativeTevDirty) {
+#if !defined(DUSK_PICA_GAME_DRAW)
         GXSetNumChans(0);
+#endif
         sNativeTevDirty = false;
     }
 }
 #endif
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// Whether the native path (JPANative.h) draws this resource. Every group
+// (world and 2D) is drawn natively; nothing goes to GX. Refused: the
+// engine off (native-particles-off.txt, no frame), a resource named in
+// native-particle-skip.txt (pixel A/B), and colour formulas 6 and 7, which
+// read past the shape's argument table (no defined look).
+static bool native_pica_takes(JPAResource* res, JPABaseEmitter* emtr) {
+    (void)emtr;
+    if (!jpanative::enabled() || jpanative::leftOnGx(res->getUsrIdx())) {
+        return false;
+    }
+    return res->getBsp()->getTevColorArgSel() < 6;
+}
+
+#endif
 void JPAResource::draw(JPAEmitterWorkData* work, JPABaseEmitter* emtr) {
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
+#endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::beforeEmitter(*emtr);
 #endif
     work->mpEmtr = emtr;
     work->mpRes = this;
@@ -1227,7 +1372,17 @@ void JPAResource::draw(JPAEmitterWorkData* work, JPABaseEmitter* emtr) {
     // A refraction resource samples the frame copy, most of them through an
     // indirect warp the PICA does not have (see NativeRefraction).
     bool conditional;
+#if defined(DUSK_PICA_GAME_DRAW)
+    // A refraction resource the native particles take reads the native frame
+    // snapshot (its "dummy" image is the snapshot's copy image).
+    const bool nativeTakes = native_pica_takes(this, emtr);
+    const bool nativeSnapshot = nativeTakes && native_refraction_resource(work) &&
+        dusk::pica::game::isSnapshot(
+            work->mpResMgr->pTexAry[getTexIdx(getBsp()->getTexIdx())]->getJUTTexture()->getTexInfo());
+    const NativeRefraction refraction = native_refraction_plan(work, emtr, conditional, nativeSnapshot);
+#else
     const NativeRefraction refraction = native_refraction_plan(work, emtr, conditional);
+#endif
     const unsigned refractionParticles =
         refraction.kind == NativeRefraction::none ? 0u :
         unsigned(emtr->mAlivePtclBase.getNum() + emtr->mAlivePtclChld.getNum());
@@ -1294,6 +1449,27 @@ void JPAResource::draw(JPAEmitterWorkData* work, JPABaseEmitter* emtr) {
     // drawP's batch reads it; nothing below draws another resource.
     sNativeRefraction = refraction;
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    // A refraction resource needs the native frame snapshot as its image.
+    const bool nativePica = nativeTakes && (refraction.kind == NativeRefraction::none ||
+                                            (nativeSnapshot && refraction.kind != NativeRefraction::leftOut));
+    if (!nativePica) {
+        // Refused (counted): nothing is drawn; the callbacks still run.
+        jpanative::countRefusedResource(mUsrIdx, int(refraction.kind));
+        if (emtr->mpEmtrCallBack != NULL) {
+            emtr->mpEmtrCallBack->draw(emtr);
+        }
+        if (emtr->mpEmtrCallBack != NULL) {
+            emtr->mpEmtrCallBack->drawAfter(emtr);
+        }
+        sNativeRefraction = {};
+        if (conditional) {
+            dusk::native::endGxSection();
+        }
+        return;
+    }
+    jpanative::beginCapture(mUsrIdx);
+#endif
     calcWorkData_d(work);
     pBsp->setGX(work);
 #if defined(DUSK_TARGET_3DS)
@@ -1307,6 +1483,9 @@ void JPAResource::draw(JPAEmitterWorkData* work, JPABaseEmitter* emtr) {
         if (!pBsp->isDrawPrntAhead() && pCsp != NULL)
             drawC(work);
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::endCapture();
+#endif
 #if defined(DUSK_TARGET_3DS)
     sNativeRefraction = {};
     if (conditional) {
@@ -1523,6 +1702,36 @@ static GXTevAlphaArg native_batch_alpha_arg(GXTevAlphaArg arg) {
 bool JPANativeDrawKeepsBaseAxis(JPAResource::DrawParticleFunc func); // JPABaseShape.cpp
 void JPANativeKeepBaseAxis(JPAEmitterWorkData* work, JPABaseParticle* ptcl); // JPABaseShape.cpp
 
+// What the cull tests take from the group's camera and projection. One group
+// draws with one pair of matrices, so its loop (JPANativeDrawGroup) works
+// this out once; a batch outside of that loop does it for itself.
+static struct NativeView {
+    bool known;
+    bool rigid; // the camera keeps lengths: a sphere inside the view holds its quad
+    jpa_native::CullPlanes planes;
+    jpa_native::RowLengths rows;
+} sNativeView;
+
+static void native_view(const JPAEmitterWorkData* work) {
+    jpa_native::makeCullPlanes(work->mPrjMtx, sNativeView.planes);
+    jpa_native::makeRowLengths(work->mPrjMtx, sNativeView.rows);
+    jpa_native::RowLengths camera;
+    jpa_native::makeRowLengths(work->mPosCamMtx, camera);
+    sNativeView.rigid = true;
+    for (const f32 length : camera.row) {
+        sNativeView.rigid = sNativeView.rigid && length > 0.99f && length < 1.01f;
+    }
+}
+
+// The particle's centre in view space and the radius of the sphere that
+// holds its quad. scaleX, scaleY: magnitudes of the emitter's scale.
+static inline f32 native_sphere(const JPAEmitterWorkData* work, const JPABaseParticle* particle, f32 quadRadius,
+                                f32 scaleX, f32 scaleY, Vec& centre) {
+    MTXMultVec(work->mPosCamMtx, &particle->mPosition, &centre);
+    return quadRadius * std::max(scaleX * std::fabs(particle->mParticleScaleX),
+                                 scaleY * std::fabs(particle->mParticleScaleY));
+}
+
 // One batch: the GX state of one resource's particles, set once, and the
 // draws its particles go into. A batch normally carries one emitter's list;
 // an emitter run (JPANativeDrawGroup) feeds it the lists of several emitters
@@ -1530,13 +1739,20 @@ void JPANativeKeepBaseAxis(JPAEmitterWorkData* work, JPABaseParticle* ptcl); // 
 // environment colour and texture carry over from one emitter to the next.
 struct NativeBatch {
     bool child, sway, projected, useClr0, trackEnv, trackTex, changedTexGen, rawUv, clipOff;
+    bool callbackDraws;  // native: a particle callback draws (no grouping)
     // The draw function also steps the particle's base axis (direction
     // shapes): a particle left out off screen still takes that step.
     bool keepsBaseAxis;
     GXTexCoordID maskCoord;
     ParticleDrawCtx ctx;
-    jpa_native::CullPlanes cull;
+    const JPAResource::BatchInfo* info;
     f32 quadRadius;
+    int faintAlpha;  // particles with no more alpha than this draw nothing (JPANative.h)
+    unsigned faint;  // those left out for it
+    enum : u8 { notAsked, no, yes } pairs, // whether its particles can be twins (jpanative::Twin)
+        thinned;     // and whether the new ones of the current list are
+    bool paired;     // one of them is: from there on each says how it is drawn
+    unsigned left;   // those left out, their twins show their image twice
     unsigned count;  // particles walked, those left out included
     bool envKnown;   // TEV register 1 holds `env`
     GXColor env;
@@ -1552,6 +1768,22 @@ static bool native_batch_accepts(JPAEmitterWorkData* work, bool child, unsigned 
     // Refraction with a sway is drawn only here, even one particle: the
     // per-particle route would warp it through the translator's CPU path.
     const bool sway = !child && sNativeRefraction.kind == NativeRefraction::sway;
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The native path draws every particle through the batch, one or many;
+    // a particle callback that draws (lit leaves) draws natively itself
+    // (d_particle.cpp) from inside the batch loop.
+    (void)sway;
+    if (!info.supported) {
+        dusk::native_effects::counters.particleUnbatched[0] += particles;
+        return false;
+    }
+    if (info.hasPtclColor && res->getBsp()->getTevColorArgSel() >= 6) {
+        dusk::native_effects::counters.particleUnbatched[3] += particles;
+        return false;
+    }
+    (void)emtr;
+    return true;
+#else
     // A single particle gains nothing from the state change around a batch.
     if (!sway && (dusk::native_effects::particles < 2 || particles < 2)) {
         return false;
@@ -1573,12 +1805,16 @@ static bool native_batch_accepts(JPAEmitterWorkData* work, bool child, unsigned 
         return false;
     }
     return true;
+#endif
 }
 
 static void native_batch_close(ParticleDrawCtx& ctx) {
     if (!ctx.open) {
         return;
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::close();
+#else
     if (dusk::native_effects::emitterReport) {
         const unsigned long long start = svcGetSystemTick();
         GXEnd();
@@ -1587,6 +1823,7 @@ static void native_batch_close(ParticleDrawCtx& ctx) {
     } else {
         GXEnd();
     }
+#endif
     ctx.open = false;
     dusk::native_effects::counters.particleBatches++;
 }
@@ -1599,6 +1836,7 @@ static void native_batch_begin(JPAEmitterWorkData* work, bool child, NativeBatch
     JPABaseShape* shape = res->getBsp();
     const u32 colorSel = shape->getTevColorArgSel();
     b = {};
+    b.info = &info;
     b.child = child;
     b.sway = !child && sNativeRefraction.kind == NativeRefraction::sway;
     b.projected = !child && work->mPrjType != 0;
@@ -1607,7 +1845,9 @@ static void native_batch_begin(JPAEmitterWorkData* work, bool child, NativeBatch
     b.trackEnv = b.useClr0 && (colorSel == 3 || colorSel == 4);
     b.trackTex = !child && info.hasPtclTex;
     b.texIdx = -1;
-
+    // The native draw (JPANative.h) takes the batch's layout from the
+    // capture; the GX state below is the translated path's.
+#if !defined(DUSK_PICA_GAME_DRAW)
     if (b.useClr0) {
         const GXTevColorArg* colorArg = shape->getTevColorArg();
         const GXTevAlphaArg* alphaArg = shape->getTevAlphaArg();
@@ -1620,21 +1860,28 @@ static void native_batch_begin(JPAEmitterWorkData* work, bool child, NativeBatch
                         native_batch_alpha_arg(alphaArg[1]), native_batch_alpha_arg(alphaArg[2]),
                         native_batch_alpha_arg(alphaArg[3]));
     }
+#endif
     // Indirect texture: the PICA has none, and the translator evaluates the
     // warp once per vertex on the CPU (about 40 microseconds a vertex). Over
     // the four corners of a particle that is a small shift of the image, not
     // a warp, so a batch draws the texture directly.
     JPAExTexShape* ets = res->getEts();
     const bool dropIndirect = !child && ets != nullptr && ets->isUseIndirect();
+#if !defined(DUSK_PICA_GAME_DRAW)
     if (dropIndirect) {
         GXSetNumIndStages(0);
         GXSetTevDirect(GX_TEVSTAGE0);
     }
+#else
+    (void)dropIndirect;
+#endif
     b.changedTexGen = !child && (info.hasPtclTexMtx || b.projected);
+#if !defined(DUSK_PICA_GAME_DRAW)
     if (b.changedTexGen) {
         // UVs are transformed here; drop the texture matrix.
         GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
     }
+#endif
     // The secondary (mask) texture reads the particle's own coordinates
     // (JPALoadExTex: TEX0 through the identity). When the batch rewrites TEX0
     // they travel in TEX1 instead; its coordinate follows the indirect one.
@@ -1644,7 +1891,9 @@ static void native_batch_begin(JPAEmitterWorkData* work, bool child, NativeBatch
               (dusk::native_effects::particleMask > 0 || sNativeRefraction.kind != NativeRefraction::none);
     b.maskCoord = ets != nullptr && ets->isUseIndirect() ? GX_TEXCOORD2 : GX_TEXCOORD1;
     if (b.rawUv) {
+#if !defined(DUSK_PICA_GAME_DRAW)
         GXSetTexCoordGen(b.maskCoord, GX_TG_MTX2x4, GX_TG_TEX1, GX_IDENTITY);
+#endif
         // The first 24 resources per particle scene, once each.
         bool known = false;
         for (unsigned i = 0; i < sMaskSeenCount && !known; i++) {
@@ -1663,15 +1912,19 @@ static void native_batch_begin(JPAEmitterWorkData* work, bool child, NativeBatch
     // the PICA. Only a quad that crosses the near plane is drawn differently:
     // it is clipped there.
     b.clipOff = child ? !res->getCsp()->isClipOn() : !shape->isClipOn();
+#if !defined(DUSK_PICA_GAME_DRAW)
     if (b.clipOff) {
         GXSetClipMode(GX_CLIP_ENABLE);
     }
+#endif
 
     static Mtx identityMtx = {
         {1.0f, 0.0f, 0.0f, 0.0f},
         {0.0f, 1.0f, 0.0f, 0.0f},
         {0.0f, 0.0f, 1.0f, 0.0f},
     };
+#if !defined(DUSK_PICA_GAME_DRAW)
+    {
     GXLoadPosMtxImm(identityMtx, GX_PNMTX0);
     GXSetCurrentMtx(GX_PNMTX0);
     GXClearVtxDesc();
@@ -1687,6 +1940,10 @@ static void native_batch_begin(JPAEmitterWorkData* work, bool child, NativeBatch
         GXSetVtxDesc(GX_VA_TEX1, GX_DIRECT);
         GXSetVtxAttrFmt(GX_VTXFMT1, GX_VA_TEX1, GX_TEX_ST, GX_F32, 0);
     }
+    }
+#else
+    (void)identityMtx;
+#endif
     JPANativeBatchExtra(b.rawUv, b.sway, sNativeRefraction.swayS, sNativeRefraction.swayT);
 
     ParticleDrawCtx& ctx = b.ctx;
@@ -1695,7 +1952,16 @@ static void native_batch_begin(JPAEmitterWorkData* work, bool child, NativeBatch
     ctx.useTexMtx = !child && info.hasPtclTexMtx;
     ctx.useClr0 = b.useClr0;
     ctx.useClr1 = b.trackEnv;
+#if defined(DUSK_PICA_GAME_DRAW)
+    // A particle callback that draws (d_particle's lit fans) reads TEV
+    // register 1 per particle, as the original's per-particle JPARegist*Env
+    // sets it, whatever the shape's own colour formula.
+    if (b.useClr0 && work->mpEmtr->mpPtclCallBack != nullptr && work->mpEmtr->mpPtclCallBack->drawsParticle()) {
+        ctx.useClr1 = true;
+    }
+#endif
     ctx.prj = b.projected;
+    ctx.direct = !b.sway && !b.projected && jpanative::quads != jpanative::Quads::corners;
     if (b.projected) {
         JPANativePrjTexMtx(work, ctx.texMtx);
     }
@@ -1704,16 +1970,120 @@ static void native_batch_begin(JPAEmitterWorkData* work, bool child, NativeBatch
     // the view skips its draw functions and corner transforms altogether
     // (a twilight field carried 900 such particles a frame). The sphere is
     // twice the scaled quad, which covers its pivot shift and rotation; the
-    // exact per-corner test in the draw function still follows.
-    jpa_native::makeCullPlanes(work->mPrjMtx, b.cull);
-    b.quadRadius = 0.0f;
-    for (int i = 0; i < info.vtxCount; i++) {
-        b.quadRadius = std::max(b.quadRadius, std::sqrt(info.vtxPos[i][0] * info.vtxPos[i][0] + info.vtxPos[i][1] * info.vtxPos[i][1] +
-                                                        info.vtxPos[i][2] * info.vtxPos[i][2]));
+    // exact per-corner test in the draw function still follows for a sphere
+    // that crosses a side.
+    if (!sNativeView.known) {
+        native_view(work);
     }
-    b.quadRadius *= 2.0f;
+    b.quadRadius = info.radius;
     JPAResource::DrawParticleFunc* funcs = child ? res->mpDrawParticleChildFuncList : res->mpDrawParticleFuncList;
     b.keepsBaseAxis = JPANativeDrawKeepsBaseAxis(funcs[0]);
+#if defined(DUSK_PICA_GAME_DRAW)
+    // A particle callback that draws (d_particle's lit leaves) draws its own
+    // geometry, not the quad; points and lines are sized in pixels. Neither
+    // is left out by the quad's sphere, and the callback must run once per
+    // particle (no grouping pass that would run it twice).
+    JPABaseEmitter* emtr = work->mpEmtr;
+    b.callbackDraws = emtr->mpPtclCallBack != nullptr && emtr->mpPtclCallBack->drawsParticle();
+    if (b.callbackDraws || funcs[0] == JPADrawPoint || funcs[0] == JPADrawLine) {
+        b.quadRadius = 1.0e30f;
+    }
+    b.faintAlpha = b.callbackDraws ? -1 : jpanative::faintAlpha();
+#else
+    b.faintAlpha = -1;
+#endif
+}
+
+// The batch's environment colour (TEV register 1, or the native draw's parameter).
+static void native_batch_env(GXColor env) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::setEnv(env);
+#else
+    GXSetTevColor(GX_TEVREG1, env);
+#endif
+}
+
+// Whether the batch's particles can be twins, asked once: of quads that all
+// have the same coordinates, and of every image they may have.
+static bool native_takes_twins(const JPAEmitterWorkData* work, NativeBatch& b) {
+    if (b.pairs == NativeBatch::notAsked) {
+        JPAResource* res = work->mpRes;
+        bool pairs = b.ctx.direct && !b.ctx.useTexMtx && b.quadRadius == b.info->radius && jpanative::takesTwins();
+        for (u8 i = 0; i < res->texNum && pairs; i++) {
+            pairs = jpanative::twinImage(*work->mpResMgr->pTexAry[res->getTexIdx(i)]->getJUTTexture());
+        }
+        b.pairs = pairs ? NativeBatch::yes : NativeBatch::no;
+    }
+    return b.pairs == NativeBatch::yes;
+}
+
+// Whether the new particles of the current emitter's list are thinned
+// (jpa_native::thins), by what all of them will cover at their fullest: told
+// by the two youngest and the two oldest.
+static bool native_thins(const JPAEmitterWorkData* work, NativeBatch& b, const JPAList<JPABaseParticle>& list) {
+    JPABaseEmitter* emtr = work->mpEmtr;
+    const u8 counts = b.child ? 8 : 4;
+    emtr->mTwins &= u8(~counts);
+    f32 most = f32(list.getNum());
+    // A burst by its rate, a steady emitter by the particles it has.
+    const bool burst = !b.child && emtr->mMaxFrame > 0 && !emtr->checkFlag(JPADynFlag_FixedInterval);
+    if (burst) {
+        most = std::max(most, emtr->mRate * f32(std::min<s32>(emtr->mMaxFrame, emtr->mLifeTime)) / f32(emtr->mRateStep + 1));
+    }
+    if (most < f32(jpa_native::heavyCount)) {
+        return false;
+    }
+    const u32 asked = std::min<u32>(4, list.getNum());
+    // Cut to where their images show (jpanative cutQuads) they keep 0.7.
+    most *= 0.7f * f32(b.info->vtxCount / 4) / f32(asked);
+    const f32 halfX = 25.0f * std::fabs(work->mGlobalPtclScl.x), halfY = 25.0f * std::fabs(work->mGlobalPtclScl.y);
+    JPANode<JPABaseParticle>* ends[2] = {list.getFirst(), list.getLast()};
+    f32 own = 0.0f;
+    for (u32 i = 0; i < asked; i++) {
+        JPANode<JPABaseParticle>*& n = ends[i & 1];
+        const JPABaseParticle* particle = n->getObject();
+        n = i & 1 ? n->getPrev() : n->getNext();
+        const f32 born = std::fabs(particle->mScaleOut) * b.info->grown;
+        const f32 x = b.child ? std::fabs(particle->mParticleScaleX) : born;
+        const f32 y = b.child ? std::fabs(particle->mParticleScaleY) : born;
+        Vec centre;
+        MTXMultVec(work->mPosCamMtx, &particle->mPosition, &centre);
+        own += most * jpanative::screenShare(centre, halfX * x, halfY * y);
+        if (i == 1 && own < 0.06f * jpa_native::heavyEmitter) {
+            return false; // as nearly all are
+        }
+    }
+    if (own < jpa_native::heavyEmitter || !native_takes_twins(work, b)) {
+        return false;
+    }
+    emtr->mTwins |= counts;
+    jpanative::countCover();
+    return jpanative::thins(own, burst);
+}
+
+// Whether a particle is left to its twin (jpanative::Twin). A new one's way is
+// settled here, at its first picture and for its life, whatever becomes of the
+// picture or of its twin.
+[[gnu::noinline]] static bool native_left_to_twin(const JPAEmitterWorkData* work, NativeBatch& b,
+                                                  const JPAList<JPABaseParticle>& list, JPABaseParticle* particle) {
+    using jpanative::Twin;
+    if (particle->mTwin == u8(Twin::unsettled)) {
+        if (b.thinned == NativeBatch::notAsked) {
+            b.thinned = native_thins(work, b, list) ? NativeBatch::yes : NativeBatch::no;
+        }
+        if (b.thinned == NativeBatch::no) {
+            particle->mTwin = u8(Twin::itself);
+            return false;
+        }
+        const u8 turn = b.child ? 2 : 1;
+        particle->mTwin = u8(work->mpEmtr->mTwins & turn ? Twin::left : Twin::twice);
+        work->mpEmtr->mTwins ^= turn;
+    }
+    if (!native_takes_twins(work, b)) {
+        return false;
+    }
+    b.paired = true;
+    return particle->mTwin == u8(Twin::left) && jpanative::twins == 1;
 }
 
 // The particles of the current emitter (work->mpEmtr), base or child list.
@@ -1729,8 +2099,8 @@ static void native_batch_particles(JPAEmitterWorkData* work, NativeBatch& b) {
         dusk::native_effects::counters.particleDirect += list.getNum();
     }
 
-    JPAResource::DrawParticleFunc* funcs = child ? res->mpDrawParticleChildFuncList : res->mpDrawParticleFuncList;
-    const int funcNum = child ? res->mpDrawParticleChildFuncListNum : res->mpDrawParticleFuncListNum;
+    const JPAResource::BatchInfo& info = *b.info;
+    const JPAResource::DrawParticleFunc drawQuad = (child ? res->mpDrawParticleChildFuncList : res->mpDrawParticleFuncList)[0];
     const bool fwdAhead = res->getBsp()->isDrawFwdAhead();
     JPANode<JPABaseParticle>* node = fwdAhead ? list.getLast() : list.getFirst();
 
@@ -1738,22 +2108,59 @@ static void native_batch_particles(JPAEmitterWorkData* work, NativeBatch& b) {
     const auto step = [fwdAhead](JPANode<JPABaseParticle>* n) {
         return fwdAhead ? n->getPrev() : n->getNext();
     };
+    b.thinned = NativeBatch::notAsked;
+    if (emtr->mTwins & (child ? 8 : 4)) {
+        jpanative::countCover();
+    }
     const f32 scaleX = std::fabs(work->mGlobalPtclScl.x), scaleY = std::fabs(work->mGlobalPtclScl.y);
+    // The control of the A/B works everything out again for each quad.
+    const bool again = jpanative::quads == jpanative::Quads::corners;
+    // The draw function takes the centre from here, except after a callback
+    // that draws (it may move its particle).
     const auto offScreen = [&](const JPABaseParticle* particle) {
-        Vec centre;
-        MTXMultVec(work->mPosCamMtx, &particle->mPosition, &centre);
-        const f32 radius = b.quadRadius * std::max(scaleX * std::fabs(particle->mParticleScaleX),
-                                                   scaleY * std::fabs(particle->mParticleScaleY));
-        const f32 point[3] = {centre.x, centre.y, centre.z};
-        return jpa_native::sphereOutside(b.cull, point, radius);
+        const f32 radius = native_sphere(work, particle, b.quadRadius, scaleX, scaleY, ctx.centre);
+        const jpa_native::Side side = jpa_native::sphereSide(sNativeView.planes, &ctx.centre.x, radius);
+        ctx.placed = b.callbackDraws || again ? nullptr : particle;
+        ctx.inside = side == jpa_native::Side::inside && sNativeView.rigid && !again;
+        return side == jpa_native::Side::outside;
+    };
+    // Too faint for the shape's alpha test or blend: nothing of it can show.
+    // In the light spirits' splashes one quad of six, a quarter of the pixels.
+    const auto tooFaint = [&] {
+        return b.faintAlpha >= 0 && (ctx.useClr0 ? ctx.clr0 : jpanative::prm()).a <= b.faintAlpha;
+    };
+    const auto leftToTwin = [&](JPABaseParticle* particle) {
+        return particle->mTwin != u8(jpanative::Twin::itself) && native_left_to_twin(work, b, list, particle);
+    };
+    const auto draw = [&](JPABaseParticle* particle) {
+        if (b.paired) {
+            jpanative::setTwin(jpanative::Twin(particle->mTwin));
+        }
+        drawQuad(work, particle, &ctx);
+        b.count++;
     };
     // A particle left out still takes the base-axis step of its draw function.
     const auto leaveOut = [&](JPANode<JPABaseParticle>* n) {
-        ctx.culled++;
         b.count++;
         if (b.keepsBaseAxis) {
             work->mpCurNode = n;
             JPANativeKeepBaseAxis(work, n->getObject());
+        }
+    };
+    // The list's functions before its draw function: the particle's colours
+    // and texture, then what only its own draw reads (the size or matrix, and
+    // the callback; one that draws nothing is not called).
+    const auto look = [&](JPABaseParticle* particle) {
+        for (unsigned i = 0; i < info.lookCount; i++) {
+            info.look[i](work, particle, &ctx);
+        }
+    };
+    const auto prepare = [&](JPABaseParticle* particle) {
+        if (info.other != nullptr) {
+            info.other(work, particle, &ctx);
+        }
+        if (b.callbackDraws) {
+            JPADrawParticleCallBack(work, particle, &ctx);
         }
     };
 
@@ -1768,33 +2175,58 @@ static void native_batch_particles(JPAEmitterWorkData* work, NativeBatch& b) {
     // emitter run the state the previous emitter left bound is the first
     // group, for particles whose environment colour is exactly that one: they
     // continue the open draw with the very register value they would set.
+    //
+    // The first pass finds each particle's group and keeps what it worked out
+    // (three particle resources of four are drawn this way); the second walks
+    // the groups.
+    constexpr unsigned groupLimit = 12, particleLimit = 768;
+    constexpr u16 none = 0xffff;
     struct Group {
         GXColor env;
         int tex;
+        u16 first = none, last = none;
+        bool any = false; // particles, those too faint to draw included
     };
-    constexpr unsigned groupLimit = 12, particleLimit = 768;
-    constexpr u8 ungrouped = 0xff, culledGroup = 0xfe;
-    static u8 groupOf[particleLimit];
-    Group groups[groupLimit];
-    unsigned groupCount = 0;
+    struct Seen {
+        Vec centre;
+        GXColor color;
+        JPANode<JPABaseParticle>* node;
+        u16 next;
+        bool inside;
+    };
+    static Seen seen[particleLimit];
+    Group ungrouped{}; // more groups than the limit
     const auto sameEnv = [](GXColor a, GXColor b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; };
-    const bool grouped = (b.trackEnv || b.trackTex) && list.getNum() <= particleLimit;
+    const auto recall = [&](const Seen& s) {
+        JPABaseParticle* particle = s.node->getObject();
+        work->mpCurNode = s.node;
+        ctx.placed = again ? nullptr : particle;
+        ctx.centre = s.centre;
+        ctx.inside = s.inside;
+        return particle;
+    };
+    const bool grouped = (b.trackEnv || b.trackTex) && list.getNum() <= particleLimit && !b.callbackDraws;
     if (grouped) {
+        Group groups[groupLimit];
+        unsigned groupCount = 0;
         const bool seeded = ctx.open && (!b.trackEnv || b.envKnown) && (!b.trackTex || b.texIdx >= 0);
         if (seeded) {
             groups[groupCount++] = {b.env, b.trackTex ? b.texIdx : -1};
         }
-        unsigned index = 0;
+        u16 count = 0;
         for (JPANode<JPABaseParticle>* n = node; n != list.getEnd(); n = step(n)) {
-            if (offScreen(n->getObject())) {
-                groupOf[index++] = culledGroup;
+            JPABaseParticle* particle = n->getObject();
+            if (offScreen(particle)) {
+                ctx.culled++;
                 leaveOut(n);
                 continue;
             }
-            work->mpCurNode = n;
-            for (int i = funcNum - 1; i >= 1; i--) {
-                (*funcs[i])(work, n->getObject(), &ctx);
+            if (leftToTwin(particle)) {
+                b.left++;
+                leaveOut(n);
+                continue;
             }
+            look(particle);
             const int tex = b.trackTex ? ctx.texIdx : -1;
             unsigned g = 0;
             for (; g < groupCount; g++) {
@@ -1806,68 +2238,68 @@ static void native_batch_particles(JPAEmitterWorkData* work, NativeBatch& b) {
                     break;
                 }
             }
-            if (g == groupCount) {
-                if (groupCount < groupLimit) {
-                    groups[groupCount++] = {ctx.clr1, tex};
-                } else {
-                    g = ungrouped;
-                }
+            if (g == groupCount && groupCount < groupLimit) {
+                groups[groupCount++] = {ctx.clr1, tex};
             }
-            groupOf[index++] = u8(g);
+            // One too faint to draw still opens its group and its colour is
+            // the group's: the others keep their draw, its order and state.
+            Group& group = g < groupCount ? groups[g] : ungrouped;
+            group.any = true;
+            if (g < groupCount && tooFaint()) {
+                b.faint++;
+                leaveOut(n);
+                continue;
+            }
+            (group.last == none ? group.first : seen[group.last].next) = count;
+            group.last = count;
+            seen[count++] = {ctx.centre, ctx.clr0, n, none, ctx.inside};
         }
         for (unsigned g = 0; g < groupCount; g++) {
-            bool started = false;
-            index = 0;
-            for (JPANode<JPABaseParticle>* n = node; n != list.getEnd(); n = step(n)) {
-                if (groupOf[index++] != g) {
-                    continue;
+            const Group& group = groups[g];
+            if (!group.any) {
+                continue;
+            }
+            // A group whose state is already bound continues the open draw,
+            // and so does one of another colour alone where a draw takes
+            // several; any other closes it and binds its own.
+            const bool envBound = !b.trackEnv || (b.envKnown && sameEnv(group.env, b.env));
+            const bool texBound = !b.trackTex || group.tex == b.texIdx;
+            if (!envBound || !texBound) {
+                if (!texBound || !jpanative::takesEnv()) {
+                    native_batch_close(ctx);
                 }
-                if (!started) {
-                    started = true;
-                    // A group whose state is already bound continues the
-                    // open draw; any other closes it and binds its own.
-                    const bool envBound = !b.trackEnv || (b.envKnown && sameEnv(groups[g].env, b.env));
-                    const bool texBound = !b.trackTex || groups[g].tex == b.texIdx;
-                    if (!envBound || !texBound) {
-                        native_batch_close(ctx);
-                        if (b.trackEnv) {
-                            b.env = groups[g].env;
-                            b.envKnown = true;
-                            GXSetTevColor(GX_TEVREG1, b.env);
-                        }
-                        if (b.trackTex) {
-                            b.texIdx = groups[g].tex;
-                            work->mpResMgr->load(res->getTexIdx(b.texIdx), GX_TEXMAP0);
-                        }
-                    }
+                if (b.trackEnv) {
+                    b.env = group.env;
+                    b.envKnown = true;
+                    native_batch_env(b.env);
                 }
-                work->mpCurNode = n;
-                for (int i = funcNum - 1; i >= 0; i--) {
-                    (*funcs[i])(work, n->getObject(), &ctx);
+                if (b.trackTex) {
+                    b.texIdx = group.tex;
+                    work->mpResMgr->load(res->getTexIdx(b.texIdx), GX_TEXMAP0);
                 }
-                b.count++;
+            }
+            for (u16 i = group.first; i != none; i = seen[i].next) {
+                JPABaseParticle* particle = recall(seen[i]);
+                ctx.clr0 = seen[i].color;
+                if (again) {
+                    look(particle);
+                }
+                prepare(particle);
+                draw(particle);
             }
         }
     }
 
-    // Particles left over (more groups than the limit), or an emitter that
-    // needs no grouping: list order, a new draw at each change. The first of
-    // them keeps a register bound before (by a group or the previous emitter
-    // of a run) only when its colour is exactly that one.
+    // An emitter that needs no grouping, or the particles left over: list
+    // order, a new draw at each change. The first of them keeps a register
+    // bound before (by a group or the previous emitter of a run) only when
+    // its colour is exactly that one.
     bool firstHere = true;
-    unsigned index = 0;
-    for (; node != list.getEnd(); node = step(node)) {
-        if (grouped && groupOf[index++] != ungrouped) {
-            continue;
-        }
-        work->mpCurNode = node;
-        JPABaseParticle* particle = node->getObject();
-        if (!grouped && offScreen(particle)) {
-            leaveOut(node);
-            continue;
-        }
-        for (int i = funcNum - 1; i >= 1; i--) {
-            (*funcs[i])(work, particle, &ctx);
+    const auto drawNext = [&](JPABaseParticle* particle) {
+        look(particle);
+        const bool faint = tooFaint();
+        if (!faint) {
+            prepare(particle);
         }
         const bool envChanged =
             !b.envKnown || (firstHere ? !sameEnv(ctx.clr1, b.env)
@@ -1875,13 +2307,15 @@ static void native_batch_particles(JPAEmitterWorkData* work, NativeBatch& b) {
                                             drift(ctx.clr1.b, b.env.b, 16));
         firstHere = false;
         if (b.trackEnv && envChanged) {
-            if (ctx.open) {
-                dusk::native_effects::counters.particleBreaks[0]++;
+            if (!jpanative::takesEnv()) {
+                if (ctx.open) {
+                    dusk::native_effects::counters.particleBreaks[0]++;
+                }
+                native_batch_close(ctx);
             }
-            native_batch_close(ctx);
             b.env = ctx.clr1;
             b.envKnown = true;
-            GXSetTevColor(GX_TEVREG1, b.env);
+            native_batch_env(b.env);
         }
         if (b.trackTex && ctx.texIdx != b.texIdx) {
             if (ctx.open) {
@@ -1891,9 +2325,34 @@ static void native_batch_particles(JPAEmitterWorkData* work, NativeBatch& b) {
             b.texIdx = ctx.texIdx;
             work->mpResMgr->load(res->getTexIdx(b.texIdx), GX_TEXMAP0);
         }
+        if (faint) {
+            b.faint++;
+            leaveOut(work->mpCurNode);
+            return;
+        }
         // The draw function opens the primitive when its quad is on screen.
-        (*funcs[0])(work, particle, &ctx);
-        b.count++;
+        draw(particle);
+    };
+    if (grouped) {
+        for (u16 i = ungrouped.first; i != none; i = seen[i].next) {
+            drawNext(recall(seen[i]));
+        }
+        return;
+    }
+    for (; node != list.getEnd(); node = step(node)) {
+        JPABaseParticle* particle = node->getObject();
+        if (offScreen(particle)) {
+            ctx.culled++;
+            leaveOut(node);
+            continue;
+        }
+        if (leftToTwin(particle)) {
+            b.left++;
+            leaveOut(node);
+            continue;
+        }
+        work->mpCurNode = node;
+        drawNext(particle);
     }
 }
 
@@ -1903,17 +2362,26 @@ static void native_batch_end(JPAEmitterWorkData* work, NativeBatch& b) {
     ParticleDrawCtx& ctx = b.ctx;
     native_batch_close(ctx);
     JPANativeBatchExtra(false, false, 0.0f, 0.0f);
-    dusk::native_effects::counters.particleBatched += b.count - ctx.culled;
+    const unsigned drawn = b.count - ctx.culled - b.faint - b.left;
+    dusk::native_effects::counters.particleBatched += drawn;
     dusk::native_effects::counters.particleCulled += ctx.culled;
+    dusk::native_effects::counters.particleFaint += b.faint;
+#if !defined(__3DS__) || defined(DUSK_GAME_DIAGNOSTICS)
+    jpanative::twinCount.left += b.left;
+    if (dusk::native_effects::emitterCosts && b.faint != 0) {
+        dusk::native_effects::emitterCost(work->mpRes->getUsrIdx()).faint += b.faint;
+    }
+#endif
     if (dusk::native_effects::emitterReport) {
-        sNativeBatchTiming.particles += b.count - ctx.culled;
+        sNativeBatchTiming.particles += drawn;
     }
     if (b.sway) {
-        sNativeRefractionCounts.swayed += b.count - ctx.culled;
+        sNativeRefractionCounts.swayed += drawn;
     } else if (b.rawUv) {
-        sNativeRefractionCounts.maskCoords += b.count - ctx.culled;
+        sNativeRefractionCounts.maskCoords += drawn;
     }
 
+#if !defined(DUSK_PICA_GAME_DRAW)
     if (b.clipOff) {
         GXSetClipMode(GX_CLIP_DISABLE);
     }
@@ -1938,6 +2406,7 @@ static void native_batch_end(JPAEmitterWorkData* work, NativeBatch& b) {
     if (b.useClr0) {
         sNativeTevDirty = true;
     }
+#endif
 }
 
 // The batch is game-thread state: one at a time (drawP, drawC and emitter
@@ -1949,11 +2418,60 @@ static bool native_draw_particle_batch(JPAEmitterWorkData* work, bool child) {
     if (!native_batch_accepts(work, child, list.getNum())) {
         return false;
     }
+    DUSK_PAINT_SPAN(fxSpan, jpaBatch);
+    DUSK_PAINT_COUNT(++parts.jpaLists; parts.jpaParticles += list.getNum();
+                     parts.jpaShapes[child ? 11u : std::min(10u, unsigned(work->mpRes->getBsp()->getType()))] +=
+                         list.getNum());
     native_batch_begin(work, child, sNativeBatch);
     native_batch_particles(work, sNativeBatch);
     native_batch_end(work, sNativeBatch);
     return true;
 }
+
+#if defined(DUSK_PICA_GAME_DRAW)
+// A refused list with particles alive: counted, and named once per resource.
+// The letters are the list's functions in order, so the log shows which one
+// the batch does not know ('?') or that the list has no particle draw at all.
+static void native_refused_batch(JPAEmitterWorkData* work, bool child) {
+    JPAResource* res = work->mpRes;
+    const JPAResource::BatchInfo& info = child ? res->mChildBatchInfo : res->mBatchInfo;
+    JPAResource::DrawParticleFunc* list = child ? res->mpDrawParticleChildFuncList : res->mpDrawParticleFuncList;
+    const int count = child ? res->mpDrawParticleChildFuncListNum : res->mpDrawParticleFuncListNum;
+    using Func = JPAResource::DrawParticleFunc;
+    static const struct { Func func; char letter; } known[] = {
+        {JPADrawBillboard, 'B'}, {JPADrawRotBillboard, 'b'}, {JPADrawYBillboard, 'Y'},
+        {JPADrawRotYBillboard, 'y'}, {JPADrawDirection, 'D'}, {JPADrawRotDirection, 'd'},
+        {JPADrawRotation, 'R'}, {JPADrawDBillboard, 'N'}, {JPADrawPoint, 'P'}, {JPADrawLine, 'L'},
+        {JPADrawParticleCallBack, 'C'}, {JPALoadCalcTexCrdMtxAnm, 'X'},
+        {static_cast<Func>(JPALoadTexAnm), 'T'}, {JPARegistAlpha, 'a'}, {JPARegistPrmAlpha, 'p'},
+        {JPARegistPrmAlphaEnv, 'e'}, {JPARegistAlphaEnv, 'v'}, {static_cast<Func>(JPARegistEnv), 'E'},
+        {static_cast<Func>(JPASetPointSize), 'S'}, {static_cast<Func>(JPASetLineWidth), 'W'},
+    };
+    char functions[20];
+    int length = 0;
+    for (int i = 0; i < count && length < int(sizeof(functions)) - 1; i++) {
+        char letter = '?';
+        for (const auto& k : known) {
+            if (k.func == list[i]) {
+                letter = k.letter;
+                break;
+            }
+        }
+        functions[length++] = letter;
+    }
+    if (length == 0) {
+        functions[length++] = '-';
+    }
+    functions[length] = 0;
+    const unsigned alive = child ? work->mpEmtr->mAlivePtclChld.getNum() : work->mpEmtr->mAlivePtclBase.getNum();
+    // 0: no particle callback; 1: one that draws nothing; 2: one that draws
+    // each particle itself and was not called (a picture difference).
+    const JPAParticleCallBack* callback = work->mpEmtr->mpPtclCallBack;
+    const unsigned drawing = callback == nullptr ? 0u : callback->drawsParticle() ? 2u : 1u;
+    jpanative::countRefusedBatch(res->getUsrIdx(), child, child ? res->getCsp()->getType() : res->getBsp()->getType(),
+                                 info.supported, res->getBsp()->getTevColorArgSel(), alive, functions, drawing);
+}
+#endif
 #endif
 
 void JPAResource::drawP(JPAEmitterWorkData* work) {
@@ -2011,7 +2529,9 @@ void JPAResource::drawP(JPAEmitterWorkData* work) {
                                  NativeRefraction{NativeRefraction::leftOut, "batch refused", 0.0f, 0.0f});
     }
     if (batched) {
+#if !defined(DUSK_PICA_GAME_DRAW)
         GXSetMisc(GX_MT_XF_FLUSH, 0);
+#endif
         if (work->mpEmtr->mpEmtrCallBack != nullptr) {
             work->mpEmtr->mpEmtrCallBack->drawAfter(work->mpEmtr);
         }
@@ -2029,6 +2549,19 @@ void JPAResource::drawP(JPAEmitterWorkData* work) {
         }
         return;
     }
+#endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Refused by the batch (counted): nothing goes through GX. A stripe
+    // (types 5 and 6) has no particle draw; the emitter list drew it.
+    if (pBsp->getType() != 5 && pBsp->getType() != 6 && work->mpEmtr->mAlivePtclBase.getNum() != 0) {
+        native_refused_batch(work, false);
+    }
+    if (work->mpEmtr->mpEmtrCallBack != nullptr) {
+        work->mpEmtr->mpEmtrCallBack->drawAfter(work->mpEmtr);
+    }
+}
+#else
+#if defined(DUSK_TARGET_3DS)
     dusk::native_effects::counters.particleSingle += work->mpEmtr->mAlivePtclBase.getNum();
     if (sNativeTevDirty) {
         GXSetNumChans(0);
@@ -2075,6 +2608,7 @@ void JPAResource::drawP(JPAEmitterWorkData* work) {
         work->mpEmtr->mpEmtrCallBack->drawAfter(work->mpEmtr);
     }
 }
+#endif
 
 void JPAResource::drawC(JPAEmitterWorkData* work) {
 #if !defined(DUSK_TARGET_3DS)
@@ -2114,12 +2648,25 @@ void JPAResource::drawC(JPAEmitterWorkData* work) {
 
 #if defined(DUSK_TARGET_3DS)
     if (native_draw_particle_batch(work, true)) {
+#if !defined(DUSK_PICA_GAME_DRAW)
         GXSetMisc(GX_MT_XF_FLUSH, 0);
+#endif
         if (work->mpEmtr->mpEmtrCallBack != NULL) {
             work->mpEmtr->mpEmtrCallBack->drawAfter(work->mpEmtr);
         }
         return;
     }
+#endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (pCsp->getType() != 5 && pCsp->getType() != 6 && work->mpEmtr->mAlivePtclChld.getNum() != 0) {
+        native_refused_batch(work, true);
+    }
+    if (work->mpEmtr->mpEmtrCallBack != NULL) {
+        work->mpEmtr->mpEmtrCallBack->drawAfter(work->mpEmtr);
+    }
+}
+#else
+#if defined(DUSK_TARGET_3DS)
     dusk::native_effects::counters.particleSingle += work->mpEmtr->mAlivePtclChld.getNum();
     if (sNativeTevDirty) {
         GXSetNumChans(0);
@@ -2167,8 +2714,14 @@ void JPAResource::drawC(JPAEmitterWorkData* work) {
         work->mpEmtr->mpEmtrCallBack->drawAfter(work->mpEmtr);
     }
 }
+#endif
 
 void JPAResource::setPTev() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The stage layout as data; the indirect warp is not drawn (see
+    // native_batch_begin), clipping is the PICA's own.
+    jpanative::setStages(false, pEts != NULL && pEts->isUseSecTex());
+#else
     GXTexCoordID tex_coord = GX_TEXCOORD1;
     u8 tev_stages = 1;
     u8 tex_gens = 1;
@@ -2219,9 +2772,14 @@ void JPAResource::setPTev() {
         GXSetClipMode(GX_CLIP_DISABLE);
     }
     GXSetNumTexGens(tex_gens);
+#endif
 }
 
 void JPAResource::setCTev(JPAEmitterWorkData* work) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::setStages(true, false);
+    work->mpResMgr->load(work->mpRes->getTexIdx(pCsp->getTexIdx()), GX_TEXMAP1);
+#else
     int base_plane_type = (pCsp->getType() == 3 || pCsp->getType() == 7) ?
         pCsp->getBasePlaneType() : 0;
     int pos_offset = 0x30 + base_plane_type * 0x6C;
@@ -2240,9 +2798,349 @@ void JPAResource::setCTev(JPAEmitterWorkData* work) {
     }
     GXSetNumTexGens(1);
     work->mpResMgr->load(work->mpRes->getTexIdx(pCsp->getTexIdx()), GX_TEXMAP1);
+#endif
 }
 
+#if defined(DUSK_TARGET_3DS)
+bool JPAResource::sNativeNoDraw;
+
+// The steps read the particle's age and its values at birth, the resource's
+// data and the emitter's colours, which only a calculation changes: made
+// later they give what the last calculation would have given.
+void JPAResource::nativeOwedSteps(JPAEmitterWorkData* work, JPABaseEmitter* emtr) {
+    work->mpEmtr = emtr;
+    work->mpRes = this;
+    work->mNativeNoSteps = false;
+    for (JPANode<JPABaseParticle>* node = emtr->mAlivePtclBase.getFirst(); node != emtr->mAlivePtclBase.getEnd(); node = node->getNext()) {
+        if (node->getObject()->mAge >= 0) {
+            calc_p(work, node->getObject());
+        }
+    }
+    for (JPANode<JPABaseParticle>* node = emtr->mAlivePtclChld.getFirst(); node != emtr->mAlivePtclChld.getEnd(); node = node->getNext()) {
+        if (node->getObject()->mAge >= 0) {
+            calc_c(work, node->getObject());
+        }
+    }
+}
+
+namespace {
+// Numbers that are not below zero stand in the order of their bits. An ARM11 has the flags of a
+// whole number's comparison at once, those of a VFP one only when all its running operations end.
+s32 native_order(f32 value) {
+    return std::bit_cast<s32>(value + 0.0f); // -0 as 0
+}
+
+// A field that does not add the same to every particle: a random or a fading one.
+struct NativeField {
+    enum { kRandom = 1, kNotAlways = 2, kFades = 4, kTo0 = 8, kTo1 = 16, kTo2 = 32 };
+    u32 kind;    // these, the last three for the velocity it adds to
+    f32 x, y, z; // its acceleration; of a random field x is what the random numbers are multiplied with
+    u32 every;   // of a random field that is not always at work: age * (every + 1) <= every when it is
+    s32 start, end, out, in; // native_order of the times where its strength changes
+    f32 startTime, endTime, outRate, inRate;
+
+    void read(JPAFieldBlock& block) {
+        kind = block.getAddType() < 3 ? kTo0 << block.getAddType() : 0;
+        if (block.isNativeRandom()) {
+            const u32 cycle = block.getCycle();
+            kind |= cycle == 1 ? kRandom : kRandom | kNotAlways;
+            x = block.getMag() * 0x1p-23f;
+            every = cycle != 0 ? UINT32_MAX / cycle : 0;
+        } else {
+            const JGeometry::TVec3<f32>& accel = block.getNativeAccel();
+            x = accel.x;
+            y = accel.y;
+            z = accel.z;
+        }
+        if (block.checkStatus(0x78)) {
+            kind |= kFades;
+            startTime = block.getEnTime();
+            endTime = block.getDisTime();
+            outRate = block.getFadeOutRate();
+            inRate = block.getFadeInRate();
+            start = block.checkStatus(8) ? native_order(startTime) : INT32_MIN;
+            end = block.checkStatus(0x10) ? native_order(endTime) : INT32_MAX;
+            out = block.checkStatus(0x40) ? native_order(block.getFadeOutTime()) : INT32_MAX;
+            in = block.checkStatus(0x20) ? native_order(block.getFadeInTime()) : INT32_MIN;
+        }
+    }
+    // JPAFieldBase::calcFadeAffect
+    f32 fade(f32 time) const {
+        const s32 at = std::bit_cast<s32>(time);
+        if (at < start || at >= end) {
+            return 0.0f;
+        }
+        if (at >= out) {
+            return (endTime - time) * outRate;
+        }
+        return at < in ? (time - startTime) * inRate : 1.0f;
+    }
+};
+
+// What JPACalcScaleX and Y or JPACalcAlphaAnm do over a particle's life: a line up to a first time,
+// one from a last time on, and the whole value between.
+struct NativeLine {
+    f32 from, rateX, baseX, rateY, baseY;
+};
+struct NativeCurve {
+    NativeLine lines[3];
+    s32 in, out; // native_order of the two times
+
+    const NativeLine& at(s32 time) const {
+        const NativeLine* line = &lines[1];
+        if (time > out) {
+            line = &lines[2];
+        }
+        if (time < in) {
+            line = &lines[0];
+        }
+        return *line;
+    }
+};
+
+// What the particles of an emitter share in a tick.
+struct NativeTick {
+    Vec push[3]; // what the fields that are the same for every particle add to the three velocities
+    NativeField own[4];
+    int ownNum;
+    NativeCurve scale, alpha;
+    JPAResource::ParticleFunc others[10];
+    int otherNum;
+
+    bool readFields(JPAFieldBlock* const* fields, int num);
+    void readSteps(const JPAResource* res);
+};
+
+// False with a field of another kind.
+bool NativeTick::readFields(JPAFieldBlock* const* fields, int num) {
+    push[0] = push[1] = {-0.0f, -0.0f, -0.0f}; // adding it changes no number
+    push[2] = {0.0f, 0.0f, 0.0f};
+    ownNum = 0;
+    u32 met = 0;
+    for (int i = num - 1; i >= 0; i--) {
+        JPAFieldBlock& block = *fields[i];
+        const u32 target = block.getAddType();
+        if (block.isNativeSteady() && !block.checkStatus(0x78) && !(met & 1 << target)) {
+            const JGeometry::TVec3<f32>& accel = block.getNativeAccel();
+            if (target < 2) {
+                push[target] = {accel.x, accel.y, accel.z};
+            } else if (target == 2) {
+                push[2] = {0.0f + accel.x, 0.0f + accel.y, 0.0f + accel.z};
+            }
+        } else if (ownNum < ARRAY_SIZE(own) && (block.isNativeSteady() || block.isNativeRandom())) {
+            own[ownNum++].read(block); // also one that follows another: a sum depends on its order
+        } else {
+            return false;
+        }
+        met |= 1 << target;
+    }
+    return true;
+}
+
+void NativeTick::readSteps(const JPAResource* res) {
+    const JPAResource::ParticleFunc* funcs = res->mpCalcParticleFuncList;
+    const JPAExtraShape* esp = res->getEsp();
+    int i = res->mpCalcParticleFuncListNum - 1;
+    // Without these steps the size stays the one at birth and the alpha 255.
+    scale.in = alpha.in = INT32_MIN;
+    scale.out = alpha.out = INT32_MAX;
+    scale.lines[1] = {0.0f, 0.0f, 1.0f, 0.0f, 1.0f};
+    alpha.lines[1] = {0.0f, 0.0f, 1.0f};
+    if (i >= 2 && funcs[i] == JPACalcScaleAnmNormal && funcs[i - 1] == JPACalcScaleX &&
+        (funcs[i - 2] == JPACalcScaleCopy || funcs[i - 2] == JPACalcScaleY)) {
+        const bool copy = funcs[i - 2] == JPACalcScaleCopy;
+        const f32 in = esp->getScaleInTiming(), out = esp->getScaleOutTiming();
+        const f32 inX = esp->getScaleInValueX(), incX = esp->getScaleIncRateX(), decX = esp->getScaleDecRateX();
+        scale.in = native_order(in);
+        scale.out = native_order(out);
+        scale.lines[0] = {0.0f, incX, inX, copy ? incX : esp->getScaleIncRateY(), copy ? inX : esp->getScaleInValueY()};
+        scale.lines[2] = {out, decX, 1.0f, copy ? decX : esp->getScaleDecRateY(), 1.0f};
+        i -= 3;
+    }
+    for (otherNum = 0; i >= 0; i--) {
+        if (funcs[i] != JPACalcAlphaAnm) {
+            others[otherNum++] = funcs[i];
+            continue;
+        }
+        const f32 in = esp->getAlphaInTiming(), out = esp->getAlphaOutTiming(), whole = esp->getAlphaBaseValue();
+        alpha.in = native_order(in);
+        alpha.out = native_order(out);
+        alpha.lines[0] = {0.0f, esp->getAlphaIncRate(), esp->getAlphaInValue()};
+        alpha.lines[1] = {0.0f, 0.0f, whole};
+        alpha.lines[2] = {out, esp->getAlphaDecRate(), whole};
+    }
+}
+
+// The particles of a tick. The numbers of a random field: get_rndm_zh is (bits - 2^22) / 2^23 of
+// the seed's upper 23 bits, exactly, so a product with it is rounded as one with the whole number.
+template <bool steps, bool own>
+void native_particles(JPAEmitterWorkData* work, const NativeTick& tick) {
+    JPABaseEmitter* const emtr = work->mpEmtr;
+    JPAList<JPABaseParticle>& list = emtr->mAlivePtclBase;
+    const f32 air = emtr->mAirResist;
+    const Vec size = work->mPublicScale, push0 = tick.push[0], push1 = tick.push[1], push2 = tick.push[2];
+    const NativeField* const ownLast = tick.own + tick.ownNum - 1;
+
+    JPANode<JPABaseParticle>* next;
+    for (JPANode<JPABaseParticle>* node = list.getFirst(); node != list.getEnd(); node = next) {
+        next = node->getNext();
+        __builtin_prefetch(next);
+        __builtin_prefetch(reinterpret_cast<const u8*>(next) + 128);
+        JPABaseParticle* const ptcl = node->getObject();
+        const u32 status = ptcl->mStatus;
+        const s32 age = ptcl->mAge + 1, life = ptcl->mLifeTime;
+        if (age >= life || (status & 2)) [[unlikely]] {
+            ptcl->calc_p(work); // true; a deleted one still draws its random numbers
+            emtr->mpPtclPool->push_front(list.erase(node));
+            continue;
+        }
+        ptcl->mAge = age;
+        const f32 time = (f32)age / (f32)life;
+        f32 x0 = ptcl->mVelType0.x + push0.x, y0 = ptcl->mVelType0.y + push0.y, z0 = ptcl->mVelType0.z + push0.z;
+        f32 x1 = ptcl->mVelType1.x + push1.x, y1 = ptcl->mVelType1.y + push1.y, z1 = ptcl->mVelType1.z + push1.z;
+        f32 x2 = push2.x, y2 = push2.y, z2 = push2.z;
+        if constexpr (own) {
+            const NativeField* field = tick.own;
+            do {
+                const u32 kind = field->kind;
+                f32 x = field->x, y, z;
+                if (kind & NativeField::kRandom) {
+                    if ((kind & NativeField::kNotAlways) && u32(age) * (field->every + 1) > field->every) {
+                        continue;
+                    }
+                    const f32 most = x;
+                    x = most * (f32)(s32(emtr->mRndm.get_rndm_u() ^ 0x80000000) >> 9);
+                    y = most * (f32)(s32(emtr->mRndm.get_rndm_u() ^ 0x80000000) >> 9);
+                    z = most * (f32)(s32(emtr->mRndm.get_rndm_u() ^ 0x80000000) >> 9);
+                } else {
+                    y = field->y;
+                    z = field->z;
+                }
+                if (kind & NativeField::kFades) {
+                    const f32 fade = field->fade(time);
+                    x *= fade;
+                    y *= fade;
+                    z *= fade;
+                }
+                if (kind & NativeField::kTo1) {
+                    x1 += x;
+                    y1 += y;
+                    z1 += z;
+                } else if (kind & NativeField::kTo0) {
+                    x0 += x;
+                    y0 += y;
+                    z0 += z;
+                } else if (kind & NativeField::kTo2) {
+                    x2 += x;
+                    y2 += y;
+                    z2 += z;
+                }
+            } while (field++ != ownLast);
+        }
+        __builtin_prefetch(reinterpret_cast<const u8*>(next) + 32);
+        __builtin_prefetch(reinterpret_cast<const u8*>(next) + 64);
+        __builtin_prefetch(reinterpret_cast<const u8*>(next) + 96);
+        const JGeometry::TVec3<f32>* const place = status & 0x20 ? &work->mGlobalPos : &ptcl->mOffsetPosition;
+        const f32 placeX = place->x, placeY = place->y, placeZ = place->z;
+        const f32 ratio = ptcl->mMoment * ptcl->mDrag;
+        x1 *= air;
+        y1 *= air;
+        z1 *= air;
+        x2 += x0;
+        y2 += y0;
+        z2 += z0;
+        ptcl->mVelType0.x = x0;
+        ptcl->mVelType0.y = y0;
+        ptcl->mVelType0.z = z0;
+        ptcl->mVelType1.x = x1;
+        ptcl->mVelType1.y = y1;
+        ptcl->mVelType1.z = z1;
+        ptcl->mVelType2.x = x2;
+        ptcl->mVelType2.y = y2;
+        ptcl->mVelType2.z = z2;
+        const f32 x = ratio * (x1 + x2), y = ratio * (y1 + y2), z = ratio * (z1 + z2);
+        const f32 localX = ptcl->mLocalPosition.x + x, localY = ptcl->mLocalPosition.y + y, localZ = ptcl->mLocalPosition.z + z;
+        ptcl->mVelocity.x = x;
+        ptcl->mVelocity.y = y;
+        ptcl->mVelocity.z = z;
+        ptcl->mTime = time;
+        ptcl->mRotateAngle += ptcl->mRotateSpeed;
+        ptcl->mLocalPosition.x = localX;
+        ptcl->mLocalPosition.y = localY;
+        ptcl->mLocalPosition.z = localZ;
+        ptcl->mOffsetPosition.x = placeX;
+        ptcl->mOffsetPosition.y = placeY;
+        ptcl->mOffsetPosition.z = placeZ;
+        ptcl->mPosition.x = placeX + localX * size.x;
+        ptcl->mPosition.y = placeY + localY * size.y;
+        ptcl->mPosition.z = placeZ + localZ * size.z;
+        if constexpr (steps) {
+            const s32 at = std::bit_cast<s32>(time);
+            const NativeLine& scale = tick.scale.at(at);
+            const NativeLine& alpha = tick.alpha.at(at);
+            const f32 whole = ptcl->mScaleOut, late = time - scale.from;
+            const f32 scaleX = scale.rateX * late + scale.baseX, scaleY = scale.rateY * late + scale.baseY;
+            f32 value = 255.0f * ((time - alpha.from) * alpha.rateX + alpha.baseX);
+            ptcl->mParticleScaleX = whole * scaleX;
+            ptcl->mParticleScaleY = whole * scaleY;
+            OSf32tou8(&value, &ptcl->mPrmColorAlphaAnm);
+        }
+    }
+}
+} // namespace
+
+// JPABaseParticle::calc_p for the particles of an emitter, in one loop. The original calls its way
+// from the particle to the resource, to each field and to each step, for every particle, and reads
+// what they need out of the big-endian resource every time, though it is the same for all of them.
+// The operations on a particle, their order and the random numbers are the original's: every bit
+// comes out the same. False, and nothing done, for an emitter with a particle callback, children or
+// another kind of field.
+bool JPAResource::nativeCalcParticles(JPAEmitterWorkData* work) {
+    JPABaseEmitter* const emtr = work->mpEmtr;
+#if defined(DUSK_GAME_DIAGNOSTICS) || !defined(__3DS__)
+    if (dusk::pica::profile::particlesFormer) {
+        return false;
+    }
+#endif
+    if (emtr->mpPtclCallBack != NULL || pCsp != NULL) {
+        return false;
+    }
+    if (emtr->mAlivePtclBase.getFirst() == emtr->mAlivePtclBase.getEnd()) {
+        return true;
+    }
+    NativeTick tick;
+    if (!tick.readFields(ppFld, fldNum)) {
+        return false;
+    }
+#if defined(DUSK_GAME_DIAGNOSTICS) || !defined(__3DS__)
+    dusk::pica::profile::particleTicks.made += emtr->mAlivePtclBase.getNum();
+#endif
+    if (work->mNativeNoSteps || mpCalcParticleFuncListNum == 0) {
+        tick.ownNum != 0 ? native_particles<false, true>(work, tick) : native_particles<false, false>(work, tick);
+        return true;
+    }
+    tick.readSteps(this);
+    tick.ownNum != 0 ? native_particles<true, true>(work, tick) : native_particles<true, false>(work, tick);
+    if (tick.otherNum != 0) {
+        for (JPANode<JPABaseParticle>* node = emtr->mAlivePtclBase.getFirst(); node != emtr->mAlivePtclBase.getEnd(); node = node->getNext()) {
+            for (int i = 0; i < tick.otherNum; i++) {
+                tick.others[i](work, node->getObject());
+            }
+        }
+    }
+    return true;
+}
+#endif
+
 void JPAResource::calc_p(JPAEmitterWorkData* work, JPABaseParticle* ptcl) {
+#if defined(DUSK_TARGET_3DS)
+    // A tick that draws nothing: the next one works scale, alpha, colour and
+    // texture out again before any draw. Only a child born now reads them
+    // (JPABaseParticle::init_c).
+    if (work->mNativeNoSteps && (pCsp == NULL || !ptcl->canCreateChild(work))) {
+        return;
+    }
+#endif
     if (mpCalcParticleFuncList != NULL) {
         for (int i = mpCalcParticleFuncListNum - 1; i >= 0; i--) {
             (*mpCalcParticleFuncList[i])(work, ptcl);
@@ -2251,6 +3149,11 @@ void JPAResource::calc_p(JPAEmitterWorkData* work, JPABaseParticle* ptcl) {
 }
 
 void JPAResource::calc_c(JPAEmitterWorkData* work, JPABaseParticle* ptcl) {
+#if defined(DUSK_TARGET_3DS)
+    if (work->mNativeNoSteps) {
+        return;
+    }
+#endif
     if (mpCalcParticleChildFuncList != NULL) {
         for (int i = mpCalcParticleChildFuncListNum - 1; i >= 0; i--) {
             (*mpCalcParticleChildFuncList[i])(work, ptcl);
@@ -2309,20 +3212,20 @@ void JPAResource::calcWorkData_c(JPAEmitterWorkData* work) {
     work->mVolumeAngleNum = work->mVolumeX = 0;
     work->mVolumeAngleMax = 1;
     work->mDivNumber = pDyn->getDivNumber() * 2 + 1;
-    Mtx local_scl_mtx, local_rot_mtx, global_mtx;
-    MTXScale(local_scl_mtx, work->mpEmtr->mLocalScl.x, work->mpEmtr->mLocalScl.y,
-             work->mpEmtr->mLocalScl.z);
+    Mtx local_rot_mtx, global_mtx;
     JPAGetXYZRotateMtx(work->mpEmtr->mLocalRot.x * 182, work->mpEmtr->mLocalRot.y * 182,
                        work->mpEmtr->mLocalRot.z * 182, local_rot_mtx);
-    MTXScale(global_mtx, work->mpEmtr->mGlobalScl.x, work->mpEmtr->mGlobalScl.y,
-             work->mpEmtr->mGlobalScl.z);
-    MTXConcat(work->mpEmtr->mGlobalRot, global_mtx, global_mtx);
+    // Both scale transforms multiply on the right, so only their diagonal
+    // elements contribute to the three rotation columns.
+    const auto& globalScale = work->mpEmtr->mGlobalScl;
+    JMAMTXApplyScale(work->mpEmtr->mGlobalRot, global_mtx, globalScale.x, globalScale.y, globalScale.z);
     global_mtx[0][3] = work->mpEmtr->mGlobalTrs.x;
     global_mtx[1][3] = work->mpEmtr->mGlobalTrs.y;
     global_mtx[2][3] = work->mpEmtr->mGlobalTrs.z;
     MTXCopy(work->mpEmtr->mGlobalRot, work->mRotationMtx);
     MTXConcat(work->mRotationMtx, local_rot_mtx, work->mGlobalRot);
-    MTXConcat(work->mGlobalRot, local_scl_mtx, work->mGlobalSR);
+    const auto& localScale = work->mpEmtr->mLocalScl;
+    JMAMTXApplyScale(work->mGlobalRot, work->mGlobalSR, localScale.x, localScale.y, localScale.z);
     work->mEmitterPos.set(work->mpEmtr->mLocalTrs);
     work->mGlobalScl.mul(work->mpEmtr->mGlobalScl, work->mpEmtr->mLocalScl);
     JPAGetDirMtx(work->mpEmtr->mLocalDir, work->mDirectionMtx);
@@ -2390,8 +3293,10 @@ struct NativeEmitterSurvey {
         runnable, // may share a batch with emitters of its resource
     };
     JPABaseEmitter* emtr;
+    JPAResource* res;
     Kind kind;
     bool barrier;          // may draw anywhere: nothing is moved past it
+    bool measured;         // barrier and rect are known (native_footprint)
     bool small;            // culled only by particle-size-cull.txt
     jpa_native::Rect rect; // footprint (when not a barrier)
 };
@@ -2434,48 +3339,51 @@ void native_particle_scale(JPAResource* res, JPABaseEmitter* emtr, bool child, f
     }
 }
 
-f32 native_quad_radius(const JPAResource::BatchInfo& info) {
-    f32 radius = 0.0f;
-    for (int i = 0; i < info.vtxCount; i++) {
-        radius = std::max(radius, std::sqrt(info.vtxPos[i][0] * info.vtxPos[i][0] + info.vtxPos[i][1] * info.vtxPos[i][1] +
-                                            info.vtxPos[i][2] * info.vtxPos[i][2]));
-    }
-    return radius * 2.0f;
-}
-
-// Walks one list: true when a particle may reach the picture; its footprint
-// joins `s.rect` (or `s` becomes a barrier when a sphere reaches the eye
-// plane). Invisible particles draw nothing (their draw function returns).
-bool native_survey_list(JPAEmitterWorkData* work, const jpa_native::CullPlanes& planes, JPAList<JPABaseParticle>& list,
-                        const JPAResource::BatchInfo& info, f32 scaleX, f32 scaleY, NativeEmitterSurvey& s) {
-    const f32 quadRadius = native_quad_radius(info);
-    scaleX = std::fabs(scaleX);
-    scaleY = std::fabs(scaleY);
-    bool visible = false;
-    for (JPANode<JPABaseParticle>* n = list.getFirst(); n != list.getEnd(); n = n->getNext()) {
-        const JPABaseParticle* particle = n->getObject();
-        if (particle->checkStatus(JPAPtclStts_Invisible)) {
+// Calls take(centre, radius) for the particles of the emitter that may reach
+// the picture, base list then children, until it returns false. Invisible
+// particles draw nothing (their draw function returns).
+template <class Take>
+void native_each_visible(const JPAEmitterWorkData* work, JPAResource* res, JPABaseEmitter* emtr, Take take) {
+    for (int pass = 0; pass < (res->getCsp() != NULL ? 2 : 1); pass++) {
+        const bool child = pass == 1;
+        JPAList<JPABaseParticle>& list = child ? emtr->mAlivePtclChld : emtr->mAlivePtclBase;
+        if (list.getNum() == 0) {
             continue;
         }
-        Vec centre;
-        MTXMultVec(work->mPosCamMtx, &particle->mPosition, &centre);
-        const f32 point[3] = {centre.x, centre.y, centre.z};
-        const f32 radius = quadRadius * std::max(scaleX * std::fabs(particle->mParticleScaleX),
-                                                 scaleY * std::fabs(particle->mParticleScaleY));
-        if (jpa_native::sphereOutside(planes, point, radius)) {
-            continue;
-        }
-        visible = true;
-        if (!s.barrier) {
-            jpa_native::Rect rect;
-            if (jpa_native::sphereRect(work->mPrjMtx, point, radius, rect)) {
-                jpa_native::rectAdd(s.rect, rect);
-            } else {
-                s.barrier = true;
+        f32 scaleX, scaleY;
+        native_particle_scale(res, emtr, child, scaleX, scaleY);
+        scaleX = std::fabs(scaleX);
+        scaleY = std::fabs(scaleY);
+        const f32 quadRadius = (child ? res->mChildBatchInfo : res->mBatchInfo).radius;
+        for (JPANode<JPABaseParticle>* n = list.getFirst(); n != list.getEnd(); n = n->getNext()) {
+            const JPABaseParticle* particle = n->getObject();
+            if (particle->checkStatus(JPAPtclStts_Invisible)) {
+                continue;
+            }
+            Vec centre;
+            const f32 radius = native_sphere(work, particle, quadRadius, scaleX, scaleY, centre);
+            if (jpa_native::sphereSide(sNativeView.planes, &centre.x, radius) != jpa_native::Side::outside &&
+                !take(&centre.x, radius)) {
+                return;
             }
         }
     }
-    return visible;
+}
+
+// The footprint of an emitter on screen: the rectangle of its particles, or
+// a barrier when a sphere reaches the eye plane. Every particle is measured,
+// so only the run search asks for it, where an emitter could be drawn before
+// this one (most groups have no such pair).
+void native_footprint(const JPAEmitterWorkData* work, NativeEmitterSurvey& s) {
+    s.measured = true;
+    native_each_visible(work, s.res, s.emtr, [&](const f32* centre, f32 radius) {
+        jpa_native::Rect rect;
+        s.barrier = !jpa_native::sphereRect(work->mPrjMtx, sNativeView.rows, centre, radius, rect);
+        if (!s.barrier) {
+            jpa_native::rectAdd(s.rect, rect);
+        }
+        return !s.barrier;
+    });
 }
 
 bool native_resource_is_refraction(JPAResourceManager* manager, JPAResource* res) {
@@ -2484,10 +3392,11 @@ bool native_resource_is_refraction(JPAResourceManager* manager, JPAResource* res
     return name[0] == 'd' && std::strcmp(name, "dummy") == 0;
 }
 
-void native_survey(JPAEmitterWorkData* work, JPAResourceManager* const* managers, const jpa_native::CullPlanes& planes,
-                   NativeEmitterSurvey& s) {
+void native_survey(JPAEmitterWorkData* work, JPAResourceManager* const* managers, NativeEmitterSurvey& s) {
     JPABaseEmitter* emtr = s.emtr;
+    s.res = emtr->pRes;
     s.barrier = true;
+    s.measured = true;
     s.small = false;
     s.rect = jpa_native::emptyRect();
     if (emtr->getParticleNumber() == 0) {
@@ -2502,7 +3411,7 @@ void native_survey(JPAEmitterWorkData* work, JPAResourceManager* const* managers
         return;
     }
     s.kind = NativeEmitterSurvey::normal;
-    JPAResource* res = emtr->pRes;
+    JPAResource* res = s.res;
     JPABaseShape* bsp = res->getBsp();
     JPAChildShape* csp = res->getCsp();
     // The footprint is known only for quads the batch knows (the draw
@@ -2523,20 +3432,19 @@ void native_survey(JPAEmitterWorkData* work, JPAResourceManager* const* managers
     }
     s.barrier = false;
     bool visible = false;
-    f32 scaleX, scaleY;
-    if (emtr->mAlivePtclBase.getNum() != 0) {
-        native_particle_scale(res, emtr, false, scaleX, scaleY);
-        visible |= native_survey_list(work, planes, emtr->mAlivePtclBase, res->mBatchInfo, scaleX, scaleY, s);
-    }
-    if (csp != NULL && emtr->mAlivePtclChld.getNum() != 0) {
-        native_particle_scale(res, emtr, true, scaleX, scaleY);
-        visible |= native_survey_list(work, planes, emtr->mAlivePtclChld, res->mChildBatchInfo, scaleX, scaleY, s);
-    }
+    native_each_visible(work, res, emtr, [&](const f32*, f32) {
+        visible = true;
+        return false;
+    });
     if (!visible) {
         s.kind = NativeEmitterSurvey::culled;
         return;
     }
+    s.measured = false;
     const f32 pixels = dusk::native_effects::particleCullPixels;
+    if (pixels > 0.0f || jpanative::quads == jpanative::Quads::corners) {
+        native_footprint(work, s);
+    }
     if (pixels > 0.0f && !s.barrier && (s.rect.s1 - s.rect.s0) * 400.0f < pixels &&
         (s.rect.t1 - s.rect.t0) * 240.0f < pixels) {
         s.kind = NativeEmitterSurvey::culled;
@@ -2547,7 +3455,7 @@ void native_survey(JPAEmitterWorkData* work, JPAResourceManager* const* managers
     // frame copy); nothing is moved past it.
     const bool refraction = native_resource_is_refraction(manager, res);
     if (refraction) {
-        s.barrier = true;
+        s.barrier = s.measured = true;
         return;
     }
     if (csp == NULL && emtr->getDrawTimes() == 1 && !bsp->isPrjTex() &&
@@ -2582,7 +3490,9 @@ bool native_same_color(GXColor a, GXColor b) {
 // register colours (JPARegistPrm/Env/PrmEnv) and the texture frame of a
 // global texture animation (JPALoadTexAnm). The rest of the emitter-level
 // state (setGX, setPTev, JPALoadTex, JPALoadExTex, the texture coordinate
-// generators) depends on the resource alone.
+// generators) depends on the resource alone. The colours need not be the same
+// here: register 0 goes with each corner, and register 1 is a part's of the
+// draw (jpanative::setEnv).
 bool native_run_compatible(const JPABaseEmitter* a, const JPABaseEmitter* b) {
     if (a->pRes != b->pRes || a->mResMgrID != b->mResMgrID) {
         return false;
@@ -2590,10 +3500,10 @@ bool native_run_compatible(const JPABaseEmitter* a, const JPABaseEmitter* b) {
     const JPAResource* res = a->pRes;
     for (int i = 0; i < res->mpDrawEmitterFuncListNum; i++) {
         const JPAResource::EmitterFunc func = res->mpDrawEmitterFuncList[i];
-        const bool prm = func == static_cast<JPAResource::EmitterFunc>(JPARegistPrm) ||
-                         func == static_cast<JPAResource::EmitterFunc>(JPARegistPrmEnv);
-        const bool env = func == static_cast<JPAResource::EmitterFunc>(JPARegistEnv) ||
-                         func == static_cast<JPAResource::EmitterFunc>(JPARegistPrmEnv);
+        const bool prm = !jpanative::colorParts && (func == static_cast<JPAResource::EmitterFunc>(JPARegistPrm) ||
+                                                    func == static_cast<JPAResource::EmitterFunc>(JPARegistPrmEnv));
+        const bool env = !jpanative::colorParts && (func == static_cast<JPAResource::EmitterFunc>(JPARegistEnv) ||
+                                                    func == static_cast<JPAResource::EmitterFunc>(JPARegistPrmEnv));
         if (prm && !native_same_color(native_emitter_prm(a), native_emitter_prm(b))) {
             return false;
         }
@@ -2608,11 +3518,21 @@ bool native_run_compatible(const JPABaseEmitter* a, const JPABaseEmitter* b) {
 }
 
 // The emitters drawn together with sSurveys[head] (JPANativeCull.h, gatherRun).
-unsigned native_gather_run(unsigned head, unsigned count, JPABaseEmitter** run) {
+unsigned native_gather_run(const JPAEmitterWorkData* work, unsigned head, unsigned count, JPABaseEmitter** run) {
     unsigned members[kRunLimit];
     const unsigned found = jpa_native::gatherRun(
         sCandidates, count, head, kRunWindow, kRunLimit, members,
-        [](unsigned a, unsigned b) { return native_run_compatible(sSurveys[a].emtr, sSurveys[b].emtr); });
+        [](unsigned a, unsigned b) {
+            return sSurveys[a].res == sSurveys[b].res && native_run_compatible(sSurveys[a].emtr, sSurveys[b].emtr);
+        },
+        [work](unsigned j) {
+            NativeEmitterSurvey& s = sSurveys[j];
+            if (!s.measured) {
+                native_footprint(work, s);
+                sCandidates[j].barrier = s.barrier;
+                sCandidates[j].rect = s.rect;
+            }
+        });
     for (unsigned i = 0; i < found; i++) {
         run[i] = sSurveys[members[i]].emtr;
     }
@@ -2702,7 +3622,11 @@ void native_draw_run(JPAEmitterWorkData* work, JPABaseEmitter* const* run, unsig
     // or the list says otherwise: then each emitter is drawn on its own.
     res->calcWorkData_d(work);
     native_base_draw_work(res, work);
-    if (!native_batch_accepts(work, false, particles)) {
+    bool takes = true;
+#if defined(DUSK_PICA_GAME_DRAW)
+    takes = native_pica_takes(res, first);
+#endif
+    if (!takes || !native_batch_accepts(work, false, particles)) {
         for (unsigned i = 0; i < members; i++) {
             res->draw(work, run[i]);
         }
@@ -2739,6 +3663,10 @@ void native_draw_run(JPAEmitterWorkData* work, JPABaseEmitter* const* run, unsig
     }
 
     // draw() and drawP() of the first emitter up to its particles.
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::beforeEmitter(*first);
+    jpanative::beginCapture(res->getUsrIdx());
+#endif
     res->getBsp()->setGX(work);
     JPANativeBatchEnd();
     work->mDrawCount = 1;
@@ -2755,11 +3683,26 @@ void native_draw_run(JPAEmitterWorkData* work, JPABaseEmitter* const* run, unsig
             work->mDrawCount = 1;
             res->calcWorkData_d(work);
             native_base_draw_work(res, work);
+            // What the emitter itself sets: the size of its points or lines,
+            // and its colours where its particles have none of their own.
+            const u32 type = res->getBsp()->getType();
+            if (type == 0) {
+                JPASetPointSize(work);
+            } else if (type == 1) {
+                JPASetLineWidth(work);
+            }
+            if (!sNativeBatch.useClr0) {
+                JPARegistPrmEnv(work);
+            }
         }
         native_batch_particles(work, sNativeBatch);
     }
     native_batch_end(work, sNativeBatch);
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::endCapture();
+#else
     GXSetMisc(GX_MT_XF_FLUSH, 0);
+#endif
     sNativeLoopCounts.runs++;
     sNativeLoopCounts.runEmitters += members;
     if (row != nullptr) {
@@ -2772,6 +3715,9 @@ void native_draw_run(JPAEmitterWorkData* work, JPABaseEmitter* const* run, unsig
 void native_draw_one(JPAEmitterWorkData* work, JPAResourceManager* const* managers, JPABaseEmitter* emtr) {
     if (emtr->getParticleNumber() == 0) {
         if (!emtr->checkStatus(0x04) && emtr->mpEmtrCallBack != NULL) {
+#if defined(DUSK_PICA_GAME_DRAW)
+            jpanative::beforeEmitter(*emtr);
+#endif
             emtr->mpEmtrCallBack->draw(emtr);
             // draw() may detach the callback from the emitter.
             if (emtr->mpEmtrCallBack != NULL) {
@@ -2795,22 +3741,28 @@ bool JPANativeDrawGroup(JPAEmitterWorkData* work, JPAResourceManager* const* man
     // callback of another (none known) takes the Alpha 11 loop.
     static bool active;
     if (dusk::native_effects::particleRuns <= 0 || dusk::native_effects::particles < 2 || active) {
+        sNativeView.known = false; // the caller has set the matrices of its own group
         return false;
     }
+    if (list.getFirst() == list.getEnd()) {
+        return true;
+    }
     struct Active {
-        Active() { active = true; }
-        ~Active() { active = false; }
-    } guard;
+        explicit Active(const JPAEmitterWorkData* work) {
+            active = true;
+            native_view(work);
+            sNativeView.known = true;
+        }
+        ~Active() { active = sNativeView.known = false; }
+    } guard(work);
     unsigned count = 0;
     JSULink<JPABaseEmitter>* link = list.getFirst();
     for (; link != list.getEnd() && count < kSurveyCapacity; link = link->getNext()) {
         sSurveys[count++].emtr = link->getObject();
     }
-    jpa_native::CullPlanes planes;
-    jpa_native::makeCullPlanes(work->mPrjMtx, planes);
     for (unsigned i = 0; i < count; i++) {
         NativeEmitterSurvey& s = sSurveys[i];
-        native_survey(work, managers, planes, s);
+        native_survey(work, managers, s);
         using jpa_native::RunCandidate;
         const RunCandidate::Draws draws =
             s.kind == NativeEmitterSurvey::runnable ? RunCandidate::runnable :
@@ -2840,7 +3792,7 @@ bool JPANativeDrawGroup(JPAEmitterWorkData* work, JPAResourceManager* const* man
             break;
         case NativeEmitterSurvey::runnable: {
             const unsigned members =
-                dusk::native_effects::particleRuns >= 2 ? native_gather_run(i, count, run) : 1u;
+                dusk::native_effects::particleRuns >= 2 ? native_gather_run(work, i, count, run) : 1u;
             work->mpResMgr = managers[emtr->mResMgrID];
             if (members == 1) {
                 emtr->pRes->draw(work, emtr);

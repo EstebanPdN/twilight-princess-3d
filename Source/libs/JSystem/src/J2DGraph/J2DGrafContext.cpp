@@ -2,6 +2,11 @@
 
 #include "JSystem/J2DGraph/J2DGrafContext.h"
 #include <gx.h>
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/J2DGraph/J2DNative.h"
+#include <cmath>
+#include "../../../../platforms/3ds/native/game_draw_api.hpp"
+#endif
 
 #if !defined(DUSK_TARGET_3DS)
 #include <tracy/Tracy.hpp>
@@ -29,10 +34,22 @@ void J2DGrafContext::setPort() {
     if (bounds.i.y < 0.0f) {
         bounds.i.y = 0.0f;
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The native 2D port (J2DNative.h); the 3D camera is published again.
+    dusk::pica::game::notifyCameraChange();
+    j2dnative::setViewport(bounds.i.x, bounds.i.y, bounds.getWidth(), bounds.getHeight());
+#else
     GXSetViewport(bounds.i.x, bounds.i.y, bounds.getWidth(), bounds.getHeight(), 0.0f, 1.0f);
+#endif
 }
 
 void J2DGrafContext::setup2D() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native 2D: what its draws read of this setup (the position matrix and
+    // the culling); every other register here only served GX draws.
+    j2dnative::setPosition(mPosMtx);
+    j2dnative::noteCull(GX_CULL_NONE);
+#else
     GXSetNumIndStages(0);
     for (int i = 0; i < GX_MAX_TEVSTAGE; i++) {
         GXSetTevDirect((GXTevStageID)i);
@@ -65,6 +82,7 @@ void J2DGrafContext::setup2D() {
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
     GXSetVtxDesc(GX_VA_CLR0, GX_DIRECT);
     GXSetVtxDesc(GX_VA_TEX0, GX_NONE);
+#endif
 }
 
 void J2DGrafContext::setScissor() {
@@ -77,9 +95,19 @@ void J2DGrafContext::setScissor() {
         curBounds.i.y = (u32)curBounds.i.y;
         curBounds.f.x = ceil(curBounds.f.x);
         curBounds.f.y = ceil(curBounds.f.y);
+#if defined(DUSK_PICA_GAME_DRAW)
+        dusk::pica::game::notifyCameraChange();
+        j2dnative::setScissor(curBounds.i.x, curBounds.i.y, curBounds.getWidth(), curBounds.getHeight());
+#else
         GXSetScissor(curBounds.i.x, curBounds.i.y, curBounds.getWidth(), curBounds.getHeight());
+#endif
     } else {
+#if defined(DUSK_PICA_GAME_DRAW)
+        dusk::pica::game::notifyCameraChange();
+        j2dnative::setScissor(0, 0, 0, 0);
+#else
         GXSetScissor(0, 0, 0, 0);
+#endif
     }
 }
 
@@ -137,13 +165,69 @@ void J2DGrafContext::setColor(JUtility::TColor colorTL, JUtility::TColor colorTR
 
 void J2DGrafContext::setLineWidth(u8 lineWidth) {
     mLineWidth = lineWidth;
+#if !defined(DUSK_PICA_GAME_DRAW)
     GXSetLineWidth(mLineWidth, GX_TO_ZERO);
+#endif
 }
+
+#if defined(DUSK_PICA_GAME_DRAW)
+// The context's fills and lines as native 2D draws (vertex colours, the
+// part's blend, the context's position matrix).
+template <class Part>
+static void nativeContextDraw(const Part& part, const f32 (*position)[4], const j2dnative::Corner* corners,
+                              u32 count, j2dnative::Primitive primitive) {
+    j2dnative::Program program;
+    j2dnative::fromFill(program, part.mType, part.mSrcFactor, part.mDstFactor, GX_LO_SET);
+    j2dnative::draw(program, position, corners, count, primitive);
+}
+
+// GX lines as thin quads: width in sixths of a source pixel (GXSetLineWidth),
+// across the line in the context's units (the source pixels of the 2D port).
+template <typename Part>
+static void nativeContextLines(const Part& part, const f32 (*position)[4], const j2dnative::Corner* points,
+                               u32 count, bool strip, u8 lineWidth) {
+    j2dnative::Corner quads[4 * 4];
+    u32 used = 0;
+    const f32 half = f32(lineWidth) / 12.0f;
+    for (u32 i = 0; i + 1 < count; i += strip ? 1 : 2) {
+        const j2dnative::Corner& a = points[i];
+        const j2dnative::Corner& b = points[i + 1];
+        f32 dx = b.x - a.x, dy = b.y - a.y;
+        const f32 length = std::sqrt(dx * dx + dy * dy);
+        if (!(length > 0.0f)) {
+            continue;
+        }
+        const f32 nx = -dy / length * half, ny = dx / length * half;
+        quads[used++] = {a.x + nx, a.y + ny, a.z, a.color, 0, 0};
+        quads[used++] = {b.x + nx, b.y + ny, b.z, b.color, 0, 0};
+        quads[used++] = {b.x - nx, b.y - ny, b.z, b.color, 0, 0};
+        quads[used++] = {a.x - nx, a.y - ny, a.z, a.color, 0, 0};
+        if (used == sizeof(quads) / sizeof(quads[0])) {
+            nativeContextDraw(part, position, quads, used, j2dnative::Primitive::quads);
+            used = 0;
+        }
+    }
+    if (used != 0) {
+        nativeContextDraw(part, position, quads, used, j2dnative::Primitive::quads);
+    }
+}
+#endif
 
 void J2DGrafContext::fillBox(JGeometry::TBox2<f32> const& box) {
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    {
+        const j2dnative::Corner corners[4] = {
+            {box.i.x, box.i.y, 0, u32(mColorTL), 0, 0},
+            {box.f.x, box.i.y, 0, u32(mColorTR), 0, 0},
+            {box.f.x, box.f.y, 0, u32(mColorBL), 0, 0},
+            {box.i.x, box.f.y, 0, u32(mColorBR), 0, 0},
+        };
+        nativeContextDraw(mBoxPart, mPosMtx, corners, 4, j2dnative::Primitive::quads);
+    }
+#else
     GXSetBlendMode((GXBlendMode)mBoxPart.mType, (GXBlendFactor)mBoxPart.mSrcFactor,
                    (GXBlendFactor)mBoxPart.mDstFactor, GX_LO_SET);
     GXLoadPosMtxImm(mPosMtx, 0);
@@ -159,12 +243,25 @@ void J2DGrafContext::fillBox(JGeometry::TBox2<f32> const& box) {
     GXColor1u32(mColorBR);
     GXEnd();
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGBA, GX_RGBA4, 0);
+#endif
 }
 
 void J2DGrafContext::drawFrame(JGeometry::TBox2<f32> const& box) {
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    {
+        const j2dnative::Corner corners[5] = {
+            {box.i.x, box.i.y, 0, u32(mColorTL), 0, 0},
+            {box.f.x, box.i.y, 0, u32(mColorTR), 0, 0},
+            {box.f.x, box.f.y, 0, u32(mColorBL), 0, 0},
+            {box.i.x, box.f.y, 0, u32(mColorBR), 0, 0},
+            {box.i.x, box.i.y, 0, u32(mColorTL), 0, 0},
+        };
+        nativeContextLines(mBoxPart, mPosMtx, corners, 5, true, mLineWidth);
+    }
+#else
     GXSetBlendMode((GXBlendMode)mBoxPart.mType, (GXBlendFactor)mBoxPart.mSrcFactor,
                    (GXBlendFactor)mBoxPart.mDstFactor, GX_LO_SET);
     GXLoadPosMtxImm(mPosMtx, 0);
@@ -182,12 +279,22 @@ void J2DGrafContext::drawFrame(JGeometry::TBox2<f32> const& box) {
     GXColor1u32(mColorTL);
     GXEnd();
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGBA, GX_RGBA4, 0);
+#endif
 }
 
 void J2DGrafContext::line(JGeometry::TVec2<f32> start, JGeometry::TVec2<f32> end) {
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    {
+        const j2dnative::Corner corners[2] = {
+            {start.x, start.y, 0, u32(mColorTL), 0, 0},
+            {end.x, end.y, 0, u32(mColorBR), 0, 0},
+        };
+        nativeContextLines(mLinePart, mPosMtx, corners, 2, false, mLineWidth);
+    }
+#else
     GXSetBlendMode((GXBlendMode)mLinePart.mType, (GXBlendFactor)mLinePart.mSrcFactor,
                    (GXBlendFactor)mLinePart.mDstFactor, GX_LO_SET);
     GXLoadPosMtxImm(mPosMtx, 0);
@@ -199,6 +306,7 @@ void J2DGrafContext::line(JGeometry::TVec2<f32> start, JGeometry::TVec2<f32> end
     GXColor1u32(mColorBR);
     GXEnd();
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGBA, GX_RGBA4, 0);
+#endif
 }
 
 void J2DGrafContext::lineTo(JGeometry::TVec2<f32> pos) {

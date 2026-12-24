@@ -341,6 +341,9 @@ int daE_YMB_c::draw() {
             matNodeP->getBlend()->setType(1);
             matNodeP->getTevKColor(3)->a = field_0x6d8;
         }
+#if defined(DUSK_PICA_GAME_DRAW)
+        model->setNativePixels(matNodeP);
+#endif
 
         if (i == 0 || i == 1) {
             matNodeP->getTevColor(0)->r = field_0x6e0;

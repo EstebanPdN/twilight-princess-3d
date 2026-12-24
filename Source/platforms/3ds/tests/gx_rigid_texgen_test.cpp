@@ -23,11 +23,71 @@ namespace {
 struct Unit {unsigned coordinate,source,matrix,post;}; // source: GX row (0 position, 1 normal, 5 TEX0, 6 TEX1)
 // litAlpha: 1 one spot light on the alpha channel, 2 two (one saturating) and
 // the material alpha from the vertex, 3 the alpha lit by its ambient only.
-struct Case {const char* name;bool lit;std::array<Unit,3> units;unsigned count;unsigned refused=0;bool normalOff=false;unsigned reverseFog=0;bool sewersFog=false;unsigned litAlpha=0;bool viewPosition=false;};
+struct Case {const char* name;bool lit;std::array<Unit,3> units;unsigned count;unsigned refused=0;bool normalOff=false;unsigned reverseFog=0;bool sewersFog=false;unsigned litAlpha=0;bool viewPosition=false;bool screenPair=false;};
 void setf(CommandRegisters& r,unsigned at,float v){r.xf[at]=std::bit_cast<u32>(v);r.xfValid.set(at);}
 void row(const std::array<float,4>& v){std::printf("[%.9g,%.9g,%.9g,%.9g]",double(v[0]),double(v[1]),double(v[2]),double(v[3]));}
 }
 int main(){
+    {
+        // Projected materials: the shadow pass must keep each original
+        // vertex and its own position rows, including vertices behind the
+        // scene camera. Exercise all ten matrix slots in mixed order.
+        CommandRegisters r{};
+        r.matrixIndexValid.set(0);r.matrixIndex[0]=9;
+        for(unsigned bone=0;bone<10;++bone)for(unsigned k=0;k<12;++k)
+            setf(r,12*bone+k,k%4==3?float(10*bone+k):float(k%5==0));
+        RigidVertexPlan pose{};
+        pose.multiTexture=pose.compact=pose.normalsUnused=true;
+        pose.matrixOffsets.fill(-1);pose.normalOffsets.fill(-1);
+        std::array<GpuVertex,116> scratch{};
+        auto bytes=std::as_writable_bytes(std::span(scratch));
+        DecodedVertex v{};
+        for(unsigned i=0;i<scratch.size();++i){
+            const unsigned bone=i==0?3:(i*7)%10;
+            v.present=1u<<GX_VA_POS;
+            if(i)v.present|=1;
+            v.matrix[0]=i?3*bone:255;
+            v.position[0]=float(i)*.25f;v.position[1]=float(i%8);v.position[2]=float(i)-50;
+            assert(packProjectorCasterVertex(r,v,pose,bytes,i));
+            CompactRigidVertexMT record;
+            std::memcpy(&record,bytes.data()+i*sizeof(record),sizeof(record));
+            const int row=record.matrix[0];
+            assert(row>=0&&(row==0||row>=10)&&row+3<=int(pose.uniforms.size()));
+            assert(row==pose.matrixOffsets[bone]);
+            for(unsigned k=0;k<3;++k){
+                assert(record.position[k]==v.position[k]);
+                for(unsigned c=0;c<4;++c)
+                    assert(pose.uniforms[row+k][c]==std::bit_cast<float>(r.xf[bone*12+k*4+c]));
+            }
+        }
+        assert(pose.matrices==10);
+        v.matrix[0]=29;assert(!packProjectorCasterVertex(r,v,pose,bytes,0));
+        v.matrix[0]=0;assert(!packProjectorCasterVertex(r,v,pose,bytes.first(31),0));
+        v.position[0]=std::numeric_limits<float>::infinity();
+        assert(!packProjectorCasterVertex(r,v,pose,bytes,0));
+        v.position[0]=0;v.present=0;assert(!packProjectorCasterVertex(r,v,pose,bytes,0));
+        v.present=1u<<GX_VA_POS;r.matrixIndexValid.reset(0);
+        assert(!packProjectorCasterVertex(r,v,pose,bytes,0));
+    }
+    {
+        RigidVertexPlan p{};
+        RasterColorPlan color{};
+        color.channels[0].mask=3;
+        for(auto& light:color.lights){
+            light.cosine={1,0,0};
+            light.distance={1,0,0.002f};
+        }
+        assert(writeRigidLightRows(p,color,false,false,false));
+        assert(p.uniforms[20][3]==1 && p.uniforms[24][3]==-1);
+        color.lights[1].distance[1]=0.01f;
+        assert(writeRigidLightRows(p,color,false,false,false));
+        assert(p.uniforms[20][3]==-1 && p.uniforms[24][3]==0);
+        color.lights[0].cosine[1]=0.2f;
+        assert(writeRigidLightRows(p,color,false,false,false));
+        assert(p.uniforms[20][3]==0);
+        assert(writeRigidLightRows(p,color,false,true,true));
+        assert(p.uniforms[20][3]==2 && p.lights==1);
+    }
     {
         // The unnormalised environment coordinate must keep its magnitude.
         // Equal 3x3 rows may share PICA uniforms even with bone translation.
@@ -73,6 +133,8 @@ int main(){
         {"freezard: normal on unit 0",true,{{{1,1,33,61},{0,5,60,61},{0,0,0,0}}},2},
         {"effect: TEX0, TEX0, normal on unit 2",true,{{{0,5,30,61},{1,5,33,61},{2,1,36,61}}},3},
         {"normal with a post matrix",true,{{{0,6,60,61},{1,1,30,3},{0,0,0,0}}},2},
+        {"Zant screen pair, base UV",true,{{{1,0,0,3},{0,5,60,61},{0,0,0,0}}},2,0,false,0,false,0,true,true},
+        {"Zant screen pair, two ordinary UVs",true,{{{1,0,0,3},{0,5,60,61},{2,6,60,61}}},3,0,false,0,false,0,true,true},
         {"Zant ambush: affine texgen from view position",true,{{{1,0,0,3},{0,5,60,61},{0,0,0,0}}},2,0,false,0,false,0,true},
         // J3D post-texmtx models: identity first stage, the matrix in post.
         {"normal, identity texgen, post matrix",true,{{{0,5,60,61},{1,1,60,6},{0,0,0,0}}},2},
@@ -127,6 +189,17 @@ int main(){
             for(unsigned k=0;k<9;++k)setf(r,0x400+9+k,position[k/3*4+k%3]);
         }
         std::uint8_t mask=0;for(unsigned u=0;u<test.count;++u)mask|=std::uint8_t(1u<<test.units[u].coordinate);
+        if(test.screenPair){
+            mask=7;
+            if(test.count==3){
+                mask|=8;r.xf[0x103f]=4;
+                r.xf[0x1043]=6u<<7;r.xfValid.set(0x1043);
+                r.xf[0x1053]=61;r.xfValid.set(0x1053);
+            }
+            r.xf[0x1042]=6;r.xf[0x1052]=6;r.matrixIndex[0]&=~(63u<<18);
+            for(unsigned j:{3u,6u})for(unsigned k=0;k<12;++k)
+                setf(r,0x500+4*j+k,k==10?-1.f:k==0||k==5?.3f:k==2||k==6?-.5f:0.f);
+        }
         VertexTransformPlan transform;VertexTransformError error{};
         if(!planVertexTransform(r,mask,transform,&error)){std::fprintf(stderr,"%s: transform plan %d\n",test.name,int(error));return 1;}
         RasterColorPlan color{};
@@ -151,7 +224,7 @@ int main(){
         PicaMaterialPlan material{};material.textureCount=std::uint8_t(test.count);
         material.projectiveTexture0=test.viewPosition;
         for(unsigned u=0;u<test.count;++u)material.textures[u]={std::uint8_t(u),std::uint8_t(test.units[u].coordinate)};
-        const std::array<std::array<float,2>,3> scales{{{.5f,.25f},{1,1},{.75f,.125f}}};
+        std::array<std::array<float,2>,3> scales{{{.5f,.25f},{1,1},{.75f,.125f}}};
         DecodedVertex first{};first.present=(1u<<GX_VA_POS)|(1u<<GX_VA_NRM)|(1u<<GX_VA_TEX0)|(1u<<GX_VA_TEX1);first.normalCount=1;
         if(test.viewPosition)first.present|=(1u<<GX_VA_PNMTXIDX)|(1u<<GX_VA_TEX1MTXIDX);
         RigidVertexPlan rigid;
@@ -236,12 +309,72 @@ int main(){
             continue;
         }
         const auto litAlphaPlans=gxRigidLitAlphaPlans;
-        if(!planRigidMultiVertex(r,first,transform,color,fog,false,400,material,test.count,scales,fogUnit,rigid,test.viewPosition)){
+        if(test.screenPair){
+            scales[0]={240.f/256,400.f/512};
+            material.textures[0]={255,255};
+            if(test.count==3)material.textures={{{1,1},{0,0},{3,3}}};
+            first.present|=1u<<GX_VA_TEX2MTXIDX;
+            auto screen=[&](const DecodedVertex& v,unsigned mask,const auto& clip,RigidVertexPlan& target){
+                return buildRigidMultiVertex<true>(r,v,std::uint8_t(mask),clip,color,fog,false,400,
+                    material,test.count,scales,fogUnit,target,true);
+            };
+            const auto& clip=transform.clipProjection();
+            assert(transform.projectiveMask()==6);
+            assert(screen(first,6,clip,rigid));
+            assert(rigid.viewPositionTexgen&&rigid.pairedSelectors==6&&rigid.uniforms[92][2]==1);
+            assert(addRigidMatrix(r,3,rigid));
+            RigidVertexPlan failed{};
+            if(test.count==3){
+                for(unsigned unit=0;unit<3;++unit){
+                    const auto saved=material.textures[unit];
+                    material.textures[unit].map^=1;
+                    assert(!screen(first,6,clip,failed));
+                    material.textures[unit]=saved;
+                    material.textures[unit].coordinate^=1;
+                    assert(!screen(first,6,clip,failed));
+                    material.textures[unit]=saved;
+                }
+            }
+            auto bad=first;
+            bad.matrix[3]=3;assert(!screen(bad,6,clip,failed));
+            bad=first;bad.present&=~(1u<<GX_VA_TEX1MTXIDX);assert(!screen(bad,6,clip,failed));
+            assert(!screen(first,2,clip,failed));
+            assert(!screen(first,7,clip,failed));
+            auto ortho=clip;ortho[15]=1;assert(!screen(first,6,ortho,failed));
+            auto single=first;single.present&=~((1u<<GX_VA_TEX1MTXIDX)|(1u<<GX_VA_TEX2MTXIDX)|1u);
+            assert(screen(single,6,clip,failed));
+            r.matrixIndex[0]|=3u<<18;assert(!screen(single,6,clip,failed));r.matrixIndex[0]&=~(63u<<18);
+            // Both resident and staging records are checked with their own
+            // position row. Exercise an unused row, a near cancellation,
+            // an invalid coordinate and a vertex behind the eye.
+            auto proof=rigid;proof.compact=true;
+            std::array<GpuVertex,3> dummy{};
+            std::array<CompactRigidVertexMT,3> records{};
+            records[1].matrix[0]=rigid.matrixOffsets[1];
+            for(bool resident:{false,true}){
+                auto visible=[&](){
+                    std::memcpy(dummy.data(),records.data(),sizeof(records));
+                    proof.staticVertices=resident?std::as_bytes(std::span(records)).data():nullptr;
+                    return screenPairInFront(proof,dummy);
+                };
+                assert(visible());
+                records[2].position[2]=130;assert(!visible());records[2].position[2]=0;
+                records[1].position[2]=std::numeric_limits<float>::infinity();assert(!visible());
+                records[1].position[2]=0;
+                const auto at=records[1].matrix[0]+2;
+                const auto z=proof.uniforms[at];
+                proof.uniforms[at]={1,0,0,-1000};
+                records[1].position[0]=999.99f;assert(!visible());
+                records[1].position[0]=999;assert(visible());
+                records[1].position[0]=0;proof.uniforms[at]=z;
+                records[2].matrix[0]=1;assert(!visible());records[2].matrix[0]=0;
+            }
+        }else if(!planRigidMultiVertex(r,first,transform,color,fog,false,400,material,test.count,scales,fogUnit,rigid,test.viewPosition)){
             std::fprintf(stderr,"%s: planner refused\n",test.name);
             for(unsigned c=0;c<64;++c)if(gxRigidPlanRejects[c])std::fprintf(stderr,"  reject %u=%u\n",c,unsigned(gxRigidPlanRejects[c]));
             return 1;
         }
-        if(test.viewPosition){
+        if(test.viewPosition&&!test.screenPair){
             assert(rigid.viewPositionTexgen&&!rigid.multiProjected&&rigid.pairedSelectors==2);
             const auto key=vertexPlanKey(rigid.uniforms,rigid.lights,false);
             assert(vertexKey::role(key,0)==vertexKey::roleViewPosition&&vertexVariantFor(key)==0);
@@ -270,7 +403,7 @@ int main(){
         // The compact decoder's part: s16 normals (14 fraction bits), s16
         // TEX0 (10 bits), s16 TEX1 (8 bits), positions relative to the origin.
         rigid.decodedNormalScale=std::ldexp(1.f,-14);rigid.decodedTex0Scale=std::ldexp(1.f,-10);rigid.decodedTex1Scale=std::ldexp(1.f,-8);
-        rigid.origin=test.viewPosition?std::array{512.f,-256.f,0.f}:std::array{0.f,0.f,0.f};
+        rigid.origin=test.viewPosition&&!test.screenPair?std::array{512.f,-256.f,0.f}:std::array{0.f,0.f,0.f};
         if(!finishCompactRigidUniforms(rigid,{1,1})){std::fprintf(stderr,"%s: finish refused\n",test.name);return 1;}
         assert(rigid.litAlpha==bool(test.litAlpha)&&gxRigidLitAlphaPlans==litAlphaPlans+(test.litAlpha?1:0));
         if(test.litAlpha){
@@ -295,6 +428,7 @@ int main(){
             const std::array<float,3> p{uni(-20,20),uni(-20,20),uni(-20,20)};
             DecodedVertex v=first;
             const unsigned slot=test.viewPosition?i%2:0;
+            if(test.screenPair)v.matrix[3]=std::uint8_t(3*slot);
             if(test.viewPosition)v.matrix[0]=v.matrix[2]=std::uint8_t(3*slot);
             for(unsigned c=0;c<3;++c){v.position[c]=p[c]+rigid.origin[c];v.normal[0][c]=float(normal[c])*rigid.decodedNormalScale;}
             for(unsigned c=0;c<2;++c){v.texcoord[0][c]=float(t0[c])*rigid.decodedTex0Scale;v.texcoord[1][c]=float(t1[c])*rigid.decodedTex1Scale;}
@@ -315,7 +449,13 @@ int main(){
             std::printf(",\"expected\":[");
             // The CPU route's final coordinate: uv scaled, vertical flip (q=1).
             for(unsigned u=0;u<test.count;++u){
-                const auto& uv=cpu.texcoord[test.units[u].coordinate];
+                if(test.screenPair&&!u){
+                    const auto& clip=cpu.clip;
+                    std::printf("[%.9g,%.9g,%.9g]",double((clip[0]+clip[3])*(.5f*scales[0][0])),
+                        double((clip[1]+clip[3])*(.5f*scales[0][1])),double(clip[3]));
+                    continue;
+                }
+                const auto& uv=cpu.texcoord[test.screenPair&&u==2?3:test.units[u].coordinate];
                 std::printf("%s[%.9g,%.9g]",u?",":"",double(uv[0]*scales[u][0]),double(1-uv[1]*scales[u][1]));
             }
             if(test.reverseFog||test.sewersFog){

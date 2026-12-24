@@ -1,7 +1,7 @@
 #pragma once
-// Pre-converted textures stored by the Mac converter inside zelda.twilight
-// (Build/alpha12/pretexture-design.md). The runtime keeps only the index in
-// RAM; pixels stay on the SD and are read on demand into the texture buffer.
+// Pre-converted textures stored by the Mac converter inside zelda.twilight. The
+// runtime keeps only the index in RAM; pixels stay on the SD and are read on
+// demand into the texture buffer.
 //
 // The key is computed from the bytes the runtime already holds (a header-
 // relative BTI view: the normalized copy of texture_resources.cpp or the

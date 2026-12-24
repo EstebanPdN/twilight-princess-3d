@@ -12,6 +12,9 @@
 #include "SSystem/SComponent/c_math.h"
 #include "d/d_bg_s_capt_poly.h"
 #include "d/d_bg_s_sph_chk.h"
+#if defined(DUSK_TARGET_3DS)
+#include "d/d_native_logic.h"
+#endif
 #include "d/d_tick_profile.h"
 #include "d/d_com_inf_game.h"
 #include "d/actor/d_a_horse.h"
@@ -58,6 +61,9 @@ cBgW::cBgW() {
     pm_bgd = NULL;
     mFlags = GLOBAL_e;
     mNeedsFullTransform = 1;
+#if defined(DUSK_TARGET_3DS)
+    mTablesBehind = 0;
+#endif
     mMoveCounter = 0;
 
     mTransVel.x = 0.0f;
@@ -90,13 +96,17 @@ void cBgW::FreeArea() {
     pm_blk = NULL;
     pm_grp = NULL;
     pm_vtx_tbl = NULL;
+#if defined(DUSK_TARGET_3DS)
+    dBgS_NativeBoxChanged(this);
+#endif
 }
 
 void cBgW::GlobalVtx() {
     DUSK_BG_NOTE(this, "GlobalVtx");
     if (pm_base != NULL) {
+        const int vertexCount = pm_bgd->m_v_num;
         if (!mNeedsFullTransform) {
-            for (int i = 0; i < pm_bgd->m_v_num; i++) {
+            for (int i = 0; i < vertexCount; i++) {
                 PSVECAdd(&pm_vtx_tbl[i], &mTransVel, &pm_vtx_tbl[i]);
             }
         } else {
@@ -115,8 +125,9 @@ void cBgW::GlobalVtx() {
                 !isnan((*pm_base)[2][2]) &&
                 !isnan((*pm_base)[2][3]));
 
-            for (int i = 0; i < pm_bgd->m_v_num; i++) {
-                PSMTXMultVec(*pm_base, &pm_bgd->m_v_tbl[i], &pm_vtx_tbl[i]);
+            const cBgD_Vtx_t* source = pm_bgd->m_v_tbl;
+            for (int i = 0; i < vertexCount; i++) {
+                PSMTXMultVec(*pm_base, &source[i], &pm_vtx_tbl[i]);
             }
         }
     }
@@ -164,21 +175,15 @@ void cBgW::CalcPlane() {
     cBgD_Tri_t* tri = pm_bgd->m_t_tbl;
 
     if (pm_vtx_tbl != NULL) {
+        const int triangleCount = pm_bgd->m_t_num;
         if (!mNeedsFullTransform) {
-            for (int i = 0; i < pm_bgd->m_t_num; i++) {
+            for (int i = 0; i < triangleCount; i++) {
                 pm_tri[i].m_plane.mD -= PSVECDotProduct(&pm_tri[i].m_plane.mNormal, &mTransVel);
             }
         } else {
-            for (int i = 0; i < pm_bgd->m_t_num; i++) {
-#if TARGET_LITTLE_ENDIAN
-                Vec copy1 = pm_vtx_tbl[tri[i].m_vtx_idx0];
-                Vec copy2 = pm_vtx_tbl[tri[i].m_vtx_idx1];
-                Vec copy3 = pm_vtx_tbl[tri[i].m_vtx_idx2];
-                pm_tri[i].m_plane.SetupFrom3Vtx(
-                    &copy1,
-                    &copy2,
-                    &copy3);
-#else
+            // The indices are big endian, but the transformed vertex table
+            // already contains native Vec values. SetupFrom3Vtx reads them directly.
+            for (int i = 0; i < triangleCount; i++) {
                 pm_tri[i].m_plane.SetupFrom3Vtx(&pm_vtx_tbl[tri[i].m_vtx_idx0],
                                                 &pm_vtx_tbl[tri[i].m_vtx_idx1],
                                                 &pm_vtx_tbl[tri[i].m_vtx_idx2]);
@@ -191,7 +196,6 @@ void cBgW::CalcPlane() {
                 JUT_ASSERT(328, -1.1f <= vec.y && vec.y <= 1.1f);
                 JUT_ASSERT(329, -1.1f <= vec.z && vec.z <= 1.1f);
                 #endif
-#endif
             }
         }
     }
@@ -320,10 +324,12 @@ void cBgW::MakeBlckBnd(int blck_index, cXyz* pmin, cXyz* pmax) {
         pmin->x = pmin->y = pmin->z = G_CM3D_F_INF;
         pmax->x = pmax->y = pmax->z =-G_CM3D_F_INF;
 
+        const cBgD_Tri_t* triangles = pm_bgd->m_t_tbl;
         for (int i = start; i <= max; i++) {
-            MakeBlckMinMax(pm_bgd->m_t_tbl[i].m_vtx_idx0, pmin, pmax);
-            MakeBlckMinMax(pm_bgd->m_t_tbl[i].m_vtx_idx1, pmin, pmax);
-            MakeBlckMinMax(pm_bgd->m_t_tbl[i].m_vtx_idx2, pmin, pmax);
+            const auto& triangle = triangles[i];
+            MakeBlckMinMax(triangle.m_vtx_idx0, pmin, pmax);
+            MakeBlckMinMax(triangle.m_vtx_idx1, pmin, pmax);
+            MakeBlckMinMax(triangle.m_vtx_idx2, pmin, pmax);
         }
 
         pmin->x -= 1.0f;
@@ -396,6 +402,9 @@ void cBgW::MakeNodeTree() {
             if (pm_bgd->m_g_tbl[i].m_parent == 0xFFFF) {
                 m_rootGrpIdx = i;
                 MakeNodeTreeGrpRp(i);
+#if defined(DUSK_TARGET_3DS)
+                dBgS_NativeBoxChanged(this);
+#endif
                 return;
             }
         }
@@ -418,6 +427,9 @@ bool cBgW::Set(cBgD_t* pbgd, u32 flags, Mtx* pbase_mtx) {
     ASSERT_SOLDHEAP();
     #endif
 
+#if defined(DUSK_TARGET_3DS)
+    mTablesBehind = 0;
+#endif
     mFlags = GLOBAL_e;
     pm_vtx_tbl = NULL;
     pm_tri = NULL;
@@ -769,17 +781,58 @@ void cBgW::CopyOldMtx() {
     }
 }
 
+// The step makes every table again from the source vertices: its result does
+// not depend on the tables before it.
+static bool isTurned(const cBgW& i_bgw) {
+    const Mtx& now = i_bgw.m_mtx;
+    const Mtx& next = *i_bgw.pm_base;
+    return i_bgw.mMoveCounter >= 0xFF || now[0][0] != next[0][0] || now[0][1] != next[0][1] ||
+           now[0][2] != next[0][2] || now[1][0] != next[1][0] || now[1][1] != next[1][1] ||
+           now[1][2] != next[1][2] || now[2][0] != next[2][0] || now[2][1] != next[2][1] ||
+           now[2][2] != next[2][2];
+}
+
+#if defined(DUSK_TARGET_3DS)
+void cBgW::CatchUpTables() {
+    if (!mTablesBehind) {
+        return;
+    }
+    mTablesBehind = 0;
+    Mtx* const base = pm_base;
+    pm_base = &m_mtx;
+    mNeedsFullTransform = 1;
+    GlobalVtx();
+    CalcPlane();
+    ClassifyPlane();
+    MakeNodeTree();
+    pm_base = base;
+}
+
+void cBgW::MoveUnregistered() {
+    if (ChkLock() || !(mFlags & MOVE_BG_e) || ChkNoCalcVtx() || pm_vtx_tbl == NULL || !isTurned(*this)) {
+        Move();
+        return;
+    }
+    mNeedsFullTransform = 1;
+    if (mMoveCounter >= 0xFF) {
+        mMoveCounter = 0;
+    } else {
+        mMoveCounter++;
+    }
+    CopyOldMtx();
+    mTablesBehind = 1;
+}
+#endif
+
 void cBgW::Move() {
+#if defined(DUSK_TARGET_3DS)
+    CatchUpTables();
+#endif
     // Native New 3DS (crrskip): Move notes through what it changes:
     // GlobalVtx (vertices), CopyOldMtx (matrices) and the early return below.
     if (!ChkLock() && (mFlags & MOVE_BG_e)) {
         if (!ChkNoCalcVtx()) {
-            if (mMoveCounter >= 0xFF || m_mtx[0][0] != (*pm_base)[0][0] ||
-                m_mtx[0][1] != (*pm_base)[0][1] || m_mtx[0][2] != (*pm_base)[0][2] ||
-                m_mtx[1][0] != (*pm_base)[1][0] || m_mtx[1][1] != (*pm_base)[1][1] ||
-                m_mtx[1][2] != (*pm_base)[1][2] || m_mtx[2][0] != (*pm_base)[2][0] ||
-                m_mtx[2][1] != (*pm_base)[2][1] || m_mtx[2][2] != (*pm_base)[2][2])
-            {
+            if (isTurned(*this)) {
                 mNeedsFullTransform = 1;
             } else if (m_mtx[0][3] == (*pm_base)[0][3] && m_mtx[1][3] == (*pm_base)[1][3] &&
                        m_mtx[2][3] == (*pm_base)[2][3])
@@ -1250,6 +1303,17 @@ void dBgW::Move() {
     OnMoveFlag();
     cBgW::Move();
 }
+
+#if defined(DUSK_TARGET_3DS)
+void dBgW::MoveOrWait() {
+    OnMoveFlag();
+    if (ChkUsed() || dNativeLogic::config().bgWait == dNativeLogic::Off) {
+        cBgW::Move();
+    } else {
+        cBgW::MoveUnregistered();
+    }
+}
+#endif
 
 void dBgW::positionWallCorrect(dBgS_Acch* pwi, f32 dist, cM3dGPla& plane, cXyz* pupper_pos,
                                f32 speed) {

@@ -10,6 +10,9 @@
 #include "d/d_com_inf_game.h"
 #include "f_pc/f_pc_name.h"
 #include <cstring>
+#if TARGET_PC
+#include "dusk/game_clock.h"
+#endif
 
 static int daKytag15_Draw(kytag15_class* i_this) {
     cXyz scale;
@@ -36,6 +39,14 @@ static int daKytag15_Draw(kytag15_class* i_this) {
         mat_p->setTevColor(0, &color);
         i_this->mpModel->setBaseScale(scale);
         i_this->mpModel->setBaseTRMtx(mDoMtx_stack_c::get());
+
+        DUSK_EACH_UNDRAWN_TICK {
+            i_this->mBtk.play();
+
+            if (i_this->field_0x58c == 1) {
+                i_this->mBtk.play();
+            }
+        }
 
         i_this->mBtk.entry(i_this->mpModel->getModelData());
         i_this->mBtk.play();

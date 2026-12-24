@@ -33,7 +33,6 @@ class DepthAuditTests(unittest.TestCase):
     def test_independent_native_asymmetric_anchors(self):
         # Sealed ordinary native chart byte anchors, derived from its asymmetric
         # rectangles, not from this decoder or the production depth consumers.
-        # See Diagnostics/implementation-44/depth-copy-x/REPORT.md.
         meta = {**self.metadata(), 'logical_width': 400, 'logical_height': 240,
                 'pixel_width': 400, 'pixel_height': 240}
         raw = bytearray(384000)

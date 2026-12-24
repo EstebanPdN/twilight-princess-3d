@@ -31,12 +31,40 @@
 #include "dusk/interp/frame_interpolation.h"
 #endif
 
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "d/d_ovlp_fade_native.h"
+#endif
+
+#if defined(DUSK_TARGET_3DS)
+// The item wheel trace (runtime/freeze_guard_ctru.cpp, SD ring-trace.txt).
+extern "C" void duskRingTraceArm(const char*) __attribute__((weak));
+extern "C" void duskRingTraceStep(const char*) __attribute__((weak));
+#define DUSK_RING_TRACE_ARM(what) do { if (duskRingTraceArm) duskRingTraceArm(what); } while (0)
+#define DUSK_RING_TRACE(what) do { if (duskRingTraceStep) duskRingTraceStep(what); } while (0)
+#else
+#define DUSK_RING_TRACE_ARM(what) do {} while (0)
+#define DUSK_RING_TRACE(what) do {} while (0)
+#endif
+
 class dDlst_MENU_CAPTURE_c : public dDlst_base_c {
 public:
     virtual void draw() {
         if (getDrawFlag() == 1) {
             setDrawFlag();
             dComIfGp_onPauseFlag();
+#if defined(DUSK_PICA_GAME_DRAW)
+            // The whole EFB into the half-size frame buffer image through the
+            // native frame snapshot (nearest texel, not box filtered). At
+            // once: the menu samples it from the next picture on, when a copy
+            // left for this picture's first use is already forgotten.
+            DUSK_RING_TRACE("menu capture: copy");
+            dovlpnative::snapshot(true);
+            DUSK_RING_TRACE("menu capture: copied");
+#if TARGET_PC
+            mCaptureWidth = JUTVideo::getManager()->getRenderWidth();
+            mCaptureHeight = JUTVideo::getManager()->getRenderHeight();
+#endif
+#else
             GXSetTexCopySrc(0, 0, FB_WIDTH, FB_HEIGHT);
 // The native capture allocation and sampling object both use half size.
             // Desktop's resize-aware backing store does not apply to New3DS.
@@ -45,8 +73,10 @@ public:
 #else
             GXSetTexCopyDst(FB_WIDTH / 2, FB_HEIGHT / 2, (GXTexFmt)mDoGph_gInf_c::getFrameBufferTimg()->format, GX_ENABLE);
 #endif
+            DUSK_RING_TRACE("menu capture: copy");
             GXCopyTex(mDoGph_gInf_c::getFrameBufferTex(), GX_FALSE);
             GXPixModeSync();
+            DUSK_RING_TRACE("menu capture: copied");
 #if TARGET_PC
             // init mTexObj at capture time so the gpu ref survives window resizes
             mCaptureWidth = JUTVideo::getManager()->getRenderWidth();
@@ -55,7 +85,49 @@ public:
                         (GXTexFmt)mDoGph_gInf_c::getFrameBufferTimg()->format, GX_CLAMP, GX_CLAMP, GX_FALSE);
             GXInitTexObjLOD(&mTexObj, GX_LINEAR, GX_LINEAR, 0.0f, 0.0f, 0.0f, GX_FALSE, GX_FALSE, GX_ANISO_1);
 #endif
+#endif
         } else {
+#if defined(DUSK_PICA_GAME_DRAW)
+#if TARGET_PC
+            if (mCaptureWidth != JUTVideo::getManager()->getRenderWidth() ||
+                mCaptureHeight != JUTVideo::getManager()->getRenderHeight()) {
+                mFlag = 1;
+                return;
+            }
+#endif
+            // The captured image over the whole screen: its colour with alpha
+            // mAlpha (register 0), blended; no depth, alpha always, no fog,
+            // no culling; identity matrix under the projection already set.
+            j2dnative::Look look;
+            look.noChannel();
+            look.texgens(1);
+            look.map(0, mDoGph_gInf_c::getFrameBufferTimg());
+            look.program.maps[0].wrapS = GX_CLAMP;
+            look.program.maps[0].wrapT = GX_CLAMP;
+            look.program.maps[0].minFilter = GX_LINEAR;
+            look.program.maps[0].magFilter = GX_LINEAR;
+            const GXColor color = {0, 0, 0, mAlpha};
+            look.color(GX_TEVREG0, color);
+            look.stages(1);
+            look.order(0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
+            look.colorIn(0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_TEXC);
+            look.alphaIn(0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_A0);
+            look.add(0);
+            look.zmode(false, GX_ALWAYS, false);
+            look.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_OR);
+            look.alphaCompare(GX_ALWAYS, 0, GX_AOP_OR, GX_ALWAYS, 0);
+            look.cull(GX_CULL_NONE);
+            j2dnative::Mesh<4> mesh;
+            mesh.pos(s16(mDoGph_gInf_c::getMinX()), s16(mDoGph_gInf_c::getMinY()));
+            mesh.st(0.0f, 0.0f);
+            mesh.pos(s16(mDoGph_gInf_c::getMaxX()), s16(mDoGph_gInf_c::getMinY()));
+            mesh.st(1.0f, 0.0f);
+            mesh.pos(s16(mDoGph_gInf_c::getMaxX()), s16(mDoGph_gInf_c::getMaxY()));
+            mesh.st(1.0f, 1.0f);
+            mesh.pos(s16(mDoGph_gInf_c::getMinX()), s16(mDoGph_gInf_c::getMaxY()));
+            mesh.st(0.0f, 1.0f);
+            mesh.draw(look, g_mDoMtx_identity, j2dnative::Primitive::quads);
+#else
 #if TARGET_PC
             // If the window was resized since capture, force a re-capture at the new size
             if (mCaptureWidth != JUTVideo::getManager()->getRenderWidth() ||
@@ -111,6 +183,7 @@ public:
             GXPosition3s16(mDoGph_gInf_c::getMinX(), mDoGph_gInf_c::getMaxY(), 0);
             GXTexCoord2s8(0, 1);
             GXEnd();
+#endif
         }
     }
 
@@ -1087,13 +1160,16 @@ void dMw_c::dMw_capture_delete() {
     }
 }
 
+
 void dMw_c::dMw_ring_create(u8 i_origin) {
+    DUSK_RING_TRACE_ARM("ring create");
     markMemSize();
     dComIfGp_setHeapLockFlag(1);
 
     mpMenuRing = JKR_NEW dMenu_Ring_c(mpHeap, mpStick, mpCStick, i_origin);
     JUT_ASSERT(2038, mpMenuRing != NULL);
     mpMenuRing->_create();
+    DUSK_RING_TRACE("ring created");
 
     if (mpCapture == NULL) {
         mpCapture = JKR_NEW dDlst_MENU_CAPTURE_c();

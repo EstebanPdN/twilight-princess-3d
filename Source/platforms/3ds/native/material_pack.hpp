@@ -9,7 +9,7 @@ struct MaterialView {
     bool initialSnapshotOnly{};
 };
 struct FogParameters {
-    bool enabled{},depthFlip{};
+    bool enabled{},depthFlip{},perDraw{};
     std::uint32_t color{};
     std::array<float,256> values{};
 };
@@ -25,7 +25,7 @@ public:
     unsigned size()const{return count;}
 private:
     struct Entry {std::uint32_t id{},offset{},size{},checksum{};std::array<std::uint32_t,3> images{};bool requiresFog{},initialSnapshot{};};
-    std::array<Entry,64> entries{};
+    OwnedArray<Entry> entries; // Up to maxModelMaterials, sized when the bank opens.
     std::span<const std::byte> bytes{};
     unsigned count{},version{};
 };

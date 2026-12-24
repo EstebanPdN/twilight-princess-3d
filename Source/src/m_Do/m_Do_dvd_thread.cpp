@@ -18,11 +18,15 @@
 
 #if defined(DUSK_TARGET_3DS)
 // The DVD thread runs on another core (mDoDvdThd::create): everything a
-// command wrote must be visible before the game sees mIsDone (sync()).
-#define DUSK_DVD_COMPLETE() (__atomic_thread_fence(__ATOMIC_RELEASE), mIsDone = true)
+// command wrote must be visible before the game sees mIsDone (sync()). An
+// atomic release store pairs with sync()'s acquire load (I-THR-17).
+#define DUSK_DVD_COMPLETE() __atomic_store_n(&mIsDone, true, __ATOMIC_RELEASE)
 #else
 #define DUSK_DVD_COMPLETE() (mIsDone = true)
 #endif
+// Once mIsDone is seen, the game thread may destroy the command (destroy()):
+// its result is read before completion is published, never after.
+#define DUSK_DVD_COMPLETE_RETURN(value) do { const s32 duskResult = (value); DUSK_DVD_COMPLETE(); return duskResult; } while (0)
 
 s32 mDoDvdThd::main(void* param_0) {
     JKRThread(OSGetCurrentThread(), 0);
@@ -63,10 +67,8 @@ static u8 padding[0x18];
 #pragma pop
 
 #if defined(DUSK_TARGET_3DS)
-#include <cstdint>
-namespace dusk::native {
-bool createThreadOnCore(OSThread*, void* (*)(void*), void*, void*, std::uint32_t, int, std::uint16_t, int core);
-}
+#include "helpers/disc_read.h"
+#include "helpers/native_thread.h"
 extern "C" bool duskNativeLoaderOnSecondCore;
 #endif
 
@@ -80,18 +82,17 @@ void mDoDvdThd::create(s32 param_0) {
     // audio mixer and the GX worker, in their idle time, while the game keeps
     // drawing. Commands still complete through mIsDone (release/acquire).
     // SD switch loader-core0.txt keeps it on the game's core.
-    if (duskNativeLoaderOnSecondCore &&
-        dusk::native::createThreadOnCore(&l_thread, (void*(*)(void*))mDoDvdThd::main, &l_param,
+    // Once the music plays, JASTaskThread runs these commands on the game's
+    // core (SyncWidthSound): it keeps them, and the second core unpacks.
+    if (!dusk::native::createLoaderThread("dvd", &l_thread, (void*(*)(void*))mDoDvdThd::main, &l_param,
                                          l_threadStack.stack + sizeof(l_threadStack), sizeof(l_threadStack),
-                                         param_0, 1, 2)) {
-        OSReport("Native DVD thread: second core, priority %d\n", int(param_0));
-        OSResumeThread(&l_thread);
-        return;
-    }
-    OSReport("Native DVD thread: game core, priority %d\n", int(param_0));
-#endif
+                                         param_0, 1, duskNativeLoaderOnSecondCore ? 2 : -2))
+        OSPanic(__FILE__, __LINE__, "Native DVD thread creation failed");
+    if (duskNativeLoaderOnSecondCore) dusk::native::startDiscReader();
+#else
     OSCreateThread(&l_thread, (void*(*)(void*))mDoDvdThd::main, &l_param,
                    l_threadStack.stack + sizeof(l_threadStack), sizeof(l_threadStack), param_0, 1);
+#endif
     OSResumeThread(&l_thread);
 }
 
@@ -176,9 +177,24 @@ mDoDvdThd_command_c* mDoDvdThd_param_c::getFirstCommand() {
 extern "C" { int duskNativeDvdPending = 0; }
 #endif
 
+static void cb(void* param_0);
+#if defined(DUSK_TARGET_3DS)
+extern "C" bool duskNativeLoadLockstep;
+#endif
+
 void mDoDvdThd_param_c::addition(mDoDvdThd_command_c* pCommand) {
 #if defined(DUSK_TARGET_3DS)
     __atomic_add_fetch(&duskNativeDvdPending, 1, __ATOMIC_RELAXED);
+    // Test switch (load-lockstep.txt): run the command now, on the asking
+    // thread with the DVD thread's heap, so loading ends on the same picture
+    // in every build (pixel A/B). Never in a delivered build.
+    if (duskNativeLoadLockstep) {
+        JKRHeap* const previous = JKRGetCurrentHeap();
+        JKRSetCurrentHeap(mDoExt_getAssertHeap());
+        cb(&pCommand);
+        JKRSetCurrentHeap(previous);
+        return;
+    }
 #endif
     OSLockMutex(&mMutext);
     cLs_Addition(&mNodeList, pCommand);
@@ -215,9 +231,11 @@ void mDoDvdThd_param_c::mainLoop() {
                 // A full JAS queue/pool must not silently discard an already
                 // detached original DVD command. Retry admission while the
                 // real task worker drains it; fail explicitly on a stalled
-                // worker rather than marking the archive complete.
-                const OSTime started=OSGetTime();
+                // worker rather than marking the archive complete. One that
+                // waits for the SD card is not stalled.
+                OSTime started=OSGetTime();
                 while(!JASDvd::getThreadPointer()->sendCmdMsg(cb,&command,sizeof(void*))) {
+                    if(dusk::native::discStatus()!=DVD_STATE_END)started=OSGetTime();
                     if(OSGetTime()-started>OS_TIMER_CLOCK*2)
                         OSPanic(__FILE__,__LINE__,"Native JAS DVD command admission timeout");
                     OSYieldThread();
@@ -262,8 +280,7 @@ mDoDvdThd_callback_c* mDoDvdThd_callback_c::create(mDoDvdThd_callback_func pFunc
 
 s32 mDoDvdThd_callback_c::execute() {
     mResult = mFunction(mData);
-    DUSK_DVD_COMPLETE();
-    return mResult != NULL;
+    DUSK_DVD_COMPLETE_RETURN(mResult != NULL);
 }
 
 mDoDvdThd_mountArchive_c::~mDoDvdThd_mountArchive_c() {}
@@ -374,8 +391,7 @@ s32 mDoDvdThd_mountArchive_c::execute() {
         }
 #endif
     }
-    DUSK_DVD_COMPLETE();
-    return mArchive != NULL;
+    DUSK_DVD_COMPLETE_RETURN(mArchive != NULL);
 }
 
 mDoDvdThd_mountAramArchive_c::~mDoDvdThd_mountAramArchive_c() {}
@@ -414,8 +430,7 @@ s32 mDoDvdThd_mountAramArchive_c::execute() {
         }
 #endif
     }
-    DUSK_DVD_COMPLETE();
-    return result;
+    DUSK_DVD_COMPLETE_RETURN(result);
 }
 
 mDoDvdThd_mountXArchive_c::~mDoDvdThd_mountXArchive_c() {}
@@ -477,8 +492,7 @@ s32 mDoDvdThd_mountXArchive_c::execute() {
         }
     }
 #endif
-    DUSK_DVD_COMPLETE();
-    return result;
+    DUSK_DVD_COMPLETE_RETURN(result);
 }
 
 mDoDvdThd_getResource_c::~mDoDvdThd_getResource_c() {}
@@ -505,8 +519,7 @@ s32 mDoDvdThd_getResource_c::execute() {
     if (!mResource) {
         OSReport_Error("mDoDvdThd_getResource_c::execute() リソース取得に失敗\n");
     }
-    DUSK_DVD_COMPLETE();
-    return mResource != NULL;
+    DUSK_DVD_COMPLETE_RETURN(mResource != NULL);
 }
 
 static void dummy2() {
@@ -569,6 +582,5 @@ s32 mDoDvdThd_toMainRam_c::execute() {
         OS_REPORT("mDoDvdThd_toMainRam_c::execute: mMemAddress=%08x mMemSize=%08x %s\n", mData, mDataSize, mDoDvdHack::ConvertEntrynumToName(mEntryNum));
     }
 #endif
-    DUSK_DVD_COMPLETE();
-    return mData != NULL;
+    DUSK_DVD_COMPLETE_RETURN(mData != NULL);
 }

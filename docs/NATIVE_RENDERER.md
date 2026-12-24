@@ -1,148 +1,134 @@
-# Native PICA200 renderer
+# The native PICA200 renderer
 
-Updated: 2026-10-29. This is a development checkpoint, not a playable release.
+The GameCube draws with a programmable pipeline of its own, GX. The betas of this
+port translated its commands while the game ran, which cost most of each picture.
+Version 1.0 does that work once, on the computer that converts the disc: the
+console receives meshes, images and materials that the PICA200 reads as they are.
 
-The objective is to replace runtime GameCube GX translation with prepared native
-resources, explicit game parameters and direct Citro3D submission. The new
-`dusk::pica` library has no GX command decoder, GX material planner, JSystem
-dependency or CPU vertex-transform path. The surrounding game still contains
-compatibility rendering for unmigrated systems. **Zero runtime GX translation
-for the complete game has not been achieved.**
+`DUSK_PICA_GAME_DRAW=ON` builds the game with this renderer. The
+[GX translator](GX_RENDERER.md) of the betas is not compiled into that build.
 
-## Source map
+## From the disc to the screen
 
-| Component | Location and responsibility |
-| --- | --- |
-| Native library | [native/](../Source/platforms/3ds/native/README.md): resource contracts, owner-thread renderer, six PICA vertex shaders, bounded quad/model/scene submission, pose evaluation and camera preparation. |
-| Native data readers | Mesh, texture, material, pose, model-plan and asset-envelope readers beside the renderer. Their format/ownership documents are linked below. |
-| Offline conversion | `Tools/3ds/j3d_native_*.py`: source geometry, textures, materials, samplers, hierarchy and pose conversion on the host. Unsupported source semantics reject explicitly. |
-| Pack writers | `Tools/3ds/native_*_pack.py`: deterministic native bank/envelope creation. These are development formats, not a complete one-click game-data pipeline. |
-| Game model entry | `J3DPacket.cpp` and `J3DModel.cpp`: source shape ownership and parameter callbacks select native resident parts without executing the model's source display list. |
-| Resource identity | `d_resorce.cpp` captures original model SHA-256 and extent before loading mutates its bytes; `GameAssets` admits matching native data on the render owner. |
-| Camera | `m_Do_graphic.cpp` publishes selected high-level game camera/window inputs. Unconverted projection/viewport/list changes invalidate them instead of being translated. |
-| Frame lifetime | `runtime/game_startup.cpp` connects native model work to the existing verified shared SDK frame boundary. Deferred resource retirement requires completion. |
-| Tests | `Source/platforms/3ds/tests/native_*` and `Tools/3ds/test_native_*.py`: synthetic inputs, SDK substitutes, failure injection, source-body extraction and offline shader algebra. |
+```mermaid
+flowchart TB
+    subgraph Computer
+        BMD["Models and images of the disc"] --> Py["j3d_native_*.py: read and convert"]
+        Py --> Banks["Banks of each model"]
+        Banks --> Cook["cook_models.py: the bytes the console will use"]
+        Looks["Combiner programs of menus, fonts and effects"] --> LB["Look bank"]
+        Cook --> DT["data.twilight"]
+        LB --> DT
+    end
+    subgraph Console
+        DT --> Load["Model loader"]
+        Game["The game's draw lists"] --> Rec["Draw records"]
+        Load --> Rend["Renderer"]
+        Rec --> Rend
+        Rend --> CL["PICA200 command list"]
+    end
+```
 
-Original file paths are retained to avoid breaking source inventories and
-upstream relationships. Generated banks, shader binaries, test receipts, builds,
-game data and captures belong outside tracked source directories.
+1. **Conversion.** `Tools/3ds/data_twilight.py` reads the disc. Each model becomes
+   meshes with a small matrix palette, images in PICA formats with their smaller
+   levels, and materials written as PICA combiner stages. What the converter
+   cannot express exactly it either reports or bakes, never guesses.
+2. **Ready models.** `cook_models.py` runs the console's own loading code on the
+   computer and keeps the result. On the console a model is read to its final
+   place and used ([format](../Source/platforms/3ds/native/COOKED_MODEL_FORMAT.md)).
+3. **Records.** The game walks its draw lists as always. Where the original wrote
+   GX commands, `game_source.cpp` gathers the values of this moment: matrices,
+   colours, lights, fog and texture movement. They go into a record of the draw
+   queue ([contract](../Source/platforms/3ds/native/GAME_DRAW_CONTRACT.md)).
+4. **Command lists.** The drawing thread on core 2 reads the records in order and
+   writes the PICA's registers (`renderer.cpp`, `pica_direct.hpp`). It writes only
+   the ones that changed since the last draw.
 
-## What is implemented
+The original file of a model is recognised by its SHA-256. The game keeps deciding
+what is drawn, in which order, and with which values.
 
-- Immutable native mesh/image resources, generation-checked handles, bounded
-  budgets, explicit owner-thread submission and completion-dependent retirement.
-- Weighted/rigid GPU vertex processing, position/normal palettes, projection,
-  basic directional lighting, affine UVs and an experimental projective variant.
-- Native combiner, alpha, blend, depth and sampler contracts; dynamic material
-  parameters, ordered parts, shared resources and explicit partial-draw errors.
-- Offline source parsers and native binary writers/readers, including original
-  model identity, copied shape mappings and instance lifetime management.
-- Selected actual model packet, resource-loader, pose-palette and scene-camera
-  hooks. Host fixtures exercise extracted production bodies under substitutes.
-- Main-target camera orientation, viewport/depth mapping, invalid-input refusal
-  and invalidation lifecycle. Physical pixel-edge precision is unverified.
+## Materials and looks
 
-These are implementation and host/compile claims. They do not establish a
-rendered original scene, animation fidelity, complete materials or playability
-through the new renderer.
+GX has up to sixteen combiner stages with signed values; the PICA has six, which
+clamp every result between 0 and 1. The converter rewrites each material as an
+equal sum of PICA stages (`signed_sum.hpp` and `j3d_native_material.py`), and
+splits into several passes one that does not fit.
 
-## Current integration limits
+Menus, fonts, particles and hand-written effects describe their combiners in code.
+Such a program is a **look**. Its structure is the key into a bank of converted
+programs, and its colours travel with the draw. The console never plans a
+combiner ([format](../Source/platforms/3ds/native/LOOK_BANK_FORMAT.md)).
 
-`DUSK_PICA_GAME_DRAW` defaults **OFF** since Public Beta 02; turn it ON (with
-original game startup enabled) to try this path.
-Model packets use native dispatch and reject missing bindings/inputs. They have
-no automatic fallback to the old model renderer. Full native asset coverage and
-camera/material/environment producers are unfinished, so a game build
-with the switch ON can compile while stopping at an unsupported model draw.
+## Light and fog
 
-The live source producer currently supplies prepared pose palettes and ordering,
-plus an explicitly published main-target camera. Texture generation, animated
-material colors, complete lighting/fog, billboards and some deformation modes
-remain unsupported. External-image variants lack a verified context key and
-are refused. Admission of a previously unseen asset after native draws have
-already been emitted is also restricted; a preloading/streaming policy is needed.
+Lighting is computed for each vertex, as on the GameCube, in the vertex programs
+(`*.v.pica`). A draw takes up to six lights. Fog is a mix towards the fog colour in
+one combiner stage, with the original's radial correction. The game changes both at
+every tick, so they are parameters, never part of a converted model.
 
-The temporary development asset lookup is
-`sdmc:/3ds/DuskLight/native/<source-sha256>.dna`. This is not a supported SD
-installation contract. Embedding native resources in the single user-prepared
-`zelda.twilight` remains pending; the existing bundle does not supply all these
-native assets. No generated game bank is included in Git.
+## Drawing less without showing less
 
-UI, fonts, custom draws, effects, render-target/copy behavior and original
-display-list production are still being migrated. The compatibility sources
-remain in the tree. Native shaders and materials also need physical PICA
-precision, sampling, fog, overlap and depth validation. No performance or memory
-saving is inferred from host execution or configured budgets.
+- **Outside the view.** Rooms are divided into pieces with a box each, and a piece
+  that no edge of the picture touches is not sent (`split_bounds.hpp`,
+  `spatial_visibility.hpp`).
+- **Fewer triangles for what is small.** Each mesh carries shorter triangle lists
+  over the same vertices, with the size of a pixel from which each may stand for
+  the whole ([format](../Source/platforms/3ds/native/LEVEL_MAP_FORMAT.md)). The size
+  is taken from the draw's own matrices.
+- **Video memory.** The PICA reads its own 6 MB much faster than main memory. What
+  the framebuffers leave free holds copies of the images and meshes drawn most for
+  each byte (`video_images.hpp`, `mesh_choice.hpp`).
+- **Repeated models** share one record with a matrix for each copy.
 
-## Ten implementation steps
+## Stereoscopic 3D
 
-Work advances through these steps with shared fixes and brief regressions;
-finishing a library component does not mark a whole step accepted.
+With the slider up, the top screen is drawn once for each eye from the same
+records. Only the projection differs: the horizontal shift of a point depends on
+its depth (`runtime/stereo_math.hpp`). With the slider down, none of this runs.
 
-1. **Audit and stabilize the integration boundary.** Reconcile pending changes,
-   verify startup and allocation ownership, and inventory remaining GX consumers.
-2. **Complete offline resource preparation.** Convert original models/materials/
-   textures into native data with provenance and embed them in `zelda.twilight`.
-3. **Complete native loading and residency.** Preload, share and retire geometry,
-   textures and metadata with bounded, explicit lifetimes across transitions.
-4. **Finish GPU vertex and camera inputs.** Connect actual animated palettes,
-   billboards, camera/window/scissor and deformation cases without CPU vertices.
-5. **Complete native materials.** Supply animated colors, transparency, blending,
-   depth, draw ordering and uncommon source operations with documented precision.
-6. **Complete lighting, fog and texture generation.** Feed explicit game inputs
-   into native shaders/materials and validate supported effects and ranges.
-7. **Optimize asset and memory working sets.** Measure compression, mip selection,
-   streaming, batching and joint RAM/VRAM budgets without losing gameplay/UI.
-8. **Migrate effects and targets.** Implement shadows, water, particles, feedback,
-   copies and synchronization with native render targets and safe failure paths.
-9. **Migrate the remaining draw producers.** Replace HUD/fonts/menus/custom draws,
-   then remove their GX translation and obsolete CPU vertex-rendering paths.
-10. **Validate the game on New3DS.** Test the fixed 15 diverse scenarios in order,
-    transitions, opening/progression, audio, saves and long sessions; profile on
-    hardware and complete a reproducible beginning-to-end playthrough.
+## When something cannot be drawn
 
-The current focus is step 1, with partial implementations supporting later steps.
-No percentage or completion date is supported by the existing evidence.
+A model without usable data, or a draw with a value the renderer refuses, is left
+out. It is counted, and named once in the log. There is no second renderer to fall
+back to. Test builds can stop there instead.
 
-## Build and test
+[Known differences](KNOWN_DIFFERENCES.md) lists where the picture is meant to
+differ, and [PICA200 notes](PICA200_NOTES.md) the hardware facts behind the design.
+The decision itself is in [decision 0001](decisions/0001-native-renderer.md).
 
-Use the installed SDK versions documented in [Building](BUILDING.md); no toolchain
-upgrade or game data is needed for this source verification. Configure the game
-build without producing a package, then build just the new library:
+## Build and test it alone
+
+The library needs the toolchain of [Building](BUILDING.md) and no game data.
 
 ```sh
 export DEVKITPRO=/opt/devkitpro
 export DEVKITARM="$DEVKITPRO/devkitARM"
-python3 Tools/3ds/build_public.py --profile game --configure-only
+python3 Tools/3ds/build_public.py --profile game --configure-only \
+  --cmake-option=-DDUSK_PICA_GAME_DRAW=ON
 cmake --build Build/public-game --target dusk_pica_engine --parallel 4
 python3 Tools/3ds/audit_native_engine.py \
   --build-dir Build/public-game --output Build/native-audit
 python3 Tools/3ds/test_native_engine.py --output Build/native-host
 ```
 
-The host engine runner requires `clang++` and installed libctru GPU enum headers;
-Citro3D behavior is substituted. It does not execute PICA code. Add
-`--negative-controls` to verify that the enumerated mutations are detected.
-An optional local Citro3D source oracle is used only when present; the receipt
-records availability. The source-matrix and point-projection oracles always run.
+`test_native_engine.py` compiles the renderer for the computer with a stand-in for
+Citro3D, and needs `clang++` and libctru's headers. With `--negative-controls` it
+also breaks the code on purpose and checks that the tests notice.
 
-Run the individual conversion/format suites described in [Testing](TESTING.md).
-Outputs must use fresh ignored directories. The native renderer development
-checkpoint has not been run in Azahar or on a console; historical compatibility
-renderer routes are not its acceptance evidence.
+A linked game can be checked for leftovers of the translator. The command fails if
+the program still holds one of its symbols:
 
-## Format and API references
+```sh
+python3 Tools/3ds/audit_pica_game.py \
+  --elf Build/public-game/dusklight-native.elf --output Build/dependencies.json
+```
 
-- [Mesh format](../Source/platforms/3ds/native/PACK_FORMAT.md)
-- [Texture format](../Source/platforms/3ds/native/TEXTURE_PACK_FORMAT.md)
-- [Material format](../Source/platforms/3ds/native/MATERIAL_PACK_FORMAT.md)
-- [Model ownership](../Source/platforms/3ds/native/MODEL_CONTRACT.md)
-- [Model plan](../Source/platforms/3ds/native/MODEL_PLAN_FORMAT.md)
-- [Pose contract](../Source/platforms/3ds/native/POSE_CONTRACT.md)
-- [Asset envelope](../Source/platforms/3ds/native/ASSET_PACK_FORMAT.md)
-- [Game integration](../Source/platforms/3ds/native/GAME_DRAW_CONTRACT.md)
-- [Ordered scene submission](../Source/platforms/3ds/native/SCENE_CONTRACT.md)
+These tests run on a computer. They show that the numbers and the rules are right,
+not the speed or the last bit of a colour on a console.
 
-Public evidence and remaining verification gates are recorded in
-[Status](STATUS.md). No binary, release, QR, game data or private diagnostic
-archive accompanies this source update.
+## Where to read on
+
+- [Map of the folder and its rules](../Source/platforms/3ds/native/README.md), with
+  a link to every format
+- [Invariants](INVARIANTS.md): what must stay true, and what breaks when it does not
+- [Testing](TESTING.md)

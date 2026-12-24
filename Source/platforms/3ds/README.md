@@ -1,16 +1,16 @@
-# New Nintendo 3DS platform
+# The New Nintendo 3DS platform
 
-This is the repository's only CMake entry point; the upstream desktop build is
-not part of this repository. Start with the repository's [build guide](../../../docs/BUILDING.md).
+Everything written for the console. The rest of `Source/` is the original game and its
+libraries. [Building](../../../docs/BUILDING.md) has the commands and
+[Architecture](../../../docs/ARCHITECTURE.md) how the parts work together.
 
-- `main.cpp`: application initialization and frame loop.
-- `CMakeLists.txt`: kernel, GX, scene/environment and original-game link gates.
-- `compile/`: devkitARM toolchain and explicit original-source inventories.
-- `runtime/`: native platform services and GX translation; see its [map](runtime/README.md).
-- `gx_*_pica.cpp` and `*.v.pica`: GPU-facing renderer and vertex programs.
-- `tests/`: synthetic fixtures and platform substitutes; see [test guidance](tests/README.md).
-- `vendor/opendsp/`: exact open-source audio component and redistribution notices.
-
-The default CMake configuration is diagnostic. The full integration needs
-explicit scene/environment, gameplay-link and game-startup options. A successful
-link is separate from playable progression or physical New3DS acceptance.
+| Path | Contents |
+| --- | --- |
+| `CMakeLists.txt` | The only entry point of the build |
+| `main.cpp` | Start of the program and its main loop |
+| `compile/` | devkitARM toolchain and the lists of original source files |
+| `native/` | The PICA200 renderer: models, materials, effects, shaders, bank formats ([guide](native/README.md)) |
+| `runtime/` | Threads, disc, sound, input, saves, lower screen, diagnostics ([map](runtime/README.md)) |
+| `gx_*_pica.cpp`, `*.v.pica` | The GX renderer of the betas ([guide](../../../docs/GX_RENDERER.md)) |
+| `tests/` | Programs that check all this on a computer ([guide](tests/README.md)) |
+| `vendor/opendsp/` | The open-source DSP firmware, with its notices and its hash |

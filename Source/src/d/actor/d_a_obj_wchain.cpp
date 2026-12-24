@@ -4,6 +4,9 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#if defined(DUSK_TARGET_3DS)
+#include "d/d_native_actor_fade.h"
+#endif
 #include "helpers/platform_features.h"
 
 #include "d/actor/d_a_obj_wchain.h"
@@ -319,7 +322,30 @@ static int daObjWchain_Execute(daObjWchain_c* i_this) {
     return i_this->execute();
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// The GX state below as a native loose shape (J3DModel.h): tevstr ambient
+// over a white material colour, the scene lights of dKy_setLight_again for
+// GX_LIGHT1..7 and the tevstr fog. GX_LIGHT0 is loaded from the tevstr's
+// GXLightObj, which nothing initialises (J3DLightObj::load writes only the
+// display list): the zeroed object is a black light, so it is left out.
+static void nativeChainLoose(J3DModelData* data, dKy_tevstr_c* tevstr) {
+    static dKy_nativeLight lights[8];
+    J3DNativeLooseShape& loose = J3DNativeLoose();
+    loose.data = data;
+    loose.material = NULL;
+    loose.ambient[0] = u8(tevstr->AmbCol.r) / 255.0f;
+    loose.ambient[1] = u8(tevstr->AmbCol.g) / 255.0f;
+    loose.ambient[2] = u8(tevstr->AmbCol.b) / 255.0f;
+    loose.lights = lights;
+    loose.lightCount = dKy_nativeGlobalLights(lights, 8, 0xfe);
+    dKy_nativeTevstrFog(tevstr, loose.fog);
+}
+#endif
+
 void daObjWchain_shape_c::draw() {
+#if defined(DUSK_TARGET_3DS)
+    const dNativeLod::PacketFadeScope nativeFade(mNativeFade);
+#endif
     daObjWchain_c* chain = (daObjWchain_c*)getUserArea();
     cXyz* pos = chain->getChainPos();
     csXyz* angle = chain->getChainAngle();
@@ -344,6 +370,16 @@ void daObjWchain_shape_c::draw() {
     J3DModelData* model_data = chain->getChainModelData();
     J3DMaterial* material = model_data->getMaterialNodePointer(0);
     dKy_tevstr_c& tevstr = chain->tevStr;
+#if defined(DUSK_PICA_GAME_DRAW)
+    dKy_setLight_again();
+    nativeChainLoose(model_data, &tevstr);
+    const unsigned shape_index = material->getShape()->getIndex();
+#define WCHAIN_DRAW()                                                                              \
+    do {                                                                                           \
+        MTXCopy(mDoMtx_stack_c::get(), J3DNativeLoose().viewModel);                                \
+        J3DNativeLooseDraw(shape_index);                                                           \
+    } while (0)
+#else
     j3dSys.setVtxPos(model_data->getVtxPosArray(), model_data->getVtxNum());
     j3dSys.setVtxNrm(model_data->getVtxNrmArray(), model_data->getNrmNum());
     j3dSys.setVtxCol(model_data->getVtxColorArray(0), model_data->getColNum());
@@ -363,15 +399,20 @@ void daObjWchain_shape_c::draw() {
     dKy_setLight_again();
     dKy_GxFog_tevstr_set(&tevstr);
     GXLoadLightObjImm(&tevstr.mLightObj.mLightObj, GX_LIGHT0);
+#define WCHAIN_DRAW()                                                                              \
+    do {                                                                                           \
+        GXLoadPosMtxImm(mDoMtx_stack_c::get(), 0);                                                 \
+        GXLoadNrmMtxImm(mDoMtx_stack_c::get(), 0);                                                 \
+        material->getShape()->simpleDrawCache();                                                   \
+    } while (0)
+#endif
     for (int i = 0; i < 0x10; pos++, angle++, rotation++, i++) {
         mDoMtx_stack_c::copy(j3dSys.getViewMtx());
         mDoMtx_stack_c::transM(*pos);
         mDoMtx_stack_c::ZrotM(*rotation);
         mDoMtx_stack_c::ZXYrotM(angle->x, DUSK_DESKTOP_ORIGINAL(yaw, chain->shape_angle.y), angle->z);
         mDoMtx_stack_c::transM(0.0f, 0.0f, -8.75f);
-        GXLoadPosMtxImm(mDoMtx_stack_c::get(), 0);
-        GXLoadNrmMtxImm(mDoMtx_stack_c::get(), 0);
-        material->getShape()->simpleDrawCache();
+        WCHAIN_DRAW();
     }
     cXyz roof_pos(chain->getRoofPos().x, chain->getRealRoofY(), chain->getRoofPos().z);
     DUSK_DESKTOP_ONLY(roof_pos = samples.positions.read(CHAIN_COUNT, roof_pos));
@@ -390,11 +431,13 @@ void daObjWchain_shape_c::draw() {
             mDoMtx_stack_c::transM(pos);
             mDoMtx_stack_c::ZXYrotM(angle);
             mDoMtx_stack_c::transM(0.0f, 0.0f, 8.75f);
-            GXLoadPosMtxImm(mDoMtx_stack_c::get(), 0);
-            GXLoadNrmMtxImm(mDoMtx_stack_c::get(), 0);
-            material->getShape()->simpleDrawCache();
+            WCHAIN_DRAW();
         }
     }
+#undef WCHAIN_DRAW
+#if defined(DUSK_PICA_GAME_DRAW)
+    J3DNativeLooseFinish();
+#endif
 }
 
 
@@ -403,7 +446,11 @@ int daObjWchain_c::draw() {
     g_env_light.setLightTevColorType_MAJI(mpHandleModel, &tevStr);
     mDoExt_modelUpdateDL(mpHandleModel);
     g_env_light.setLightTevColorType_MAJI(mpChainModelData, &tevStr);
+#if defined(DUSK_TARGET_3DS)
+    dNativeLod::entryFadedPacket(&mShape, mShape.mNativeFade, dComIfGd_getOpaList());
+#else
     dComIfGd_getOpaList()->entryImm(&mShape, 0);
+#endif
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
     auto& samples = dusk::interp::get<WchainInterp>(this);
     samples.positions.capture(CHAIN_COUNT + 1, [&](int i) {

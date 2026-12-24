@@ -85,6 +85,15 @@ public:
     bool getEmbPaletteDelFlag() const { return mFlags & 2; }
     void setEmbPaletteDelFlag(bool flag) { mFlags = (mFlags & 1) | (flag << 1);}
     int getTlutName() const { return mTlutName; }
+#if defined(DUSK_TARGET_3DS)
+    // Native PICA 2D (J2DNative.cpp): the sampler and a palette that is not
+    // the image's own.
+    u8 nativeWrapS() const { return mWrapS; }
+    u8 nativeWrapT() const { return mWrapT; }
+    u8 nativeMinFilter() const { return mMinFilter; }
+    u8 nativeMagFilter() const { return mMagFilter; }
+    const JUTPalette* nativeExternalPalette() const { return mPalette != mEmbPalette ? mPalette : NULL; }
+#endif
     bool operator==(const JUTTexture& other) {
         return mTexInfo == other.mTexInfo
             && mPalette == other.mPalette

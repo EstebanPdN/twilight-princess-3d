@@ -36,7 +36,9 @@ def parents(blocks):
         elif kind not in (17,18):raise Unsupported('Unknown source pose hierarchy command')
     raise Unsupported('Source pose hierarchy work bound')
 
-def convert(data):
+def graph(data,pose=None):
+    """The hierarchy and draw matrices as a pose document, its transform style and the joints' nodes.
+    pose: every joint's (scale, short angles, translation) in place of the rest the file holds."""
     blocks=sections(data);tree=parents(blocks);style=u16(blocks['INF1'],8)&15;need(style<=2,'Unsupported source transform style')
     d=blocks['JNT1'];base=u32(d,12);remap=u32(d,16);need(base>=24 and remap>=24,'Source joint table offsets');span(d,remap,len(tree)*2)
     nodes=[];outputs={};states={};scales={};cumulative={};unit={};correspondence=[]
@@ -44,6 +46,7 @@ def convert(data):
         at=base+64*u16(d,remap+2*joint);span(d,at,64)
         kind=u16(d,at)&255;need(not kind>>4,'Billboard requires native camera producer');compensate=d[at+2];need(compensate in (0,1,255),'Source scale compensation flag')
         scale=list(struct.unpack_from('>3f',d,at+4));angles=list(struct.unpack_from('>3h',d,at+16));translation=list(struct.unpack_from('>3f',d,at+24))
+        if pose:scale,angles,translation=(list(x) for x in pose[joint])
         need(all(math.isfinite(x) for x in scale+translation),'Nonfinite source joint')
         previous=cumulative[parent] if parent is not None else [1.,1.,1.];total=[mul(a,b) for a,b in zip(previous,scale)];scales[joint]=scale;cumulative[joint]=total
         rt=rotation(angles,translation);parent_node=states[parent] if parent is not None else 0
@@ -80,5 +83,8 @@ def convert(data):
         index=u16(indices,2*n);need(flag in (0,1),'Source draw matrix flag')
         if flag:need(index in envelopes,'Source envelope index');recipes.append(envelopes[index])
         else:need(index in outputs,'Source rigid joint index');recipes.append({'node':outputs[index],'normal':'linear' if unit[index] else 'inverse_transpose'})
-    document={'schema':'dusklight-native-pose/1','nodes':nodes,'matrices':recipes};packed=compile_pose(document)
+    return {'schema':'dusklight-native-pose/1','nodes':nodes,'matrices':recipes},style,correspondence
+
+def convert(data):
+    document,style,correspondence=graph(data);nodes,recipes=document['nodes'],document['matrices'];packed=compile_pose(document)
     return document,packed,{'source_sha256':hashlib.sha256(data).hexdigest(),'native_sha256':hashlib.sha256(packed).hexdigest(),'source_transform_style':style,'joint_correspondence':correspondence,'nodes':len(nodes),'matrices':len(recipes),'blend_terms':sum(len(r.get('terms',[])) for r in recipes),'basis':'original rest pose with identity model base/scale; no view matrix','animation_converted':False,'billboards_converted':False,'callbacks_converted':False,'rendering_ready':False,'arithmetic':'Original table-angle/float32 model on Mac; native composition uses bounded double intermediates, not a bit-exact PPC promise.'}

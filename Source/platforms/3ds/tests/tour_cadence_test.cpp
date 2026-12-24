@@ -39,7 +39,7 @@ int main(int argc,char** argv){
     recordTourCadence(sample,1,0);
     if(!endTourCadence())return 1;
     beginTourCadence(argv[1],97,sample.submitTick);
-    sample.sceneFlags=0;
+    sample.sceneFlags=0xc0;
     sample.frame=2000;sample.submitTick+=nativeTickFrequency;
     sample.loopTicks=nativeTickFrequency/2;sample.executionTicks=nativeTickFrequency/4;
     itemRenderJoinTicks=nativeTickFrequency/8;

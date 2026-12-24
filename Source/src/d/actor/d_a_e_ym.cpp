@@ -16,8 +16,11 @@
 #include "f_op/f_op_camera_mng.h"
 #include <cstring>
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
+#include "dusk/game_clock.h"
+#if !defined(DUSK_TARGET_3DS)
 #include "dusk/settings.h"
+#endif
 #endif
 
 class daE_YM_HIO_c: public JORReflexible {
@@ -133,11 +136,11 @@ int daE_YM_c::draw() {
     }
 
     if (daPy_getPlayerActorClass()->checkNowWolfEyeUp()) {
-        cLib_addCalc2(&field_0x6d4, 255.0f, 1.0f, 30.0f);
+        DUSK_EACH_TICK cLib_addCalc2(&field_0x6d4, 255.0f, 1.0f, 30.0f);
     } else if (mAction == ACT_DOWN) {
-        cLib_addCalc2(&field_0x6d4, 255.0f, 1.0f, 30.0f);
+        DUSK_EACH_TICK cLib_addCalc2(&field_0x6d4, 255.0f, 1.0f, 30.0f);
     } else {
-        cLib_addCalc2(&field_0x6d4, 0.0f, 1.0f, 30.0f);
+        DUSK_EACH_TICK cLib_addCalc2(&field_0x6d4, 0.0f, 1.0f, 30.0f);
     }
 
     bool bvar = true;

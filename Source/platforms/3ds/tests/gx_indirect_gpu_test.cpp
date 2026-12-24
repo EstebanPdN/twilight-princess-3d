@@ -249,6 +249,7 @@ struct Fixture {
         Texture warp{};warp.handle=++handles;warp.image=warpPixels;warp.width=warp.height=16;warp.format=1;warp.wrapS=warp.wrapT=1;
         warp.immutablePixels=true;
         original.stageCount=1;original.texgenCount=2;original.indirectCount=1;
+        original.stages[0].color={8,15,15,15};
         original.stages[0].textureEnabled=true;original.stages[0].texture=0;original.stages[0].coordinate=0;
         material.textureCount=1;material.textures[0]={0,0};
         auto& e=indirect.stages[0];e.enabled=true;e.source=warp;e.coordinate=1;e.state=0x270;e.bias=7;
@@ -310,6 +311,28 @@ void planner(){
         // Same warp on both stages: one offset, no fallback needed.
         f.indirect.stages[1]=f.indirect.stages[0];
         assert(planIndirectConstant(f.r,f.original,f.material,1,f.indirect,false,false,p)&&p.bindings[0].warped&&!p.sharedPlain);
+    }
+    {   // A repeated order without a TEX input must not discard a warp.
+        Fixture f(128,64,0xa0,.0625f);f.original.stageCount=2;
+        auto& first=f.original.stages[0];auto& next=f.original.stages[1];
+        first.color={15,14,12,15};first.alpha={7,6,4,7};first.indirect=0x270;
+        next=first;next.color={15,15,15,0};next.alpha={7,6,0,7};next.indirect=0;
+        assert(samplesTevTexture(first)&&!samplesTevTexture(next));
+        IndirectConstantPlan p;
+        for(unsigned turn=0;turn<2;++turn){
+            assert(planIndirectConstant(f.r,f.original,f.material,1,f.indirect,false,false,p));
+            assert(p.enabled&&p.bindings[0].warped&&!p.sharedPlain);
+            auto& plain=turn?first:next;
+            for(unsigned i=0;i<4;++i)for(unsigned operand:{8u,9u,4u}){
+                auto& input=operand==4?plain.alpha[i]:plain.color[i];
+                const auto old=input;input=std::uint8_t(operand);
+                assert(samplesTevTexture(plain));
+                assert(!planIndirectConstant(f.r,f.original,f.material,1,f.indirect,false,false,p));
+                assert(planIndirectConstant(f.r,f.original,f.material,1,f.indirect,true,false,p)&&p.sharedPlain);
+                input=old;
+            }
+            std::swap(first,next);std::swap(f.indirect.stages[0],f.indirect.stages[1]);
+        }
     }
     {   // An unwarped second unit gets no offset.
         Fixture f(128,64,0xa0,.0625f);f.material.textureCount=2;f.material.textures[1]={1,1};

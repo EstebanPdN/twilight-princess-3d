@@ -295,6 +295,10 @@ void loadTexNo(u32 param_0, const u16& texNo) {
     J3DSys::sTexCoordScaleTable[param_0].field_0x00 = (u16)resTIMG->width;
     J3DSys::sTexCoordScaleTable[param_0].field_0x02 = (u16)resTIMG->height;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native build: the texture-map registers went into a GX list only; the
+    // native material reads the TEX1 table itself. The scale above stays.
+#else
     GDOverflowCheck(0x14);
 #if defined(DUSK_TARGET_3DS)
     // setResTIMG keeps a separate image pointer on TARGET_PC, including shared
@@ -348,6 +352,7 @@ void loadTexNo(u32 param_0, const u16& texNo) {
 #endif
         J3DGDSetTexTlut(GXTexMapID(param_0), (param_0 << 13) + 0xf0000, GXTlutFmt(resTIMG->colorFormat));
     }
+#endif
 }
 
 void patchTexNo_PtrToIdx(u32 texID, const u16& idx) {

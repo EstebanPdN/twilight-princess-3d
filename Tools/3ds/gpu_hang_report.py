@@ -17,6 +17,10 @@ CMDR is its RAM view after invalidation. PRAM holds the RAM view of the span
 when any of the sampled ranges differ. MEMV records the comparison and each
 invalidation's result. REGS/UNIF reflect the last list parsed by the CPU.
 
+SIGS names the draws of the last list of the span by the guard's signatures.
+Those marked * are of a kind no list before it in the picture drew: a stop in
+a batched list is one of them, unless a known kind met new data.
+
 PROB records bounded hardware readback: a stopped GPU can leave some blocks
 unavailable. Command-list probes can submit FINALIZE; transfer and fill
 probes only read registers. Add --span-lists to list every retained P3D job.
@@ -32,6 +36,38 @@ def f24(x):
     s, e, m = x >> 23 & 1, x >> 16 & 0x7f, x & 0xffff
     if e == 0 and m == 0: return 0.0
     return (-1) ** s * (1 + m / 65536) * 2 ** (e - 63)
+def vertex_layout(kinds,order,fields,stride):
+    """Only loader 0 is in VERT. Keep streamed/fixed inputs explicitly absent."""
+    if not 1<=fields<=12 or len(kinds)>12:raise ValueError('unsupported attribute count')
+    at=0
+    slots={}
+    for j in range(fields):
+        attr=(order>>(4*j))&15
+        if attr>=12:
+            at=(at+3)//4*4+4*(attr-11)
+            continue
+        if attr>=len(kinds) or attr in slots:raise ValueError('invalid vertex permutation')
+        k=kinds[attr]
+        size=(1,1,2,4)[k&3]
+        at=(at+size-1)//size*size
+        item=struct.Struct('<%d%s'%((k>>2)+1,'bBhf'[k&3]))
+        slots[attr]=(at,item)
+        at+=item.size
+    if at>stride:raise ValueError('fields exceed vertex stride')
+    return slots
+
+def vertex_row(data,stride,index,slots,count):
+    if index<0 or (index+1)*stride>len(data):raise ValueError('truncated vertex')
+    row=[None]*count
+    for attr,(offset,item) in slots.items():
+        row[attr]=item.unpack_from(data,index*stride+offset)
+    return row
+
+def decode_indices(data,wide):
+    size=2 if wide else 1
+    if len(data)%size:raise ValueError('truncated indices')
+    return struct.unpack('<%d%s'%(len(data)//size,'H' if wide else 'B'),data)
+
 def main():
     c = chunks(open(sys.argv[1], 'rb').read())
     limit = int(sys.argv[sys.argv.index('--vertices') + 1]) if '--vertices' in sys.argv else 12
@@ -56,38 +92,42 @@ def main():
     fmt, hi = regs[0x201], regs[0x202]
     count = (hi >> 28) + 1
     kinds = [((fmt if a < 8 else hi) >> (4 * (a % 8))) & 0xf for a in range(count)]
-    sizes = {0: 1, 1: 1, 2: 2, 3: 4}; codes = {0: 'b', 1: 'B', 2: 'h', 3: 'f'}
     stride = regs[0x205] >> 16 & 0xff
     print('vertex format %08x/%08x: %d attributes, stride %d, indices %d' % (fmt, hi, count, stride, regs[0x228]))
     print('units %x  ' % (regs[0x80] & 7) + '  '.join('tex%d %dx%d type %d param %08x lod %08x' % (u, regs[d] >> 16, regs[d] & 0xffff, regs[t], regs[p], regs[l])
           for u, (d, p, l, t) in enumerate(((0x82, 0x83, 0x84, 0x8e), (0x92, 0x93, 0x94, 0x96), (0x9a, 0x9b, 0x9c, 0x9e))) if regs[0x80] >> u & 1))
     if 'UNIF' in c:
-        words = struct.unpack('<384I', c['UNIF']); stored = c.get('UNIW', bytes(96))
+        uniform_words = struct.unpack('<384I', c['UNIF']); stored = c.get('UNIW', bytes(96))
         for i in range(96):
             if not stored[i]: continue
-            w = words[4*i:4*i+4]
+            w = uniform_words[4*i:4*i+4]
             if stored[i] == 4: v = [struct.unpack('<f', struct.pack('<I', x))[0] for x in reversed(w)]
             else:
                 raw = (w[0] << 64) | (w[1] << 32) | w[2]; v = [f24((raw >> (24 * k)) & 0xffffff) for k in (0, 1, 2, 3)]
             print('  u[%2d] = %s' % (i, ' '.join('%12.5g' % x for x in v)))
     if 'INDX' in c:
-        idx = struct.unpack('<%dH' % (len(c['INDX']) // 2), c['INDX'])
-        print('indices %d, highest %d, first %s' % (len(idx), max(idx), idx[:12]))
+        idx = decode_indices(c['INDX'],bool(regs[0x227]>>31))
+        print('indices %d, highest %d, first %s' % (len(idx), max(idx,default=-1), idx[:12]))
     if 'VERT' in c and stride:
         v = c['VERT']; n = len(v) // stride; print('vertices', n)
+        order=regs[0x204]|((regs[0x205]&65535)<<32)
+        try:slots=vertex_layout(kinds,order,regs[0x205]>>28,stride)
+        except ValueError as why:
+            print('unreadable vertex layout:',why)
+            return
+        if len(slots)!=count:print('None = input not in captured buffer')
+        if len(v)%stride:print('truncated last vertex, skipped')
         lo = [1e30] * 3; hi3 = [-1e30] * 3; bad = 0
         for i in range(n):
-            at = i * stride; row = []
-            for k in kinds:
-                size, comps = sizes[k & 3], (k >> 2) + 1
-                at = (at + size - 1) // size * size
-                row.append(struct.unpack_from('<%d%s' % (comps, codes[k & 3]), v, at)); at += size * comps
+            row=vertex_row(v,stride,i,slots,count)
+            if i < limit: print('  %4d %s' % (i, row))
+            if not row[0] or len(row[0])<3:continue
             pos = row[0][:3]
             if any(x != x or abs(x) > 1e30 for x in pos): bad += 1
             else:
                 for a in range(3): lo[a] = min(lo[a], pos[a]); hi3[a] = max(hi3[a], pos[a])
-            if i < limit: print('  %4d %s' % (i, row))
-        print('position bounds', lo, hi3, 'non-finite', bad)
+        if 0 in slots and kinds[0]>>2>=2:print('position bounds', lo, hi3, 'non-finite', bad)
+        else:print('no position triple in the captured buffer')
 def words(data):
     return list(struct.unpack('<%dI' % (len(data) // 4), data[:len(data) // 4 * 4]))
 def replay(regs, lst, on_draw):
@@ -102,6 +142,10 @@ def replay(regs, lst, on_draw):
                 regs[at] = regs[at] & ~bits | value & bits
                 if at in (0x22e, 0x22f) and value & bits & 1: on_draw(regs, at)
         i += 2 + extra; i += i & 1
+def draw_names(data):
+    """SIGS: how many draws, then (signature, drawn by a list before) of each one recorded."""
+    w = words(data)
+    return w[0], [(w[i], bool(w[i + 4])) for i in range(1, len(w) - 4, 5)]
 def span_report(c):
     if 'PREG' not in c or 'PLST' not in c: return None
     is_list = words(c['ENTR'])[0] & 255 == 1
@@ -124,10 +168,13 @@ def span_report(c):
             print(f'  list {n+1}: {address:08x} {size:6d} bytes {len(list_draws):3d} draws')
         if n == count - 1:
             draws = list_draws
+    total, names = draw_names(c['SIGS']) if 'SIGS' in c else (0, [])
+    if names: print(f'{total} draws named, {sum(not known for _, known in names)} of a kind no list before drew (*)')
     print(f'draws of the {context} (registers they ran with):')
     for n, (vb, ib, count_, entry, bools, ints, units, tex) in enumerate(draws):
-        print('  draw %d: attribute buffer 0 %08x index %08x count %d entry %d bools %04x i0 %06x units %x %s' % (
-            n + 1, vb, ib, count_, entry, bools, ints & 0xffffff, units & 7,
+        name = 'sig %08x%s ' % (names[n][0], ' ' if names[n][1] else '*') if n < len(names) else ''
+        print('  draw %d: %sattribute buffer 0 %08x index %08x count %d entry %d bools %04x i0 %06x units %x %s' % (
+            n + 1, name, vb, ib, count_, entry, bools, ints & 0xffffff, units & 7,
             ' '.join('t%d %dx%d type %d @%08x' % (u, w, h, t, a) for u, (w, h, t, a) in enumerate(tex) if units >> u & 1)))
     return draws
 def probe_report(c, draws):

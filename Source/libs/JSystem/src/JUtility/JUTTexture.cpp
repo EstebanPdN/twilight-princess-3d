@@ -4,23 +4,30 @@
 #include "JSystem/JUtility/JUTPalette.h"
 #include <gx.h>
 #include "os_report.h"
+#include "helpers/native_gx_free.h"
 #if !defined(DUSK_TARGET_3DS)
 #include "dusk/logging.h"
 #endif
 
 #include "JSystem/JKernel/JKRHeap.h"
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+// Native build: the native engine reads ResTIMG headers itself (J2DNative.h
+// mapOf, image_cache.hpp); the texture object is plain data (dtexobj).
+#include "helpers/native_texobj.h"
+#define JUT_TEXTURE_RELEASE(texture) ((void)0)
+#elif defined(DUSK_TARGET_3DS)
 #include "JSystem/JKernel/JKRExpHeap.h"
 #include "JSystem/JKernel/JKRSolidHeap.h"
 #include "../../../../platforms/3ds/runtime/texture_resources.hpp"
 #include "../../../../platforms/3ds/runtime/gx_transform_commands.hpp"
 #include "../../../../platforms/3ds/runtime/gx_state.hpp"
 #include "../../../../platforms/3ds/runtime/gx_copy_images.hpp"
+#define JUT_TEXTURE_RELEASE(texture) dusk::native::releaseTextureResources(texture)
 #endif
 
 JUTTexture::~JUTTexture() {
 #if defined(DUSK_TARGET_3DS)
-    dusk::native::releaseTextureResources(this);
+    JUT_TEXTURE_RELEASE(this);
 #endif
     if (getCaptureFlag()) {
         JKR_DELETE_ARRAY(field_0x3c);
@@ -33,7 +40,7 @@ JUTTexture::~JUTTexture() {
 void JUTTexture::storeTIMG(ResTIMG const* param_0, u8 param_1) {
     if (param_0 && param_1 < 0x10) {
 #if defined(DUSK_TARGET_3DS)
-        dusk::native::releaseTextureResources(this);
+        JUT_TEXTURE_RELEASE(this);
 #endif
         mTexInfo = param_0;
         s32 imgOffset = mTexInfo->imageOffset;
@@ -102,7 +109,7 @@ void JUTTexture::storeTIMG(ResTIMG const* param_0, JUTPalette* param_1, GXTlut p
         return;
     }
 #if defined(DUSK_TARGET_3DS)
-    dusk::native::releaseTextureResources(this);
+    JUT_TEXTURE_RELEASE(this);
 #endif
     mTexInfo = param_0;
     mTexData = ((u8*)mTexInfo) + mTexInfo->imageOffset;
@@ -169,10 +176,10 @@ void JUTTexture::initTexObj() {
 #ifdef TARGET_PC
     mTexObj.reset();
 #endif
-    GXInitTexObj(&mTexObj, image, mTexInfo->width, mTexInfo->height,
+    DUSK_GX_PORT(GXInitTexObj, dtexobj::init)(&mTexObj, image, mTexInfo->width, mTexInfo->height,
                  (GXTexFmt)mTexInfo->format, (GXTexWrapMode)mWrapS, (GXTexWrapMode)mWrapT,
                  mipmapEnabled);
-    GXInitTexObjLOD(&mTexObj, (GXTexFilter)mMinFilter, (GXTexFilter)mMagFilter, mMinLOD / 8.0f,
+    DUSK_GX_PORT(GXInitTexObjLOD, dtexobj::initLOD)(&mTexObj, (GXTexFilter)mMinFilter, (GXTexFilter)mMagFilter, mMinLOD / 8.0f,
                     mMaxLOD / 8.0f, mLODBias / 100.0f, mTexInfo->biasClamp,
                     mTexInfo->doEdgeLOD, (GXAnisotropy)mTexInfo->maxAnisotropy);
 }
@@ -191,15 +198,19 @@ void JUTTexture::initTexObj(GXTlut param_0) {
 #ifdef TARGET_PC
     mTexObj.reset();
 #endif
-    GXInitTexObjCI(&mTexObj, image, mTexInfo->width, mTexInfo->height,
+    DUSK_GX_PORT(GXInitTexObjCI, dtexobj::initCI)(&mTexObj, image, mTexInfo->width, mTexInfo->height,
                  (GXCITexFmt)mTexInfo->format, (GXTexWrapMode)mWrapS,
                  (GXTexWrapMode)mWrapT, mipmapEnabled, param_0);
-    GXInitTexObjLOD(&mTexObj, (GXTexFilter)mMinFilter, (GXTexFilter)mMagFilter, mMinLOD / 8.0f,
+    DUSK_GX_PORT(GXInitTexObjLOD, dtexobj::initLOD)(&mTexObj, (GXTexFilter)mMinFilter, (GXTexFilter)mMagFilter, mMinLOD / 8.0f,
                     mMaxLOD / 8.0f, mLODBias / 100.0f, mTexInfo->biasClamp,
                     mTexInfo->doEdgeLOD, (GXAnisotropy)mTexInfo->maxAnisotropy);
 }
 
 void JUTTexture::load(GXTexMapID param_0) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Nothing to bind: native draws map the image (J2DNative.h mapOf).
+    (void)param_0;
+#else
 #if defined(DUSK_TARGET_3DS)
     if(!dusk::native::refreshCopyImagePalette(mTexData))
         OSPanic(__FILE__,__LINE__,"Native indexed texture palette refresh");
@@ -246,4 +257,5 @@ void JUTTexture::load(GXTexMapID param_0) {
         mPalette->load();
     }
     GXLoadTexObj(&mTexObj, param_0);
+#endif
 }

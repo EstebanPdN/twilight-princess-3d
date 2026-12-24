@@ -6,11 +6,16 @@
 #include "JSystem/JKernel/JKRSolidHeap.h"
 #if defined(DUSK_TARGET_3DS)
 #include "helpers/native_thread.h"
+#include "JSystem/JAudio2/JASDvdThread.h"
 #include <atomic>
 #endif
 
 JASTaskThread::JASTaskThread(int priority, int msgCount, u32 stackSize) :
-    JKRThread(JASDram, stackSize, msgCount, priority)
+    JKRThread(JASDram, stackSize, msgCount, priority
+#if defined(DUSK_TARGET_3DS)
+      , "audio"
+#endif
+    )
 {
     field_0x84 = false;
     OSInitThreadQueue(&threadQueue_);
@@ -63,6 +68,15 @@ void* JASTaskThread::allocCallStack(JASThreadCallback callback, void* msg) {
     return callStack;
 }
 
+#if defined(DUSK_TARGET_3DS)
+// Test switch audio-lockstep.txt (game_startup.cpp): the audio disc thread's
+// commands run on the asking thread, so a scene load ends on the same logic
+// tick in every build (pixel A/B with load-lockstep.txt). Never delivered.
+extern "C" bool duskNativeAudioLockstep;
+static bool runNowForLockstep(JASTaskThread* self) {
+    return duskNativeAudioLockstep && self == JASDvd::getThreadPointer();
+}
+#endif
 int JASTaskThread::sendCmdMsg(JASThreadCallback callback, const void* msg, u32 msgSize) {
     void* callstack;
 
@@ -70,6 +84,14 @@ int JASTaskThread::sendCmdMsg(JASThreadCallback callback, const void* msg, u32 m
     if (callstack == NULL) {
         return 0;
     }
+#if defined(DUSK_TARGET_3DS)
+    if (runNowForLockstep(this)) {
+        auto* stack = static_cast<JASThreadCallStack*>(callstack);
+        stack->callback_(stack->msg.buffer);
+        JASKernel::getCommandHeap()->free(callstack);
+        return 1;
+    }
+#endif
 
     BOOL iVar2 = sendMessage(callstack);
     if (!iVar2) {
@@ -85,6 +107,13 @@ int JASTaskThread::sendCmdMsg(JASThreadCallback callback, void* msg) {
     if (callstack == NULL) {
         return 0;
     }
+#if defined(DUSK_TARGET_3DS)
+    if (runNowForLockstep(this)) {
+        JASKernel::getCommandHeap()->free(callstack);
+        callback(msg);
+        return 1;
+    }
+#endif
 
     BOOL iVar2 = sendMessage(callstack);
     if (!iVar2) {

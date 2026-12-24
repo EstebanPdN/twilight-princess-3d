@@ -6,7 +6,7 @@
 #include "d/d_select_cursor.h"
 #include "global.h"
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
 #include "dusk/interp/user_interface.h"
 #endif
 
@@ -593,9 +593,11 @@ void dMenuMapCommon_c::blinkMove(s16 param_1) {
     dusk::vdt::advance_looping_frame(phase, 1.0f, std::max(0, (int)param_1) + 15.0f);
     mBlinkTimer = phase - 15.0f;
 #else
-    mBlinkTimer++;
-    if (mBlinkTimer >= param_1) {
-        S16_SUB(mBlinkTimer, param_1 + 15);
+    DUSK_EACH_TICK {
+        mBlinkTimer++;
+        if (mBlinkTimer >= param_1) {
+            S16_SUB(mBlinkTimer, param_1 + 15);
+        }
     }
 #endif
 
@@ -629,9 +631,11 @@ void dMenuMapCommon_c::moveLightDropAnime() {
     }
     dusk::vdt::advance_looping_frame(mLightDropFlashTimer, 1.0f, flash_frame_num);
 #else
-    mLightDropFlashTimer++;
-    if (mLightDropFlashTimer >= flash_frame_num) {
-        mLightDropFlashTimer -= flash_frame_num;
+    DUSK_EACH_TICK {
+        mLightDropFlashTimer++;
+        if (mLightDropFlashTimer >= flash_frame_num) {
+            mLightDropFlashTimer -= flash_frame_num;
+        }
     }
 #endif
 

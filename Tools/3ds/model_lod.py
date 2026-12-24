@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Levels of detail for the 3DS from the owner's own zelda.twilight (Mac only, private data).
+"""Levels of detail for the 3DS from your own zelda.twilight (runs on the Mac, reads your own game data).
 
 Builds the converter (model_lod_build.cpp: the runtime's disc and archive
 readers, the runtime's batching rule, the simplifier of
@@ -8,10 +8,10 @@ store the game reads from the SD (runtime/model_lod_store.hpp), next to
 zelda.twilight:
 
   python3 -I Tools/3ds/model_lod.py --disc Build/perf30-data/zelda.twilight \\
-      --out Build/alpha21/ws-lod/lod [--test]
+      --out Build/lod [--test]
   python3 -I Tools/3ds/model_lod.py --unit
 
-writes <out>/zelda.lod (copy it to sdmc:/3ds/DuskLight/zelda.lod), <out>/report.json
+writes <out>/zelda.lod (copy it to sdmc:/3ds/zeldatp/zelda.lod), <out>/report.json
 (per stage: triangles before and at each level) and <out>/shapes.txt (every
 shape with levels, its triangles and errors). --test also runs the proof that
 the tool cuts every display list of the disc into exactly the draws, vertex
@@ -33,9 +33,9 @@ NATIVE = ROOT / 'Source/platforms/3ds'
 AURORA = ROOT / 'Source/extern/aurora'
 RUNTIME = NATIVE / 'runtime'
 HEADERS = [HERE / 'model_prep_bmd.hpp', HERE / 'model_prep_walk.hpp', HERE / 'model_lod_batches.hpp',
-           HERE / 'model_lod_simplify.hpp', HERE / 'model_lod_foliage.hpp', HERE / 'model_lod_join.hpp', HERE / 'model_lod_warp.hpp', RUNTIME / 'disc.hpp', RUNTIME / 'resource_archive.hpp',
+           HERE / 'model_lod_simplify.hpp', HERE / 'model_lod_foliage.hpp', HERE / 'model_lod_join.hpp', HERE / 'model_lod_warp.hpp', HERE / 'disc_image.hpp', RUNTIME / 'resource_archive.hpp',
            RUNTIME / 'model_lod_store.hpp', RUNTIME / 'gx_resident_cull.hpp']
-READERS = [RUNTIME / 'disc.cpp', RUNTIME / 'resource_archive.cpp', RUNTIME / 'model_lod_store.cpp']
+READERS = [HERE / 'disc_image.cpp', RUNTIME / 'resource_archive.cpp', RUNTIME / 'model_lod_store.cpp']
 # The runtime's display list reader (model_lod_warp.hpp rewrites lists with it, as the game does).
 DL_READER = [AURORA / 'lib/gx/dl.cpp', AURORA / 'lib/gx/attr_fmt.cpp']
 DL_FLAGS = ['-DTARGET_PC=1', '-DDUSK_TARGET_3DS=1', '-I' + str(AURORA / 'include'), '-Wno-switch']

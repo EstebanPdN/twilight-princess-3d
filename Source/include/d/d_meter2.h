@@ -2,10 +2,14 @@
 #define D_METER_D_METER2_H
 
 #include "d/d_drawlist.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "d/d_meter_button.h"
+#endif
 #include "f_op/f_op_msg.h"
 
 class CPaneMgr;
 class J2DAnmColor;
+class J2DScreen;
 class J2DAnmTextureSRTKey;
 class J2DAnmTransformKey;
 class JKRExpHeap;
@@ -313,6 +317,9 @@ public:
         f32 crossX, crossY;
         bool ready;
     } mPresentationTargets;
+#endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    dMeterButtonKeep_c mKeptButton;  // what mpEmpButton opens
 #endif
 };
 

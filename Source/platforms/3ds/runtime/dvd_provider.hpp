@@ -11,11 +11,8 @@ struct DVDCommandBlock;
 struct DVDDiskID;
 namespace dusk::native {
 enum class DvdStatus { ready, notBound, invalidArgument, notFound, exhausted, ioError, unsupported };
-// Exactly one loading worker may bind a provider at a time. No renderer/audio
-// nested bindings or arbitrary FST-to-path reconstruction are implemented.
-// DVDReadAsyncPrio completes synchronously on this loading worker, then invokes
-// its callback; no background I/O or renderer/audio-thread admission is implied.
-// A successful binding exclusively owns calls to its Disc.
+// Exactly one provider exists at a time. DVDReadAsyncPrio completes on the
+// calling thread and then invokes its callback.
 // Keep each DVDFileInfo alive and unmoved until DVDClose or scope destruction.
 class DvdProvider {
     struct Slot {
@@ -25,6 +22,7 @@ class DvdProvider {
         // Where the previous read of this record ended: the log counts the
         // reads that continue it (sequential) against the ones that jump.
         std::uint32_t nextOffset = UINT32_MAX;
+        std::uint32_t reading = 0; // reads in flight: they write into their caller's memory
     };
     struct DirectorySlot {
         DVDDir* info = nullptr;
@@ -57,7 +55,9 @@ public:
     DvdStatus lastStatus() const { return result.load(std::memory_order_relaxed); }
     bool open(const char* path, DVDFileInfo* info);
     bool openEntry(std::int32_t entry,DVDFileInfo* info);
+    // Both wait for the reads of the record still in flight.
     bool close(DVDFileInfo* info);
+    bool settle(const DVDCommandBlock* block) const; // false: no such record
     // caller: the game code that asked (a return address), for the log's
     // readers line; nullptr when unknown.
     std::int32_t read(DVDFileInfo* info, void* output, std::int32_t length, std::int32_t offset,
@@ -79,8 +79,6 @@ public:
     // Unknown, expired or too-small requests return false without inventing data.
     bool entryPath(std::int32_t entry, char* output, std::uint32_t capacity);
 };
-class BootOptions;
-// options: the SD switches (disc-readahead-off.txt, disc-readahead.txt,
-// disc-trace.txt); nullptr reads none of them and keeps the defaults.
-bool initializeOriginalDisc(const BootOptions* options = nullptr);
+// ready, or why the game has no disc to read.
+DiscStatus initializeOriginalDisc();
 }

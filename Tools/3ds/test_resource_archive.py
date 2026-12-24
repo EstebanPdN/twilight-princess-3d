@@ -9,7 +9,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'Source/platforms/3ds'
 BUILD = ROOT / 'Build/3ds-resource-archive'
-OUT = ROOT / 'Diagnostics/implementation-04-archive'
+OUT = ROOT / 'Diagnostics/host/archive'
 
 
 def main():
@@ -21,7 +21,7 @@ def main():
     binary = BUILD / 'resource-archive-test'
     flags = ['-std=c++20', '-O1', '-g', '-fno-omit-frame-pointer', '-fsanitize=address,undefined',
              '-Wall', '-Wextra', '-Werror']
-    command = ['clang++', *flags, str(SOURCE / 'runtime/disc.cpp'),
+    command = ['clang++', *flags, str(Path(__file__).with_name('disc_image.cpp')),
                str(SOURCE / 'runtime/resource_archive.cpp'), str(SOURCE / 'tests/resource_archive_test.cpp'),
                '-o', str(binary)]
     (OUT / 'build-command.json').write_text(json.dumps(command, indent=2) + '\n')
@@ -33,7 +33,7 @@ def main():
     (OUT / 'synthetic.log').write_text(result.stdout + result.stderr)
     print(result.stdout, end='')
     result.check_returncode()
-    arm = ['/opt/devkitpro/devkitARM/bin/arm-none-eabi-g++', '-std=gnu++20', '-O2', '-march=armv6k',
+    arm = [(os.environ.get('DEVKITPRO') or '/opt/devkitpro')+'/devkitARM/bin/arm-none-eabi-g++', '-std=gnu++20', '-O2', '-march=armv6k',
            '-mtune=mpcore', '-mfloat-abi=hard', '-mfpu=vfp', '-mtp=soft', '-D__3DS__', '-Wall', '-Wextra',
            '-Werror', '-c', str(SOURCE / 'runtime/resource_archive.cpp'), '-o', str(BUILD / 'resource-archive-arm.obj')]
     (OUT / 'arm-build-command.json').write_text(json.dumps(arm, indent=2) + '\n')

@@ -9,7 +9,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'Source'
-OUT = ROOT / 'Diagnostics/implementation-03'
+OUT = ROOT / 'Diagnostics/host/bootstrap'
 BUILD = ROOT / 'Build/3ds-host-contracts'
 
 def main():
@@ -40,7 +40,7 @@ def main():
              ('boot-options', 'address,undefined', [], ['platforms/3ds/tests/boot_options_test.cpp'], []),
              ('bootstrap-tsan', 'thread', game, kernel, []),
              ('diagnostics-arm', 'address,undefined', [], ['platforms/3ds/tests/diagnostics_test.cpp'], []),
-             ('disc', 'address,undefined', [], ['platforms/3ds/runtime/disc.cpp',
+             ('disc', 'address,undefined', [], ['../Tools/3ds/disc_image.cpp',
                                               'platforms/3ds/tests/disc_test.cpp'], [str(BUILD)])]
     if args.case: cases=[c for c in cases if c[0] in args.case]
     inputs=[Path(__file__).resolve(),*[SOURCE/p for p in set(s for c in cases for s in c[3])],

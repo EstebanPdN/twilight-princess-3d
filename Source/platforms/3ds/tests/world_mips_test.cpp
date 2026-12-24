@@ -53,13 +53,13 @@ unsigned picaTexel(unsigned x,unsigned y,unsigned width){
     return ((y/8)*(width/8)+x/8)*64+((x&1)|((y&1)<<1)|((x&2)<<1)|((y&2)<<2)|((x&4)<<2)|((y&4)<<3));
 }
 struct Levels {NativeTexturePlan plan;std::vector<u8> bytes;std::vector<std::size_t> offset;};
-Levels make(const std::vector<u8>& b,u8 reference){
+Levels make(const std::vector<u8>& b,u8 reference,bool weight=false){
     Levels l;
     assert(inspectNativeTexture(b,l.plan,false,false,true));
     const auto plain=l.plan;
     std::vector<u8> base(plain.outputBytes);
     assert(decodeNativeTexture(b,plain,base));
-    assert(planGeneratedMips(l.plan,reference)&&nativeTextureGeneratedMips(l.plan));
+    assert(planGeneratedMips(l.plan,reference,0,weight)&&nativeTextureGeneratedMips(l.plan));
     l.bytes.assign(l.plan.outputBytes,0xCD);
     assert(decodeNativeTexture(b,l.plan,l.bytes));
     // The base level is the one a plain decode writes.
@@ -142,6 +142,69 @@ void testedCoverage(){
     // Untested (reference 0): the plain average, 0.25 * 255 everywhere from level 2.
     const auto plain=make(b,0);
     for(unsigned y=0;y<16;++y)for(unsigned x=0;x<16;++x)assert(plain.bytes[plain.offset[2]+picaTexel(x,y,16)*2]==64);
+}
+// GX IA4 (8x4 blocks of alpha nibble, intensity nibble), stored as LA4.
+template<class A> std::vector<u8> ia4(unsigned w,unsigned h,A alpha){
+    auto b=header(2,w,h,std::size_t(w)*h);
+    for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x)b[32+((y/4)*(w/8)+x/8)*32+(y%4)*8+x%8]=u8(alpha(x,y)<<4|((x+y)&15));
+    return b;
+}
+unsigned alphaAt(const Levels& l,unsigned level,unsigned x,unsigned y){
+    const bool four=l.plan.format==NativeTextureFormat::la4;
+    const unsigned v=l.bytes[l.offset[level]+picaTexel(x,y,l.plan.width>>level)*(four?1:2)];
+    return four?(v&15)*17:v;
+}
+struct Light {double passing,light;};
+Light lightOf(const Levels& l,unsigned level,unsigned reference){
+    const unsigned w=l.plan.width>>level,h=l.plan.height>>level;double on=0,sum=0;
+    for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){const unsigned a=alphaAt(l,level,x,y);if(a>=reference){++on;sum+=a;}}
+    return {on/(w*h),sum/(w*h)};
+}
+void lowReferences(){
+    // Tests far below one half, in both alpha depths: the fraction that
+    // passes stays, whatever side of the test 4-bit rounding would choose
+    // (every level of an IA4 image tested at 1 was empty until 2026-12-21).
+    const auto disc=[](unsigned x,unsigned y){const double d=std::hypot(x-31.5,y-31.5);return d>22?0.0:d<14?1.0:(22-d)/8;};
+    const auto eight=ia8(64,64,[&](unsigned x,unsigned y){return unsigned(255*disc(x,y));});
+    const auto four=ia4(64,64,[&](unsigned x,unsigned y){return unsigned(15*disc(x,y));});
+    unsigned checked=0;
+    for(const auto* image:{&eight,&four})for(unsigned reference:{1u,2u,10u,32u,50u,76u,80u,95u,128u,129u,200u,255u}){
+        const auto l=make(*image,u8(reference));const auto base=lightOf(l,0,reference);
+        for(unsigned n=1;n<l.plan.mipCount;++n){
+            // Within what the ordered share of equal alphas can miss.
+            const auto level=lightOf(l,n,reference);
+            assert(std::fabs(level.passing-base.passing)<.02+1./((64>>n)*(64>>n)));++checked;
+        }
+    }
+    std::printf("low references: %u levels keep the passing fraction in LA8 and LA4\n",checked);
+}
+void blendedLight(){
+    // A tested image whose alpha also weighs a blend: the same texels pass and
+    // together they give the base level's light. Without `weight` the scale to
+    // the reference takes most of it.
+    const auto glow=ia8(64,64,[](unsigned x,unsigned y){const double d=std::hypot(x-31.5,y-31.5)/30;return d>1?0u:unsigned(255*(1-d)*(1-d));});
+    const auto posts=ia8(64,64,[](unsigned x,unsigned){return x%4==0?255u:x%4==1?60u:0u;});
+    double least=1,most=1,plainLeast=1;
+    for(const auto* image:{&glow,&posts})for(unsigned reference:{10u,32u,50u,128u}){
+        const auto kept=make(*image,u8(reference),true),scaled=make(*image,u8(reference));
+        assert(kept.plan.mipAlphaWeight&&!scaled.plan.mipAlphaWeight&&!(kept.plan==scaled.plan));
+        const auto base=lightOf(kept,0,reference);
+        for(unsigned n=1;n<kept.plan.mipCount;++n){
+            const auto a=lightOf(kept,n,reference),b=lightOf(scaled,n,reference);
+            assert(std::fabs(a.passing-b.passing)<1e-9);
+            least=std::min(least,a.light/base.light);most=std::max(most,a.light/base.light);plainLeast=std::min(plainLeast,b.light/base.light);
+            for(unsigned y=0;y<(64u>>n);++y)for(unsigned x=0;x<(64u>>n);++x)
+                assert((alphaAt(kept,n,x,y)>=reference)==(alphaAt(scaled,n,x,y)>=reference)&&(alphaAt(kept,n,x,y)>=reference||alphaAt(kept,n,x,y)==alphaAt(scaled,n,x,y)));
+        }
+    }
+    std::printf("blended light: %.2f to %.2f of the base level kept, down to %.2f with coverage alone\n",least,most,plainLeast);
+    assert(plainLeast<.5&&least>.93&&most<1.03);
+    // A flat alpha has no gradient to stretch: every passing texel gets the mean.
+    const auto flat=ia8(32,32,[](unsigned,unsigned){return 180u;});
+    const auto l=make(flat,50,true);
+    for(unsigned n=1;n<l.plan.mipCount;++n)assert(alphaAt(l,n,1,1)==180);
+    // Without a test there is nothing to keep apart from the average.
+    assert(make(glow,0,true).plan==make(glow,0).plan&&make(glow,0,true).bytes==make(glow,0).bytes);
 }
 void orderedAlphaPositions(){
     // Once each 4x4 footprint contains five opaque base texels, all averaged
@@ -238,7 +301,7 @@ void chainReadShort(){
     // The game's own sampler reads level 0 only, whatever the filter.
     assert(gxLastLevelRead(5,0)==0&&gxLastLevelRead(1,1)==0&&gxLastLevelRead(0,0)==0&&gxLastLevelRead(5,1)==1);
     NativeTexturePlan plain;assert(inspectNativeTexture(b,plain,false,false,true)&&plain.originalMipCount==2);
-    // Alpha 24: the levels continue the chain from the yellow level 1.
+    // The levels continue the chain from the yellow level 1.
     auto old=plain;assert(planGeneratedMips(old,0)&&old.mipKept==0&&nativeTextureLevelsFrom(old)==1);
     // Now: from level 0, the last level read (keep 1); a chain read to its end
     // (keep 2 of 2) is planned exactly as before.
@@ -351,6 +414,6 @@ void registerRules(){
 }
 }
 int main(){
-    colourLevels();fenceCoverage();testedCoverage();orderedAlphaPositions();authoredChains();chainReadShort();refusals();registerRules();
+    colourLevels();fenceCoverage();testedCoverage();lowReferences();blendedLight();orderedAlphaPositions();authoredChains();chainReadShort();refusals();registerRules();
     std::printf("world mips: all checks passed\n");
 }

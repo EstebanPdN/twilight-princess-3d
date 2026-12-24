@@ -143,16 +143,25 @@ bool transformVertex(const VertexTransformPlan& p,const DecodedVertex& v,Transfo
     // Only the requested coordinates, in increasing order (the failure order).
     for(unsigned bits=p.mask;bits;bits&=bits-1){
         const unsigned i=unsigned(std::countr_zero(bits));
-        const auto& t=p.texgen[i];if(!source(v,t.row,input,error))return false;
+        const auto& t=p.texgen[i];
+        // Position texgens often select the very same matrix as the
+        // camera-space position (both screen projectors on Phantom Zant).
+        // Reuse the three products already checked above. Per-vertex
+        // selectors override the register, including on skinned meshes.
+        // The base coordinate, its normalization and post transform are
+        // still independent for every unit. Never reuse scratch input:
+        // a normal or an earlier texgen may have overwritten it.
+        const unsigned selected=v.present&(1u<<(GX_VA_TEX0MTXIDX+i))?v.matrix[1+i]:t.matrix;
+        const bool shared=t.row==0&&selected==position;
+        if(!shared&&!source(v,t.row,input,error))return false;
         float temp[4]{0,0,1,1};
-        if(t.type==2||t.type==3){temp[0]=input[0];temp[1]=input[1];}
+        if(shared){
+            temp[0]=value.viewPosition[0];temp[1]=value.viewPosition[1];
+            if(t.projection)temp[2]=value.viewPosition[2];
+        }else if(t.type==2||t.type==3){temp[0]=input[0];temp[1]=input[1];}
         else{
-            unsigned selected;
-            if(v.present&(1u<<(GX_VA_TEX0MTXIDX+i)))selected=v.matrix[1+i];
-            else{
-                if(t.matrix==VertexTransformPlan::missingIndex)return fail(VertexTransformError::missingState,error);
-                selected=t.matrix;
-            }
+            if(!(v.present&(1u<<(GX_VA_TEX0MTXIDX+i)))&&selected==VertexTransformPlan::missingIndex)
+                return fail(VertexTransformError::missingState,error);
             if(selected>60||selected%3)return fail(VertexTransformError::matrixIndex,error);
             if(selected==60){for(unsigned c=0;c<3;++c)temp[c]=input[c];}
             else if(!(t.projection?product<3,4>(r,4*selected,input,temp,error,p.matrices[selected/3]):

@@ -1,6 +1,9 @@
 #pragma once
 
 #include "story_chapter_proof.hpp"
+#if defined(DUSK_GAME_DIAGNOSTICS)
+#include "story_step_ticks.hpp"
+#endif
 #include "frame_telemetry.hpp"
 #include <array>
 #include "d/actor/d_a_alink.h"
@@ -109,6 +112,10 @@ inline AeralfosControl aeralfosControl(const Step& step, daAlink_c& link) {
     return {AeralfosInput::draw};
 }
 
+inline int storyRoom(const Step& step) {
+    return leadsLink(step) ? dComIfGp_getStartStageRoomNo() : dComIfGp_roomControl_getStayNo();
+}
+
 struct ChapterWatch {
     const Step* step{};
     unsigned scene{};
@@ -118,20 +125,26 @@ struct ChapterWatch {
     fpc_ProcID observedActor{fpcM_ERROR_PROCESS_ID_e};
     fpc_ProcID aeralfosFinishingActor{fpcM_ERROR_PROCESS_ID_e};
     std::array<int, 7> previousDuelState{{-1}};
+    unsigned eventTicks{};
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    unsigned rideTick{},previousRideState{~0u};
+#endif
 
     bool observe(const Step& expected, std::uint64_t duelTracePicture = 0) {
         const auto goal = expected.chapter.goal;
         if (goal <= ChapterGoal::exit) return false;
-        const Place here{dComIfGp_getStartStageName(), dComIfGp_roomControl_getStayNo(),
+        const Place here{dComIfGp_getStartStageName(), storyRoom(expected),
             dComIfGp_getStartStagePoint(), dComIfGp_getStartStageLayer()};
         auto* play = fpcM_SearchByName(fpcNm_PLAY_SCENE_e);
         auto* link = static_cast<daAlink_c*>(dComIfGp_getLinkPlayer());
-        if (!play || !link || bool(link->checkWolf()) != expected.wolf) return false;
+        if (!play || !link) return false;
         const auto sceneId = fpcM_GetID(play);
+        // Link may change form in the middle of his scene (demo22_01).
+        const bool watching = step == &expected && scene == sceneId;
+        if (!watching && bool(link->checkWolf()) != expected.wolf) return false;
         if (!matches(expected.start, here) &&
-            !(inIntroEndRoom(expected, here) && step == &expected &&
-              scene == sceneId && proof.evidence.demoTicks >= 7)) return false;
-        if (step != &expected || scene != sceneId) {
+            !(inIntroEndRoom(expected, here) && watching && proof.evidence.demoTicks >= 7)) return false;
+        if (!watching) {
             *this = {};
             step = &expected;
             scene = sceneId;
@@ -161,12 +174,34 @@ struct ChapterWatch {
             if (eventRunning) {
                 const char* name = dComIfGp_getPEvtManager()->getRunEventName();
                 sample.demoActive = name && std::string_view(expected.chapter.subject) == name;
+#if defined(DUSK_GAME_DIAGNOSTICS)
+                // Zant directs his own end, in an event without a name.
+                sample.demoActive |= acted(expected);
+#endif
                 // The package clock also advances while a message suspends
                 // JStudio. The retail director uses this clock for timeline waits.
-                if (sample.demoActive && dDemo_c::m_object) sample.timelineFrame = dDemo_c::getFrameNoMsg();
+                if (sample.demoActive && !expected.chapter.timeline) sample.timelineFrame = ++eventTicks;
+                else if (sample.demoActive && dDemo_c::m_object) sample.timelineFrame = dDemo_c::getFrameNoMsg();
             }
         } else if (goal == ChapterGoal::ability) {
             sample.abilityActive = !eventRunning && usingChapterAbility(expected.chapter.ability, *link);
+#if defined(DUSK_GAME_DIAGNOSTICS)
+            if(expected.chapter.ability==Ability::horse){
+                const auto* horse=dComIfGp_getHorseActor();
+                const bool riding=link->checkHorseRide();
+                const bool moving=horse && std::abs(horse->speedF)>1.0f;
+                const unsigned state=unsigned(horse!=nullptr)|(unsigned(riding)<<1)|
+                                     (unsigned(moving)<<2)|(unsigned(eventRunning)<<3);
+                ++rideTick;
+                if(state!=previousRideState){
+                    previousRideState=state;
+                    OSReport("DLRIDE %u %u %u %u %u %u %d %.3f\n",rideTick,
+                             unsigned(horse!=nullptr),unsigned(riding),unsigned(moving),
+                             unsigned(eventRunning),unsigned(sample.abilityActive),int(link->mProcID),
+                             horse?double(horse->speedF):0.);
+                }
+            }
+#endif
         } else if (subjectProfile >= 0) {
             struct Search {
                 int profile, room;

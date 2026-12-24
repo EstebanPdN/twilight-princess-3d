@@ -5,6 +5,7 @@ extern "C" {
 #include <c3d/texenv.h>
 }
 #include <cassert>
+#include <cstring>
 namespace dusk::native {
 namespace {
 GPU_TEVSRC source(gx::MaterialSource s){
@@ -92,18 +93,47 @@ void applyPreparedPicaMaterial(const PreparedPicaMaterial& p){
     if(p.bufferUpdateAlpha)C3D_TexEnvBufUpdate(C3D_Alpha,p.bufferUpdateAlpha);
     C3D_TexEnvBufColor(p.bufferColor);
 }
-void applyPicaMaterial(const gx::PicaMaterialPlan& p){
-    assert(p.stageCount>0&&p.stageCount<=6);
-    for(unsigned i=0;i<6;++i)C3D_TexEnvInit(C3D_GetTexEnv(i));
+namespace {
+void applyBuffer(const gx::PicaMaterialPlan& p){
     C3D_TexEnvBufUpdate(C3D_Both,0);
     if(p.bufferUpdateRgb)C3D_TexEnvBufUpdate(C3D_RGB,p.bufferUpdateRgb);
     if(p.bufferUpdateAlpha)C3D_TexEnvBufUpdate(C3D_Alpha,p.bufferUpdateAlpha);
     const auto& b=p.bufferConstant;C3D_TexEnvBufColor(u32(b[0])|(u32(b[1])<<8)|(u32(b[2])<<16)|(u32(b[3])<<24));
-    for(unsigned i=0;i<p.stageCount;++i){
-        auto* env=C3D_GetTexEnv(i);const auto& stage=p.stages[i];
-        channel(env,C3D_RGB,stage.rgb);channel(env,C3D_Alpha,stage.alpha);
-        C3D_TexEnvColor(env,u32(stage.constant[0])|(u32(stage.constant[1])<<8)|(u32(stage.constant[2])<<16)|(u32(stage.constant[3])<<24));
+}
+void programStage(unsigned i,const gx::PicaMaterialPlan& p){
+    auto* env=C3D_GetTexEnv(i);
+    C3D_TexEnvInit(env);
+    if(i>=p.stageCount)return;
+    const auto& stage=p.stages[i];
+    channel(env,C3D_RGB,stage.rgb);channel(env,C3D_Alpha,stage.alpha);
+    C3D_TexEnvColor(env,u32(stage.constant[0])|(u32(stage.constant[1])<<8)|(u32(stage.constant[2])<<16)|(u32(stage.constant[3])<<24));
+}
+}
+void applyPicaMaterial(const gx::PicaMaterialPlan& p){
+    assert(p.stageCount>0&&p.stageCount<=6);
+    applyBuffer(p);
+    for(unsigned i=0;i<6;++i)programStage(i,p);
+}
+unsigned applyPicaMaterialChanges(const gx::PicaMaterialPlan& before,const gx::PicaMaterialPlan& p){
+    assert(p.stageCount>0&&p.stageCount<=6&&before.stageCount>0&&before.stageCount<=6);
+    applyBuffer(p);
+    unsigned dirty=0;
+    // GetTexEnv marks a stage dirty even if it was only read. Compare
+    // our immutable plans first. A missing stage is the identity, even
+    // when the storage past the active count still holds an old plan.
+    for(unsigned i=0;i<p.stageCount||i<before.stageCount;++i){
+        if(i<before.stageCount&&i<p.stageCount&&
+           !std::memcmp(&before.stages[i],&p.stages[i],sizeof(p.stages[i])))continue;
+        programStage(i,p);
+        ++dirty;
     }
+    return dirty;
+}
+bool verifyPicaMaterialStages(const gx::PicaMaterialPlan& p){
+    const auto full=preparePicaMaterial(p);
+    bool equal=true;
+    for(unsigned i=0;i<6;++i)equal&=!std::memcmp(&full.stages[i],C3D_GetTexEnv(i),sizeof(C3D_TexEnv));
+    return equal;
 }
 void applyPicaTev(const gx::PicaTevPlan& original){
     gx::PicaMaterialPlan p{};p.stageCount=original.count;

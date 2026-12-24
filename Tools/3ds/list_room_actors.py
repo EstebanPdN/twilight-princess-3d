@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """List placed actors, chests, triggers and doors to plan physical room tests.
 
-Reads placement metadata from the owner's disc. Common records appear once,
+Reads placement metadata from your disc. Common records appear once,
 even if several layers use them. Spawns created by events or other actors
 must be identified during play.
 """

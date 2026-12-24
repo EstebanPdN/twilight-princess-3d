@@ -3,7 +3,6 @@
 #include "gx_resident_cull.hpp"
 #include "model_lod_store.hpp"
 #include <cstring>
-#include <numeric>
 
 namespace dusk::native::gx::spring_visibility {
 
@@ -73,6 +72,34 @@ inline bool view(std::span<const Uniform> uniforms, unsigned row, const Point& e
     return true;
 }
 
+// Build an enclosure for both actual projection rows. The GPU rotates
+// the screen, so stereo changes clip Y. Reusing the current position
+// palette in both views avoids any assumption about how far the object
+// is from the convergence plane. Include the second product's roundoff
+// even when the two ideal projections almost coincide.
+inline bool pairView(std::span<const Uniform> uniforms,unsigned row,const Point& extent,
+                     float separation,float convergence,View& out){
+    if(!view(uniforms,row,extent,out))return false;
+    if(!std::isfinite(separation)||!std::isfinite(convergence)||separation<0||convergence<0)return false;
+    if(!separation)return true;
+    const auto& y=uniforms[7];
+    const auto& w=uniforms[9];
+    const stereo::Row divisor{w[0],w[1],w[2],w[3]};
+    if(!stereo::perspective(divisor))return true;
+    const auto left=stereo::leftRow({y[0],y[1],y[2],y[3]},divisor,separation,convergence);
+    std::array<Uniform,10> other{};
+    std::copy_n(uniforms.data()+row,3,other.begin());
+    other[7]={left.x,left.y,left.z,left.w};
+    View shifted;
+    if(!view(other,0,extent,shifted))return false;
+    Uniform change;
+    for(unsigned i=0;i<4;++i)change[i]=std::fabs(shifted.clip[1][i]-out.clip[1][i]);
+    const float reach=dot(change,extent)+shifted.error[1];
+    if(!std::isfinite(reach))return false;
+    out.error[1]=std::max(out.error[1],reach);
+    return true;
+}
+
 struct Envelope {
     Rows reference;
     Uniform radius;
@@ -132,63 +159,6 @@ inline constexpr unsigned maxVertices = [] {
 }();
 // The last batch is the cliff, not a leaf or plant material.
 inline constexpr unsigned foliageBatchCount = std::size(batches)-1;
-inline constexpr unsigned maxFoliageIndices = [] {
-    unsigned n = 0;
-    for (unsigned i = 0; i < foliageBatchCount; ++i) n = std::max(n, batches[i].indices);
-    return n;
-}();
-struct FoliageScratch {
-    std::array<Point, maxVertices> positions;
-    std::array<std::uint16_t, maxVertices> parent, order;
-    std::array<std::uint8_t, maxVertices> retention;
-    std::array<std::uint16_t, maxFoliageIndices> indices;
-};
-
-// Weld split UV/normal vertices, then retain every third connected patch in
-// authored order. The density is fixed, so walking or turning cannot pop a
-// patch in or out. The caller retains this index list for all draw routes.
-inline unsigned thinFoliage(std::span<const std::uint16_t> source, const void* records,
-                            unsigned vertices, FoliageScratch& scratch) {
-    if (!vertices || vertices > maxVertices || source.size() > maxFoliageIndices || source.size()%3) return 0;
-    for (unsigned i = 0; i < vertices; ++i) {
-        auto& p = scratch.positions[i];
-        std::memcpy(p.data(), static_cast<const std::uint8_t*>(records)+32*i, sizeof(p));
-        for (float v : p) if (!std::isfinite(v)) return 0;
-    }
-    std::iota(scratch.parent.begin(), scratch.parent.begin()+vertices, std::uint16_t{0});
-    std::iota(scratch.order.begin(), scratch.order.begin()+vertices, std::uint16_t{0});
-    std::fill_n(scratch.retention.begin(), vertices, 0);
-    auto root = [&](unsigned vertex) {
-        while (scratch.parent[vertex] != vertex)
-            vertex = scratch.parent[vertex] = scratch.parent[scratch.parent[vertex]];
-        return vertex;
-    };
-    std::sort(scratch.order.begin(), scratch.order.begin()+vertices, [&](unsigned a, unsigned b) {
-        return scratch.positions[a] < scratch.positions[b];
-    });
-    for (unsigned i = 1; i < vertices; ++i) {
-        const auto a = scratch.order[i-1], b = scratch.order[i];
-        if (scratch.positions[a] == scratch.positions[b]) scratch.parent[root(b)] = root(a);
-    }
-    for (unsigned i = 0; i < source.size(); i += 3) {
-        const auto a=source[i], b=source[i+1], c=source[i+2];
-        if (a>=vertices || b>=vertices || c>=vertices) return 0;
-        const auto component = root(a);
-        scratch.parent[root(b)] = component;
-        scratch.parent[root(c)] = component;
-    }
-    unsigned patches = 0, kept = 0;
-    for (unsigned i = 0; i < source.size(); i += 3) {
-        auto& retention = scratch.retention[root(source[i])];
-        if (!retention) retention = patches++%3==0 ? 1 : 2;
-        if (retention==1) {
-            std::copy_n(source.data()+i, 3, scratch.indices.data()+kept);
-            kept += 3;
-        }
-    }
-    return kept;
-}
-
 // Only the cliff is single-sided. Leaves need four outcode bits per vertex.
 inline constexpr unsigned cliffVertices = 826;
 struct Scratch {

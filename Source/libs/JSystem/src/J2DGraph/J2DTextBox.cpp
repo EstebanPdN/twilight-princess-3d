@@ -1,4 +1,5 @@
 #include "JSystem/JSystem.h" // IWYU pragma: keep
+#include "helpers/native_gx_free.h"
 
 #include "JSystem/J2DGraph/J2DTextBox.h"
 #include "JSystem/J2DGraph/J2DPrint.h"
@@ -265,20 +266,20 @@ void J2DTextBox::draw(f32 posX, f32 posY) {
         print.setFontSize(mFontSizeX, mFontSizeY);
         makeMatrix(posX, posY, 0.0f, 0.0f);
 
-        GXLoadPosMtxImm(mPositionMtx, GX_PNMTX0);
-        GXSetCurrentMtx(0);
-        GXSetNumIndStages(0);
+        DUSK_GX_PORT(GXLoadPosMtxImm(mPositionMtx, GX_PNMTX0), dnport::position(mPositionMtx));
+        DUSK_GX_ONLY(GXSetCurrentMtx(0));
+        DUSK_GX_ONLY(GXSetNumIndStages(0));
         for (int i = 0; i < 16; i++) {
-            GXSetTevDirect((GXTevStageID)i);
+            DUSK_GX_ONLY(GXSetTevDirect((GXTevStageID)i));
         }
-        GXSetNumTexGens(1);
-        GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, 60);
+        DUSK_GX_ONLY(GXSetNumTexGens(1));
+        DUSK_GX_ONLY(GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, 60));
 
         if (mStringPtr != NULL) {
             print.print(0.0f, 0.0f, mAlpha, "%s", mStringPtr);
         }
         MTXIdentity(m);
-        GXLoadPosMtxImm(m, 0);
+        DUSK_GX_PORT(GXLoadPosMtxImm(m, 0), dnport::position(m));
     }
 }
 
@@ -291,21 +292,21 @@ void J2DTextBox::draw(f32 posX, f32 posY, f32 param_2, J2DTextBoxHBinding hBind)
         print.setFontSize(mFontSizeX, mFontSizeY);
         makeMatrix(posX, posY, 0.0f, 0.0f);
 
-        GXLoadPosMtxImm(mPositionMtx, GX_PNMTX0);
-        GXSetCurrentMtx(0);
-        GXSetNumIndStages(0);
+        DUSK_GX_PORT(GXLoadPosMtxImm(mPositionMtx, GX_PNMTX0), dnport::position(mPositionMtx));
+        DUSK_GX_ONLY(GXSetCurrentMtx(0));
+        DUSK_GX_ONLY(GXSetNumIndStages(0));
         for (int i = 0; i < 16; i++) {
-            GXSetTevDirect((GXTevStageID)i);
+            DUSK_GX_ONLY(GXSetTevDirect((GXTevStageID)i));
         }
-        GXSetNumTexGens(1);
-        GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, 60);
+        DUSK_GX_ONLY(GXSetNumTexGens(1));
+        DUSK_GX_ONLY(GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, 60));
 
         if (mStringPtr != NULL) {
             print.printReturn(mStringPtr, param_2, 0.0f, hBind, VBIND_TOP, 0.0f, -mFontSizeY,
                               mAlpha);
         }
         MTXIdentity(m);
-        GXLoadPosMtxImm(m, 0);
+        DUSK_GX_PORT(GXLoadPosMtxImm(m, 0), dnport::position(m));
     }
 }
 
@@ -345,9 +346,6 @@ s32 J2DTextBox::setString(s16 length, char const* string, ...) {
     va_list args;
     va_start(args, string);
 
-    JKR_DELETE_ARRAY(mStringPtr);
-    mStringPtr = NULL;
-
     u32 len = strlen(string);
     u16 stringLen = length;
 
@@ -358,11 +356,18 @@ s32 J2DTextBox::setString(s16 length, char const* string, ...) {
         stringLen = len + 1;
     }
 
-    mStringLength = 0;
+    // A buffer of that size already is written again (the text screens that
+    // d_msg_scrn_keep.cpp keeps have theirs).
+    if (mStringPtr == NULL || stringLen != mStringLength) {
+        JKR_DELETE_ARRAY(mStringPtr);
+        mStringPtr = NULL;
 
-    if (stringLen != 0) {
-        mStringPtr = JKR_NEW_ARRAY(char, stringLen);
+        if (stringLen != 0) {
+            mStringPtr = JKR_NEW_ARRAY(char, stringLen);
+        }
     }
+
+    mStringLength = 0;
 
     if (mStringPtr != NULL) {
         strncpy(mStringPtr, string, stringLen - 1);
@@ -404,13 +409,13 @@ void J2DTextBox::drawSelf(f32 param_0, f32 param_1, Mtx* p_mtx) {
     print.setFontSize(mFontSizeX, mFontSizeY);
     MTXConcat(*p_mtx, mGlobalMtx, m);
 
-    GXLoadPosMtxImm(m, GX_PNMTX0);
-    GXSetNumIndStages(0);
+    DUSK_GX_PORT(GXLoadPosMtxImm(m, GX_PNMTX0), dnport::position(m));
+    DUSK_GX_ONLY(GXSetNumIndStages(0));
     for (int i = 0; i < 16; i++) {
-        GXSetTevDirect((GXTevStageID)i);
+        DUSK_GX_ONLY(GXSetTevDirect((GXTevStageID)i));
     }
-    GXSetNumTexGens(1);
-    GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, 60);
+    DUSK_GX_ONLY(GXSetNumTexGens(1));
+    DUSK_GX_ONLY(GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, 60));
 
     print.locate(param_0 + mBounds.i.x, param_1 + mBounds.i.y);
     if (mStringPtr != NULL) {

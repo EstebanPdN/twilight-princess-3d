@@ -79,7 +79,39 @@ def _smdh(data, short_title=SHORT_TITLE, long_title=LONG_TITLE):
             'new3ds_exclusive': True}
 
 
-def _ncch(data, smdh, version=VERSION):
+def _romfs(data, expected):
+    """Check the IVFC hash tree the console reads through, then every file against `expected`."""
+    _require(data[:4] == b'IVFC' and _number(data, 4, 4) == 0x10000, 'RomFS: incorrect header')
+    master_size = _number(data, 8, 4)
+    sizes = [_number(data, at, 8) for at in (0x14, 0x2C, 0x44)]
+    blocks = [1 << _number(data, at, 4) for at in (0x1C, 0x34, 0x4C)]
+    _require(blocks == [4096] * 3, 'RomFS: unexpected hash block size')
+    up = lambda value: (value + 4095) & ~4095
+    body = up(0x60 + master_size)
+    first = up(body + sizes[2])
+    levels = [_part(data, at, size, 'RomFS level') for at, size in zip((first, first + up(sizes[0]), body), sizes)]
+    hashes = _part(data, 0x60, master_size, 'RomFS master hashes')
+    for number, level in enumerate(levels, 1):
+        found = b''.join(_sha(level[at:at + 4096].ljust(4096, b'\0')) for at in range(0, len(level), 4096))
+        _require(found == hashes[:len(found)] and not any(hashes[len(found):]), f'RomFS: level {number} SHA-256 mismatch')
+        hashes = level
+    body = levels[2]
+    table, length, start = (_number(body, at, 4) for at in (0x1C, 0x20, 0x24))
+    entries = _part(body, table, length, 'RomFS file table')
+    files, at = {}, 0
+    while at < len(entries):
+        offset, size, width = _number(entries, at + 8, 8), _number(entries, at + 16, 8), _number(entries, at + 28, 4)
+        name = _part(entries, at + 32, width, 'RomFS name').decode('utf-16le')
+        _require(name not in files, 'RomFS: repeated name')
+        files[name] = _part(body, start + offset, size, 'RomFS file')
+        at += 32 + ((width + 3) & ~3)
+    _require(files.keys() == expected.keys(), 'RomFS: unexpected file list')
+    for name, content in expected.items():
+        _require(files[name] == content, f'RomFS: {name} differs')
+    return {'files': len(files), 'bytes': sum(map(len, files.values()))}
+
+
+def _ncch(data, smdh, version=VERSION, romfs=None):
     _part(data, 0, 0x200, 'NCCH header')
     _require(data[0x100:0x104] == b'NCCH', 'NCCH: incorrect magic')
     _require(_number(data, 0x112, 2) == 2, 'NCCH: expected format version 2')
@@ -87,12 +119,23 @@ def _ncch(data, smdh, version=VERSION):
     unit = 512
     _require(_number(data, 0x104, 4) * unit == len(data), 'NCCH: declared size mismatch')
     _require(data[0x18F] & 4, 'NCCH: encrypted content is unsupported')
-    _require(data[0x18F] & 2, 'NCCH: NoMountRomFs flag missing')
-    _require(data[0x18D] & 3 == 2, 'NCCH: expected executable without RomFS')
+    if romfs:
+        _require(not data[0x18F] & 2 and data[0x18D] & 3 == 3, 'NCCH: expected executable with RomFS')
+    else:
+        _require(data[0x18F] & 2, 'NCCH: NoMountRomFs flag missing')
+        _require(data[0x18D] & 3 == 2, 'NCCH: expected executable without RomFS')
     for offset, label in [(0x108, 'partition'), (0x118, 'program')]:
         _require(_number(data, offset, 8) == TITLE_ID, f'NCCH: {label} TitleID mismatch')
-    _require(not any(data[0x1B0:0x1BC]) and not any(data[0x1E0:0x200]),
-             'NCCH: diagnostic package must have no RomFS')
+    carried = None
+    if romfs:
+        offset, size, header = (_number(data, at, 4) * unit for at in (0x1B0, 0x1B4, 0x1B8))
+        image = _part(data, offset, size, 'NCCH RomFS')
+        _require(header, 'NCCH: RomFS hash region missing')
+        _hash(_part(image, 0, header, 'RomFS header'), data[0x1E0:0x200], 'RomFS header')
+        carried = _romfs(image, romfs)
+    else:
+        _require(not any(data[0x1B0:0x1BC]) and not any(data[0x1E0:0x200]),
+                 'NCCH: diagnostic package must have no RomFS')
     exhdr_size = _number(data, 0x180, 4)
     _require(exhdr_size == 0x400, 'NCCH: expected 0x400-byte ExHeader')
     exhdr = _part(data, 0x200, exhdr_size, 'ExHeader')
@@ -157,20 +200,22 @@ def _ncch(data, smdh, version=VERSION):
             'exheader_sha256': _sha(exhdr).hex(), 'system_mode_ext': '124MB',
             'cpu_mhz': 804, 'l2_cache': True, 'core2_access': core2_access,
             'ptm_sysm_access': ptm_sysm, 'text_bytes': text_size,
-            'code_compressed': bool(exhdr[0x0D] & 1), 'exefs': entries}
+            'code_compressed': bool(exhdr[0x0D] & 1), 'exefs': entries,
+            **({'romfs_present': True, 'romfs': carried} if carried else {})}
 
 
 def verify(cia: Path, cxi: Path, smdh: Path, *, iteration: int = 1,
-           short_title=None, long_title=LONG_TITLE) -> dict:
+           short_title=None, long_title=LONG_TITLE, romfs=None) -> dict:
     """Raise ValueError on a malformed/mismatched package; return JSON-safe evidence.
 
     A pass checks bytes and profile only. It does not validate signatures,
     installation, CPU execution, full code decompression, or physical hardware.
+    `romfs` maps names to the exact bytes of the files the package must carry; without it a RomFS is refused.
     """
-    _require(isinstance(iteration, int) and 1 <= iteration <= 1023, 'Diagnostic iteration must be 1..1023 (16-bit title version)')
+    _require(isinstance(iteration, int) and 1 <= iteration <= 0xFFFF, 'The title version is 1..65535 (v1.0 is 1024)')
     cia_data, cxi_data, icon_data = (Path(path).read_bytes() for path in (cia, cxi, smdh))
     smdh_result = _smdh(icon_data, short_title or f'Dusklight Diagnostic 0.{iteration}', long_title)
-    ncch_result = _ncch(cxi_data, icon_data, iteration)
+    ncch_result = _ncch(cxi_data, icon_data, iteration, romfs)
     _part(cia_data, 0, 0x2020, 'CIA header')
     _require(_number(cia_data, 0, 4) == 0x2020, 'CIA: incorrect header size')
     _require(_number(cia_data, 4, 4) == 0, 'CIA: unexpected container type/version')

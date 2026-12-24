@@ -66,6 +66,9 @@ struct JPAEmitterWorkData {
     /* 0x210 */ u32 mPrjType;
     /* 0x214 */ s16 mClrKeyFrame;
     /* 0x216 */ u8 mDrawCount;
+#if defined(DUSK_TARGET_3DS)
+    bool mNativeNoSteps; // a tick that draws nothing (JPAResource::calc_p)
+#endif
 };
 
 /**
@@ -97,6 +100,9 @@ enum {
     JPAEmtrStts_RateStepEmit = 0x20,
     JPAEmtrStts_Immortal = 0x40,
     JPAEmtrStts_Delete = 0x100,
+#if defined(DUSK_TARGET_3DS)
+    JPAEmtrStts_NativeStepsOwed = 0x40000000, // its last calc left steps out (JPAResource::calc_p)
+#endif
 };
 
 /**
@@ -252,6 +258,11 @@ public:
     /* 0x52 */ s16 mLifeTime;
     /* 0x54 */ u16 mVolumeSize;
     /* 0x56 */ u8 mRateStep;
+#if defined(DUSK_TARGET_3DS)
+    // The drawing's (JPANative.h Twin), for base and child particles: bits 0
+    // and 1 whether the next new one is left out, 2 and 3 whether they count.
+    /* 0x57 */ u8 mTwins;
+#endif
     /* 0x58 */ JSULink<JPABaseEmitter> mLink;
     /* 0x68 */ Mtx mGlobalRot;
     /* 0x98 */ JGeometry::TVec3<f32> mGlobalScl;

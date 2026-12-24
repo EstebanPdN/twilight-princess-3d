@@ -248,6 +248,7 @@ static f32 J3DUnit01[] = { 0.0f, 1.0f };
 
 #if defined(DUSK_TARGET_3DS)
 #include "d/d_native_logic.h"
+#include <bit>
 #include <cstring>
 
 // Native New 3DS (logic.txt envelope): the skin matrices from each joint's
@@ -263,6 +264,101 @@ Mtx l_envelopeProduct[kEnvelopeJoints];
 u32 l_envelopeStamp[kEnvelopeJoints];
 u32 l_envelopeGeneration;
 }  // namespace
+
+// logic.txt posework (I-LOGIC-41): the same products and sums. First the products an envelope still
+// lacks, then its sum, so that each loop keeps what it needs in registers. A product is C_MTXConcat
+// with the words of the inverse matrix taken from the model's file as they are read (big-endian).
+static __attribute__((noinline)) void nativeSkinProduct(const Mtx world, const BE(Mtx)& inverse, Mtx out) {
+    const u32* const words = reinterpret_cast<const u32*>(&inverse);
+    // The next joint's matrix, wanted next as a rule.
+    __builtin_prefetch(words + 16);
+    __builtin_prefetch(words + 23);
+    const auto b = [words](unsigned n) { return std::bit_cast<f32>(be32(words[n])); };
+    const f32 b00 = b(0), b01 = b(1), b02 = b(2), b03 = b(3);
+    const f32 b10 = b(4), b11 = b(5), b12 = b(6), b13 = b(7);
+    const f32 b20 = b(8), b21 = b(9), b22 = b(10), b23 = b(11);
+    const auto row = [&](const f32* a, f32* ab) __attribute__((always_inline)) {
+        const f32 a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3];
+        ab[0] = 0 + a2 * b20 + ((a0 * b00) + (a1 * b10));
+        ab[1] = 0 + a2 * b21 + ((a0 * b01) + (a1 * b11));
+        ab[2] = 0 + a2 * b22 + ((a0 * b02) + (a1 * b12));
+        ab[3] = a3 + (a2 * b23 + (a0 * b03 + (a1 * b13)));
+    };
+    row(world[0], out[0]);
+    row(world[1], out[1]);
+    row(world[2], out[2]);
+}
+
+static inline void nativeSkinSum(const BE(u16)* indices, const BE(f32)* weights, int count, f32* out) {
+    f32 m00 = 0.0f, m01 = 0.0f, m02 = 0.0f, m03 = 0.0f;
+    f32 m10 = 0.0f, m11 = 0.0f, m12 = 0.0f, m13 = 0.0f;
+    f32 m20 = 0.0f, m21 = 0.0f, m22 = 0.0f, m23 = 0.0f;
+    do {
+        const f32* const mtx = l_envelopeProduct[static_cast<u16>(*indices++)][0];
+        const f32 weight = *weights++;
+        m00 += mtx[0] * weight;
+        m01 += mtx[1] * weight;
+        m02 += mtx[2] * weight;
+        m03 += mtx[3] * weight;
+        m10 += mtx[4] * weight;
+        m11 += mtx[5] * weight;
+        m12 += mtx[6] * weight;
+        m13 += mtx[7] * weight;
+        m20 += mtx[8] * weight;
+        m21 += mtx[9] * weight;
+        m22 += mtx[10] * weight;
+        m23 += mtx[11] * weight;
+    } while (--count > 0);
+    out[0] = m00;
+    out[1] = m01;
+    out[2] = m02;
+    out[3] = m03;
+    out[4] = m10;
+    out[5] = m11;
+    out[6] = m12;
+    out[7] = m13;
+    out[8] = m20;
+    out[9] = m21;
+    out[10] = m22;
+    out[11] = m23;
+}
+
+static void nativeSkins(J3DMtxBuffer* buffer) {
+    J3DJointTree* const tree = buffer->mJointTree;
+    if (++l_envelopeGeneration == 0) {
+        std::memset(l_envelopeStamp, 0, sizeof(l_envelopeStamp));
+        l_envelopeGeneration = 1;
+    }
+    const u32 generation = l_envelopeGeneration;
+    const int max = tree->getWEvlpMtxNum();
+    const BE(u16)* indices = tree->getWEvlpMixMtxIndex();
+    const BE(f32)* weights = tree->getWEvlpMixWeight();
+    const u8* const scaleFlags = buffer->mpScaleFlagArr;
+    unsigned products = 0;
+    for (int i = 0; i < max; i++) {
+        // An envelope always reads one entry, as in the original.
+        const int mixNum = tree->getWEvlpMixMtxNum(i);
+        const int count = mixNum > 1 ? mixNum : 1;
+        unsigned scale = 1;
+        for (int j = 0; j < count; j++) {
+            const u16 idx = indices[j];
+            scale &= scaleFlags[idx];
+            if (l_envelopeStamp[idx] != generation) {
+                l_envelopeStamp[idx] = generation;
+                nativeSkinProduct(buffer->mpAnmMtx[idx], tree->getInvJointMtx(idx), l_envelopeProduct[idx]);
+                products++;
+            }
+        }
+        nativeSkinSum(indices, weights, count, buffer->mpWeightEvlpMtx[i][0]);
+        buffer->mpEvlpScaleFlagArr[i] = scale;
+        indices += count;
+        weights += count;
+    }
+    dNativeLogic::Census& census = dNativeLogic::census;
+    census.envelopeModels++;
+    census.envelopeEntries += indices - tree->getWEvlpMixMtxIndex();
+    census.envelopeProducts += products;
+}
 
 static void nativeEnvelopeShared(J3DMtxBuffer* buffer) {
     J3DJointTree* tree = buffer->mJointTree;
@@ -351,9 +447,13 @@ void J3DMtxBuffer::calcWeightEnvelopeMtx() {
         calcWeightEnvelopeMtxOriginal();
         return;
     }
-    nativeEnvelopeShared(this);
+    if (DUSK_POSE_WORK && mJointTree->getJointNum() <= kEnvelopeJoints) {
+        nativeSkins(this);
+    } else {
+        nativeEnvelopeShared(this);
+    }
     const int count = mJointTree->getWEvlpMtxNum();
-    if (mode != dNativeLogic::Verify || count > kEnvelopeVerify) {
+    if ((mode != dNativeLogic::Verify && !DUSK_POSE_VERIFY) || count > kEnvelopeVerify) {
         return;
     }
     // Verify: keep the original's matrices, count envelopes that differ.
@@ -362,11 +462,13 @@ void J3DMtxBuffer::calcWeightEnvelopeMtx() {
     calcWeightEnvelopeMtxOriginal();
     dNativeLogic::Census& census = dNativeLogic::census;
     for (int i = 0; i < count; i++) {
+        const bool differs = std::memcmp(l_envelopeVerifyMtx[i], mpWeightEvlpMtx[i], sizeof(Mtx)) != 0 ||
+                             l_envelopeVerifyScale[i] != mpEvlpScaleFlagArr[i];
         census.envelopeChecks++;
-        if (std::memcmp(l_envelopeVerifyMtx[i], mpWeightEvlpMtx[i], sizeof(Mtx)) != 0 ||
-            l_envelopeVerifyScale[i] != mpEvlpScaleFlagArr[i])
-        {
-            census.envelopeMismatches++;
+        census.envelopeMismatches += differs;
+        if (DUSK_POSE_VERIFY) {
+            census.poseChecks++;
+            census.poseMismatches += differs;
         }
     }
 }

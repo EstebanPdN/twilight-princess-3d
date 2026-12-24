@@ -1107,6 +1107,9 @@ int daArrow_c::draw() {
         }
         
         mpModel->getModelData()->getMaterialNodePointer(1)->setTevColor(1, &color);
+#if defined(DUSK_PICA_GAME_DRAW)
+        mpModel->getModelData()->keepNativeValues(); // The blink colour is taken back below.
+#endif
     }
 
     if (field_0x943 != 0) {

@@ -1,30 +1,43 @@
-name: Source or native runtime problem
-description: Report a reproducible build or development problem.
-title: "[Bug] "
+name: Bug report
+description: Report a problem in the game or in the build.
+title: "[Bug]: "
+labels: [bug]
 body:
   - type: input
-    id: commit
+    id: version
     attributes:
-      label: Commit and build profile
-      description: Include game or diagnostic profile and configuration overrides.
+      label: Version
+      description: The release (for example v1.0) or the commit you built.
     validations:
       required: true
-  - type: textarea
-    id: environment
+  - type: dropdown
+    id: console
     attributes:
       label: Environment
-      description: Host OS, SDK/compiler and console model or emulator version.
+      options:
+        - New Nintendo 3DS
+        - New Nintendo 3DS XL
+        - New Nintendo 2DS XL
+        - Emulator
+        - Source build or host tools
     validations:
       required: true
   - type: textarea
     id: reproduction
     attributes:
-      label: Reproduction, expected behavior and actual result
-      description: Include the first relevant sanitized error. Do not attach game data, saves or memory captures.
+      label: Steps to reproduce
+      description: Where you were in the game and what you did. The disc region helps too.
     validations:
       required: true
   - type: textarea
-    id: verification
+    id: result
     attributes:
-      label: Checks performed
-      description: Distinguish host checks, native build, emulator and physical hardware.
+      label: Expected and actual result
+      description: For a source build, add the first compiler or linker error, the SDK versions and the options used.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Pictures or notes
+      description: A photo or a video of the screen helps. Do not attach dumps, game data or saves here; say that you have a dump and it can be shared in private.

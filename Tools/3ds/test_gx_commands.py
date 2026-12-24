@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / 'Diagnostics/implementation-09/commands'
+OUT = ROOT / 'Diagnostics/host/commands'
 
 
 def main():
@@ -23,7 +23,7 @@ def main():
                native/'runtime/gx_vertex_decode.cpp', native/'runtime/gd_native.cpp',
                aurora/'lib/dolphin/gd/GDGeometry.cpp', aurora/'lib/gx/dl.cpp',
                aurora/'lib/gx/attr_fmt.cpp']
-    headers = [native/'runtime/gx_commands.hpp', native/'runtime/gx_batch_cache.hpp', native/'runtime/gx_copy_setup.hpp', native/'runtime/gx_vertex_decode.hpp',
+    headers = [native/'runtime/gx_leaf_index.hpp',native/'runtime/gx_leaf_wire.hpp',native/'runtime/gx_commands.hpp', native/'runtime/gx_batch_cache.hpp', native/'runtime/gx_copy_setup.hpp', native/'runtime/gx_vertex_decode.hpp',
                aurora/'include/aurora/dl.hpp', aurora/'lib/gx/native_dl_support.hpp',
                aurora/'include/dolphin/gd/GDBase.h', aurora/'include/dolphin/gx/GXAurora.h']
     inputs = [*sources, *headers, Path(__file__).resolve()]

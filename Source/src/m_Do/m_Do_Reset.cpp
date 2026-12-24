@@ -18,6 +18,10 @@
 #include <revolution/os.h>
 #endif
 #include "os_report.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "helpers/native_frame.h"
+#include "../../platforms/3ds/native/game_draw_api.hpp"
+#endif
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "dusk/game_mode.hpp"
@@ -28,7 +32,11 @@ static void my_OSCancelAlarmAll() {}
 
 static void destroyVideo() {
     JUTDestroyVideoManager();
+#if defined(DUSK_PICA_GAME_DRAW)
+    dnframe::setDrawDoneCallback(NULL);
+#else
     GXSetDrawDoneCallback(NULL);
+#endif
     VISetBlack(1);
     VIFlush();
     VIWaitForRetrace();
@@ -66,6 +74,10 @@ void mDoRst_reset(int reset, u32 resetCode, int forceMenu) {
     VIWaitForRetrace();
     VIWaitForRetrace();
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    // No GX thread or FIFO: the native engine finishes what it has queued.
+    dusk::pica::game::syncQueued();
+#else
     OSThread* gxThread = GXGetCurrentGXThread();
     s32 enable = OSDisableInterrupts();
 
@@ -78,6 +90,7 @@ void mDoRst_reset(int reset, u32 resetCode, int forceMenu) {
     GXAbortFrame();
     GXDrawDone();
     OSRestoreInterrupts(enable);
+#endif
     destroyVideo();
 
     while (!mDoMemCd_isCardCommNone()) {

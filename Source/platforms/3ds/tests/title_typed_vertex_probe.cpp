@@ -1,5 +1,6 @@
+#include "host_geometry_hint.hpp"
 // Private, read-only compatibility probe. Saves counts only, never model bytes.
-#include "../runtime/disc.hpp"
+#include "../../../../Tools/3ds/disc_image.hpp"
 #include "../runtime/resource_archive.hpp"
 #include <aurora/dl.hpp>
 #include "../runtime/gx_vertex_decode.hpp"
@@ -50,8 +51,8 @@ static Bytes flatten(Span b, const GXVtxDescList* desc, Metrics& stats) {
   assert(!reader.failed()); return out;
 }
 int main(int argc,char** argv) {
-  assert(argc==2); Disc disc; assert(disc.open(argv[1])==DiscStatus::ready);
-  DiscFile file; assert(disc.findFile("/res/Object/Title.arc",file)==DiscFileStatus::ready);
+  assert(argc==2); DiscImage disc; assert(disc.open(argv[1])==DiscImageStatus::ready);
+  DiscImageFile file; assert(disc.findFile("/res/Object/Title.arc",file)==DiscImageFileStatus::ready);
   constexpr size_t budget=32*1024*1024;
   assert(file.size()<=budget); Bytes encoded(file.size());
   assert(disc.readFile(file,0,encoded.data(),encoded.size()));

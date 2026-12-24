@@ -126,4 +126,10 @@ public:
     /* 0x6BC */ bool mDataLoaded;
 };
 
+#if defined(DUSK_TARGET_3DS)
+// Counts the changes of the lists of events that are loaded (dEvent_manager_c::mEventList). While it
+// stands, getEventIdx gives the same answer for the same name, room and archive.
+extern u32 dEvent_listChanges;
+#endif
+
 #endif /* D_EVENT_D_EVENT_MANAGER_H */

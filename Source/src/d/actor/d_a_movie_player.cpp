@@ -5,6 +5,9 @@
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
 #include "helpers/platform_features.h"
+#if defined(DUSK_3DS_TITLE_MOVIE)
+#include "helpers/native_movie.h"
+#endif
 
 // This TU seems to disable inlining entirely, as there are several weak functions that get inlined
 // in other TUs, but not here.
@@ -3208,6 +3211,7 @@ void daMP_AudioDecodeThreadCancel() {
     }
 }
 
+#if !defined(DUSK_3DS_TITLE_MOVIE)  // the GX THP player (the 3DS title movie is helpers/native_movie.h)
 static void daMP_THPGXRestore() {
     GXSetZMode(GX_ENABLE, GX_ALWAYS, GX_DISABLE);
     GXSetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_SET);
@@ -3359,6 +3363,7 @@ static void daMP_THPGXYuv2RgbDraw(u8* y_data, u8* u_data, u8* v_data, s16 x,
     GXDestroyTexObj(&tobj2);
 #endif
 }
+#endif
 
 static u16 daMP_VolumeTable[] = {
     0x0000, 0x0002, 0x0008, 0x0012, 0x0020, 0x0032, 0x0049, 0x0063,
@@ -3998,6 +4003,7 @@ static BOOL daMP_THPPlayerPrepare(s32 frame, s32 flag, s32 audioTrack) {
 	return FALSE;
 }
 
+#if !defined(DUSK_3DS_TITLE_MOVIE)  // the GX THP player (the 3DS title movie is helpers/native_movie.h)
 static void daMP_THPPlayerDrawDone() {
     GXDrawDone();
 
@@ -4011,6 +4017,7 @@ static void daMP_THPPlayerDrawDone() {
         }
     }
 }
+#endif
 
 static BOOL daMP_THPPlayerPlay() {
     if (daMP_ActivePlayer.open != 0 && (daMP_ActivePlayer.state == 1 || daMP_ActivePlayer.state == 4)) {
@@ -4063,6 +4070,7 @@ static int daMP_THPPlayerPause() {
     return 0;
 }
 
+#if !defined(DUSK_3DS_TITLE_MOVIE)  // the GX THP player (the 3DS title movie is helpers/native_movie.h)
 static int daMP_THPPlayerDrawCurrentFrame(const GXRenderModeObj* rmode, u32 x,
                                           u32 y, u32 polygonW, u32 polygonH) {
     s32 frame;
@@ -4085,6 +4093,7 @@ static int daMP_THPPlayerDrawCurrentFrame(const GXRenderModeObj* rmode, u32 x,
 
 	return -1;
 }
+#endif
 
 static int daMP_THPPlayerGetVideoInfo(THPVideoInfo* info) {
     if (daMP_ActivePlayer.open != 0) {
@@ -4167,15 +4176,11 @@ static u32 daMP_DrawPosY;
 static void* daMP_buffer;
 
 static BOOL daMP_ActivePlayer_Init(char const* moviePath) {
-#if defined(DUSK_TARGET_3DS)
-    // No THP playback on 3DS yet: its audio decoder thread cannot start and
-    // the prepare step then waits for it forever (Alpha 1 gate: the title
-    // stalled when it went idle into the demo movie, stage S_MV000). Report a
-    // failed player instead: the scene reads zero remaining movie frames and
-    // carries on, as the original does when a movie cannot be loaded.
-    OSReport("Native movie: %s skipped (THP playback not supported on 3DS)\n", moviePath);
+#if defined(DUSK_3DS_TITLE_MOVIE)
+    return dusk::native::movie::open(moviePath, daMP_VolumeTable);
+#elif defined(DUSK_TARGET_3DS)
     return 0;
-#endif
+#else
     daMP_THPPlayerInit(0);
 
     if (!daMP_THPPlayerOpen(moviePath, 0)) {
@@ -4224,9 +4229,13 @@ static BOOL daMP_ActivePlayer_Init(char const* moviePath) {
     }
 
     return 1;
+#endif
 }
 
 static void daMP_ActivePlayer_Finish() {
+#if defined(DUSK_3DS_TITLE_MOVIE)
+    dusk::native::movie::finish();
+#else
     daMP_THPPlayerStop();
     daMP_THPPlayerClose();
     daMP_THPPlayerQuit();
@@ -4234,9 +4243,11 @@ static void daMP_ActivePlayer_Finish() {
     if (daMP_buffer != NULL) {
         JKRFree(daMP_buffer);
     }
+#endif
 }
 
 static void daMP_ActivePlayer_Main() {
+#if !defined(DUSK_3DS_TITLE_MOVIE)
     if (daMP_THPPlayerGetState() == 5) {
         daMP_THPPlayerStop();
         daMP_THPPlayerClose();
@@ -4247,9 +4258,18 @@ static void daMP_ActivePlayer_Main() {
 
         OSReport("Error happen");
     }
+#endif
 }
 
 static void daMP_ActivePlayer_Draw() {
+#if defined(DUSK_3DS_TITLE_MOVIE)
+    const int movieFrame = dusk::native::movie::draw();
+    if (movieFrame == -2 || (!fopOvlpM_IsPeek() && movieFrame > 0 &&
+        (cAPICPad_ANY_BUTTON(0) || !daMP_c::daMP_c_Get_MovieRestFrame()))) {
+        dComIfGp_event_reset();
+        dusk::native::movie::setVolume(0.0f);
+    }
+#else
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
     u16 width = JUTVideo::getManager()->getFbWidth();
     u16 height = JUTVideo::getManager()->getEfbHeight();
@@ -4295,6 +4315,7 @@ static void daMP_ActivePlayer_Draw() {
     }
 
     ImGui::End();
+#endif
 #endif
 }
 
@@ -4372,12 +4393,21 @@ int daMP_c::daMP_c_Init() {
         daMP_Fail_alloc = TRUE;
     }
 
+#if defined(DUSK_3DS_TITLE_MOVIE)
+    mpGetMovieRestFrame = dusk::native::movie::remaining;
+    mpSetPercentMovieVol = dusk::native::movie::setVolume;
+    mpTHPGetTotalFrame = dusk::native::movie::total;
+    mpTHPPlay = dusk::native::movie::play;
+    mpTHPStop = dusk::native::movie::stop;
+    mpTHPPause = dusk::native::movie::pause;
+#else
     mpGetMovieRestFrame = daMP_Get_MovieRestFrame;
     mpSetPercentMovieVol = daMP_Set_PercentMovieVolume;
     mpTHPGetTotalFrame = daMP_THPPlayerGetTotalFrame;
     mpTHPPlay = daMP_THPPlayerPlay;
     mpTHPStop = daMP_THPPlayerStop;
     mpTHPPause = daMP_THPPlayerPause;
+#endif
 
     m_myObj = this;
     return cPhs_COMPLEATE_e;

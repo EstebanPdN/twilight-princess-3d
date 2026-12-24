@@ -1,7 +1,7 @@
 #pragma once
 // Levels of detail of the disc's models, made on the Mac by
-// Tools/3ds/model_lod.py from the owner's own zelda.twilight and copied by
-// him next to it (sdmc:/3ds/DuskLight/zelda.lod). Without the file, or with
+// Tools/3ds/model_lod.py from your own zelda.twilight and copied
+// next to it (sdmc:/3ds/zeldatp/zelda.lod). Without the file, or with
 // one made for another runtime, the game draws every model as before.
 //
 // A level is an index list over the vertex records the runtime already makes
@@ -25,9 +25,9 @@
 #include <span>
 
 namespace dusk::native {
-// Format 2 (Alpha 26) adds the join classes of a model's materials (records
-// "DLL2", below); the converter writes it. Format 1 (the owner's SD since
-// Alpha 21: levels only) is read exactly as before: with such a store no
+// Format 2 adds the join classes of a model's materials (records
+// "DLL2", below); the converter writes it. Format 1 (levels only, the first form
+// of the file) is read exactly as before: with such a store no
 // record carries classes and no packet is joined.
 inline constexpr std::uint32_t modelLodFormatVersion = 2;
 inline constexpr std::uint32_t modelLodFormatOldest = 1;

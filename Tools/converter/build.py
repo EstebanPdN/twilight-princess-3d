@@ -1,6 +1,9 @@
 """Build portable desktop packages from macOS with Node, npm ci and Python 3.12+."""
 import argparse
+import ast
 import hashlib
+import json
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -11,9 +14,10 @@ import tempfile
 SOURCE = Path(__file__).resolve().parent
 ROOT = SOURCE.parents[1]
 OUT = ROOT / 'Build/forge-converter'
-MK_PROJECT = ROOT.parent / 'MARIO KART 64'
+PROJECTS = Path(os.environ.get('FORGE_PROJECTS', ROOT.parent))  # where the other ports' projects are
+MK_PROJECT = PROJECTS / 'MARIO KART 64'
 MK = MK_PROJECT / 'Source/platform/desktop/extractor'
-DS = ROOT.parent / 'SM64DS/tools/sm64ds_packer'
+DS = PROJECTS / 'SM64DS/tools/sm64ds_packer'
 PYTHON = '3.13.18+20261110'
 TARGETS = {
     'mac-arm64': ('darwin', 'arm64', 'aarch64-apple-darwin', '7a2384641584ab9984221fcb0fc9265df465922af71be71410529e2a9c3f0540'),
@@ -89,6 +93,34 @@ def prepare_cartridges(backend, target):
     engine.chmod(0o755)
 
 
+def imported(name):
+    """The files of Tools/3ds that a module there imports, itself among them."""
+    found, waiting = set(), [name]
+    while waiting:
+        source = ROOT / 'Tools/3ds' / (waiting.pop() + '.py')
+        if source in found or not source.is_file():
+            continue
+        found.add(source)
+        for node in ast.walk(ast.parse(source.read_text())):
+            if isinstance(node, ast.Import):
+                waiting += [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                waiting.append(node.module)
+    return found
+
+
+def prepare_twilight(folder, arch):
+    """Twilight Princess 3D: the converter's Python, the few sources of the game it reads, and its programs."""
+    from twilight_tools import make
+    for name in ('Tools/3ds', 'Source/platforms/3ds/native', 'Source/platforms/3ds/runtime', 'Source/src/d/actor'):
+        (folder / name).mkdir(parents=True)
+    for source in imported('data_twilight'):
+        shutil.copy2(source, folder / 'Tools/3ds')
+    for name in ('Source/platforms/3ds/native/cooked_model.hpp', 'Source/src/d/actor/d_flower.inc', 'Source/src/d/actor/d_grass.inc'):
+        shutil.copy2(ROOT / name, folder / name)
+    make(folder / 'programs', arch)
+
+
 def build(target):
     platform, arch, triple, sha = TARGETS[target]
     cache = ROOT / 'Build/convertidor/cache'
@@ -108,12 +140,18 @@ def build(target):
             # terminfo uses case-distinct aliases that collide on common Mac volumes.
             members = (entry for entry in stream if '/share/terminfo/' not in entry.name)
             stream.extractall(backend, members=members, filter='data')
-        shutil.copy2(ROOT / 'Tools/3ds/twilight_pack.py', backend)
+        shutil.copy2(ROOT / 'Tools/3ds/twilight_pack.py', backend)  # cartridge.py uses its events
+        if target == 'mac-arm64':
+            prepare_twilight(backend / 'twilight', arch)
         prepare_cartridges(backend, target)
         ui = work / 'app'
         shutil.copytree(SOURCE / 'ui', ui / 'ui')
         for entry in ('package.json', 'main.cjs', 'preload.cjs', 'ports.json'):
             shutil.copy2(SOURCE / entry, ui)
+        if target != 'mac-arm64':  # its programs are made for this kind of Mac only
+            ports = json.loads((ui / 'ports.json').read_text())
+            del ports['zeldatp']
+            (ui / 'ports.json').write_text(json.dumps(ports))
         run(SOURCE / 'node_modules/.bin/electron-packager', ui, NAME, '--electron-version=44.9.3',
             f'--platform={platform}', f'--arch={arch}', f'--out={work}', '--no-prune',
             '--app-bundle-id=org.estebansforge.romconverter', *icon(work, platform))

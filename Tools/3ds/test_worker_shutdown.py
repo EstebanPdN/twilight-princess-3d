@@ -19,16 +19,16 @@ def main():
     src = root / 'Source'
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
-    fixture = root / 'Diagnostics/implementation-44/worker-shutdown/worker_shutdown_test.cpp'
     runtime = src / 'platforms/3ds/runtime'
     tests = src / 'platforms/3ds/tests'
+    fixture = tests / 'worker_shutdown_test.cpp'
     focused = [fixture, runtime / 'os_thread.cpp', runtime / 'os_sync.cpp',
                tests / 'host_thread_backend.cpp', tests / 'host_primitives.cpp']
     regression = [tests / 'os_thread_test.cpp', tests / 'host_thread_backend.cpp', tests / 'host_primitives.cpp']
     regression += [runtime / (p + '.cpp') for p in ['os_thread', 'os_sync', 'bootstrap', 'os_arena', 'os_time', 'jas_critical_section']]
     regression += [src / p for p in ['src/helpers/string.cpp', 'libs/JSystem/src/JSupport/JSUList.cpp']]
     regression += [src / ('libs/JSystem/src/JKernel/' + p + '.cpp') for p in ['JKRHeap', 'JKRExpHeap', 'JKRSolidHeap', 'JKRDisposer', 'JKRThread']]
-    regression += [src / ('libs/JSystem/src/JAudio2/' + p + '.cpp') for p in ['JASHeapCtrl', 'JASTaskThread']]
+    regression += [src / ('libs/JSystem/src/JAudio2/' + p + '.cpp') for p in ['JASHeapCtrl', 'JASTaskThread', 'JASDvdThread']]
     inputs = set(focused + regression + [Path(__file__).resolve()])
     inputs.update(runtime / p for p in ['os_thread.hpp', 'thread_backend.hpp', 'thread_backend_ctru.cpp',
                                       'bootstrap.hpp', 'os_sync.hpp', 'primitives.hpp', 'clock.hpp'])

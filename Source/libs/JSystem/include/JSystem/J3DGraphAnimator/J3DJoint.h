@@ -120,11 +120,16 @@ private:
     /* 0x14 */ u16 mJntNo;
     /* 0x16 */ u8 mKind;
     /* 0x17 */ u8 mScaleCompensate;
+#if defined(DUSK_TARGET_3DS)
+    J3DMtxCalc* mMtxCalc;  // here, because the joint walk reads it with the fields above
+#endif
     /* 0x18 */ J3DTransformInfo mTransformInfo;
     /* 0x38 */ f32 mBoundingSphereRadius;
     /* 0x3C */ Vec mMin;
     /* 0x48 */ Vec mMax;
+#if !defined(DUSK_TARGET_3DS)
     /* 0x54 */ J3DMtxCalc* mMtxCalc;
+#endif
     /* 0x58 */ J3DMaterial* mMesh;
 };  // Size: 0x5C
 
@@ -231,6 +236,9 @@ struct J3DMtxCalcCalcTransformSoftimage {
  */
 struct J3DMtxCalcCalcTransformMaya {
     static void calcTransform(J3DTransformInfo const&);
+#if defined(DUSK_TARGET_3DS)
+    static void calcTransformOriginal(J3DTransformInfo const&);
+#endif
 };
 
 /**
@@ -239,14 +247,23 @@ struct J3DMtxCalcCalcTransformMaya {
  */
 struct J3DMtxCalcCalcTransformBasic {
     static void calcTransform(J3DTransformInfo const&);
+#if defined(DUSK_TARGET_3DS)
+    static void calcTransformOriginal(J3DTransformInfo const&);
+#endif
 };
 
 inline s32 checkScaleOne(const Vec& param_0) {
+#if defined(DUSK_TARGET_3DS)
+    // 1.0f has one bit pattern. The ARM11 waits for the VFP at every float comparison.
+    const u32* const bits = reinterpret_cast<const u32*>(&param_0);
+    return ((bits[0] ^ 0x3f800000u) | (bits[1] ^ 0x3f800000u) | (bits[2] ^ 0x3f800000u)) == 0;
+#else
     if (param_0.x == 1.0f && param_0.y == 1.0f && param_0.z == 1.0f) {
         return true;
     } else {
         return false;
     }
+#endif
 }
 
 #endif /* J3DJOINT_H */

@@ -173,7 +173,7 @@ std::atomic<std::size_t> drawnCount{},byWorker{},byGame{};
 std::atomic<bool> orderBroken{},bankWrong{},extentWrong{},arraysWrong{},ownerWrong{},runWrong{};
 std::atomic<bool> slowConsumer{}; // the consumer falls behind: the producer finds the ring full or takes shapes over
 std::atomic<int> gpuOwner{0}; // 0 game, 1 worker
-// Alpha 15: the worker's submission after the last shape of an overlap
+// The worker's submission after the last shape of an overlap
 // (Platform::drained) must find the GPU its own from start to end, however
 // the game thread's sync falls around it.
 std::atomic<std::size_t> drainedCalls{};
@@ -233,12 +233,12 @@ gxworker::Platform threadedPlatform(){
 }
 // syncEvery: the game thread syncs after one shape in so many (a large value
 // lets the ring fill: the game thread then draws what is queued itself).
-// partial (Alpha 15): a full ring draws on the game thread only until the
+// partial: a full ring draws on the game thread only until the
 // record fits. overlapEvery: after one shape in so many the painter "ends"
 // (beginOverlap), the game thread works on while the worker draws, then a
 // targeted sync (heap, deletion, creation, vertex) or the picture's close.
 void queueRun(gxworker::Mode mode,bool verify,unsigned shapes,const char* name,unsigned syncEvery=9,bool mustFill=false,
-              bool partial=false,unsigned overlapEvery=0){
+              bool partial=false,unsigned overlapEvery=0,unsigned finishBudget=0){
     static CommandMemory memory;
     auto* p=new CommandProcessor(memory);
     MemoryHandle handle{};(void)memory.add({reinterpret_cast<const u8*>(matrices),sizeof(matrices)},handle);
@@ -321,7 +321,7 @@ void queueRun(gxworker::Mode mode,bool verify,unsigned shapes,const char* name,u
             CHECK(!q.overlapping()&&!q.busy()&&gpuOwner.load()==0);
             CHECK(drawnCount.load()==n+1);
         }else if(!pick(syncEvery)){
-            q.sync();++syncs;
+            q.sync(finishBudget?gxworker::SyncCause::frameEnd:gxworker::SyncCause::other,finishBudget);++syncs;
             CHECK(!q.busy()&&gpuOwner.load()==0);
             CHECK(drawnCount.load()==n+1);
         }
@@ -340,6 +340,7 @@ void queueRun(gxworker::Mode mode,bool verify,unsigned shapes,const char* name,u
      CHECK(!q.push(p->registers(),p->bankStores(),p->currentArrayBindings(),extent,none,tooLarge,sizeof(tooLarge)));
      CHECK(q.counters().queued==shapes);}
     if(mode==gxworker::Mode::threaded)CHECK(c.drawnByWorker>0);else CHECK(c.drawnByWorker==0);
+    if(finishBudget)CHECK(c.syncsBy[unsigned(gxworker::SyncCause::frameEnd)]>0&&c.takeoversBy[unsigned(gxworker::SyncCause::frameEnd)]==0);
     // A consumer that falls behind is relieved by the game thread.
     if(slowConsumer.load())CHECK(c.takeovers>0&&c.drawnByGame>0);
     if(mustFill)CHECK(c.ringFull>0);
@@ -395,10 +396,11 @@ int main(int argc,char** argv){
     // asks for it again while the worker still looks for the hand-back (a
     // lost hand-back hung a worker that did not sleep in an Alpha 10 draft).
     queueRun(gxworker::Mode::threaded,false,threadsOnly?20000:40000,"queue with a consumer thread, a sync after every shape",1);
+    queueRun(gxworker::Mode::threaded,true,3000,"the worker finishes pictures before hand-back",32,false,false,0,1000000);
     slowConsumer=true;
     queueRun(gxworker::Mode::threaded,false,threadsOnly?4000:12000,"queue with a slow consumer thread",9);
     queueRun(gxworker::Mode::threaded,false,threadsOnly?4000:12000,"queue with a slow consumer thread, ring filled",4000,true);
-    // Alpha 15: a full ring hands back only part of the queue; the painter's
+    // A full ring hands back only part of the queue; the painter's
     // end leaves the worker drawing during the next logic tick.
     queueRun(gxworker::Mode::threaded,false,threadsOnly?4000:12000,"queue with a slow consumer thread, ring filled, partial drains",4000,true,true);
     queueRun(gxworker::Mode::threaded,false,threadsOnly?4000:12000,"queue with a slow consumer thread, overlaps",4000,false,true,60);

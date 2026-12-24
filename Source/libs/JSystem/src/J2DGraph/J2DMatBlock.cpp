@@ -1,4 +1,5 @@
 #include "JSystem/JSystem.h" // IWYU pragma: keep
+#include "helpers/native_gx_free.h"
 
 #include "JSystem/J2DGraph/J2DMatBlock.h"
 #include "JSystem/J2DGraph/J2DTevs.h"
@@ -32,15 +33,15 @@ void J2DColorBlock::setGX() {
     if (!j2dNativeColoursApart)
 #endif
     for (int i = 0; i < 2; i++) {
-        GXSetChanMatColor(GXChannelID(GX_COLOR0A0 + i), mMatColor[i]);
+        DUSK_GX_ONLY(GXSetChanMatColor(GXChannelID(GX_COLOR0A0 + i), mMatColor[i]));
     }
-    GXSetNumChans(mColorChanNum);
+    DUSK_GX_ONLY(GXSetNumChans(mColorChanNum));
     const GXChannelID mapping[4] = {GX_COLOR0, GX_ALPHA0, GX_COLOR1, GX_ALPHA1};
     for (int i = 0; i < mColorChanNum << 1; i++) {
         GXColorSrc mat_src = (GXColorSrc)mColorChan[i].getMatSrc();
-        GXSetChanCtrl(mapping[i], GX_DISABLE, GX_SRC_REG, mat_src, GX_LIGHT_NULL, GX_DF_NONE, GX_AF_NONE);
+        DUSK_GX_ONLY(GXSetChanCtrl(mapping[i], GX_DISABLE, GX_SRC_REG, mat_src, GX_LIGHT_NULL, GX_DF_NONE, GX_AF_NONE));
     }
-    GXSetCullMode((GXCullMode)mCullMode);
+    DUSK_GX_PORT(GXSetCullMode((GXCullMode)mCullMode), dnport::cull((GXCullMode)mCullMode));
 }
 
 void J2DTexGenBlock::initialize() {
@@ -53,9 +54,9 @@ void J2DTexGenBlock::initialize() {
     }
 }
 
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
 namespace {
-// Native PICA engine: the J2D material memo (J2DMaterial.cpp) keys a
+// GX translator: the J2D material memo (J2DMaterial.cpp) keys a
 // material on its own bytes, but a texture matrix lives in its own J2DTexMtx
 // object. While a recording runs, each load first names that object and the
 // matrix it sends (the matrix follows the info, as the size check proves),
@@ -75,14 +76,14 @@ void nativeTexMtxSource(const J2DTexMtx& texMtx) {
 #endif
 
 void J2DTexGenBlock::setGX() {
-    GXSetNumTexGens(mTexGenNum);
+    DUSK_GX_ONLY(GXSetNumTexGens(mTexGenNum));
     for (int i = 0; i < mTexGenNum; i++) {
-        GXSetTexCoordGen((GXTexCoordID)i, (GXTexGenType)mTexGenCoord[i].getTexGenType(), (GXTexGenSrc)mTexGenCoord[i].getTexGenSrc(), mTexGenCoord[i].getTexGenMtx());
+        DUSK_GX_ONLY(GXSetTexCoordGen((GXTexCoordID)i, (GXTexGenType)mTexGenCoord[i].getTexGenType(), (GXTexGenSrc)mTexGenCoord[i].getTexGenSrc(), mTexGenCoord[i].getTexGenMtx()));
     }
     
     for (u8 i = 0; i < 8; i++) {
         if (mTexMtx[i]) {
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
             nativeTexMtxSource(*mTexMtx[i]);
 #endif
             mTexMtx[i]->load(i);
@@ -388,44 +389,44 @@ void J2DTevBlock1::shiftDeleteFlag(u8, bool) {
 void J2DTevBlock1::setGX() {
     loadTexture(GX_TEXMAP0, 0);
     (void)bool(mFont);
-    GXSetTevOrder(GX_TEVSTAGE0, (GXTexCoordID)mTevOrder[0].getTexCoord(), (GXTexMapID)mTevOrder[0].getTexMap(), (GXChannelID)mTevOrder[0].getColor());
+    DUSK_GX_ONLY(GXSetTevOrder(GX_TEVSTAGE0, (GXTexCoordID)mTevOrder[0].getTexCoord(), (GXTexMapID)mTevOrder[0].getTexMap(), (GXChannelID)mTevOrder[0].getColor()));
 
 #if defined(DUSK_TARGET_3DS)
     if (!j2dNativeColoursApart)
 #endif
     for (int i = 0; i < 4; i++) {
-        GXSetTevColorS10(i != 3 ? GXTevRegID(i + 1) : GX_TEVPREV, mTevColor[i]);
+        DUSK_GX_ONLY(GXSetTevColorS10(i != 3 ? GXTevRegID(i + 1) : GX_TEVPREV, mTevColor[i]));
     }
 
-    GXSetNumTevStages(1);
-    GXSetTevColorIn(GX_TEVSTAGE0, GXTevColorArg(mTevStage[0].getColorA()),
+    DUSK_GX_ONLY(GXSetNumTevStages(1));
+    DUSK_GX_ONLY(GXSetTevColorIn(GX_TEVSTAGE0, GXTevColorArg(mTevStage[0].getColorA()),
                     GXTevColorArg(mTevStage[0].getColorB()),
                     GXTevColorArg(mTevStage[0].getColorC()),
-                    GXTevColorArg(mTevStage[0].getColorD()));
-    GXSetTevAlphaIn(GX_TEVSTAGE0, GXTevAlphaArg(mTevStage[0].getAlphaA()),
+                    GXTevColorArg(mTevStage[0].getColorD())));
+    DUSK_GX_ONLY(GXSetTevAlphaIn(GX_TEVSTAGE0, GXTevAlphaArg(mTevStage[0].getAlphaA()),
                     GXTevAlphaArg(mTevStage[0].getAlphaB()),
                     GXTevAlphaArg(mTevStage[0].getAlphaC()),
-                    GXTevAlphaArg(mTevStage[0].getAlphaD()));
-    GXSetTevColorOp(GX_TEVSTAGE0, GXTevOp(mTevStage[0].getCOp()),
+                    GXTevAlphaArg(mTevStage[0].getAlphaD())));
+    DUSK_GX_ONLY(GXSetTevColorOp(GX_TEVSTAGE0, GXTevOp(mTevStage[0].getCOp()),
                     GXTevBias(mTevStage[0].getCBias()), GXTevScale(mTevStage[0].getCScale()),
-                    GXBool(mTevStage[0].getCClamp()), GXTevRegID(mTevStage[0].getCReg()));
-    GXSetTevAlphaOp(GX_TEVSTAGE0, (GXTevOp)mTevStage[0].getAOp(),
+                    GXBool(mTevStage[0].getCClamp()), GXTevRegID(mTevStage[0].getCReg())));
+    DUSK_GX_ONLY(GXSetTevAlphaOp(GX_TEVSTAGE0, (GXTevOp)mTevStage[0].getAOp(),
                     GXTevBias(mTevStage[0].getABias()), GXTevScale(mTevStage[0].getAScale()),
-                    GXBool(mTevStage[0].getAClamp()), GXTevRegID(mTevStage[0].getAReg()));
-    GXSetTevKColorSel(GX_TEVSTAGE0, mTevKColorSel[0] != 0xff ? GXTevKColorSel(mTevKColorSel[0]) : GX_TEV_KCSEL_1);
-    GXSetTevKAlphaSel(GX_TEVSTAGE0, mTevKAlphaSel[0] != 0xff ? GXTevKAlphaSel(mTevKAlphaSel[0]) : GX_TEV_KASEL_1);
+                    GXBool(mTevStage[0].getAClamp()), GXTevRegID(mTevStage[0].getAReg())));
+    DUSK_GX_ONLY(GXSetTevKColorSel(GX_TEVSTAGE0, mTevKColorSel[0] != 0xff ? GXTevKColorSel(mTevKColorSel[0]) : GX_TEV_KCSEL_1));
+    DUSK_GX_ONLY(GXSetTevKAlphaSel(GX_TEVSTAGE0, mTevKAlphaSel[0] != 0xff ? GXTevKAlphaSel(mTevKAlphaSel[0]) : GX_TEV_KASEL_1));
 #if defined(DUSK_TARGET_3DS)
     if (!j2dNativeColoursApart)
 #endif
     for (int i = 0; i < 4; i++) {
-        GXSetTevKColor(GXTevKColorID(i), mTevKColor[i]);
+        DUSK_GX_ONLY(GXSetTevKColor(GXTevKColorID(i), mTevKColor[i]));
     }
-    GXSetTevSwapMode(GX_TEVSTAGE0, GXTevSwapSel(mTevStage[0].getRasSel()), GXTevSwapSel(mTevStage[0].getTexSel()));
+    DUSK_GX_ONLY(GXSetTevSwapMode(GX_TEVSTAGE0, GXTevSwapSel(mTevStage[0].getRasSel()), GXTevSwapSel(mTevStage[0].getTexSel())));
     for (int i = 0; i < 4; i++) {
-        GXSetTevSwapModeTable(GXTevSwapSel(i), GXTevColorChan(mTevSwapModeTable[i].getR()),
+        DUSK_GX_ONLY(GXSetTevSwapModeTable(GXTevSwapSel(i), GXTevColorChan(mTevSwapModeTable[i].getR()),
         GXTevColorChan(mTevSwapModeTable[i].getG()),
         GXTevColorChan(mTevSwapModeTable[i].getB()),
-        GXTevColorChan(mTevSwapModeTable[i].getA()));
+        GXTevColorChan(mTevSwapModeTable[i].getA())));
     }
     mIndTevStage->load(0);
 }
@@ -818,52 +819,52 @@ void J2DTevBlock2::setGX() {
     (void)bool(mFont);
 
     for (int i = 0; i < mTevStageNum; i++) {
-        GXSetTevOrder(GXTevStageID(i), (GXTexCoordID)mTevOrder[i].getTexCoord(), (GXTexMapID)mTevOrder[i].getTexMap(), (GXChannelID)mTevOrder[i].getColor());
+        DUSK_GX_ONLY(GXSetTevOrder(GXTevStageID(i), (GXTexCoordID)mTevOrder[i].getTexCoord(), (GXTexMapID)mTevOrder[i].getTexMap(), (GXChannelID)mTevOrder[i].getColor()));
     }
 
 #if defined(DUSK_TARGET_3DS)
     if (!j2dNativeColoursApart)
 #endif
     for (int i = 0; i < 4; i++) {
-        GXSetTevColorS10(i != 3 ? GXTevRegID(i + 1) : GX_TEVPREV, mTevColor[i]);
+        DUSK_GX_ONLY(GXSetTevColorS10(i != 3 ? GXTevRegID(i + 1) : GX_TEVPREV, mTevColor[i]));
     }
 
-    GXSetNumTevStages(mTevStageNum);
+    DUSK_GX_ONLY(GXSetNumTevStages(mTevStageNum));
     for (int i = 0; i < mTevStageNum; i++) {
-        GXSetTevColorIn(GXTevStageID(i), GXTevColorArg(mTevStage[i].getColorA()),
+        DUSK_GX_ONLY(GXSetTevColorIn(GXTevStageID(i), GXTevColorArg(mTevStage[i].getColorA()),
                         GXTevColorArg(mTevStage[i].getColorB()),
                         GXTevColorArg(mTevStage[i].getColorC()),
-                        GXTevColorArg(mTevStage[i].getColorD()));
-        GXSetTevAlphaIn(GXTevStageID(i), GXTevAlphaArg(mTevStage[i].getAlphaA()),
+                        GXTevColorArg(mTevStage[i].getColorD())));
+        DUSK_GX_ONLY(GXSetTevAlphaIn(GXTevStageID(i), GXTevAlphaArg(mTevStage[i].getAlphaA()),
                         GXTevAlphaArg(mTevStage[i].getAlphaB()),
                         GXTevAlphaArg(mTevStage[i].getAlphaC()),
-                        GXTevAlphaArg(mTevStage[i].getAlphaD()));
-        GXSetTevColorOp(GXTevStageID(i), GXTevOp(mTevStage[i].getCOp()),
+                        GXTevAlphaArg(mTevStage[i].getAlphaD())));
+        DUSK_GX_ONLY(GXSetTevColorOp(GXTevStageID(i), GXTevOp(mTevStage[i].getCOp()),
                         GXTevBias(mTevStage[i].getCBias()), GXTevScale(mTevStage[i].getCScale()),
-                        GXBool(mTevStage[i].getCClamp()), GXTevRegID(mTevStage[i].getCReg()));
-        GXSetTevAlphaOp(GXTevStageID(i), (GXTevOp)mTevStage[i].getAOp(),
+                        GXBool(mTevStage[i].getCClamp()), GXTevRegID(mTevStage[i].getCReg())));
+        DUSK_GX_ONLY(GXSetTevAlphaOp(GXTevStageID(i), (GXTevOp)mTevStage[i].getAOp(),
                         GXTevBias(mTevStage[i].getABias()), GXTevScale(mTevStage[i].getAScale()),
-                        GXBool(mTevStage[i].getAClamp()), GXTevRegID(mTevStage[i].getAReg()));
-        GXSetTevKColorSel(GXTevStageID(i), mTevKColorSel[i] != 0xff ? GXTevKColorSel(mTevKColorSel[i]) : GX_TEV_KCSEL_1);
-        GXSetTevKAlphaSel(GXTevStageID(i), mTevKAlphaSel[i] != 0xff ? GXTevKAlphaSel(mTevKAlphaSel[i]) : GX_TEV_KASEL_1);
+                        GXBool(mTevStage[i].getAClamp()), GXTevRegID(mTevStage[i].getAReg())));
+        DUSK_GX_ONLY(GXSetTevKColorSel(GXTevStageID(i), mTevKColorSel[i] != 0xff ? GXTevKColorSel(mTevKColorSel[i]) : GX_TEV_KCSEL_1));
+        DUSK_GX_ONLY(GXSetTevKAlphaSel(GXTevStageID(i), mTevKAlphaSel[i] != 0xff ? GXTevKAlphaSel(mTevKAlphaSel[i]) : GX_TEV_KASEL_1));
     }
 
 #if defined(DUSK_TARGET_3DS)
     if (!j2dNativeColoursApart)
 #endif
     for (int i = 0; i < 4; i++) {
-        GXSetTevKColor(GXTevKColorID(i), mTevKColor[i]);
+        DUSK_GX_ONLY(GXSetTevKColor(GXTevKColorID(i), mTevKColor[i]));
     }
 
     for (int i = 0; i < mTevStageNum; i++) {
-        GXSetTevSwapMode(GXTevStageID(i), GXTevSwapSel(mTevStage[i].getRasSel()), GXTevSwapSel(mTevStage[i].getTexSel()));
+        DUSK_GX_ONLY(GXSetTevSwapMode(GXTevStageID(i), GXTevSwapSel(mTevStage[i].getRasSel()), GXTevSwapSel(mTevStage[i].getTexSel())));
     }
 
     for (int i = 0; i < 4; i++) {
-        GXSetTevSwapModeTable(GXTevSwapSel(i), GXTevColorChan(mTevSwapModeTable[i].getR()),
+        DUSK_GX_ONLY(GXSetTevSwapModeTable(GXTevSwapSel(i), GXTevColorChan(mTevSwapModeTable[i].getR()),
                               GXTevColorChan(mTevSwapModeTable[i].getG()),
                               GXTevColorChan(mTevSwapModeTable[i].getB()),
-                              GXTevColorChan(mTevSwapModeTable[i].getA()));
+                              GXTevColorChan(mTevSwapModeTable[i].getA())));
     }
 
     for (u8 i = 0; i < mTevStageNum; i++) {
@@ -1274,47 +1275,47 @@ void J2DTevBlock4::setGX() {
     }
     (void)bool(mFont);
     for (int i = 0; i < mTevStageNum; i++) {
-        GXSetTevOrder(GXTevStageID(i), (GXTexCoordID)mTevOrder[i].getTexCoord(), (GXTexMapID)mTevOrder[i].getTexMap(), (GXChannelID)mTevOrder[i].getColor());
+        DUSK_GX_ONLY(GXSetTevOrder(GXTevStageID(i), (GXTexCoordID)mTevOrder[i].getTexCoord(), (GXTexMapID)mTevOrder[i].getTexMap(), (GXChannelID)mTevOrder[i].getColor()));
     }
 #if defined(DUSK_TARGET_3DS)
     if (!j2dNativeColoursApart)
 #endif
     for (int i = 0; i < 4; i++) {
-        GXSetTevColorS10(i != 3 ? GXTevRegID(i + 1) : GX_TEVPREV, mTevColor[i]);
+        DUSK_GX_ONLY(GXSetTevColorS10(i != 3 ? GXTevRegID(i + 1) : GX_TEVPREV, mTevColor[i]));
     }
-    GXSetNumTevStages(mTevStageNum);
+    DUSK_GX_ONLY(GXSetNumTevStages(mTevStageNum));
     for (int i = 0; i < mTevStageNum; i++) {
-        GXSetTevColorIn(GXTevStageID(i), GXTevColorArg(mTevStage[i].getColorA()),
+        DUSK_GX_ONLY(GXSetTevColorIn(GXTevStageID(i), GXTevColorArg(mTevStage[i].getColorA()),
                         GXTevColorArg(mTevStage[i].getColorB()),
                         GXTevColorArg(mTevStage[i].getColorC()),
-                        GXTevColorArg(mTevStage[i].getColorD()));
-        GXSetTevAlphaIn(GXTevStageID(i), GXTevAlphaArg(mTevStage[i].getAlphaA()),
+                        GXTevColorArg(mTevStage[i].getColorD())));
+        DUSK_GX_ONLY(GXSetTevAlphaIn(GXTevStageID(i), GXTevAlphaArg(mTevStage[i].getAlphaA()),
                         GXTevAlphaArg(mTevStage[i].getAlphaB()),
                         GXTevAlphaArg(mTevStage[i].getAlphaC()),
-                        GXTevAlphaArg(mTevStage[i].getAlphaD()));
-        GXSetTevColorOp(GXTevStageID(i), GXTevOp(mTevStage[i].getCOp()),
+                        GXTevAlphaArg(mTevStage[i].getAlphaD())));
+        DUSK_GX_ONLY(GXSetTevColorOp(GXTevStageID(i), GXTevOp(mTevStage[i].getCOp()),
                         GXTevBias(mTevStage[i].getCBias()), GXTevScale(mTevStage[i].getCScale()),
-                        GXBool(mTevStage[i].getCClamp()), GXTevRegID(mTevStage[i].getCReg()));
-        GXSetTevAlphaOp(GXTevStageID(i), (GXTevOp)mTevStage[i].getAOp(),
+                        GXBool(mTevStage[i].getCClamp()), GXTevRegID(mTevStage[i].getCReg())));
+        DUSK_GX_ONLY(GXSetTevAlphaOp(GXTevStageID(i), (GXTevOp)mTevStage[i].getAOp(),
                         GXTevBias(mTevStage[i].getABias()), GXTevScale(mTevStage[i].getAScale()),
-                        GXBool(mTevStage[i].getAClamp()), GXTevRegID(mTevStage[i].getAReg()));
-        GXSetTevKColorSel(GXTevStageID(i), mTevKColorSel[i] != 0xff ? GXTevKColorSel(mTevKColorSel[i]) : GX_TEV_KCSEL_1);
-        GXSetTevKAlphaSel(GXTevStageID(i), mTevKAlphaSel[i] != 0xff ? GXTevKAlphaSel(mTevKAlphaSel[i]) : GX_TEV_KASEL_1);
+                        GXBool(mTevStage[i].getAClamp()), GXTevRegID(mTevStage[i].getAReg())));
+        DUSK_GX_ONLY(GXSetTevKColorSel(GXTevStageID(i), mTevKColorSel[i] != 0xff ? GXTevKColorSel(mTevKColorSel[i]) : GX_TEV_KCSEL_1));
+        DUSK_GX_ONLY(GXSetTevKAlphaSel(GXTevStageID(i), mTevKAlphaSel[i] != 0xff ? GXTevKAlphaSel(mTevKAlphaSel[i]) : GX_TEV_KASEL_1));
     }
 #if defined(DUSK_TARGET_3DS)
     if (!j2dNativeColoursApart)
 #endif
     for (int i = 0; i < 4; i++) {
-        GXSetTevKColor(GXTevKColorID(i), mTevKColor[i]);
+        DUSK_GX_ONLY(GXSetTevKColor(GXTevKColorID(i), mTevKColor[i]));
     }
     for (int i = 0; i < mTevStageNum; i++) {
-        GXSetTevSwapMode(GXTevStageID(i), GXTevSwapSel(mTevStage[i].getRasSel()), GXTevSwapSel(mTevStage[i].getTexSel()));
+        DUSK_GX_ONLY(GXSetTevSwapMode(GXTevStageID(i), GXTevSwapSel(mTevStage[i].getRasSel()), GXTevSwapSel(mTevStage[i].getTexSel())));
     }
     for (int i = 0; i < 4; i++) {
-        GXSetTevSwapModeTable(GXTevSwapSel(i), GXTevColorChan(mTevSwapModeTable[i].getR()),
+        DUSK_GX_ONLY(GXSetTevSwapModeTable(GXTevSwapSel(i), GXTevColorChan(mTevSwapModeTable[i].getR()),
                               GXTevColorChan(mTevSwapModeTable[i].getG()),
                               GXTevColorChan(mTevSwapModeTable[i].getB()),
-                              GXTevColorChan(mTevSwapModeTable[i].getA()));
+                              GXTevColorChan(mTevSwapModeTable[i].getA())));
     }
     for (u8 i = 0; i < mTevStageNum; i++) {
         mIndTevStage[i].load(i);
@@ -1720,47 +1721,47 @@ void J2DTevBlock8::setGX() {
     }
     (void)bool(mFont);
     for (int i = 0; i < mTevStageNum; i++) {
-        GXSetTevOrder(GXTevStageID(i), (GXTexCoordID)mTevOrder[i].getTexCoord(), (GXTexMapID)mTevOrder[i].getTexMap(), (GXChannelID)mTevOrder[i].getColor());
+        DUSK_GX_ONLY(GXSetTevOrder(GXTevStageID(i), (GXTexCoordID)mTevOrder[i].getTexCoord(), (GXTexMapID)mTevOrder[i].getTexMap(), (GXChannelID)mTevOrder[i].getColor()));
     }
 #if defined(DUSK_TARGET_3DS)
     if (!j2dNativeColoursApart)
 #endif
     for (int i = 0; i < 4; i++) {
-        GXSetTevColorS10(i != 3 ? GXTevRegID(i + 1) : GX_TEVPREV, mTevColor[i]);
+        DUSK_GX_ONLY(GXSetTevColorS10(i != 3 ? GXTevRegID(i + 1) : GX_TEVPREV, mTevColor[i]));
     }
-    GXSetNumTevStages(mTevStageNum);
+    DUSK_GX_ONLY(GXSetNumTevStages(mTevStageNum));
     for (int i = 0; i < mTevStageNum; i++) {
-        GXSetTevColorIn(GXTevStageID(i), GXTevColorArg(mTevStage[i].getColorA()),
+        DUSK_GX_ONLY(GXSetTevColorIn(GXTevStageID(i), GXTevColorArg(mTevStage[i].getColorA()),
                         GXTevColorArg(mTevStage[i].getColorB()),
                         GXTevColorArg(mTevStage[i].getColorC()),
-                        GXTevColorArg(mTevStage[i].getColorD()));
-        GXSetTevAlphaIn(GXTevStageID(i), GXTevAlphaArg(mTevStage[i].getAlphaA()),
+                        GXTevColorArg(mTevStage[i].getColorD())));
+        DUSK_GX_ONLY(GXSetTevAlphaIn(GXTevStageID(i), GXTevAlphaArg(mTevStage[i].getAlphaA()),
                         GXTevAlphaArg(mTevStage[i].getAlphaB()),
                         GXTevAlphaArg(mTevStage[i].getAlphaC()),
-                        GXTevAlphaArg(mTevStage[i].getAlphaD()));
-        GXSetTevColorOp(GXTevStageID(i), GXTevOp(mTevStage[i].getCOp()),
+                        GXTevAlphaArg(mTevStage[i].getAlphaD())));
+        DUSK_GX_ONLY(GXSetTevColorOp(GXTevStageID(i), GXTevOp(mTevStage[i].getCOp()),
                         GXTevBias(mTevStage[i].getCBias()), GXTevScale(mTevStage[i].getCScale()),
-                        GXBool(mTevStage[i].getCClamp()), GXTevRegID(mTevStage[i].getCReg()));
-        GXSetTevAlphaOp(GXTevStageID(i), (GXTevOp)mTevStage[i].getAOp(),
+                        GXBool(mTevStage[i].getCClamp()), GXTevRegID(mTevStage[i].getCReg())));
+        DUSK_GX_ONLY(GXSetTevAlphaOp(GXTevStageID(i), (GXTevOp)mTevStage[i].getAOp(),
                         GXTevBias(mTevStage[i].getABias()), GXTevScale(mTevStage[i].getAScale()),
-                        GXBool(mTevStage[i].getAClamp()), GXTevRegID(mTevStage[i].getAReg()));
-        GXSetTevKColorSel(GXTevStageID(i), mTevKColorSel[i] != 0xff ? GXTevKColorSel(mTevKColorSel[i]) : GX_TEV_KCSEL_1);
-        GXSetTevKAlphaSel(GXTevStageID(i), mTevKAlphaSel[i] != 0xff ? GXTevKAlphaSel(mTevKAlphaSel[i]) : GX_TEV_KASEL_1);
+                        GXBool(mTevStage[i].getAClamp()), GXTevRegID(mTevStage[i].getAReg())));
+        DUSK_GX_ONLY(GXSetTevKColorSel(GXTevStageID(i), mTevKColorSel[i] != 0xff ? GXTevKColorSel(mTevKColorSel[i]) : GX_TEV_KCSEL_1));
+        DUSK_GX_ONLY(GXSetTevKAlphaSel(GXTevStageID(i), mTevKAlphaSel[i] != 0xff ? GXTevKAlphaSel(mTevKAlphaSel[i]) : GX_TEV_KASEL_1));
     }
 #if defined(DUSK_TARGET_3DS)
     if (!j2dNativeColoursApart)
 #endif
     for (int i = 0; i < 4; i++) {
-        GXSetTevKColor(GXTevKColorID(i), mTevKColor[i]);
+        DUSK_GX_ONLY(GXSetTevKColor(GXTevKColorID(i), mTevKColor[i]));
     }
     for (int i = 0; i < mTevStageNum; i++) {
-        GXSetTevSwapMode(GXTevStageID(i), GXTevSwapSel(mTevStage[i].getRasSel()), GXTevSwapSel(mTevStage[i].getTexSel()));
+        DUSK_GX_ONLY(GXSetTevSwapMode(GXTevStageID(i), GXTevSwapSel(mTevStage[i].getRasSel()), GXTevSwapSel(mTevStage[i].getTexSel())));
     }
     for (int i = 0; i < 4; i++) {
-        GXSetTevSwapModeTable(GXTevSwapSel(i), GXTevColorChan(mTevSwapModeTable[i].getR()),
+        DUSK_GX_ONLY(GXSetTevSwapModeTable(GXTevSwapSel(i), GXTevColorChan(mTevSwapModeTable[i].getR()),
                               GXTevColorChan(mTevSwapModeTable[i].getG()),
                               GXTevColorChan(mTevSwapModeTable[i].getB()),
-                              GXTevColorChan(mTevSwapModeTable[i].getA()));
+                              GXTevColorChan(mTevSwapModeTable[i].getA())));
     }
     for (u8 i = 0; i < mTevStageNum; i++) {
         mIndTevStage[i].load(i);
@@ -2166,47 +2167,47 @@ void J2DTevBlock16::setGX() {
     }
     (void)bool(mFont);
     for (int i = 0; i < mTevStageNum; i++) {
-        GXSetTevOrder(GXTevStageID(i), (GXTexCoordID)mTevOrder[i].getTexCoord(), (GXTexMapID)mTevOrder[i].getTexMap(), (GXChannelID)mTevOrder[i].getColor());
+        DUSK_GX_ONLY(GXSetTevOrder(GXTevStageID(i), (GXTexCoordID)mTevOrder[i].getTexCoord(), (GXTexMapID)mTevOrder[i].getTexMap(), (GXChannelID)mTevOrder[i].getColor()));
     }
 #if defined(DUSK_TARGET_3DS)
     if (!j2dNativeColoursApart)
 #endif
     for (int i = 0; i < 4; i++) {
-        GXSetTevColorS10(i != 3 ? GXTevRegID(i + 1) : GX_TEVPREV, mTevColor[i]);
+        DUSK_GX_ONLY(GXSetTevColorS10(i != 3 ? GXTevRegID(i + 1) : GX_TEVPREV, mTevColor[i]));
     }
-    GXSetNumTevStages(mTevStageNum);
+    DUSK_GX_ONLY(GXSetNumTevStages(mTevStageNum));
     for (int i = 0; i < mTevStageNum; i++) {
-        GXSetTevColorIn(GXTevStageID(i), GXTevColorArg(mTevStage[i].getColorA()),
+        DUSK_GX_ONLY(GXSetTevColorIn(GXTevStageID(i), GXTevColorArg(mTevStage[i].getColorA()),
                         GXTevColorArg(mTevStage[i].getColorB()),
                         GXTevColorArg(mTevStage[i].getColorC()),
-                        GXTevColorArg(mTevStage[i].getColorD()));
-        GXSetTevAlphaIn(GXTevStageID(i), GXTevAlphaArg(mTevStage[i].getAlphaA()),
+                        GXTevColorArg(mTevStage[i].getColorD())));
+        DUSK_GX_ONLY(GXSetTevAlphaIn(GXTevStageID(i), GXTevAlphaArg(mTevStage[i].getAlphaA()),
                         GXTevAlphaArg(mTevStage[i].getAlphaB()),
                         GXTevAlphaArg(mTevStage[i].getAlphaC()),
-                        GXTevAlphaArg(mTevStage[i].getAlphaD()));
-        GXSetTevColorOp(GXTevStageID(i), GXTevOp(mTevStage[i].getCOp()),
+                        GXTevAlphaArg(mTevStage[i].getAlphaD())));
+        DUSK_GX_ONLY(GXSetTevColorOp(GXTevStageID(i), GXTevOp(mTevStage[i].getCOp()),
                         GXTevBias(mTevStage[i].getCBias()), GXTevScale(mTevStage[i].getCScale()),
-                        GXBool(mTevStage[i].getCClamp()), GXTevRegID(mTevStage[i].getCReg()));
-        GXSetTevAlphaOp(GXTevStageID(i), (GXTevOp)mTevStage[i].getAOp(),
+                        GXBool(mTevStage[i].getCClamp()), GXTevRegID(mTevStage[i].getCReg())));
+        DUSK_GX_ONLY(GXSetTevAlphaOp(GXTevStageID(i), (GXTevOp)mTevStage[i].getAOp(),
                         GXTevBias(mTevStage[i].getABias()), GXTevScale(mTevStage[i].getAScale()),
-                        GXBool(mTevStage[i].getAClamp()), GXTevRegID(mTevStage[i].getAReg()));
-        GXSetTevKColorSel(GXTevStageID(i), mTevKColorSel[i] != 0xff ? GXTevKColorSel(mTevKColorSel[i]) : GX_TEV_KCSEL_1);
-        GXSetTevKAlphaSel(GXTevStageID(i), mTevKAlphaSel[i] != 0xff ? GXTevKAlphaSel(mTevKAlphaSel[i]) : GX_TEV_KASEL_1);
+                        GXBool(mTevStage[i].getAClamp()), GXTevRegID(mTevStage[i].getAReg())));
+        DUSK_GX_ONLY(GXSetTevKColorSel(GXTevStageID(i), mTevKColorSel[i] != 0xff ? GXTevKColorSel(mTevKColorSel[i]) : GX_TEV_KCSEL_1));
+        DUSK_GX_ONLY(GXSetTevKAlphaSel(GXTevStageID(i), mTevKAlphaSel[i] != 0xff ? GXTevKAlphaSel(mTevKAlphaSel[i]) : GX_TEV_KASEL_1));
     }
 #if defined(DUSK_TARGET_3DS)
     if (!j2dNativeColoursApart)
 #endif
     for (int i = 0; i < 4; i++) {
-        GXSetTevKColor(GXTevKColorID(i), mTevKColor[i]);
+        DUSK_GX_ONLY(GXSetTevKColor(GXTevKColorID(i), mTevKColor[i]));
     }
     for (int i = 0; i < mTevStageNum; i++) {
-        GXSetTevSwapMode(GXTevStageID(i), GXTevSwapSel(mTevStage[i].getRasSel()), GXTevSwapSel(mTevStage[i].getTexSel()));
+        DUSK_GX_ONLY(GXSetTevSwapMode(GXTevStageID(i), GXTevSwapSel(mTevStage[i].getRasSel()), GXTevSwapSel(mTevStage[i].getTexSel())));
     }
     for (int i = 0; i < 4; i++) {
-        GXSetTevSwapModeTable(GXTevSwapSel(i), GXTevColorChan(mTevSwapModeTable[i].getR()),
+        DUSK_GX_ONLY(GXSetTevSwapModeTable(GXTevSwapSel(i), GXTevColorChan(mTevSwapModeTable[i].getR()),
                               GXTevColorChan(mTevSwapModeTable[i].getG()),
                               GXTevColorChan(mTevSwapModeTable[i].getB()),
-                              GXTevColorChan(mTevSwapModeTable[i].getA()));
+                              GXTevColorChan(mTevSwapModeTable[i].getA())));
     }
     for (u8 i = 0; i < mTevStageNum; i++) {
         mIndTevStage[i].load(i);
@@ -2233,7 +2234,7 @@ void J2DIndBlockFull::initialize() {
 }
 
 void J2DIndBlockFull::setGX() {
-    GXSetNumIndStages(mIndTexStageNum);
+    DUSK_GX_ONLY(GXSetNumIndStages(mIndTexStageNum));
     for (u8 i = 0; i < mIndTexStageNum; i++) {
         mIndTexMtx[i].load(i);
     }
@@ -2252,7 +2253,7 @@ void J2DPEBlock::initialize() {
 }
 
 void J2DPEBlock::setGX() {
-    GXSetAlphaCompare(GXCompare(mAlphaComp.getComp0()), mAlphaComp.getRef0(), GXAlphaOp(mAlphaComp.getOp()), GXCompare(mAlphaComp.getComp1()), mAlphaComp.getRef1());
-    GXSetBlendMode(GXBlendMode(mBlend.getType()), GXBlendFactor(mBlend.getSrcFactor()), GXBlendFactor(mBlend.getDstFactor()), GXLogicOp(mBlend.getOp()));
-    GXSetDither(GXBool(mDither));
+    DUSK_GX_ONLY(GXSetAlphaCompare(GXCompare(mAlphaComp.getComp0()), mAlphaComp.getRef0(), GXAlphaOp(mAlphaComp.getOp()), GXCompare(mAlphaComp.getComp1()), mAlphaComp.getRef1()));
+    DUSK_GX_ONLY(GXSetBlendMode(GXBlendMode(mBlend.getType()), GXBlendFactor(mBlend.getSrcFactor()), GXBlendFactor(mBlend.getDstFactor()), GXLogicOp(mBlend.getOp())));
+    DUSK_GX_ONLY(GXSetDither(GXBool(mDither)));
 }

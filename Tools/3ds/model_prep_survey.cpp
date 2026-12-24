@@ -174,8 +174,8 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "usage: model_prep_survey --disc zelda.twilight --report out.json\n");
         return 2;
     }
-    dusk::native::Disc disc;
-    if (disc.open(discPath.c_str()) != dusk::native::DiscStatus::ready) { std::fprintf(stderr, "disc not readable\n"); return 1; }
+    dusk::native::DiscImage disc;
+    if (disc.open(discPath.c_str()) != dusk::native::DiscImageStatus::ready) { std::fprintf(stderr, "disc not readable\n"); return 1; }
     std::map<std::pair<std::string, unsigned>, Room> rooms;
     unsigned archives = 0, failed = 0;
     BatchCaps wide{16384, 256 * 1024, 64 * 1024};
@@ -213,8 +213,8 @@ int main(int argc, char** argv) {
     // Every model of the disc: skinned matrix groups and same-material neighbours.
     Skin all, objects;
     std::map<std::string, Skin> perArchive;
-    dusk::native::DiscDirectory root;
-    if (disc.findDirectory("/", root) != dusk::native::DiscFileStatus::ready) return 1;
+    dusk::native::DiscImageDirectory root;
+    if (disc.findDirectory("/", root) != dusk::native::DiscImageFileStatus::ready) return 1;
     walkAllModels(disc, root, "", [&](const std::string& path, const Bytes& bytes) {
         const auto m = parseModel(bytes);
         if (!m.error.empty()) return;

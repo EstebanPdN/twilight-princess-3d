@@ -6,7 +6,12 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 
 #include "d/d_meter_button.h"
+#include "d/d_native_spike.h"
 #include "JSystem/J2DGraph/J2DGrafContext.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/JKernel/JKRArchive.h"
+#include "JSystem/JKernel/JKRExpHeap.h"
+#endif
 #include "d/actor/d_a_player.h"
 #include "d/d_meter2.h"
 #include "d/d_meter2_draw.h"
@@ -14,6 +19,7 @@
 #include "d/d_meter_HIO.h"
 #include "d/d_msg_object.h"
 #include "d/d_msg_out_font.h"
+#include "d/d_msg_scrn_keep.h"
 #include "d/d_msg_string.h"
 #include "d/d_pane_class.h"
 #include <cstring>
@@ -54,14 +60,104 @@ dMeterButton_c::dMeterButton_c() {
     _create();
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+dMeterButton_c::dMeterButton_c(EFixedPart) {
+    screenInitButton();
+    // The floating message's panes: made by the first message (updateText()).
+    mpScreen = NULL;
+    mMsgID = 0xFFFF;
+    field_0x4b4 = 0;
+    field_0x4b6 = 0;
+}
+
+// The fixed part has just been put back.
+void dMeterButton_c::open(JKRHeap* i_heap) {
+    mpHeap = i_heap;
+    // The font can be another one than when the meter was made. Each of the ten
+    // counts as one more user of it, as in a prompt made anew.
+    for (int i = 0; i < 10; i++) {
+        mpTextBox[i]->setFont(mDoExt_getMesgFont());
+    }
+    openButton();
+}
+
+// What _delete() does besides giving back the prompt's own memory.
+void dMeterButton_c::close() {
+    removeMessage();
+    if (mpScreen != NULL) {
+        removeText();
+    }
+}
+
+void dMeterButtonKeep_c::build() {
+    JKRArchive* archive = dComIfGp_getMeterButtonArchive();
+    bool kept = false;
+
+    mpButton = NULL;
+    if (mHeap.create(0x10000 * sizeof(void*))) {
+        // The images stay here: the archive removes its own whenever a prompt
+        // closes.
+        const bool idle = mHeap.readFiles(archive);
+        if (idle) {
+            JKRHeap* heap = mDoExt_setCurrentHeap(mHeap.getHeap());
+            mHeap.begin();
+            mpButton = JKR_NEW dMeterButton_c(dMeterButton_c::FIXED_PART_e);
+            mDoExt_setCurrentHeap(heap);
+            for (int i = 0; i < 10; i++) {
+                mDoExt_removeMesgFont();  // open() asks for it
+            }
+            kept = mHeap.keep();
+            mHeap.finish();
+        }
+        mHeap.detachFiles(archive);
+        if (idle) {
+            archive->removeResourceAll();
+        }
+    }
+    if (!kept) {
+        OSReport("Native prompt: every one is made anew\n");
+        release();
+        return;
+    }
+    OSReport("Native prompt: kept, %lu bytes and their copy, %lu in all\n",
+             static_cast<unsigned long>(mHeap.getSize()),
+             static_cast<unsigned long>(mHeap.getHeap()->getSize()));
+}
+
+dMeterButton_c* dMeterButtonKeep_c::open(JKRHeap* i_heap) {
+    if (mpButton != NULL) {
+        mHeap.renew();
+        mpButton->open(i_heap);
+    }
+    return mpButton;
+}
+
+bool dMeterButtonKeep_c::close(dMeterButton_c* i_button) {
+    if (i_button != mpButton) {
+        return false;
+    }
+    mpButton->close();
+    return true;
+}
+
+void dMeterButtonKeep_c::release() {
+    mpButton = NULL;
+    mHeap.destroy();
+}
+#endif
+
 dMeterButton_c::~dMeterButton_c() {
     _delete();
 }
 
 int dMeterButton_c::_create() {
     OS_REPORT("dMeterButton_c::_create\n");
+    DUSK_SPIKE_TIMER("BUTTON");
     screenInitButton();
+    openButton();
+    DUSK_SPIKE_MARK("screenInitButton");
     screenInitText();
+    DUSK_SPIKE_MARK("screenInitText");
     return cPhs_COMPLEATE_e;
 }
 
@@ -271,6 +367,9 @@ int dMeterButton_c::_execute(u32 i_flags, bool i_drawA, bool i_drawB, bool i_dra
 }
 
 void dMeterButton_c::draw() {
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    DUSK_SPIKE_TIMER("PROMPTPAINT");
+#endif
     J2DGrafContext* graf_ctx = dComIfGp_getCurrentGrafPort();
     graf_ctx->setup2D();
 
@@ -292,11 +391,14 @@ void dMeterButton_c::draw() {
 #endif
 
     mpButtonScreen->draw(0.0f, 0.0f, graf_ctx);
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    DUSK_SPIKE_MARK("buttons");
+#endif
     if (field_0x00c != NULL) {
         field_0x00c->draw(0.0f, 0.0f, graf_ctx);
     }
 
-    if (dMeter2Info_isFloatingMessageWakuVisible()) {
+    if (mpScreen != NULL && dMeter2Info_isFloatingMessageWakuVisible()) {
         mpScreen->draw(0.0f, 0.0f, graf_ctx);
     }
 
@@ -324,6 +426,9 @@ void dMeterButton_c::draw() {
         SAFE_STRCPY(static_cast<J2DTextBox*>(mpTm_c[0]->getPanePtr())->getStringPtr(), tmp_buf);
     }
 
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    DUSK_SPIKE_MARK("text");
+#endif
 #if TARGET_PC
     const bool blinkA = (mBlinkButton & 1) != 0;
     const bool blinkB = (mBlinkButton & 2) != 0;
@@ -483,9 +588,14 @@ void dMeterButton_c::draw() {
     }
 
     IF_NOT_DUSK(dMeter2Info_resetBlinkButton());
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    DUSK_SPIKE_MARK("glow");
+#endif
 }
 
-int dMeterButton_c::_delete() {
+// A closing prompt takes the floating message with it, and what the message
+// windows left loaded.
+void dMeterButton_c::removeMessage() {
     dMeter2Info_resetFloatingMessage();
 
     if ((!dMsgObject_isFukidashiCheck() && !dMsgObject_getMsgObjectClass()->isMidonaTalkWait()) ||
@@ -502,6 +612,10 @@ int dMeterButton_c::_delete() {
     } else if (dMsgObject_getMsgObjectClass()->isGetItemMessage()) {
         dComIfGp_getMsgArchive(1)->removeResourceAll();
     }
+}
+
+int dMeterButton_c::_delete() {
+    removeMessage();
 
     mpHeap->free(mpFishingTex);
     mpFishingTex = NULL;
@@ -642,7 +756,14 @@ int dMeterButton_c::_delete() {
         field_0x080 = NULL;
     }
 
-    JKR_DELETE(mpScreen);
+    removeText();
+
+    dComIfGp_getMeterButtonArchive()->removeResourceAll();
+    return 1;
+}
+
+void dMeterButton_c::removeText() {
+    dMsgScrnKeep_delete(mpScreen);
     mpScreen = NULL;
 
     JKR_DELETE(mpFkAll_c);
@@ -651,7 +772,7 @@ int dMeterButton_c::_delete() {
     JKR_DELETE(mpFkRoot_c);
     mpFkRoot_c = NULL;
 
-    JKR_DELETE(mpTextScreen);
+    dMsgScrnKeep_delete(mpTextScreen);
     mpTextScreen = NULL;
 
     JKR_DELETE(mpTmRoot_c);
@@ -672,9 +793,6 @@ int dMeterButton_c::_delete() {
 
     JKR_DELETE(mpOutFont);
     mpOutFont = NULL;
-
-    dComIfGp_getMeterButtonArchive()->removeResourceAll();
-    return 1;
 }
 
 bool dMeterButton_c::alphaAnimeButtonA(u32 i_flags, bool i_drawButton) {
@@ -1064,18 +1182,19 @@ void dMeterButton_c::screenInitButton() {
     };
 
     OS_REPORT("enter dMeterButton_c::screenInitButton\n");
+    DUSK_SPIKE_TIMER("BUTTONSCREEN");
 
     mpButtonScreen = JKR_NEW J2DScreen();
     JUT_ASSERT(1830, mpButtonScreen != NULL);
 
     OS_REPORT("load zelda_game_image_button_info.blo");
-
     bool fg = mpButtonScreen->setPriority("zelda_game_image_button_info.blo", 0x20000,
                                           dComIfGp_getMeterButtonArchive());
     JUT_ASSERT(1857, fg != false);
     if (!fg) {
         OS_REPORT("[%s] %d\n", __FILE__, 1859);
     }
+    DUSK_SPIKE_MARK("button_info.blo");
 
     dPaneClass_showNullPane(mpButtonScreen);
     field_0x00c = NULL;
@@ -1222,19 +1341,6 @@ void dMeterButton_c::screenInitButton() {
     mpHeap = mDoExt_getCurrentHeap();
     mpFishingTex = mpHeap->alloc(0xC00, 0x20);
     JUT_ASSERT(2088, mpFishingTex != NULL);
-
-    u8 fishing_item = dComIfGs_getItem(SLOT_20, false);
-    if (dMeter2Info_getMeterClass()->getMeterDrawPtr()->getCanoeFishing()) {
-        fishing_item = dItemNo_LURE_ROD_e;
-    }
-
-    if (fishing_item == dItemNo_NONE_e) {
-        fishing_item = dItemNo_FISHING_ROD_1_e;
-    }
-
-    dMeter2Info_readItemTexture(fishing_item, mpFishingTex,
-                                static_cast<J2DPicture*>(mpItem_c->getPanePtr()), NULL, NULL, NULL,
-                                NULL, NULL, NULL, -1);
     field_0x4d9 = 0xFF;
 
     for (int i = 0; i < 10; i++) {
@@ -1259,6 +1365,7 @@ void dMeterButton_c::screenInitButton() {
         mpTextBox[i]->setFont(mDoExt_getMesgFont());
         mpTextBox[i]->setString(32, "");
     }
+    DUSK_SPIKE_MARK("textBoxes");
 
     field_0x35c = mpTextBox[0]->getWidth();
     field_0x360 = mpTextBox[0]->getBounds().i.x;
@@ -1438,13 +1545,6 @@ void dMeterButton_c::screenInitButton() {
     field_0x13c = 300.0f;
     field_0x140 = 304.5f;
     field_0x144 = 347.5f;
-
-    if (dComIfGp_checkCameraAttentionStatus(0, 8)) {
-        field_0x148 = 0.0f;
-    } else {
-        field_0x148 = 307.25f;
-    }
-
     field_0x14c = 307.25f;
     field_0x150 = 307.25f;
     field_0x154 = 307.25f;
@@ -1466,28 +1566,41 @@ void dMeterButton_c::screenInitButton() {
         mPlayedButtonSound[i] = false;
     }
     mMeterSubContent = 0;
-
-    updateButton();
     OS_REPORT("exit dMeterButton_c::screenInitButton\n");
 }
 
-void dMeterButton_c::screenInitText() {
-    mpScreen = JKR_NEW J2DScreen();
-    JUT_ASSERT(2442, mpScreen != NULL);
+// What screenInitButton() did with the state of the game, which changes from
+// one prompt to the next: apart, for the prompt that is made only once.
+void dMeterButton_c::openButton() {
+    u8 fishing_item = dComIfGs_getItem(SLOT_20, false);
+    if (dMeter2Info_getMeterClass()->getMeterDrawPtr()->getCanoeFishing()) {
+        fishing_item = dItemNo_LURE_ROD_e;
+    }
 
+    if (fishing_item == dItemNo_NONE_e) {
+        fishing_item = dItemNo_FISHING_ROD_1_e;
+    }
+
+    dMeter2Info_readItemTexture(fishing_item, mpFishingTex,
+                                static_cast<J2DPicture*>(mpItem_c->getPanePtr()), NULL, NULL, NULL,
+                                NULL, NULL, NULL, -1);
+
+    if (dComIfGp_checkCameraAttentionStatus(0, 8)) {
+        field_0x148 = 0.0f;
+    } else {
+        field_0x148 = 307.25f;
+    }
+
+    updateButton();
+}
+
+void dMeterButton_c::screenInitText() {
+    DUSK_SPIKE_TIMER("BUTTONTEXT");
     OS_REPORT("enter dMeterButton_c::screenInitText(void)\n");
 
-    bool fg =
-        mpScreen->setPriority(
-            #if DEBUG
-            "zelda_message_window_new_revo.blo",
-            #else
-            "zelda_message_window_new.blo",
-            #endif
-            0x20000, dComIfGp_getMsgArchive(1));
+    mpScreen = dMsgScrnKeep_newScreen(MSG_KEEP_WINDOW_e);
     OS_REPORT("[%s] %d\n", __FILE__, 2450);
-    JUT_ASSERT(2457, fg != false);
-    dPaneClass_showNullPane(mpScreen);
+    DUSK_SPIKE_MARK("message_window_new.blo");
 
     mpFkAll_c = JKR_NEW CPaneMgr(mpScreen, MULTI_CHAR('n_all'), 2, NULL);
     OS_REPORT("[%s] %d\n", __FILE__, 2461);
@@ -1504,19 +1617,9 @@ void dMeterButton_c::screenInitText() {
     JUT_ASSERT(2472, mpFkRoot_c != NULL);
     OS_REPORT("[%s] %d\n", __FILE__, 2474);
 
-    mpTextScreen = JKR_NEW J2DScreen();
-    JUT_ASSERT(2478, mpTextScreen != NULL);
-
-    OS_REPORT("[%s] %d\n", __FILE__, 2480);
-
-    fg = mpTextScreen->setPriority("zelda_message_window_text.blo", 0x20000,
-                                   dComIfGp_getMsgCommonArchive());
+    mpTextScreen = dMsgScrnKeep_newScreen(MSG_KEEP_TEXT_e);
     OS_REPORT("[%s] %d\n", __FILE__, 2491);
-
-    JUT_ASSERT(2493, fg != false);
-
-    dPaneClass_showNullPane(mpTextScreen);
-    OS_REPORT("[%s] %d\n", __FILE__, 2496);
+    DUSK_SPIKE_MARK("message_window_text.blo");
 
     mpTmRoot_c = JKR_NEW CPaneMgr(mpTextScreen, MULTI_CHAR('mg_null'), 0, NULL);
     JUT_ASSERT(2499, mpTmRoot_c != NULL);
@@ -1969,6 +2072,19 @@ void dMeterButton_c::updateButton() {
 }
 
 void dMeterButton_c::updateText(u32 i_flags) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (mpScreen == NULL) {
+        if (dMeter2Info_getFloatingMessageTimer() <= 0 && !dMeter2Info_isFloatingMessageWakuVisible()) {
+            return;
+        }
+        // Reuse this prompt's heap, and preserve the C-stick blink phase.
+        const s16 blink = field_0x4b4;
+        JKRHeap* previous = mDoExt_setCurrentHeap(mpHeap);
+        screenInitText();
+        mDoExt_setCurrentHeap(previous);
+        field_0x4b4 = blink;
+    }
+#endif
     if (dMeter2Info_isFloatingMessageWakuVisible()) {
         mpFkAll_c->paneTrans(g_drawHIO.mFloatingMessagePosX, 0.0f);
     } else {
@@ -3147,8 +3263,10 @@ void dMeterButton_c::hideAll() {
         field_0x00c->search('ROOT')->hide();
     }
 
-    mpFkAll_c->hide();
-    mpTmRoot_c->hide();
+    if (mpScreen != NULL) {
+        mpFkAll_c->hide();
+        mpTmRoot_c->hide();
+    }
 }
 
 f32 dMeterButton_c::getCenterPosCalc(u8 i_button, char* i_string, int param_2) {

@@ -59,15 +59,16 @@ void runScreenTapeJob(const void*,std::size_t){} // screen_tape_ctru.cpp: no ret
 void runGxShadowArmJob(){}
 void invalidateGxTextures(){}
 const std::uint16_t* allocateResidentIndices(const std::uint16_t*,unsigned){assert(false&&"resident replay is outside this fixture");return nullptr;}
+const std::uint16_t* nativeOrderedIndices(const RasterPlan&,const std::uint16_t* indices,unsigned){return indices;} // gx_pica.cpp vertexOrder
 bool submitNativeRigid(const RasterPlan&,const PicaMaterialPlan&,const RigidVertexPlan&,const void*,const std::uint16_t*,unsigned,unsigned,bool,
-                       const NativeRigidLevels*){
+                       const NativeRigidLevels*,bool){
     assert(false&&"resident replay is outside this fixture");return false;}
 // As in gx_command_draw_test.cpp: the game draw dispatch and the native PICA
 // blocks are never used by this fixture.
 [[gnu::weak]] FramebufferHandle activeFramebuffer(){return nullptr;}
 [[gnu::weak]] bool alphaIntervalCopySafe(){return true;}
 [[gnu::weak]] void invalidatePicaCommandState(){}
-void requestPicaBlockCapture(){}
+void requestPicaBlockCapture(bool){}
 void cancelPicaBlockCapture(){}
 bool takePicaBlockCapture(PicaBlockCapture&){return false;}
 bool submitPicaBlock(const std::uint32_t*,unsigned,bool,const RigidVertexPlan&,const void*,const std::uint16_t*,unsigned,unsigned){
@@ -282,7 +283,7 @@ void casesA(const CommandDraw& draw){
     ++cases;
     // 1b. Stale texture coordinate scales (BP 0x30-0x33). This port leaves
     // the SDK's automatic update out, so after typed GX draws the registers
-    // keep an older display list's values: Alpha 13 console dump 007 (file
+    // keep an older display list's values: a console dump (file
     // select) held 304x224 on coordinate 0 while the selected-slot light
     // warped its 72x96 mask there, drawn as a whitish rectangle. The warp
     // takes the sampled textures' sizes, as the plain texture route does:
@@ -317,7 +318,7 @@ void casesA(const CommandDraw& draw){
     assert(near(approximate.submissions[0].plan.uniforms[unit0+2][3],plain.uniforms[unit0+2][3]-sv*last.offset[1],1e-6f));
     assert(last.deviation>0&&last.deviation<3);
     ++cases;
-    // 2b. Alpha 9: the rest of the warp is sampled per vertex into the
+    // 2b. The rest of the warp is sampled per vertex into the
     // record's second coordinate, so the GPU coordinates are the CPU route's
     // warped ones (the map read at each vertex). The mean alone, which the
     // switch restores, misses them.
@@ -376,7 +377,7 @@ void casesA(const CommandDraw& draw){
     assert(crossingRestart.planned==1&&crossingRestart.restarts==1&&!crossingRestart.gpu);
     assertSameCpuResult(crossingRestart,crossingOff);
     ++cases;
-    // 5b. Alpha 9: when the projector crossing the vertices is the camera
+    // 5b. When the projector crossing the vertices is the camera
     // itself (q = 2 w at every position), the draw stays on the GPU route
     // and divides per pixel: the PICA clips the triangle before any pixel
     // divides. With the switch off it restarts as in case 5.

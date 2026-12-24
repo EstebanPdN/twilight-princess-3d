@@ -481,6 +481,11 @@ template<NativeTextureFormat F> bool generateLevelsOf(const NativeTexturePlan& p
     constexpr unsigned stride=colorChannels+1;
     constexpr unsigned alphaAt=colorChannels;
     const unsigned reference=p.mipAlphaReference;
+    // The stored alphas on both sides of the test (4-bit alpha has steps of 17:
+    // a boundary put on the reference itself could round to the wrong side).
+    constexpr unsigned step=F==NativeTextureFormat::la4?17:1;
+    const unsigned lowestPass=(reference+step-1)/step*step,highestFail=lowestPass-(lowestPass?step:0);
+    const bool blended=p.mipAlphaWeight&&reference&&alpha&&!oneBit;
     // The levels are made from the last authored one kept (the base level of
     // an image authored with one level): `first` is the first generated level.
     const unsigned first=nativeTextureLevelsFrom(p)+1;
@@ -492,8 +497,9 @@ template<NativeTextureFormat F> bool generateLevelsOf(const NativeTexturePlan& p
     auto* level=static_cast<std::uint16_t*>(std::malloc(std::size_t(w)*h*stride*sizeof(std::uint16_t)));
     if(!level)return false;
     // The source level's coverage: opaque texels (1-bit) or texels passing the
-    // reference (multi-bit), out of all of them.
+    // reference (multi-bit), out of all of them, and the light they give a blend.
     unsigned passing=0;
+    std::uint64_t light=0;
     const unsigned baseTexels=sourceWidth*sourceHeight;
     // The source level in its stored order: in a PICA tile (Morton order) every
     // four consecutive texels are one 2x2 block, and the sixteen blocks of a
@@ -506,7 +512,8 @@ template<NativeTextureFormat F> bool generateLevelsOf(const NativeTexturePlan& p
             std::array<std::array<unsigned,4>,4> t;
             for(unsigned n=0;n<4;++n){
                 t[n]=storedTexel<F>(stored+(4*g+n)*bpp);
-                passing+=oneBit?t[n][3]>=128:reference&&t[n][3]>=reference;
+                const bool passes=oneBit?t[n][3]>=128:reference&&t[n][3]>=reference;
+                passing+=passes;light+=passes?t[n][3]:0;
             }
             const unsigned weight=t[0][3]+t[1][3]+t[2][3]+t[3][3];
             const bool weighted=alpha&&(t[0][3]!=t[1][3]||t[0][3]!=t[2][3]||t[0][3]!=t[3][3]);
@@ -557,7 +564,9 @@ template<NativeTextureFormat F> bool generateLevelsOf(const NativeTexturePlan& p
         // Alpha that keeps the base level's coverage (texture_gx.hpp): the
         // texels that pass are chosen to match it, and multi-bit alpha is
         // scaled so that the boundary value lands on the reference (the
-        // gradients bilinear filtering reads stay as they were).
+        // gradients bilinear filtering reads stay as they were). A blend that
+        // also reads the alpha gets back the light the scale took: from the
+        // boundary up, the passing alphas are stretched to the base level's sum.
         const bool coverage=alpha&&(oneBit||reference);
         PassSet pass;
         unsigned scale=unit; // At most 255 * unit, as is each fractional channel.
@@ -568,6 +577,17 @@ template<NativeTextureFormat F> bool generateLevelsOf(const NativeTexturePlan& p
             pass=passSet(atLeast,unsigned((std::uint64_t(passing)*texels+baseTexels/2)/baseTexels));
             if(!oneBit&&pass.value<=255)scale=pass.value?(reference*unit+pass.value/2)/pass.value:255*unit;
         }
+        const unsigned boundary=pass.value*unit;
+        double stretch=0;unsigned flat=lowestPass*unit;
+        if(blended&&pass.value<=255){
+            std::uint64_t above=0,count=0;
+            for(unsigned i=0;i<texels;++i){
+                const unsigned a=level[i*stride+alphaAt];
+                if(pass.passes(toBits(a,8),i)){++count;above+=a>boundary?a-boundary:0;}
+            }
+            const double wanted=double(light)*unit*double(texels)/baseTexels-double(count)*flat;
+            if(count&&wanted>0){if(above)stretch=wanted/double(above);else flat+=unsigned(wanted/double(count));}
+        }
         if(output.size()<at+texels*bpp){std::free(level);return false;}
         for(unsigned i=0;i<texels;++i){
             std::array<unsigned,4> c;const auto* v=level+i*stride;
@@ -576,7 +596,8 @@ template<NativeTextureFormat F> bool generateLevelsOf(const NativeTexturePlan& p
             const bool passes=coverage&&pass.passes(toBits(c[3],8),i);
             if(coverage&&!oneBit){
                 const unsigned scaled=std::min(full,(c[3]*scale+unit/2)/unit);
-                c[3]=passes?std::max(scaled,reference*unit):std::min(scaled,(reference-1)*unit);
+                if(passes&&blended)c[3]=unsigned(std::min(double(full),flat+(c[3]>boundary?c[3]-boundary:0)*stretch));
+                else c[3]=passes?std::max(scaled,lowestPass*unit):std::min(scaled,highestFail*unit);
             }
             storeTexel<F>(output.data()+at+i*bpp,c,passes);
         }
@@ -608,13 +629,14 @@ std::size_t nativeTextureGeneratedBytes(const NativeTexturePlan& p){
     for(unsigned n=0;n<p.originalMipCount;++n)authored+=std::size_t(p.width>>n)*(p.height>>n)*nativeTextureBytesPerPixel(p.format);
     return p.outputBytes-authored;
 }
-bool planGeneratedMips(NativeTexturePlan& p,std::uint8_t alphaReference,unsigned keep){
+bool planGeneratedMips(NativeTexturePlan& p,std::uint8_t alphaReference,unsigned keep,bool weight){
     const unsigned levels=nativeTextureChainLevels(p);
     if(levels<=p.mipCount)return false;
     std::size_t extra=0;
     for(unsigned n=p.mipCount;n<levels;++n)extra+=std::size_t(p.width>>n)*(p.height>>n)*nativeTextureBytesPerPixel(p.format);
     p.mipKept=std::uint8_t(keep&&keep<p.originalMipCount?keep:0);
     p.mipCount=std::uint8_t(levels);p.outputBytes+=extra;p.mipAlphaReference=hasAlpha(p.format)?alphaReference:0;
+    p.mipAlphaWeight=weight&&p.mipAlphaReference;
     return true;
 }
 bool decodeNativeTexture(std::span<const u8> b,const NativeTexturePlan& p,std::span<u8> output,bool leanPadding){
@@ -622,10 +644,10 @@ bool decodeNativeTexture(std::span<const u8> b,const NativeTexturePlan& p,std::s
     if(nativeTextureGeneratedMips(p)){
         // The authored levels exactly as without generated ones, then the
         // levels after the last one kept (over the authored ones after it).
-        auto base=p;base.mipCount=p.originalMipCount;base.mipAlphaReference=base.mipKept=0;
+        auto base=p;base.mipCount=p.originalMipCount;base.mipAlphaReference=base.mipKept=0;base.mipAlphaWeight=false;
         base.outputBytes=p.outputBytes-nativeTextureGeneratedBytes(p);
         auto check=base;
-        if(!planGeneratedMips(check,p.mipAlphaReference,p.mipKept)||check!=p||output.size()<p.outputBytes)return false;
+        if(!planGeneratedMips(check,p.mipAlphaReference,p.mipKept,p.mipAlphaWeight)||check!=p||output.size()<p.outputBytes)return false;
         return decodeNativeTexture(b,base,output.first(base.outputBytes),leanPadding)&&generateLevels(p,output.first(p.outputBytes));
     }
     NativeTexturePlan checked;

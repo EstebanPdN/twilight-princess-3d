@@ -14,6 +14,9 @@
 #include "d/d_msg_object.h"
 #include "d/d_map_path_dmap.h"
 #include "SSystem/SComponent/c_math.h"
+#if defined(DUSK_TARGET_3DS)
+#include "d/d_native_logic.h"
+#endif
 #include <cstdio>
 #include <cstring>
 
@@ -1537,6 +1540,23 @@ void daDoor20_c::startDemoProc() {
 }
 
 void daDoor20_c::makeEventId() {
+#if defined(DUSK_TARGET_3DS)
+    // logic.txt doorevents (I-LOGIC-61): a door that waits asks on every tick for its events, name by name
+    // among all that are loaded. The ids stand while no list of events comes or goes, the door keeps its
+    // room and its kind, and Link his form.
+    daPy_py_c* link = dComIfGp_getLinkPlayer();
+    const EventIds asked = {true, field_0x691, u8(link != NULL && link->checkNowWolf()), fopAcM_GetRoomNo(this), dEvent_listChanges, {}};
+    const bool same = mEventIds.made && mEventIds.kind == asked.kind && mEventIds.wolf == asked.wolf && mEventIds.room == asked.room &&
+                      mEventIds.lists == asked.lists;
+    const int mode = dNativeLogic::config().doorEvents;
+    dNativeLogic::census.doorAsks++;
+    if (same && mode == dNativeLogic::On) {
+        dNativeLogic::census.doorKept++;
+        std::memcpy(field_0x692, mEventIds.id, sizeof(field_0x692));
+        std::memset(field_0x6b8, 0xff, sizeof(field_0x6b8));
+        return;
+    }
+#endif
     static DUSK_CONSTEXPR char DUSK_CONST* table[19] = {
         "DEFAULT_STOP_OPEN",
         "DEFAULT_STOP_OPEN",
@@ -1730,6 +1750,14 @@ void daDoor20_c::makeEventId() {
         }
         break;
     }
+#if defined(DUSK_TARGET_3DS)
+    if (same && mode == dNativeLogic::Verify) {
+        dNativeLogic::census.doorChecks++;
+        dNativeLogic::census.doorMismatches += std::memcmp(field_0x692, mEventIds.id, sizeof(field_0x692)) != 0;
+    }
+    mEventIds = asked;
+    std::memcpy(mEventIds.id, field_0x692, sizeof(field_0x692));
+#endif
 }
 
 void daDoor20_c::initProc() {

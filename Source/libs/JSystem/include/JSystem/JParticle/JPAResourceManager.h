@@ -21,7 +21,12 @@ public:
     void registTex(JPATexture*);
     u32 getResUserWork(u16) const;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native particles (JPANative.h): the load is recorded for the native draw.
+    void load(u16 idx, GXTexMapID texMapID);
+#else
     void load(u16 idx, GXTexMapID texMapID) { pTexAry[idx]->load(texMapID); }
+#endif
 
 public:
     /* 0x00 */ JKRHeap* mpHeap;

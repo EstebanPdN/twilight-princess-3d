@@ -159,7 +159,12 @@ void daAlink_c::changeWolf() {
                 const char* tex_name = nametable->getName(i);
                 if (tex_name != NULL && strcmp(tex_name, "wl_eyeball") == 0) {
                     ResTIMG* timg = tex->getResTIMG(i);
-                    timg->maxLOD = 0;
+                    if (timg->maxLOD != 0) {
+                        timg->maxLOD = 0;
+#if defined(DUSK_TARGET_3DS)
+                        tex->loadGXTexObj(i);
+#endif
+                    }
                 }
             }
         }
@@ -189,7 +194,12 @@ void daAlink_c::changeWolf() {
                 const char* tex_name = nametable->getName(i);
                 if (tex_name != NULL && strcmp(tex_name, "midona_eyeball") == 0) {
                     ResTIMG* timg = tex->getResTIMG(i);
-                    timg->maxLOD = 0;
+                    if (timg->maxLOD != 0) {
+                        timg->maxLOD = 0;
+#if defined(DUSK_TARGET_3DS)
+                        tex->loadGXTexObj(i);
+#endif
+                    }
                 }
             }
         }
@@ -389,7 +399,12 @@ void daAlink_c::changeLink(int param_0) {
                      strcmp(tex_name, "eye_kage01") == 0))
                 {
                     ResTIMG* timg = tex->getResTIMG(i);
-                    timg->maxLOD = 0;
+                    if (timg->maxLOD != 0) {
+                        timg->maxLOD = 0;
+#if defined(DUSK_TARGET_3DS)
+                        tex->loadGXTexObj(i);
+#endif
+                    }
                 }
             }
         }

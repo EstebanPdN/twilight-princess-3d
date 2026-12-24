@@ -4,6 +4,7 @@
 #include "JSystem/J2DGraph/J2DScreen.h"
 #include "d/d_msg_object.h"
 #include "d/d_msg_scrn_boss.h"
+#include "d/d_msg_scrn_keep.h"
 #include "d/d_pane_class.h"
 #include "dusk/version.hpp"
 
@@ -18,9 +19,7 @@ dMsgScrnBoss_c::dMsgScrnBoss_c() {
 
     init();
 
-    mpScreen = JKR_NEW J2DScreen();
-    mpScreen->setPriority("zelda_boss_name.blo", 0x20000, dComIfGp_getMsgArchive(4));
-    dPaneClass_showNullPane(mpScreen);
+    mpScreen = dMsgScrnKeep_newScreen(MSG_KEEP_BOSS_e);
 
     mpPmP_c = JKR_NEW CPaneMgr(mpScreen, MULTI_CHAR('n_all'), 2, NULL);
     mpPmP_c->scale(g_MsgObject_HIO_c.mBossNameScaleX, g_MsgObject_HIO_c.mBossNameScaleY);
@@ -61,7 +60,7 @@ dMsgScrnBoss_c::dMsgScrnBoss_c() {
 }
 
 dMsgScrnBoss_c::~dMsgScrnBoss_c() {
-    JKR_DELETE(mpScreen);
+    dMsgScrnKeep_delete(mpScreen);
     mpScreen = NULL;
 
     JKR_DELETE(mpPmP_c);

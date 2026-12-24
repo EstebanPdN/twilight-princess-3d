@@ -6,6 +6,8 @@
 #include "JSystem/J3DGraphBase/J3DStruct.h"
 #include "JSystem/JMath/JMath.h"
 #if defined(DUSK_TARGET_3DS)
+#include "JSystem/JMath/JMATrigonometric.h"
+#include "d/d_native_logic.h"
 #include <cstddef>
 #include <cstring>
 #include <type_traits>
@@ -607,6 +609,36 @@ inline f32 J3DHermiteInterpolation(f32 pp1, BE(s16) const* pp2,
     return JMAHermiteInterpolation(pp1, *pp2, *pp3, *pp4, *pp5, *pp6, *pp7);
 }
 
+#if defined(DUSK_TARGET_3DS)
+// Rotation keys have integral times and values. Convert the search frame
+// once, keeping the original float for Hermite. The endpoints bracket
+// the search, so the final two keys need no further comparison.
+template<unsigned stride>
+static inline f32 sampleRotation(f32 frame, u32 count, const s16* keys) {
+    if (frame < keys[0]) return keys[1];
+    u32 high = count - 1;
+    if (!(frame < keys[high * stride])) return keys[high * stride + 1];
+    // The comparisons above bound finite frames to the signed key range.
+    // Use floor for negative fractional frames, not truncation toward zero.
+    int tick = static_cast<int>(frame);
+    if (tick > frame) --tick;
+    while (high > 1) {
+        const u32 mid = high >> 1;
+        if (tick >= keys[mid * stride]) {
+            keys += mid * stride;
+            high -= mid;
+        } else {
+            high = mid;
+        }
+    }
+    // The original polynomial has t = 0 here. All operands are s16, so
+    // the intermediate products are finite and the value is exact.
+    if (frame == keys[0]) return keys[1];
+    return J3DHermiteInterpolation(frame, keys, keys + 1, keys + stride - 1,
+                                    keys + stride, keys + stride + 1, keys + stride + 2);
+}
+#endif
+
 template<typename T>
 static f32 interpolateKeys(f32 frame, u32 count, bool splitTangents, T* pData) {
     J3D_ASSERT_NULLPTR(740, pData != NULL);
@@ -669,13 +701,200 @@ struct J3DNativeJointTracks {
     u16 pose[16];
     u16 count[9];
     u16 splitTangents;
-    u16 animated;
+    u16 animated;   // one bit a channel, and:
+    // Every curve of the joint can be sampled the short way (posework, below).
+    // Each count then holds the number of keys in 9 bits and, above them, the
+    // key the last sample was taken from.
+    enum { Short = 0x200, KeyBits = 9, MostKeys = (1 << KeyBits) - 1 };
+    unsigned keys(unsigned channel) const { return animated & Short ? count[channel] & MostKeys : count[channel]; }
 };
 static_assert(sizeof(J3DNativeJointTracks) == 3 * sizeof(J3DAnmTransformKeyTable));
 static_assert(alignof(J3DNativeJointTracks) == alignof(J3DAnmTransformKeyTable));
 static_assert(sizeof(J3DTransformInfo) == 32 && offsetof(J3DTransformInfo, mRotation) == 12 &&
               offsetof(J3DTransformInfo, mTranslate) == 20);
 static constexpr u8 poseWord[] = {0, 2, 4, 6, 7, 8, 10, 12, 14};
+
+// logic.txt posework (I-LOGIC-41), the curves of a joint. A sample first asks
+// the segment the last one was taken from, then the next one, and only then
+// searches as the original: with times that never go back one segment at most
+// holds a frame, wherever the search starts. The keys of a rotation are whole
+// numbers of 16 bits, so the floor of the frame finds the segment, and what the
+// Hermite polynomial takes from a segment alone is whole too: while a time by a
+// tangent stays under 2^22 every such sum is under 2^24, a float holds it, and
+// the original's rounded operations give the same value. The loader asks for
+// all of that once a joint; no curve of the game's disc fails, and a joint with
+// one that does keeps the former way.
+template<typename T>
+static bool shortCurve(const T* keys, unsigned count, unsigned stride) {
+    if (count > J3DNativeJointTracks::MostKeys) {
+        return false;
+    }
+    for (; count > 1; --count, keys += stride) {
+        if (!(keys[stride] >= keys[0])) {
+            return false;
+        }
+        if constexpr (std::is_same_v<T, s16>) {
+            const int span = keys[3] - keys[0];
+            const auto wide = [span](int tangent) { return (u32(span * tangent) + (1u << 22)) >> 23 != 0; };
+            if (stride != 3 || span > 0x7FFF || wide(keys[2]) || wide(keys[5])) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static void keepSegment(u16& count, unsigned at) {
+    const unsigned most = 0xFFFFu >> J3DNativeJointTracks::KeyBits;
+    count = (count & J3DNativeJointTracks::MostKeys) | (at < most ? at : most) << J3DNativeJointTracks::KeyBits;
+}
+
+// A scale or a translation: the original's tests and polynomial.
+static __attribute__((noinline)) f32 nativeScalar(f32 frame, u16& count, unsigned stride, const f32* keys) {
+    unsigned at = count >> J3DNativeJointTracks::KeyBits;
+    const f32* key = keys + at * stride;
+    if (!(frame >= key[0] && frame < key[stride])) {
+        const unsigned last = (count & J3DNativeJointTracks::MostKeys) - 1;
+        key += stride;
+        if (++at >= last || !(frame >= key[0] && frame < key[stride])) {
+            if (frame < keys[0]) return keys[1];
+            if (keys[last * stride] <= frame) return keys[last * stride + 1];
+            at = 0;
+            for (unsigned high = last; high > 1;) {
+                const unsigned mid = high >> 1;
+                if (frame >= keys[(at + mid) * stride]) {
+                    at += mid;
+                    high -= mid;
+                } else {
+                    high = mid;
+                }
+            }
+            key = keys + at * stride;
+        }
+        keepSegment(count, at);
+    }
+    return J3DHermiteInterpolation(frame, key, key + 1, key + stride - 1, key + stride, key + stride + 1, key + stride + 2);
+}
+
+static inline bool holds(const s16* key, int tick) {
+    return unsigned(tick - key[0]) < unsigned(key[3] - key[0]);
+}
+
+// The segment of a rotation the last sample's does not hold. Before the first
+// key and from the last one on the curve stands still, which is a segment of
+// its own (in `still`).
+static __attribute__((noinline)) const s16* findSegment(u16& count, const s16* keys, int tick, s16* still) {
+    const unsigned last = (count & J3DNativeJointTracks::MostKeys) - 1;
+    unsigned at = (count >> J3DNativeJointTracks::KeyBits) + 1;
+    if (at >= last || !holds(keys + at * 3, tick)) {
+        if (tick < keys[0] || tick >= keys[last * 3]) {
+            const s16 value = keys[(tick < keys[0] ? 0 : last) * 3 + 1];
+            still[0] = still[2] = still[5] = 0;
+            still[1] = still[4] = value;
+            still[3] = 1;
+            return still;
+        }
+        at = 0;
+        for (unsigned high = last; high > 1;) {
+            const unsigned mid = high >> 1;
+            if (tick >= keys[(at + mid) * 3]) {
+                at += mid;
+                high -= mid;
+            } else {
+                high = mid;
+            }
+        }
+    }
+    keepSegment(count, at);
+    return keys + at * 3;
+}
+
+// What the polynomial takes from a segment: the original's duration * tangent1
+// (rise), dv less that (lift) and the ff0 before it is multiplied (bend).
+struct NativeArc {
+    f32 time, span, value, rise, lift, bend;
+    explicit NativeArc(const s16* key) {
+        const int start = key[0], from = key[1];
+        const s16 length = key[3] - start;
+        const int climb = key[4] - from;
+        const int rising = length * key[2];
+        const int lifting = climb - rising;
+        time = start;
+        span = length;
+        value = from;
+        rise = rising;
+        lift = lifting;
+        bend = length * key[5] - climb - lifting;
+    }
+};
+
+// The floor of a frame, the same for all the joints of a pose. False for one no
+// key can hold, which the original's comparisons judge.
+static bool nativeTick(f32 frame, int& tick) {
+    static u32 l_frame;   // the bits of the last one, and its floor
+    static int l_floor;
+    u32 bits;
+    std::memcpy(&bits, &frame, sizeof(bits));
+    if (bits != l_frame) {
+        if (!(frame > -32768.0f && frame < 32768.0f)) {
+            return false;
+        }
+        int floor = static_cast<int>(frame);
+        if (floor > frame) --floor;
+        l_floor = floor;
+        l_frame = bits;
+    }
+    tick = l_floor;
+    return true;
+}
+
+static inline const s16* lastSegment(const J3DNativeJointTracks& tracks, unsigned axis, const s16* data) {
+    return data + tracks.pose[6 + axis] + (tracks.count[3 + axis] >> J3DNativeJointTracks::KeyBits) * 3;
+}
+
+// The angles of a joint whose curves are short.
+static inline void nativeTurn(f32 frame, int tick, J3DNativeJointTracks& tracks, const s16* data, int shift, S16Vec& out) {
+    const auto turned = [shift](f32 angle) { return static_cast<s16>(static_cast<u32>(static_cast<int>(angle)) << shift); };
+    if ((tracks.animated & 0x038) == 0x038) {
+        s16 still[3][6];
+        const s16* kx = lastSegment(tracks, 0, data);
+        const s16* ky = lastSegment(tracks, 1, data);
+        const s16* kz = lastSegment(tracks, 2, data);
+        if (!holds(kx, tick)) kx = findSegment(tracks.count[3], data + tracks.pose[6], tick, still[0]);
+        if (!holds(ky, tick)) ky = findSegment(tracks.count[4], data + tracks.pose[7], tick, still[1]);
+        if (!holds(kz, tick)) kz = findSegment(tracks.count[5], data + tracks.pose[8], tick, still[2]);
+        // The three polynomials side by side: each alone waits for its own
+        // sums most of the time.
+        const NativeArc x(kx), y(ky), z(kz);
+        const f32 tx = (frame - x.time) / x.span;
+        const f32 ty = (frame - y.time) / y.span;
+        const f32 tz = (frame - z.time) / z.span;
+        const f32 tx2 = tx * tx, ty2 = ty * ty, tz2 = tz * tz;
+        const f32 sx = tx2 * x.bend, sy = ty2 * y.bend, sz = tz2 * z.bend;
+        const f32 ax = (x.lift * tx2 + ((x.rise + sx) * tx + x.value)) - sx;
+        const f32 ay = (y.lift * ty2 + ((y.rise + sy) * ty + y.value)) - sy;
+        const f32 az = (z.lift * tz2 + ((z.rise + sz) * tz + z.value)) - sz;
+        out.x = turned(ax);
+        out.y = turned(ay);
+        out.z = turned(az);
+        __builtin_prefetch(&JMath::sincosTable_.table[static_cast<u16>(out.x) >> 3]);
+        __builtin_prefetch(&JMath::sincosTable_.table[static_cast<u16>(out.y) >> 3]);
+        __builtin_prefetch(&JMath::sincosTable_.table[static_cast<u16>(out.z) >> 3]);
+        return;
+    }
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        if (tracks.animated & (0x008u << axis)) {
+            s16 still[6];
+            const s16* key = lastSegment(tracks, axis, data);
+            if (!holds(key, tick)) key = findSegment(tracks.count[3 + axis], data + tracks.pose[6 + axis], tick, still);
+            const NativeArc a(key);
+            const f32 at = (frame - a.time) / a.span;
+            const f32 at2 = at * at;
+            const f32 swing = at2 * a.bend;
+            (&out.x)[axis] = turned((a.lift * at2 + ((a.rise + swing) * at + a.value)) - swing);
+        }
+    }
+}
 
 void J3DAnmTransformKey::prepareNativeTracks() {
     for (unsigned joint = 0; joint < field_0x1e; ++joint) {
@@ -705,33 +924,38 @@ void J3DAnmTransformKey::prepareNativeTracks() {
             record(3 + axis, axes[axis].mRotationInfo, mRotData, s16(0));
             record(6 + axis, axes[axis].mTranslateInfo, mTransData, 0.0f);
         }
+        bool shortCurves = tracks.animated != 0;
+        for (unsigned channel = 0; channel < 9 && shortCurves; ++channel) {
+            if (tracks.animated & (1u << channel)) {
+                const unsigned first = tracks.pose[poseWord[channel]], count = tracks.count[channel];
+                const unsigned stride = tracks.splitTangents & (1u << channel) ? 4 : 3;
+                shortCurves = channel < 3 ? shortCurve(mScaleData + first, count, stride)
+                            : channel < 6 ? shortCurve(mRotData + first, count, stride)
+                                          : shortCurve(mTransData + first, count, stride);
+            }
+        }
+        if (shortCurves) {
+            tracks.animated |= J3DNativeJointTracks::Short;
+        }
         mAnmTable[joint] = tracks;
     }
 }
-#endif
 
-void J3DAnmTransformKey::calcTransform(f32 frame, u16 jointNo, J3DTransformInfo* pTransform) const {
-    J3D_ASSERT_RANGE(829, jointNo >= 0 && jointNo < field_0x1e);
-    J3D_ASSERT_NULLPTR(830, pTransform != NULL);
-
-#if defined(DUSK_TARGET_3DS)
-    // memcpy permits the resource's two-byte alignment and preserves the two
-    // padding bytes in the caller's transform, as the individual stores do.
-    const auto& tracks = mAnmTable[jointNo];
-    std::memcpy(&pTransform->mScale, tracks.pose, sizeof(pTransform->mScale));
-    std::memcpy(&pTransform->mRotation, tracks.pose + 6, sizeof(pTransform->mRotation));
-    std::memcpy(&pTransform->mTranslate, tracks.pose + 10, sizeof(pTransform->mTranslate));
+// The curves of a joint one after another, each searched from its first key.
+__attribute__((noinline)) void J3DAnmTransformKey::curves(f32 frame, const J3DNativeJointTracks& tracks, J3DTransformInfo* pTransform) const {
     const unsigned animated = tracks.animated;
     auto scalar = [&](unsigned channel, const float* values, float& out) {
         if (animated & (1u << channel)) {
-            out = interpolateKeys(frame, tracks.count[channel], tracks.splitTangents & (1u << channel),
+            out = interpolateKeys(frame, tracks.keys(channel), tracks.splitTangents & (1u << channel),
                                   values + tracks.pose[poseWord[channel]]);
         }
     };
     auto rotation = [&](unsigned channel, s16& out) {
         if (animated & (1u << channel)) {
-            const int angle = (int)interpolateKeys(frame, tracks.count[channel],
-                tracks.splitTangents & (1u << channel), mRotData + tracks.pose[poseWord[channel]]);
+            const s16* keys = mRotData + tracks.pose[poseWord[channel]];
+            const unsigned count = tracks.keys(channel);
+            const int angle = (int)((tracks.splitTangents & (1u << channel))
+                ? sampleRotation<4>(frame, count, keys) : sampleRotation<3>(frame, count, keys));
             out = static_cast<u32>(angle) << mDecShift;
         }
     };
@@ -749,6 +973,71 @@ void J3DAnmTransformKey::calcTransform(f32 frame, u16 jointNo, J3DTransformInfo*
         scalar(6, mTransData, pTransform->mTranslate.x);
         scalar(7, mTransData, pTransform->mTranslate.y);
         scalar(8, mTransData, pTransform->mTranslate.z);
+    }
+}
+
+__attribute__((noinline)) void J3DAnmTransformKey::nativeScalars(f32 frame, J3DNativeJointTracks& tracks, J3DTransformInfo* pTransform) const {
+    const auto scalar = [&](unsigned channel, const f32* values, f32& out) {
+        if (tracks.animated & (1u << channel)) {
+            out = nativeScalar(frame, tracks.count[channel], tracks.splitTangents & (1u << channel) ? 4 : 3,
+                               values + tracks.pose[poseWord[channel]]);
+        }
+    };
+    if (tracks.animated & 0x007) {
+        scalar(0, mScaleData, pTransform->mScale.x);
+        scalar(1, mScaleData, pTransform->mScale.y);
+        scalar(2, mScaleData, pTransform->mScale.z);
+    }
+    if (tracks.animated & 0x1c0) {
+        scalar(6, mTransData, pTransform->mTranslate.x);
+        scalar(7, mTransData, pTransform->mTranslate.y);
+        scalar(8, mTransData, pTransform->mTranslate.z);
+    }
+}
+#endif
+
+void J3DAnmTransformKey::calcTransform(f32 frame, u16 jointNo, J3DTransformInfo* pTransform) const {
+    J3D_ASSERT_RANGE(829, jointNo >= 0 && jointNo < field_0x1e);
+    J3D_ASSERT_NULLPTR(830, pTransform != NULL);
+
+#if defined(DUSK_TARGET_3DS)
+    J3DNativeJointTracks& tracks = mAnmTable[jointNo];
+    // A pose asks for its joints in order: the next one's record, and at the end
+    // the segments its rotations stood in last, are read ahead.
+    const J3DNativeJointTracks& next = (&tracks)[jointNo + 1 < field_0x1e];
+    if (DUSK_POSE_WORK) {
+        __builtin_prefetch(next.count);
+        __builtin_prefetch(&next.animated);
+    }
+    // memcpy permits the resource's two-byte alignment and preserves the two
+    // padding bytes in the caller's transform, as the individual stores do.
+    std::memcpy(&pTransform->mScale, tracks.pose, sizeof(pTransform->mScale));
+    std::memcpy(&pTransform->mRotation, tracks.pose + 6, sizeof(pTransform->mRotation));
+    std::memcpy(&pTransform->mTranslate, tracks.pose + 10, sizeof(pTransform->mTranslate));
+    int tick;
+    if (DUSK_POSE_WORK && (tracks.animated & J3DNativeJointTracks::Short) && nativeTick(frame, tick)) {
+        if (tracks.animated & 0x1c7) nativeScalars(frame, tracks, pTransform);
+        if (tracks.animated & 0x038) nativeTurn(frame, tick, tracks, mRotData, mDecShift, pTransform->mRotation);
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        dNativeLogic::census.poseShort++;
+        if (DUSK_POSE_VERIFY) {  // the former way's answer stays
+            J3DTransformInfo former = *pTransform;
+            curves(frame, tracks, &former);
+            dNativeLogic::census.poseChecks++;
+            dNativeLogic::census.poseMismatches += std::memcmp(&former, pTransform, sizeof(former)) != 0;
+            *pTransform = former;
+        }
+#endif
+    } else if (tracks.animated) {
+        curves(frame, tracks, pTransform);
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        dNativeLogic::census.poseFormer++;
+#endif
+    }
+    if (DUSK_POSE_WORK && (next.animated & J3DNativeJointTracks::Short)) {
+        if (next.animated & 0x008) __builtin_prefetch(lastSegment(next, 0, mRotData));
+        if (next.animated & 0x010) __builtin_prefetch(lastSegment(next, 1, mRotData));
+        if (next.animated & 0x020) __builtin_prefetch(lastSegment(next, 2, mRotData));
     }
 #else
     u16 idx = jointNo * 3;

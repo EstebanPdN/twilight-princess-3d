@@ -11,6 +11,8 @@
 // census in gx_pica.cpp counts draws and indices per key.
 #include <array>
 #include <bit>
+#include <cstring>
+#include <span>
 #include <cstdint>
 
 namespace dusk::native::gx {
@@ -38,6 +40,24 @@ constexpr std::uint32_t carrier(std::uint32_t key){return key>>carrierShift&3;}
 constexpr unsigned lights(std::uint32_t key){return key>>lightShift&15;}
 }
 using UniformRows=std::array<std::array<float,4>,94>;
+// On-disk version 1 of vertex-plans.bin. Sample only the first contiguous
+// section of a draw. Multi-pass accounting may count the same indices twice.
+struct VertexPlanRecord {
+    std::uint32_t key,lights,stride,vertexCount;
+    UniformRows rows;
+    std::array<std::uint8_t,16*36> vertices;
+    bool sample(const void* source,std::span<const std::uint16_t> indices){
+        vertexCount=0;
+        if(!source||indices.empty()||(stride!=32&&stride!=36))return false;
+        vertexCount=indices.size()>16?16:std::uint32_t(indices.size());
+        const auto* bytes=static_cast<const std::uint8_t*>(source);
+        for(unsigned i=0;i<vertexCount;++i)
+            std::memcpy(vertices.data()+i*stride,bytes+std::size_t(indices[i])*stride,stride);
+        return true;
+    }
+};
+static_assert(sizeof(VertexPlanRecord)==2096);
+
 inline bool signBit(float value){return std::bit_cast<std::uint32_t>(value)>>31;}
 // The tests of the program, in its words: unit 0 "cmp u[13].z, eq, lt, (1,0)"
 // (== 1, < 0), then == 2 (projected), > 2 (view position) and == 0.5 (fog ramp);
@@ -89,7 +109,7 @@ inline std::uint32_t vertexPlanKey(const UniformRows& u,unsigned lights,bool fog
 // arithmetic for the plans whose key has `value` in the bits of `mask`, minus
 // the tests those bits decide; the bits outside the mask (light count, the
 // material's vertex colour and alpha) it still tests or loops over. The
-// census of the owner's scenes chose them (Alpha 21, emulator, five scenes):
+// census of the test scenes chose them (emulator, five scenes):
 // lit plans with linear fog and its range adjustment carry most indices.
 struct VertexVariant {std::uint32_t mask,value;const char* name;};
 namespace vertexKey {

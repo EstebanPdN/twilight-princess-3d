@@ -59,15 +59,25 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--output',type=Path,required=True);args=parser.parse_args();out=args.output.resolve();out.mkdir(parents=True,exist_ok=True)
     source=model();document,native,metadata=convert.convert(source)
     assert metadata['geometry_attribute_streams_complete'] and not metadata['rendering_ready'] and not metadata['materials_converted'] and not metadata['animations_converted']
-    assert len(document['meshes'])==2 and [m['draw_matrix_palette'] for m in metadata['meshes']]==[[0,1],[0,2]]
-    for group,mesh in enumerate(document['meshes']):
-        assert mesh['indices']==[0,1,2,2,1,3]
-        assert mesh['vertices'][0]['position']==[-2,0,0]
-        assert mesh['vertices'][0]['normal']==[0,0,1]
-        assert mesh['vertices'][0]['uv'][0]==[-.5,0]
-        assert mesh['vertices'][0]['uv'][1]==[.25,group+.5]
-        assert mesh['vertices'][0]['color']==[255,0,0,255]
-        assert mesh['vertices'][1]['bones']==[1,0,0,0]
+    # Two source groups of one shape: one piece of their three matrices, or two
+    # pieces where they do not fit. The second group inherits matrix 0.
+    assert [(m['draw_matrix_palette'],m['source_group'],m['palette_batch']) for m in metadata['meshes']]==[([0,1,2],0,0)]
+    assert document['meshes'][0]['indices']==[0,1,2,2,1,3,4,5,6,6,5,7]
+    room=convert.PALETTE;convert.PALETTE=2
+    try:apart,_,cut=convert.convert(source)
+    finally:convert.PALETTE=room
+    assert [(m['draw_matrix_palette'],m['source_group'],m['palette_batch']) for m in cut['meshes']]==[([0,1],0,0),([0,2],1,1)]
+    assert [m['indices'] for m in apart['meshes']]==[[0,1,2,2,1,3]]*2
+    for vertices,bone in [(document['meshes'][0]['vertices'],[1,2]),(apart['meshes'][0]['vertices']+apart['meshes'][1]['vertices'],[1,1])]:
+        assert len(vertices)==8
+        for group in range(2):
+            v=vertices[4*group:]
+            assert v[0]['position']==[-2,0,0]
+            assert v[0]['normal']==[0,0,1]
+            assert v[0]['uv'][0]==[-.5,0]
+            assert v[0]['uv'][1]==[.25,group+.5]
+            assert v[0]['color']==[255,0,0,255]
+            assert v[0]['bones']==[0,0,0,0] and v[1]['bones']==[bone[group],0,0,0]
     assert native==pack.compile_pack(document) and native==convert.convert(source)[1]
     assert convert.topology(0x80,4)==[(0,1,2),(2,3,0)]
     assert convert.topology(0xa0,4)==[(0,1,2),(0,2,3)]
@@ -76,12 +86,61 @@ def main():
     for kind,raw,want in [(0,b'\xf8\x00',[255,0,0,255]),(0,b'\xa5\x14',[165,162,165,255]),(1,b'\x11\x22\x33',[17,34,51,255]),(2,b'\x11\x22\x33\x00',[17,34,51,255]),
                           (3,b'\xf1\x08',[255,17,0,136]),(4,b'\xff\x00\x00',[255,195,0,0]),(5,b'\x11\x22\x33\x44',[17,34,51,68])]:
         arrays.formats[11]=(int(kind>=3),kind,0);assert arrays.decode(11,raw)==want,(kind,arrays.decode(11,raw),want)
+    # The pieces of a shape: every corner with its own matrix in the source
+    # order, whatever the groups and the room; as few pieces as that order
+    # allows; what two pieces share stays in place.
+    import random
+    rng=random.Random(47);shared=joined=kept=repeated=0
+    for case in range(400):
+        limit=rng.choice((2,3,8,16)) if case%4 else 16;ids=rng.sample(range(1024),rng.randint(1,40));groups=[]
+        for group in range(rng.randint(1,9)):
+            palette=rng.sample(ids,min(len(ids),rng.randint(1,10)))
+            verts=[dict(position=[rng.randrange(4),0,-0.],normal=[0,0,1],uv=[[0,0]]*3,color=[255]*4,bones=[rng.randrange(len(palette)),0,0,0],weights=[255,0,0,0],
+                        **({'source':(rng.randrange(3),)} if case%3==0 else {})) for _ in range(rng.randint(1,30))]
+            corners=[rng.randrange(len(verts)) for _ in range(3*rng.randint(1,40))]
+            # Two matrices of room cannot hold a triangle of three.
+            if limit==2:corners=[c for t in range(0,len(corners),3) for c in (corners[t],corners[t+1],corners[t])]
+            groups.append((group,verts,corners,palette))
+        plain=lambda v:(v['position'],v.get('source'),str(v['position']))
+        want=[(g,plain(v[i]),p[v[i]['bones'][0]]) for g,v,ix,p in groups for i in ix]
+        before=copy.deepcopy(groups);pieces=list(convert.palette_batches(groups,limit));assert groups==before
+        at=0
+        for n,(group,verts,ix,palette) in enumerate(pieces):
+            assert len(ix)%3==0 and len(set(palette))==len(palette)<=limit
+            assert group==want[at][0]
+            assert [(plain(verts[i]),palette[verts[i]['bones'][0]]) for i in ix]==[w[1:] for w in want[at:at+len(ix)]]
+            at+=len(ix)
+            if len(pieces)==len(groups)==1 and palette is groups[0][3]:continue # A shape of one group that fits: as it was.
+            assert set(ix)==set(range(len(verts))) and {v['bones'][0] for v in verts}==set(range(len(palette)))
+            assert len({(plain(v)[1:],v['bones'][0]) for v in verts})==len(verts);shared+=sum(len(g[1]) for g in groups)>sum(len(p[1]) for p in pieces)
+            if n:
+                last=pieces[n-1][3]
+                assert len(set(last)|{w[2] for w in want[at-len(ix):at-len(ix)+3]})>limit # It could not go on.
+                both=[m for m in palette if m in last];repeated+=len(both);kept+=sum(palette.index(m)==last.index(m) for m in both)
+                assert all(palette.index(m)==last.index(m) for m in both if last.index(m)<len(palette))
+        assert at==len(want);joined+=len(pieces)<len(groups)
+    assert shared>500 and joined>100 and kept>.8*repeated>500,(shared,joined,kept,repeated)
+    # One oversized batch splits into bounded chunks in triangle order, with
+    # every vertex and its matrix slot unchanged.
+    for limit_v,limit_i in ((7,9),(5,30),(90,12)):
+        verts=[dict(id=i,bones=[i%4,0,0,0],weights=[255,0,0,0]) for i in range(90)]
+        order=[x for t in range(200) for x in rng.sample(range(90),3)]
+        chunks=list(convert.bounded_batches(verts,order,[3,5,7,9],limit_v,limit_i))
+        assert len(chunks)>1 and all(len(v)<=limit_v and len(ix)<=limit_i and len(ix)%3==0 and bones==[3,5,7,9] for v,ix,bones in chunks)
+        assert [(v[i]['id'],v[i]['bones'][0]) for v,ix,_ in chunks for i in ix]==[(i,i%4) for i in order]
+    assert list(convert.bounded_batches(verts,order[:9],[3]))==[(verts,order[:9],[3])]
+    # TEX3..TEX7 parse (and are dropped by packets); NBT normals stay refused.
+    arrays.formats[16]=(1,3,8);arrays.formats[20]=(0,4,0);arrays.formats[12]=(0,3,0)
+    assert arrays.layout(16)==4 and arrays.layout(20)==4 and arrays.decode(16,b'\x01\x00\xff\x00')==[1.,-1.]
+    try:arrays.layout(12)
+    except convert.Unsupported:pass
+    else:raise AssertionError('Attribute 12 accepted')
     refused=0
     for i in range(len(source)):
         try:convert.convert(source[:i])
         except (ValueError,struct.error,UnicodeDecodeError):refused+=1
         else:raise AssertionError('Truncated model accepted')
-    for raw in [model(normal_count=1),model(shape_mode=1),model(primitive=0xb8)]:
+    for raw in [model(normal_count=1),model(shape_mode=4),model(primitive=0xb8)]:
         try:convert.convert(raw)
         except convert.Unsupported:refused+=1
         else:raise AssertionError('Unsupported source rendered as success')

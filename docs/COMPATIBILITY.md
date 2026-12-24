@@ -1,51 +1,35 @@
-# Compatibility and development status
+# Compatibility
 
-Scope: the current New3DS source snapshot, first published in October 2026.
-This is an experimental adaptation. Public betas are pre-releases, not supported
-releases.
+## Consoles and discs
 
-## Platform and data
-
-| Item | Current scope |
+| | |
 | --- | --- |
 | Target consoles | New Nintendo 3DS, New Nintendo 3DS XL, New Nintendo 2DS XL |
-| Old 3DS / Old 2DS | Outside the current target |
-| Presentation target | 400×240 top screen, 2D; diagnostic lower screen |
-| Simulation/performance goal | 30 Hz; sustained hardware 30 FPS is unverified |
-| Native runtime data | GameCube USA `GZ2E01` or European/PAL `GZ2P01`, revision 0 |
-| Other GameCube revisions / Wii discs | Not claimed for this native adapter |
-| Desktop upstream | Not in this repository; see [Upstream](UPSTREAM.md) for the pinned sources |
+| Old 3DS, Old 2DS | Not supported: the game needs the processor and memory of the New models |
+| Picture | 400×240 top screen, with stereoscopic 3D; map, rupees and items on the lower screen |
+| Speed | 30 pictures a second at most, as the original; [measured rooms and scenes](STATUS.md) |
+| Game data | `data.twilight`, made from the GameCube disc, revision 0: the European one (`GZ2P01`) in English, German, French, Spanish and Italian, the USA one (`GZ2E01`) in English |
+| Other revisions, Japanese and Wii discs | Not supported |
 
-## Implemented systems and evidence limits
+## What was checked, and what was not
 
-| System | Source contains | Remaining acceptance |
+| System | Checked on a New 3DS | Not checked |
 | --- | --- | --- |
-| Original engine | Complete gameplay link gate and original startup integration | Beginning-to-end natural progression |
-| New native graphics | Independent Citro3D library, prepared resource formats, shaders and partial actual model/camera hooks | No original scene or physical acceptance; complete live inputs, UI/effects and full-game migration remain pending |
-| Retained compatibility graphics | GX state/commands, geometry, TEV planning, textures and EFB copies | Historical route evidence belongs to this path, not the new native renderer |
-| Input | Buttons, Circle Pad, C-Stick and digital shoulders | Broad physical gameplay calibration |
-| Audio | Original software DSP, NDSP PCM and embedded OpenDSP | Whole-game audio behavior and physical audible output |
-| Save provider | Native SD card container and staged writes | Reliable story-state save/reload across the full game |
-| Diagnostics | Application memory, LCD/VRAM capture and verification tools | Physical completeness, coherence and incident recovery |
-
-Earlier local development exercised title/menu paths and a sequence of scoped
-scene-entry routes in Azahar. Direct-stage routes initialize fresh game state;
-they are not a completed playthrough or proof that quest progression is loaded.
-Those historical observations are not results from the new native renderer
-([migration status](NATIVE_RENDERER.md)) and are not promoted to hardware acceptance
-by publishing the source.
+| Rooms and scenes | Each room and each chosen scene of the story, started directly, with the picture beside the one of the version for computers | One playthrough from beginning to end |
+| Graphics | The native renderer for the whole game; the GX renderer of the betas stays for comparisons | Every angle of every room |
+| Controls | Buttons, Circle Pad, C-Stick and lower screen | Aiming with the gyroscope in every mode, long sessions |
+| Sound | The original mixer in software, hours of tests without a gap | Each sound against the original |
+| Saves | A small file on the SD card with the save before it beside it | Many hours of one save |
+| 3D | Both pictures, and the speed with the slider at the top | Every scene |
 
 ## Known limitations
 
-- Complete story progression, transitions, all bosses/items, long sessions and
-  late-game save/reload have not been accepted end to end.
-- Performance remains a major engineering task; do not infer hardware frame
-  rate from emulator timing or the 30 Hz simulation target.
-- GX/PICA precision and unsupported material cases remain active work.
-- Optional heap, background, geometry and texture experiments are not a general
-  compatibility guarantee. Report their exact settings.
-- HOME, suspend/resume, SD failures and shutdown need physical validation.
-- The diagnostic profile does not run the original game.
+- The first picture of a menu, and a change of area, can take two or three times
+  as long as the others.
+- Some effects are made another way than in the original because the 3DS GPU has
+  fewer steps for each point. They were compared by eye and by number and can
+  still differ a little.
+- Files of the betas (`zelda.twilight`, `zelda.lod`) are not read.
 
-[Verification status](STATUS.md) records what was checked for the public tree.
-[Testing](TESTING.md) defines the evidence needed to strengthen these claims.
+[Status and measurements](STATUS.md) has the figures, and
+[Known differences](KNOWN_DIFFERENCES.md) where the picture differs from the original.

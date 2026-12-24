@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / 'Diagnostics/implementation-21/pica-material'
+OUT = ROOT / 'Diagnostics/host/pica-material'
 
 
 def main():
@@ -22,7 +22,7 @@ def main():
     sources = [native/'tests/gx_pica_material_test.cpp', native/'runtime/gx_pica_material.cpp']
     headers = [native/'runtime/gx_pica_material.hpp', native/'runtime/gx_material.hpp',
                native/'tests/material_equivalence.hpp', native/'runtime/gx_commands.hpp']
-    headers.extend([native/'runtime/gx_material_liveness.hpp',native/'runtime/gx_raster_plan.hpp',native/'runtime/gx_fog.hpp'])
+    headers.extend([native/'runtime/gx_sun_mask.hpp',native/'runtime/gx_spirit_masks.hpp',native/'runtime/gx_material_liveness.hpp',native/'runtime/gx_raster_plan.hpp',native/'runtime/gx_fog.hpp'])
     headers.extend([native/'native/color_lookup.hpp',native/'tests/color_lookup_test.hpp',native/'tests/raster_carrier_fixture.hpp'])
     inputs = [*sources, *headers, Path(__file__).resolve()]
     hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}

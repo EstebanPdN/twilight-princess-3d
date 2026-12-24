@@ -13,6 +13,9 @@
 #include "f_op/f_op_kankyo_mng.h"
 #include "m_Do/m_Do_lib.h"
 #include <cstring>
+#if TARGET_PC
+#include "dusk/game_clock.h"
+#endif
 
 #if DEBUG
 void daNpcT_cmnListenPropertyEvent(char* param_0, int* param_1, daNpcT_HIOParam* param_2) {
@@ -322,6 +325,13 @@ void daNpcT_MatAnm_c::calc(J3DMaterial* i_material) const {
             if (mMorfFrm != 0) {
                 f32 tmp8 = 1.0f / (mMorfFrm + 1);
 
+                // Nothing counts mMorfFrm down: Sera's pupils ease with it all the time.
+                DUSK_EACH_UNDRAWN_TICK {
+                    field_0xF4 =
+                        field_0xF4 * (1.0f - tmp8) + curr_mtx_info->mTranslationX * tmp8;
+                    field_0xF8 =
+                        field_0xF8 * (1.0f - tmp8) + curr_mtx_info->mTranslationY * tmp8;
+                }
                 curr_mtx_info->mTranslationX =
                     field_0xF4 * (1.0f - tmp8) + curr_mtx_info->mTranslationX * tmp8;
                 curr_mtx_info->mTranslationY =
@@ -1703,6 +1713,37 @@ BOOL daNpcT_c::ctrlBtk() {
     return FALSE;
 }
 
+#if defined(DUSK_TARGET_3DS)
+// logic.txt culljoints (mDoExt_McaMorfSO::nativeModelCalc): what ctrlJoint and every class's
+// afterJntAnm read of the actor to turn a joint, while no second animation plays (it changes the
+// animation at one joint and back at another). field_0xdfc chooses the joints a blend leaves alone:
+// no blend runs in a calc made in part, nor in the whole calc owed for it.
+static int nativeJointFields(void* i_actor, NativeJointSpan* o_spans) {
+    daNpcT_c* npc = (daNpcT_c*)i_actor;
+    o_spans[0] = nativeJointSpan(npc->mJntAnm.field_0xe4, npc->mJntAnm.field_0xe4);
+    o_spans[1] = nativeJointSpan(npc->mJntAnm.field_0x148, npc->mJntAnm.field_0x148);
+    o_spans[2] = nativeJointSpan(npc->mStagger.mAngle, npc->mStagger.mAngle);
+    o_spans[3] = nativeJointSpan(npc->mCurAngle, npc->mAnmFlags);
+    o_spans[4] = nativeJointSpan(npc->field_0xdcc, npc->field_0xdd0);
+    return 5;
+}
+
+// Not CLERKB, whose afterJntAnm reads a field of its own; KAKASHI, with a ctrlJoint of its own; nor
+// those that share their model and set its callbacks before every calc.
+static bool nativeJointFieldsKnown(s16 i_name) {
+    switch (i_name) {
+    case fpcNm_NPC_CLERKB_e:
+    case fpcNm_NPC_CLERKT_e:
+    case fpcNm_NPC_GRM_e:
+    case fpcNm_NPC_GRMC_e:
+    case fpcNm_NPC_KAKASHI_e:
+    case fpcNm_NPC_TKJ_e:
+        return false;
+    }
+    return true;
+}
+#endif
+
 void daNpcT_c::setMtx() {
     J3DModel* model = mpMorf[0]->getModel();
     J3DModelData* modelData = model->getModelData();
@@ -1723,6 +1764,12 @@ void daNpcT_c::setMtx() {
         mBckAnm.getBckAnm()->setFrame(mBckAnm.getFrame());
     }
 
+#if defined(DUSK_TARGET_3DS)
+    if (!(mAnmFlags & ANM_PLAY_BCK) && nativeJointFieldsKnown(fopAcM_GetName(this))) {
+        mpMorf[0]->nativeModelCalc(nativeJointFields);
+        return;
+    }
+#endif
     mpMorf[0]->modelCalc();
 }
 

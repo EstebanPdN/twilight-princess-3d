@@ -1,3 +1,4 @@
+#include "host_geometry_hint.hpp"
 #include "../runtime/gx_state.hpp"
 #include "../runtime/gx_stream.hpp"
 #include <dolphin/gx.h>

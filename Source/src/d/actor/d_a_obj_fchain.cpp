@@ -257,6 +257,26 @@ static int daObjFchain_Execute(daObjFchain_c* i_this) {
     return static_cast<daObjFchain_c*>(i_this)->execute();
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// The GX state below as a native loose shape (J3DModel.h): tevstr ambient
+// over a white material colour, the scene lights of dKy_setLight_again for
+// GX_LIGHT1..7 and the tevstr fog. GX_LIGHT0 is loaded from the tevstr's
+// GXLightObj, which nothing initialises (J3DLightObj::load writes only the
+// display list): the zeroed object is a black light, so it is left out.
+static void nativeChainLoose(J3DModelData* data, dKy_tevstr_c* tevstr) {
+    static dKy_nativeLight lights[8];
+    J3DNativeLooseShape& loose = J3DNativeLoose();
+    loose.data = data;
+    loose.material = NULL;
+    loose.ambient[0] = u8(tevstr->AmbCol.r) / 255.0f;
+    loose.ambient[1] = u8(tevstr->AmbCol.g) / 255.0f;
+    loose.ambient[2] = u8(tevstr->AmbCol.b) / 255.0f;
+    loose.lights = lights;
+    loose.lightCount = dKy_nativeGlobalLights(lights, 8, 0xfe);
+    dKy_nativeTevstrFog(tevstr, loose.fog);
+}
+#endif
+
 void daObjFchain_shape_c::draw() {
     daObjFchain_c* i_this = (daObjFchain_c*)getUserArea();
     cXyz* pPos = i_this->getPos();
@@ -275,6 +295,10 @@ void daObjFchain_shape_c::draw() {
     J3DModelData* modelData = i_this->getModelData();
     J3DMaterial* material = modelData->getMaterialNodePointer(0);
     dKy_tevstr_c* tevStr = &i_this->tevStr;
+#if defined(DUSK_PICA_GAME_DRAW)
+    dKy_setLight_again();
+    nativeChainLoose(modelData, tevStr);
+#else
     j3dSys.setVtxPos(modelData->getVtxPosArray(), modelData->getVtxNum());
     j3dSys.setVtxNrm(modelData->getVtxNrmArray(), modelData->getNrmNum());
     j3dSys.setVtxCol(modelData->getVtxColorArray(0), modelData->getColNum());
@@ -294,6 +318,7 @@ void daObjFchain_shape_c::draw() {
     dKy_setLight_again();
     dKy_GxFog_tevstr_set(tevStr);
     GXLoadLightObjImm(&tevStr->mLightObj.mLightObj, GX_LIGHT0);
+#endif
     int local_30;
         /* dSv_event_flag_c::M_011 - Inside Hyrule Castle - Midna removes wolf's chains in prison */
     if (dComIfGs_isEventBit(0x510)) {
@@ -305,10 +330,18 @@ void daObjFchain_shape_c::draw() {
         mDoMtx_stack_c::copy(j3dSys.getViewMtx());
         mDoMtx_stack_c::transM(*pPos);
         mDoMtx_stack_c::ZXYrotM(*pAngle);
+#if defined(DUSK_PICA_GAME_DRAW)
+        MTXCopy(mDoMtx_stack_c::get(), J3DNativeLoose().viewModel);
+        J3DNativeLooseDraw(material->getShape()->getIndex());
+#else
         GXLoadPosMtxImm(mDoMtx_stack_c::get(), 0);
         GXLoadNrmMtxImm(mDoMtx_stack_c::get(), 0);
         material->getShape()->simpleDrawCache();
+#endif
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    J3DNativeLooseFinish();
+#endif
 }
 
 int daObjFchain_c::draw() {

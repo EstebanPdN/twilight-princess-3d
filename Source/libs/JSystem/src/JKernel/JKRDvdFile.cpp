@@ -4,8 +4,23 @@
 #include "JSystem/JUtility/JUTAssert.h"
 #include "JSystem/JUtility/JUTException.h"
 #include <stdint.h>
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/disc_read.h"
+#endif
 
 DUSK_GAME_DATA JSUList<JKRDvdFile> JKRDvdFile::sDvdList;
+#if defined(DUSK_TARGET_3DS)
+namespace {
+// Initialised by a static initialiser, before main and before any thread.
+OSMutex sDvdListMutex;
+[[maybe_unused]] const bool sDvdListMutexReady = (OSInitMutex(&sDvdListMutex), true);
+}
+void JKRDvdFile::lockDvdList() { OSLockMutex(&sDvdListMutex); }
+void JKRDvdFile::unlockDvdList() { OSUnlockMutex(&sDvdListMutex); }
+#define DUSK_DVD_LIST(statement) do { lockDvdList(); statement; unlockDvdList(); } while (0)
+#else
+#define DUSK_DVD_LIST(statement) statement
+#endif
 
 JKRDvdFile::JKRDvdFile() : mDvdLink(this) {
     initiate();
@@ -50,7 +65,7 @@ bool JKRDvdFile::open(const char* name) {
     if (!mIsAvailable) {
         mIsAvailable = DVDOpen(name, &mFileInfo);
         if (mIsAvailable) {
-            sDvdList.append(&mDvdLink);
+            DUSK_DVD_LIST(sDvdList.append(&mDvdLink));
             getStatus();
         }
     }
@@ -61,7 +76,7 @@ bool JKRDvdFile::open(s32 entryNum) {
     if (!mIsAvailable) {
         mIsAvailable = DVDFastOpen(entryNum, &mFileInfo);
         if (mIsAvailable) {
-            sDvdList.append(&mDvdLink);
+            DUSK_DVD_LIST(sDvdList.append(&mDvdLink));
             getStatus();
         }
     }
@@ -72,7 +87,7 @@ void JKRDvdFile::close() {
     if (mIsAvailable) {
         if (DVDClose(&mFileInfo) != 0) {
             mIsAvailable = false;
-            sDvdList.remove(&mDvdLink);
+            DUSK_DVD_LIST(sDvdList.remove(&mDvdLink));
         } else {
             JUTException::panic(__FILE__, 213, "cannot close DVD file\n");
         }
@@ -95,10 +110,15 @@ s32 JKRDvdFile::readData(void* param_1, s32 length, s32 param_3) {
 
     mOSThread = OSGetCurrentThread();
 
+#if defined(DUSK_TARGET_3DS)
+    // The native disc reads on the calling thread either way.
+    s32 result = dusk::native::readDisc(&mFileInfo, param_1, length, param_3, 2);
+#else
     s32 result = -1;
     if (DVDReadAsyncPrio(&mFileInfo, param_1, length, param_3, JKRDvdFile::doneProcess, 2)) {
         result = sync();
     }
+#endif
 
     mOSThread = NULL;
     OSUnlockMutex(&mMutex1);

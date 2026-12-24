@@ -93,6 +93,16 @@ public:
     void setTexMtx(u32 idx, J3DTexMtx* mtx) { mTexGenBlock->setTexMtx(idx, mtx); }
     void setZCompLoc(u8 i_comploc) { mPEBlock->setZCompLoc(i_comploc); }
     void setMaterialMode(u32 i_mode) { mMaterialMode = i_mode; }
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Where the original writes GX map 0's texture into a model's own lists.
+    // A pattern (BTP) leaves its number in this material, which every model of
+    // the data shares: each draws the one it had when its lists were written.
+    void takeNativePattern(J3DMatPacket& packet) {
+        if (mNativePatterned) {
+            packet.mNativePattern = getTexNo(0) + 1;
+        }
+    }
+#endif
 
     void addShape(J3DShape* pShape) {
         J3D_ASSERT_NULLPTR(618, pShape != NULL);
@@ -115,6 +125,11 @@ public:
     /* 0x0C */ J3DJoint* mJoint;
     /* 0x10 */ u32 mMaterialMode;
     /* 0x14 */ u16 mIndex;
+#if defined(DUSK_PICA_GAME_DRAW)
+    // A pattern has written GX map 0's number (J3DMaterialAnm::calc). In the
+    // original's padding.
+    /* 0x16 */ bool mNativePatterned;
+#endif
     /* 0x18 */ u32 mInvalid;
     /* 0x1C */ u32 field_0x1c;
     /* 0x20 */ u32 mMaterialID;

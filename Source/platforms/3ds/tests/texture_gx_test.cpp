@@ -1,5 +1,5 @@
 #include "../runtime/texture_gx.hpp"
-#include "../runtime/disc.hpp"
+#include "../../../../Tools/3ds/disc_image.hpp"
 #include "../runtime/resource_archive.hpp"
 #include <algorithm>
 #include <array>
@@ -116,7 +116,7 @@ static void indexed(){
     printf("{\"ci_palette_cases\":%u,\"all_three_index_and_palette_formats\":true,\"morton_padding_and_mips\":true,\"exact_pinned_aurora_rgba_match\":true,\"bounded_refusals\":true}\n",cases);
 }
 static void modelTextures(const char* path,const char* archivePath,const char* modelName){
-    Disc disc;assert(disc.open(path)==DiscStatus::ready);DiscFile file;assert(disc.findFile(archivePath,file)==DiscFileStatus::ready);
+    DiscImage disc;assert(disc.open(path)==DiscImageStatus::ready);DiscImageFile file;assert(disc.findFile(archivePath,file)==DiscImageFileStatus::ready);
     constexpr size_t budget=32*1024*1024;assert(file.size()<=budget);Bytes encoded(file.size());assert(disc.readFile(file,0,encoded.data(),encoded.size()));
     std::uint32_t expanded;assert(yaz0ExpandedSize(encoded.data(),encoded.size(),budget,expanded)==ResourceStatus::ready);
     Bytes storage(expanded);size_t written;assert(decodeYaz0(encoded.data(),encoded.size(),storage.data(),storage.size(),budget,written)==ResourceStatus::ready);
