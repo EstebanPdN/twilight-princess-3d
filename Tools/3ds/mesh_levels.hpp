@@ -285,13 +285,42 @@ private:
                 box[t][1][r] = std::max(box[t][1][r], surface.corners[i].at[r]);
             }
         }
-        std::vector<std::uint32_t> others;
-        for (std::uint32_t t = 0; t < triangles.size(); ++t) {
+        // The boxes again, a side after the other and a little wider: a quick look over all of them.
+        const std::size_t count = triangles.size();
+        std::array<std::vector<float>, 3> low, high;
+        for (int r = 0; r < 3; ++r) for (std::uint32_t t = 0; t < count; ++t) {
+            low[r].push_back(alive[t] ? std::nextafter(float(box[t][0][r]), -1e30f) : 1e30f);
+            high[r].push_back(alive[t] ? std::nextafter(float(box[t][1][r]), 1e30f) : 1e30f);
+        }
+        std::vector<std::uint8_t> close(count);
+        // Looked at along the face of t: what its points may meet lies over them there.
+        struct Flat { double low[2]{1e30, 1e30}, high[2]{-1e30, -1e30}; };
+        struct Other { Place a, b, c, face; double facing; Flat flat; };
+        std::vector<Other> others;
+        for (std::uint32_t t = 0; t < count; ++t) {
             if (held[t].empty()) continue;
             const Place& n = faces[t];
             others.clear();
-            for (std::uint32_t o = 0; o < triangles.size(); ++o) {
-                if (o == t || !alive[o]) continue;
+            const Place side = std::abs(n[0]) < .7 ? Place{1, 0, 0} : Place{0, 1, 0}, u = cross(n, side), v = cross(n, u);
+            const auto flat = [&](std::uint32_t o) {
+                Flat out;
+                for (const auto i : triangles[o]) for (int k = 0; k < 2; ++k) {
+                    const double at = dot(surface.corners[i].at, k ? v : u);
+                    out.low[k] = std::min(out.low[k], at - 5e-3); out.high[k] = std::max(out.high[k], at + 5e-3);
+                }
+                return out;
+            };
+            const Flat own = flat(t);
+            std::array<float, 3> from, to;
+            for (int r = 0; r < 3; ++r) {
+                const double reach = rules.layers * std::abs(n[r]) + 1e-6;
+                from[r] = std::nextafter(float(box[t][0][r] - reach), -1e30f);
+                to[r] = std::nextafter(float(box[t][1][r] + reach), 1e30f);
+            }
+            std::fill(close.begin(), close.end(), std::uint8_t(1));
+            for (int r = 0; r < 3; ++r) for (std::size_t o = 0; o < count; ++o) close[o] &= std::uint8_t(int(low[r][o] <= to[r]) & int(high[r][o] >= from[r]));
+            for (std::uint32_t o = 0; o < count; ++o) {
+                if (!close[o] || o == t || !alive[o]) continue;
                 bool apart = false;
                 for (int r = 0; r < 3 && !apart; ++r) {
                     const double reach = rules.layers * std::abs(n[r]) + 1e-6;
@@ -300,16 +329,19 @@ private:
                 const double facing = dot(n, faces[o]);
                 if (apart || !(surface.both[t] || surface.both[o] ? facing != 0 : facing > 0)) continue;
                 if (touches(o, point(t, 0)) || touches(o, point(t, 1)) || touches(o, point(t, 2))) continue; // the same sheet goes on
-                others.push_back(o);
+                const auto f = flat(o);
+                if (f.low[0] > own.high[0] || f.high[0] < own.low[0] || f.low[1] > own.high[1] || f.high[1] < own.low[1]) continue;
+                others.push_back({surface.corners[triangles[o][0]].at, surface.corners[triangles[o][1]].at, surface.corners[triangles[o][2]].at, faces[o], facing, f});
             }
             for (const auto s : held[t]) {
                 double best[2] = {rules.layers, rules.layers};
-                for (const auto o : others) {
-                    const Place &a = surface.corners[triangles[o][0]].at, &b = surface.corners[triangles[o][1]].at, &c = surface.corners[triangles[o][2]].at;
-                    const double away = dot(a - marks[s].at, faces[o]) / dot(n, faces[o]);
+                const double x = dot(marks[s].at, u), y = dot(marks[s].at, v);
+                for (const auto& o : others) {
+                    if (x < o.flat.low[0] || x > o.flat.high[0] || y < o.flat.low[1] || y > o.flat.high[1]) continue;
+                    const double away = dot(o.a - marks[s].at, o.face) / o.facing;
                     if (!(std::abs(away) < best[away > 0])) continue;
-                    const Place foot = marks[s].at + n * away, w = nearest(foot, a, b, c);
-                    if (length(a * w[0] + b * w[1] + c * w[2] - foot) < 1e-3) best[away > 0] = std::abs(away);
+                    const Place foot = marks[s].at + n * away, w = nearest(foot, o.a, o.b, o.c);
+                    if (length(o.a * w[0] + o.b * w[1] + o.c * w[2] - foot) < 1e-3) best[away > 0] = std::abs(away);
                 }
                 for (int side = 0; side < 2; ++side) if (best[side] < rules.layers) {
                     marks[s].room[side] = float(best[side] / 2);

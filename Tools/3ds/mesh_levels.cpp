@@ -174,10 +174,13 @@ void figure(const levels::Surface& surface, std::vector<Mesh>& meshes, const loo
     std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.size() < b.size(); });
     constexpr double farthest = 64;
     std::vector<std::pair<double, std::size_t>> good;
-    std::vector<const levels::Reducer::Level*> lists;
+    std::vector<const levels::Reducer::Level*> lists, asked;
     double best = farthest;
     for (const auto& level : found) {
         if (level.empty() || level.size() * 4 > whole * 3 || best <= judge.least()) continue;
+        // Ways to take triangles away often meet: what the same list was found to be, it stays.
+        if (std::any_of(asked.begin(), asked.end(), [&](const auto* other) { return *other == level; })) continue;
+        asked.push_back(&level);
         look::Lists parts(meshes.size());
         for (const auto& [number, t] : level) parts[surface.material[number]].push_back(t);
         const double from = judge.from(parts, best);
