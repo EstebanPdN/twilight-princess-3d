@@ -13,7 +13,7 @@ ROOT=Path(__file__).resolve().parents[2]
 
 def check_encoder(encoder,scratch):
     """The program tiles, encodes and judges by itself; the lab does the same
-    with other code, one level after another."""
+    with other code, one level after another, and the codec's own block packer."""
     noise=random.Random(1);images=[];sources=[]
     for fmt in ('rgb565','etc1','etc1a4','rgba8'):
         levels,rgbas=[],[]
@@ -24,11 +24,21 @@ def check_encoder(encoder,scratch):
                 alphas={'etc1':(255,),'etc1a4':range(0,256,17),'rgba8':range(256)}[fmt]
                 rgbas.append(b''.join(noise.randbytes(3)+bytes((noise.choice(alphas),)) for _ in range(w*h)));levels.append(pack.tile_rgba8(rgbas[-1],w,h))
         images.append({'id':len(images),'width':32,'height':16,'format':'rgb565' if fmt=='rgb565' else 'rgba8','levels':levels});sources.append((fmt,rgbas))
-    for (fmt,rgbas),result in zip(sources,compression.encode(images,encoder,scratch),strict=True):
+    # Pictures: slow changes, and blocks or halves of blocks of one colour, up to the ends of a channel.
+    for spread in (1,2,4,9,20,60,140):
+        w,h=128,128;flat=[[noise.randrange(-40,296) for _ in range(3)] for _ in range(w*h//8)];rgba=bytearray()
+        for y in range(h):
+            for x in range(w):
+                block=y//4*(w//4)+x//4;half=(x%4>=2) if block%2 else (y%4>=2)
+                grain=0 if block%5<1 or block%5==1 and half else noise.randint(-spread,spread)
+                base=flat[2*block+(half and block%3==0)];grey=block%7>2
+                rgba+=bytes(max(0,min(255,c+(grain if grey else grain and noise.randint(-spread,spread)))) for c in base)+b'\xff'
+        rgbas=[bytes(rgba)];images.append({'id':len(images),'width':w,'height':h,'format':'rgba8','levels':[pack.tile_rgba8(rgbas[0],w,h)]});sources.append(('etc1',rgbas))
+    for image,(fmt,rgbas),result in zip(images,sources,compression.encode(images,encoder,scratch),strict=True):
         if fmt=='rgba8':assert result is None;continue
         native,levels,metrics=result;assert native==('etc1a4' if fmt=='etc1a4' else 'etc1')
         for n,rgba in enumerate(rgbas):
-            w,h=32>>n,16>>n
+            w,h=image['width']>>n,image['height']>>n
             expected,_=lab.encode_etc(rgba,w,h,native.upper(),encoder,scratch);decoded=lab.decode_etc(expected,w,h,native.upper())
             errors=[a-b for i,(a,b) in enumerate(zip(rgba,decoded)) if i%4!=3]
             assert levels[n]==expected and decoded[3::4]==rgba[3::4]

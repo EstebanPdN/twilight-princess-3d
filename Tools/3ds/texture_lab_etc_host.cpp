@@ -1,6 +1,6 @@
 // Private host-only harness. Links only rg_etc1 (zlib license), not the game.
 // The upstream codec and its notices remain unmodified in Upstream/.
-#include "rg_etc1.h"
+#include "etc1_blocks.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -41,6 +42,32 @@ bool decodeBlock(const unsigned char* block, unsigned char (&out)[16][3]) {
     }
     return true;
 }
+// The block of sixteen texels, and how far its colours are from theirs. A third
+// of the blocks of the game's images are the same as another one.
+struct Packed { unsigned char block[8]; std::uint32_t worst, squares; bool valid; };
+using Pixels = std::array<unsigned, 16>;
+struct PixelHash {
+    std::size_t operator()(const Pixels& p) const {
+        std::uint64_t h = 0;
+        for (unsigned i = 0; i < 16; i += 2) h = (h ^ (std::uint64_t(p[i]) << 32 | p[i + 1])) * 0x9e3779b97f4a7c15u, h ^= h >> 32;
+        return std::size_t(h);
+    }
+};
+const Packed& pack(const Pixels& pixels) {
+    static std::unordered_map<Pixels, Packed, PixelHash> known;
+    const auto [at, fresh] = known.try_emplace(pixels);
+    auto& p = at->second;
+    if (!fresh) return p;
+    unsigned char decoded[16][3];
+    etc1_blocks::pack(p.block, pixels.data());
+    p.valid = decodeBlock(p.block, decoded);
+    p.worst = p.squares = 0;
+    if (p.valid) for (unsigned i = 0; i < 16; ++i) for (unsigned c = 0; c < 3; ++c) {
+        const int error = int(pixels[i] >> (8 * c) & 255) - decoded[i][c];
+        p.worst = std::max(p.worst, std::uint32_t(std::abs(error))); p.squares += std::uint32_t(error * error);
+    }
+    return p;
+}
 // images: all images of a model in one call (native_texture_compression.py).
 // In: for each, u32 width, height, levels, RGB565 or not (RGBA8), then its
 // native bytes. Out: for each, u32 0 when four bits do not hold its alpha, 1
@@ -48,9 +75,6 @@ bool decodeBlock(const unsigned char* block, unsigned char (&out)[16][3]) {
 // u64 the sum of their squares, and the bytes. 0, or the program's result.
 int images(const Bytes& in, Bytes& out) {
     rg_etc1::pack_etc1_block_init();
-    rg_etc1::etc1_pack_params params;
-    params.m_quality = rg_etc1::cMediumQuality;
-    params.m_dithering = false;
     using Texel = std::array<unsigned char, 4>;
     const auto put = [&](const auto& value) { const auto* p = reinterpret_cast<const unsigned char*>(&value); out.insert(out.end(), p, p + sizeof value); };
     for (std::size_t at = 0; at < in.size();) {
@@ -87,19 +111,15 @@ int images(const Bytes& in, Bytes& out) {
             std::uint32_t worst = 0; std::uint64_t squares = 0;
             for (unsigned n = 0; n < w * h / 16; ++n) { // 8x8 tiles, four blocks in each
                 const unsigned bx = n / 4 % (w / 8) * 8 + n % 2 * 4, by = n / 4 / (w / 8) * 8 + n / 2 % 2 * 4;
-                unsigned pixels[16]; std::uint64_t alpha = 0;
+                Pixels pixels; std::uint64_t alpha = 0;
                 for (unsigned i = 0; i < 16; ++i) {
                     const auto& t = picture[(by + i / 4) * w + bx + i % 4];
                     pixels[i] = t[0] | t[1] << 8 | t[2] << 16 | 0xff000000u;
                     alpha |= std::uint64_t(t[3] >> 4) << (4 * (i % 4 * 4 + i / 4));
                 }
-                unsigned char block[8], decoded[16][3];
-                rg_etc1::pack_etc1_block(block, pixels, params);
-                if (!decodeBlock(block, decoded)) return 9;
-                for (unsigned i = 0; i < 16; ++i) for (unsigned c = 0; c < 3; ++c) {
-                    const int error = int(pixels[i] >> (8 * c) & 255) - decoded[i][c];
-                    worst = std::max(worst, std::uint32_t(std::abs(error))); squares += error * error;
-                }
+                const auto& [block, off, squared, valid] = pack(pixels);
+                if (!valid) return 9;
+                worst = std::max(worst, off); squares += squared;
                 if (!opaque) for (unsigned i = 0; i < 8; ++i) stored.push_back(static_cast<unsigned char>(alpha >> (8 * i)));
                 stored.insert(stored.end(), std::reverse_iterator(block + 8), std::reverse_iterator(block));
             }

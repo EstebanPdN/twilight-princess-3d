@@ -30,7 +30,7 @@ python3 -I Tools/3ds/data_twilight.py --iso /path/to/your/game.iso \
 It needs Python 3.12 or newer, `clang++`, devkitPro's `libctru`, `lz4`
 (Homebrew) and the source of `tex3ds` with `rg_etc1` (`--help` has the options
 to say where the last two are); what is missing is said at once. The first run
-takes about 20 to 40 minutes and shows how far it is. What it makes on the way
+takes from 3 to 20 minutes and shows how far it is. What it makes on the way
 stays in a work folder (3 GB, `~/.cache/dusklight/data-twilight` or `--work`):
 the same command goes on where a run was stopped, a later run makes again only
 what changed in the converter, and with nothing changed it takes seconds.

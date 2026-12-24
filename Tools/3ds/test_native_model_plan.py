@@ -31,6 +31,10 @@ def fixture():
     tex.extend(bytes((-len(tex))%32));struct.pack_into('>I',tex,4,len(tex));blocks['TEX1']=bytes(tex)
     return rebuild(list(blocks.values()))
 
+def fresh():
+    """Nothing converted before is remembered: a setting or a function is another from here on."""
+    for one in (j3d_native_geometry.programs,j3d_native_geometry.shaped,j3d_native_geometry.finished,j3d_native_materials.converted):one.cache_clear()
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True);args=p.parse_args();out=args.output.resolve();out.mkdir(parents=True,exist_ok=True)
     source=fixture();options=dict(allow_normalized_arithmetic=True,allow_sdk_sampler_model=True)
@@ -57,9 +61,9 @@ def main():
     joined=assemble(source,**options)[0]
     assert joined['schema'].endswith('/2') and len(joined['parts'])==1 and [u['palette'] for u in joined['uniforms']]==[[1,2,3]]
     # Two slots for the rest: room for two matrices keeps the groups apart.
-    room=j3d_native_geometry.PALETTE;j3d_native_geometry.PALETTE=2
+    room=j3d_native_geometry.PALETTE;j3d_native_geometry.PALETTE=2;fresh()
     try:plan,native,receipt=assemble(source,**options)
-    finally:j3d_native_geometry.PALETTE=room
+    finally:j3d_native_geometry.PALETTE=room;fresh()
     assert len(plan['parts'])==2 and [u['palette'] for u in plan['uniforms']]==[[1,2],[1,3]]
     # A coordinate made from the normal keeps the groups apart as well.
     mapped=sections(source);mat=bytearray(mapped['MAT3']);at=struct.unpack_from('>I',mat,56)[0];assert mat[at+4:at+7]==bytes((0,0,33))
@@ -71,44 +75,44 @@ def main():
     for route,first,palettes in [(None,False,[[0,1,2]]),('target',False,[[0,1],[0,2]]),('intermediate',False,[[0,1],[0,2]]),('target',True,[[0,1,2]])]:
         def lowered(*a,**k):
             record,row=compiled(*a,**k);return record,dict(row,**({'route':route} if route else {}))
-        j3d_native_geometry.programs.cache_clear();j3d_native_materials.compile_material=lowered
+        fresh();j3d_native_materials.compile_material=lowered
         if first:j3d_native_geometry.DEPTH_FIRST.add(digest)
         try:assert [m['draw_matrix_palette'] for m in j3d_native_geometry.convert(source)[2]['meshes']]==palettes,(route,first)
         finally:
-            j3d_native_materials.compile_material=compiled;j3d_native_geometry.DEPTH_FIRST.discard(digest);j3d_native_geometry.programs.cache_clear()
+            j3d_native_materials.compile_material=compiled;j3d_native_geometry.DEPTH_FIRST.discard(digest);fresh()
     # Triangles of one alpha are a piece where the material has a program for
     # them (fog_in_parts): that one draws the piece, the material's own the rest.
     made=j3d_native_materials.convert;limit=j3d_native_geometry.ALONE
     def parted(*a,**k):
-        packed,receipt=made(*a,**k);own=dict(receipt['records'][0],id=1|1<<16);receipt['records'].append(own)
+        packed,receipt=copy.deepcopy(made(*a,**k));own=dict(receipt['records'][0],id=1|1<<16);receipt['records'].append(own)
         receipt['materials'][0]['passes'].append(dict(id=own['id'],vertex_alpha=255,bindings=receipt['materials'][0]['bindings'],record=own));return packed,receipt
     edge=sections(coloured(alpha=254));edge['TEX1']=sections(source)['TEX1'];edge=rebuild(list(edge.values()));whole=j3d_native_geometry.convert(edge)[0]['meshes']
     corners=lambda meshes:sorted(tuple(json.dumps(m['vertices'][i],sort_keys=True) for i in m['indices'][n:n+3]) for m in meshes for n in range(0,len(m['indices']),3))
     j3d_native_materials.convert=j3d_native_model.material_convert=parted
     try:
         for least,wanted in [(6,[(None,6),(255,6)]),(7,[(None,12)])]:
-            j3d_native_geometry.programs.cache_clear();j3d_native_geometry.ALONE=least;document,_,manifest=j3d_native_geometry.convert(edge)
+            fresh();j3d_native_geometry.ALONE=least;document,_,manifest=j3d_native_geometry.convert(edge)
             assert [(g.get('vertex_alpha'),len(m['indices'])) for g,m in zip(manifest['meshes'],document['meshes'],strict=True)]==wanted
             assert corners(document['meshes'])==corners(whole) and all(set(m['indices'])==set(range(len(m['vertices']))) for m in document['meshes'])
             if len(wanted)==1:continue
             assert all(v['color'][3]==255 for v in document['meshes'][1]['vertices'])
             pieces=assemble(edge,**options)[0]
             assert pieces['schema'].endswith('/3') and [(q['mesh'],q['material']) for q in pieces['parts']]==[(1,1),(2,1|1<<16)]
-    finally:j3d_native_materials.convert=j3d_native_model.material_convert=made;j3d_native_geometry.ALONE=limit;j3d_native_geometry.programs.cache_clear()
+    finally:j3d_native_materials.convert=j3d_native_model.material_convert=made;j3d_native_geometry.ALONE=limit;fresh()
     # Vertices hold their alpha as their colour where the program of their
     # shape reads it there (fog_in_one_draw), and nothing else changes.
     def carried(*a,**k):
-        packed,receipt=made(*a,**k);receipt['materials'][0]['alpha_as_colour']=True;return packed,receipt
+        packed,receipt=copy.deepcopy(made(*a,**k));receipt['materials'][0]['alpha_as_colour']=True;return packed,receipt
     j3d_native_materials.convert=carried
     try:
-        j3d_native_geometry.programs.cache_clear();moved=j3d_native_geometry.convert(edge)[0]['meshes']
+        fresh();moved=j3d_native_geometry.convert(edge)[0]['meshes']
         assert moved==[dict(m,vertices=[dict(v,color=[v['color'][3]]*4) for v in m['vertices']]) for m in whole]!=whole
         assert j3d_native_geometry.convert(edge,layered=())[0]['meshes']==whole,'asked by the materials themselves (native_image_pairs)'
         try:assemble(edge,**options)
         except ValueError as error:assert 'disagree' in str(error)
         else:raise AssertionError('vertices without their program')
         j3d_native_model.material_convert=carried;assert len(assemble(edge,**options)[0]['parts'])==1
-    finally:j3d_native_materials.convert=j3d_native_model.material_convert=made;j3d_native_geometry.programs.cache_clear()
+    finally:j3d_native_materials.convert=j3d_native_model.material_convert=made;fresh()
     # Version 4: up to sixteen 16-bit IDs in the bytes of eight 32-bit ones.
     # The same slots otherwise; versions before it hold eight at most.
     wide=copy.deepcopy(plan);wide['uniforms'][1]['palette']=ids=[65535,*range(2,17)]

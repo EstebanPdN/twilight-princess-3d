@@ -82,10 +82,12 @@ def converted(m, data, pairs):
     kept = native.materials, native.vertex_alphas, native.vertex_colours, pairing.Pairs
     native.materials, native.vertex_alphas, native.vertex_colours = lambda data: iter([m]), lambda data, material: {None: 3000}, lambda data, material: ()
     pairing.Pairs = lambda data: pairs
+    native.converted.cache_clear() # one file, another material each time
     try:
         result = native.convert(data, **OPTIONS, allow_multipass=True)[1]
         return result['records'], result['materials']
     finally:
+        native.converted.cache_clear()
         native.materials, native.vertex_alphas, native.vertex_colours, pairing.Pairs = kept
 
 

@@ -720,13 +720,13 @@ void images(const char* path) {
     assert(count == 8);
     // Coordinates: the middle of the lowest left texel, and what lies outside.
     dusk::look::Image two;
-    two.levels.push_back({2, 1, {{1, 0, 0, 1}, {0, 1, 0, 1}}});
+    two.levels.push_back({2, 1, {dusk::look::Rgba{1, 0, 0, 1}, dusk::look::Rgba{0, 1, 0, 1}}});
     pica::Sampler how;
-    assert(dusk::look::sample(two, how, .25, .5, 0)[0] == 1 && dusk::look::sample(two, how, .5, .5, 0)[0] == .5f && dusk::look::sample(two, how, 1.25, .5, 0)[1] == 1);
+    assert(dusk::look::Texture(two, how, 0).at(.25, .5)[0] == 1 && dusk::look::Texture(two, how, 0).at(.5, .5)[0] == .5f && dusk::look::Texture(two, how, 0).at(1.25, .5)[1] == 1);
     how.wrapS = pica::Wrap::repeat;
-    assert(dusk::look::sample(two, how, 1.25, .5, 0)[0] == 1);
+    assert(dusk::look::Texture(two, how, 0).at(1.25, .5)[0] == 1);
     how.wrapS = pica::Wrap::mirror;
-    assert(dusk::look::sample(two, how, 1.25, .5, 0)[1] == 1 && dusk::look::sample(two, how, -.25, .5, 0)[0] == 1);
+    assert(dusk::look::Texture(two, how, 0).at(1.25, .5)[1] == 1 && dusk::look::Texture(two, how, 0).at(-.25, .5)[0] == 1);
 }
 }
 

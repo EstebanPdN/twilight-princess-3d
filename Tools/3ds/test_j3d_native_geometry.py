@@ -63,9 +63,9 @@ def main():
     # pieces where they do not fit. The second group inherits matrix 0.
     assert [(m['draw_matrix_palette'],m['source_group'],m['palette_batch']) for m in metadata['meshes']]==[([0,1,2],0,0)]
     assert document['meshes'][0]['indices']==[0,1,2,2,1,3,4,5,6,6,5,7]
-    room=convert.PALETTE;convert.PALETTE=2
+    room=convert.PALETTE;convert.PALETTE=2;convert.shaped.cache_clear();convert.finished.cache_clear()
     try:apart,_,cut=convert.convert(source)
-    finally:convert.PALETTE=room
+    finally:convert.PALETTE=room;convert.shaped.cache_clear();convert.finished.cache_clear()
     assert [(m['draw_matrix_palette'],m['source_group'],m['palette_batch']) for m in cut['meshes']]==[([0,1],0,0),([0,2],1,1)]
     assert [m['indices'] for m in apart['meshes']]==[[0,1,2,2,1,3]]*2
     for vertices,bone in [(document['meshes'][0]['vertices'],[1,2]),(apart['meshes'][0]['vertices']+apart['meshes'][1]['vertices'],[1,1])]:

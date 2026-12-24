@@ -9,7 +9,7 @@ import struct
 from unittest.mock import patch
 
 import native_refraction_mesh as refraction
-from j3d_native_geometry import Arrays, convert, descriptor, packets, sections, span, u16, u32
+from j3d_native_geometry import Arrays, convert, descriptor, finished, packets, sections, shaped, span, u16, u32
 from test_j3d_native_geometry import append, finish, half, word
 
 
@@ -66,6 +66,7 @@ def synthetic():
     plain = convert(data)[0]['meshes'][0]
     assert len(plain['vertices']) == 4 and len(plain['indices']) == 6
     rule = dict(shape=0, levels=2, attribute=16, image=0, step=.03125, reads={0: (8, 16), 1: (32, 4)})
+    shaped.cache_clear(), finished.cache_clear()  # they remember the model without the rule
     with patch.dict(refraction.BENT, {sha256(data).hexdigest(): rule}):
         mesh = convert(data)[0]['meshes'][0]
     # Two of the four corners belong to both triangles with another offset in each.
