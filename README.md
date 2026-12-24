@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="#download-and-installation"><img src="docs/badges/version.svg" alt="v1.0: coming soon" height="22"></a>
+  <a href="https://github.com/EstebanPdN/twilight-princess-3d/releases/latest"><img src="docs/badges/version.svg" alt="Stable: v1.0" height="22"></a>
   <a href="docs/COMPATIBILITY.md"><img src="docs/badges/platform.svg" alt="Platform: New Nintendo 3DS" height="22"></a>
   <a href="#performance"><img src="docs/badges/speed.svg" alt="Speed: 30 FPS" height="22"></a>
   <a href="docs/legal/THIRD_PARTY_NOTICES.md"><img src="docs/badges/license.svg" alt="Component-specific licenses" height="22"></a>
@@ -108,15 +108,13 @@ The 3D was off. With the slider at the top, the three places tested so far (Ordo
 
 ## Download and installation
 
-**v1.0 is coming soon.** Its CIA and the QR code for FBI will be here. Until then you can play [Beta 03](https://github.com/EstebanPdN/twilight-princess-3d/releases/tag/beta-03), which has its own instructions and uses [converter 1.6](https://github.com/EstebanPdN/forge-3ds-converter/releases/tag/v1.6).
-
 You need:
 
 * a **New Nintendo 3DS, New Nintendo 3DS XL or New Nintendo 2DS XL** with custom firmware;
 * an ISO or RVZ of your own *Twilight Princess* **GameCube disc, revision 0**: the **European** one (`GZ2P01`) for the five languages, or the **USA** one (`GZ2E01`), only in English;
 * about 1.3 GB free on the SD card, or 2.6 GB for the first start if the card is very fragmented.
 
-1. Install the CIA with FBI.
+1. Download the CIA from the [latest release](https://github.com/EstebanPdN/twilight-princess-3d/releases/latest) and install it with FBI, or scan the QR code of the release with FBI.
 
 2. Make `data.twilight` from your disc image with [Forge 3DS Converter](https://github.com/EstebanPdN/forge-3ds-converter/releases/latest) 2.0, on a Mac with Apple silicon: choose Twilight Princess 3D and drop the ISO or RVZ on it. It takes 10 to 40 minutes. [Game data](docs/GAME_DATA.md) has the command for other setups.
 

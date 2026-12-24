@@ -4,7 +4,7 @@ The versions of the game, newest first. Each one names its release on GitHub. Th
 builds in between, which the source mentions by names such as `Alpha 21`, are in
 [the history of the test builds](docs/history/TEST_BUILDS.md).
 
-## v1.0 (unreleased)
+## v1.0
 
 The renderer was written again for the New 3DS's own GPU: the game no longer
 translates the GameCube's drawing commands picture by picture. Its models,
