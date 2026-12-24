@@ -116,7 +116,7 @@ You need:
 
 1. Download the CIA from the [latest release](https://github.com/EstebanPdN/twilight-princess-3d/releases/latest) and install it with FBI, or scan the QR code of the release with FBI.
 
-2. Make `data.twilight` from your disc image with [Forge 3DS Converter](https://github.com/EstebanPdN/forge-3ds-converter/releases/latest) 2.1 or later, on Windows, macOS or Linux: choose Twilight Princess 3D and drop the ISO or RVZ on it. It can take from 10 minutes to more than an hour, depending on your computer. [Game data](docs/GAME_DATA.md) has the command behind it.
+2. Make `data.twilight` from your disc image with [Forge 3DS Converter](https://github.com/EstebanPdN/forge-3ds-converter/releases/latest) 2.2 or later, on Windows, macOS or Linux: choose Twilight Princess 3D and drop the ISO or RVZ on it. It takes from 3 to 20 minutes, depending on your computer. [Game data](docs/GAME_DATA.md) has the command behind it.
 
 3. Copy it to this folder on your SD card:
 
@@ -127,6 +127,8 @@ sdmc:/3ds/zeldatp/data.twilight
 ### Coming from a beta
 
 Install v1.0 over it and make `data.twilight`: this version does not read `zelda.twilight` or `zelda.lod`. The first start finds your save and converts it, and your old file stays as `old_native-card0.bin`.
+
+A beta save made with the USA disc is not found when `data.twilight` comes from the European one. In Forge 3DS Converter, choose Twilight Princess 3D, click **Convert your save data** and choose `3ds/DuskLight/saves/native-card0.bin` on your SD card.
 
 The save is now `sdmc:/3ds/zeldatp/USA/Card A/01-GZ2E-gczelda2.gci`, or `EUR/Card A/01-GZ2P-gczelda2.gci` with the European disc. Keep a copy of it before you change files.
 
