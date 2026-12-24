@@ -257,9 +257,11 @@ def converted(m, alphas={None: 3000}, black=False, colours=()):
     kept = native.materials, native.vertex_alphas, native.vertex_colours, native.BLACK_KONST0
     native.materials, native.vertex_alphas, native.vertex_colours = lambda data: iter([m]), lambda data, material: alphas, lambda data, material: colours
     native.BLACK_KONST0 = {hashlib.sha256(data).hexdigest(): (m['source_material'],)} if black else {}
+    native.converted.cache_clear() # one file, another material each time
     try:
         return native.convert(data, **OPTIONS)[1]
     finally:
+        native.converted.cache_clear()
         native.materials, native.vertex_alphas, native.vertex_colours, native.BLACK_KONST0 = kept
 
 
