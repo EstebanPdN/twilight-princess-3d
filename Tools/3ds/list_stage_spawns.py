@@ -32,8 +32,13 @@ def read_fst(disc):
             flags = fst[index * 12]
             name_at = be32(fst, index * 12) & 0xffffff
             name = names[name_at:names.index(b'\0', name_at)].decode('ascii')
+            # Paths and lines are made of them. The game refuses the same ones (Disc::validate).
+            if not name.isprintable() or '/' in name or '\\' in name or name in ('', '.', '..') or len(name) > 255:
+                raise ValueError('Damaged file table')
             if flags:
                 following = be32(fst, index * 12 + 8)
+                if not index < following <= end:
+                    raise ValueError('Damaged file table')
                 walk(index + 1, following, prefix + name + '/')
                 index = following
             else:

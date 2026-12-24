@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the native material metadata with the owner's title model in memory.
+"""Verify the native material metadata with the title model of your disc in memory.
 
 Metadata-only receipts; no model/image payloads or ISO digest are saved.
 """
@@ -10,14 +10,14 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / 'Diagnostics/implementation-20/title-draw-state'
+OUT = ROOT / 'Diagnostics/host/title-draw-state'
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     native = ROOT / 'Source/platforms/3ds'
     aurora = ROOT / 'Source/extern/aurora'
-    sources = [native/'runtime/gx_raster_color.cpp',aurora/'lib/dolphin/gd/GDLight.cpp',native/'tests/title_draw_state_probe.cpp', native/'runtime/disc.cpp', native/'runtime/resource_archive.cpp', native/'runtime/gx_commands.cpp', native/'runtime/gx_vertex_decode.cpp', native/'runtime/gx_material.cpp', native/'runtime/gx_pica_material.cpp', native/'runtime/gd_native.cpp', aurora/'lib/dolphin/gd/GDGeometry.cpp', aurora/'lib/dolphin/gd/GDTev.cpp', aurora/'lib/dolphin/gd/GDIndirect.cpp', aurora/'lib/gx/dl.cpp', aurora/'lib/gx/attr_fmt.cpp']
+    sources = [native/'runtime/gx_raster_color.cpp',aurora/'lib/dolphin/gd/GDLight.cpp',native/'tests/title_draw_state_probe.cpp', Path(__file__).with_name('disc_image.cpp'), native/'runtime/resource_archive.cpp', native/'runtime/gx_commands.cpp', native/'runtime/gx_vertex_decode.cpp', native/'runtime/gx_material.cpp', native/'runtime/gx_pica_material.cpp', native/'runtime/gd_native.cpp', aurora/'lib/dolphin/gd/GDGeometry.cpp', aurora/'lib/dolphin/gd/GDTev.cpp', aurora/'lib/dolphin/gd/GDIndirect.cpp', aurora/'lib/gx/dl.cpp', aurora/'lib/gx/attr_fmt.cpp']
     inputs = [*sources,native/'runtime/gx_raster_color.hpp', native/'runtime/gx_pica_material.hpp', native/'tests/material_equivalence.hpp', native/'runtime/gx_material.hpp', native/'runtime/gx_commands.hpp', Path(__file__).resolve()]
     hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}
     binary = OUT/'probe'

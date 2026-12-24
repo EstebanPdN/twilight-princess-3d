@@ -6,6 +6,9 @@
 #include "d/dolzel_rel.h" // IWYU pragma: keep
 
 #include "d/actor/d_a_npc_bouS.h"
+#if defined(DUSK_TARGET_3DS)
+#include "../../../platforms/3ds/runtime/npc_event_slot.hpp"
+#endif
 #include "JSystem/JHostIO/JORFile.h"
 #include "d/actor/d_a_tag_instruction.h"
 #include "d/d_item.h"
@@ -1053,6 +1056,9 @@ bool daNpcBouS_c::wait(void* param_1) {
                 } else {
                     s32 staffId = dComIfGp_getEventManager().getMyStaffId(l_myName, NULL, 0);
                     if (staffId != -1) {
+#if defined(DUSK_TARGET_3DS)
+                        if (!prepareDemoCut()) break;
+#endif
                         setAction(&daNpcBouS_c::demo);
                     }
                 }
@@ -1190,6 +1196,30 @@ bool daNpcBouS_c::talk(void* param_1) {
     return rv;
 }
 
+#if defined(DUSK_TARGET_3DS)
+bool daNpcBouS_c::prepareDemoCut() {
+    if (dusk::native::orderedCut(mOrderEvtNo, mEvtSeqList)) return true;
+    // R_SP01 r0 -> r2. During a scene handoff the event manager may
+    // still have a staff record after this actor has cleared its order.
+    // Only bind a genuinely active, known sumo cut in the current scene.
+    auto& manager = dComIfGp_getEventManager();
+    const bool leaving = dComIfGp_isEnableNextStage();
+    const char* active = leaving ? nullptr : manager.getRunEventName();
+    const auto slot = dusk::native::namedCut(active, leaving, l_evtNames, mEvtSeqList);
+    if (!slot) {
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        OSReport("Native BouS staff without order: order=%u event=%d leaving=%u\n",
+                 unsigned(mOrderEvtNo), int(manager.mCurrentEvId), unsigned(leaving));
+#endif
+        return false;
+    }
+    mOrderEvtNo = u16(slot);
+    mEventIdx = manager.mCurrentEvId;
+    OSReport("Native BouS restored cut: %s event=%d\n", active, int(mEventIdx));
+    return true;
+}
+#endif
+
 bool daNpcBouS_c::demo(void* param_1) {
     dEvent_manager_c& eventManager = dComIfGp_getEventManager();
     s32 staffId = 0;
@@ -1205,6 +1235,14 @@ bool daNpcBouS_c::demo(void* param_1) {
                 dEvent_manager_c& eventManager = dComIfGp_getEventManager();
                 staffId = eventManager.getMyStaffId(l_myName, NULL, 0);
                 if (staffId != -1) {
+#if defined(DUSK_TARGET_3DS)
+                    if (!prepareDemoCut()) {
+                        // Leave an unrelated event untouched. Returning to
+                        // wait is safe because it checks ownership too.
+                        setAction(&daNpcBouS_c::wait);
+                        break;
+                    }
+#endif
                     mStaffID = staffId;
                     JUT_ASSERT(1648, NULL != mEvtSeqList[mOrderEvtNo]);
                     if ((this->*mEvtSeqList[mOrderEvtNo])(staffId)) {

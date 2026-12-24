@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
-"""Pre-converted PICA textures for zelda.twilight (Mac only, private data).
+"""Pre-converted PICA textures for zelda.twilight (runs on the Mac, reads your own game data).
 
 Builds the host converter (pretexture_build.cpp, which links the runtime's own
 disc reader, archive reader and texture decoder), converts every BTI of the
 game into a texture section (runtime/pretexture_store.hpp layout), and can
 append that section to a twilight_pack.py bundle as one more range, so the
-console finds it in /3ds/DuskLight/zelda.twilight. Never overwrites a file.
+console finds it in /3ds/zeldatp/zelda.twilight. Never overwrites a file.
 
   python3 -I Tools/3ds/pretexture_pack.py --disc Build/perf30-data/zelda.twilight \
-      --section Build/alpha12/pretexture/textures.dlptex [--etc] [--test]
+      --section Build/textures.dlptex [--etc] [--test]
   python3 -I Tools/3ds/pretexture_pack.py --disc zelda.twilight --section t.dlptex \
       --bundle-out zelda-textures.twilight [--verify]
 
-Design and numbers: Build/alpha12/pretexture-design.md.
 """
 import argparse
 import hashlib
@@ -32,7 +31,7 @@ import twilight_pack  # noqa: E402  (same directory; -I keeps cwd out of sys.pat
 RUNTIME = ROOT / 'Source/platforms/3ds/runtime'
 UPSTREAM = ROOT / 'Upstream/tex3ds-host-lab'
 SOURCES = [HERE / 'pretexture_walk.hpp', RUNTIME / 'pretexture_store.hpp', RUNTIME / 'pretexture_store.cpp',
-           RUNTIME / 'texture_gx.hpp', RUNTIME / 'texture_gx.cpp', RUNTIME / 'disc.hpp', RUNTIME / 'disc.cpp',
+           RUNTIME / 'texture_gx.hpp', RUNTIME / 'texture_gx.cpp', HERE / 'disc_image.hpp', HERE / 'disc_image.cpp',
            RUNTIME / 'resource_archive.hpp', RUNTIME / 'resource_archive.cpp']
 TRAILER = struct.Struct('<8sIIQ')
 MAX_LOGICAL = 0x7fffffff
@@ -49,7 +48,7 @@ def digest(paths):
 def build(tools):
     """Builds the converter and the test; reuses binaries whose sources are unchanged."""
     tools.mkdir(parents=True, exist_ok=True)
-    common = [str(RUNTIME / f) for f in ('pretexture_store.cpp', 'texture_gx.cpp', 'disc.cpp', 'resource_archive.cpp')]
+    common = [str(RUNTIME / f) for f in ('pretexture_store.cpp', 'texture_gx.cpp', '../../../../Tools/3ds/disc_image.cpp', 'resource_archive.cpp')]
     etc_object = tools / 'rg_etc1.o'
     targets = {
         'pretexture_build': (['clang++', '-std=c++20', '-O2', '-Wall', '-Wextra', '-I' + str(UPSTREAM / 'include'),

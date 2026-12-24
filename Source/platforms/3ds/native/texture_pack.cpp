@@ -17,7 +17,7 @@ PackError TexturePack::open(std::span<const std::byte> data,TexturePack& out){
         const auto at=32+n*32;
         const auto id=word(data,at),width=word(data,at+4),height=word(data,at+8);
         const auto format=word(data,at+12),levels=word(data,at+16),offset=word(data,at+20),size=word(data,at+24);
-        if(id<=previous||width>1024||height>1024||format>unsigned(TextureFormat::etc1a4))return PackError::layout;
+        if(id<=previous||width>1024||height>1024||format>unsigned(TextureFormat::l8))return PackError::layout;
         TextureInfo info{std::uint16_t(width),std::uint16_t(height),TextureFormat(format)};info.mipLevels=levels;
         const auto expected=textureBytes(info);
         if(!expected||size!=expected||offset!=cursor)return PackError::layout;

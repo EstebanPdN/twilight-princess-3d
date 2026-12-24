@@ -16,6 +16,27 @@
 #include "m_Do/m_Do_audio.h"
 #include "helpers/native_immediate_merge.h"
 #include "helpers/native_paint_label.h"
+#if defined(__3DS__) && defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
+#include "../../platforms/3ds/native/model_profile.hpp"
+// A/B "weather" (model_profile.hpp WeatherTimes): the game thread's time in
+// each weather packet while the switch's blocks run. Off: one load, a test.
+struct KywWeatherSpan {
+    unsigned part;
+    std::uint64_t start;
+    explicit KywWeatherSpan(unsigned p)
+        : part(p), start(dusk::pica::profile::weatherTimers ? dusk::native::gxProfileTick() : 0) {}
+    ~KywWeatherSpan() {
+        if (start != 0) {
+            auto& w = dusk::pica::profile::weatherTimes;
+            w.ticks[part] += dusk::native::gxProfileTick() - start;
+            ++w.calls[part];
+        }
+    }
+};
+#define KYW_WEATHER_SPAN(part) KywWeatherSpan weatherSpan(dusk::pica::profile::part)
+#else
+#define KYW_WEATHER_SPAN(part) ((void)0)
+#endif
 
 static void dKyw_pntlight_set(WIND_INFLUENCE* pntwind);
 
@@ -62,12 +83,14 @@ static J3DPacket* dKyw_setDrawPacketListXluBg(J3DPacket* i_packet, int i_type) {
 void dKankyo_sun_Packet::draw() {
     DUSK_PAINT_LABEL(duskPaintLabelSkyEffects);
     NativeImmediateMerge merge;
+    KYW_WEATHER_SPAN(weatherSky);
     dKyr_drawSun(j3dSys.getViewMtx(), mPos, mColor, &mpResMoon);
 }
 
 void dKankyo_sunlenz_Packet::draw() {
     DUSK_PAINT_LABEL(duskPaintLabelSkyEffects);
     NativeImmediateMerge merge;
+    KYW_WEATHER_SPAN(weatherSky);
     dKyr_drawLenzflare(j3dSys.getViewMtx(), mPositions, mColor, &mpResBall);
 }
 
@@ -78,6 +101,7 @@ RAIN_EFF::RAIN_EFF() {}
 void dKankyo_rain_Packet::draw() {
     DUSK_PAINT_LABEL(duskPaintLabelWeather);
     NativeImmediateMerge merge;
+    KYW_WEATHER_SPAN(weatherRain);
     dKyr_drawSibuki(j3dSys.getViewMtx(), &mpTex);
     dKyr_drawRain(j3dSys.getViewMtx(), &mpTex);
 }
@@ -89,6 +113,7 @@ SNOW_EFF::SNOW_EFF() {}
 void dKankyo_snow_Packet::draw() {
     DUSK_PAINT_LABEL(duskPaintLabelWeather);
     NativeImmediateMerge merge;
+    KYW_WEATHER_SPAN(weatherSnow);
     GX_DEBUG_GROUP(dKyr_drawSnow, j3dSys.getViewMtx(), &mpTex);
 }
 
@@ -99,6 +124,7 @@ STAR_EFF::STAR_EFF() {}
 void dKankyo_star_Packet::draw() {
     DUSK_PAINT_LABEL(duskPaintLabelSkyEffects);
     NativeImmediateMerge merge;
+    KYW_WEATHER_SPAN(weatherSky);
     dKyr_drawStar(j3dSys.getViewMtx(), &mpTex);
 }
 
@@ -109,6 +135,7 @@ CLOUD_EFF::CLOUD_EFF() {}
 void dKankyo_cloud_Packet::draw() {
     DUSK_PAINT_LABEL(duskPaintLabelSkyEffects);
     NativeImmediateMerge merge;
+    KYW_WEATHER_SPAN(weatherClouds);
     drawCloudShadow(j3dSys.getViewMtx(), &mpResTex);
 }
 
@@ -119,6 +146,7 @@ HOUSI_EFF::HOUSI_EFF() {}
 void dKankyo_housi_Packet::draw() {
     DUSK_PAINT_LABEL(duskPaintLabelWeather);
     NativeImmediateMerge merge;
+    KYW_WEATHER_SPAN(weatherHousi);
     GX_DEBUG_GROUP(dKyr_drawHousi, j3dSys.getViewMtx(), &mpResTex);
 }
 
@@ -127,8 +155,11 @@ VRKUMO_EFF::~VRKUMO_EFF() {}
 VRKUMO_EFF::VRKUMO_EFF() {}
 
 void dKankyo_vrkumo_Packet::draw() {
+#if !defined(DUSK_PICA_GAME_DRAW)
     DUSK_PAINT_LABEL(duskPaintLabelClouds);
     NativeImmediateMerge merge;
+#endif
+    KYW_WEATHER_SPAN(weatherClouds);
     drawVrkumo(j3dSys.getViewMtx(), mColor, &mpResCloudtx_01);
 }
 
@@ -139,6 +170,7 @@ EF_ODOUR_EFF::EF_ODOUR_EFF() {}
 void dKankyo_odour_Packet::draw() {
     DUSK_PAINT_LABEL(duskPaintLabelWeather);
     NativeImmediateMerge merge;
+    KYW_WEATHER_SPAN(weatherOther);
     GX_DEBUG_GROUP(dKyr_odour_draw, j3dSys.getViewMtx(), &mpResTex);
 }
 
@@ -149,6 +181,7 @@ EF_MUD_EFF::EF_MUD_EFF() {}
 void dKankyo_mud_Packet::draw() {
     DUSK_PAINT_LABEL(duskPaintLabelWeather);
     NativeImmediateMerge merge;
+    KYW_WEATHER_SPAN(weatherOther);
     dKyr_mud_draw(j3dSys.getViewMtx(), &mpMoyaRes);
 }
 
@@ -159,6 +192,7 @@ EF_EVIL_EFF::EF_EVIL_EFF() {}
 void dKankyo_evil_Packet::draw() {
     DUSK_PAINT_LABEL(duskPaintLabelWeather);
     NativeImmediateMerge merge;
+    KYW_WEATHER_SPAN(weatherDark);
     dKyr_evil_draw(j3dSys.getViewMtx(), &mpMoyaRes);
 }
 
@@ -775,7 +809,10 @@ static void wether_move_housi() {
             JKR_DELETE(g_env_light.mpHousiPacket);
             g_env_light.mpHousiPacket = NULL;
         } else {
-            dKyr_housi_move();
+            {
+                KYW_WEATHER_SPAN(weatherSporeTick);
+                dKyr_housi_move();
+            }
             if (!dKy_darkworld_check()) {
                 g_env_light.mHousiCount = 0;
             }

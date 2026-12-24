@@ -1,4 +1,5 @@
 #include <cstring>
+#include "helpers/native_gx_free.h"
 //
 // J3DGD
 //
@@ -31,6 +32,14 @@ void J3DGDSetGenMode_3Param(u8 nTexGens, u8 nTevs, u8 nInds) {
     J3DGDWriteBPCmd(BP_GEN_MODE(nTexGens, 0, nTevs - 1, 0, nInds));
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// Native build: the lights reach the vertex programs through the native
+// producer (J3DModel.cpp); there is no GX list to write them into.
+void J3DGDSetLightAttn(GXLightID, f32, f32, f32, f32, f32, f32) {}
+void J3DGDSetLightColor(GXLightID, GXColor) {}
+void J3DGDSetLightPos(GXLightID, f32, f32, f32) {}
+void J3DGDSetLightDir(GXLightID, f32, f32, f32) {}
+#else
 void J3DGDSetLightAttn(GXLightID light, f32 a0, f32 a1, f32 a2, f32 k0, f32 k1, f32 k2) {
     J3DGDWriteXFCmdHdr(XF_LIGHT_ATTN_ID + __GDLightID2Offset(light), 6);
     J3DGDWrite_f32(a0);
@@ -59,6 +68,8 @@ void J3DGDSetLightDir(GXLightID light, f32 nx, f32 ny, f32 nz) {
     J3DGDWrite_f32(ny);
     J3DGDWrite_f32(nz);
 }
+
+#endif
 
 void J3DGDSetVtxAttrFmtv(GXVtxFmt vtxfmt, const GXVtxAttrFmtList* list, bool param_2) {
     u32 posCnt = GX_POS_XYZ;
@@ -349,7 +360,7 @@ void J3DGDSetTexLookupMode(GXTexMapID id, GXTexWrapMode wrap_s,
                            GXTexFilter mag_filt, f32 min_lod, f32 max_lod,
                            f32 lod_bias, u8 bias_clamp, u8 do_edge_lod,
                            GXAnisotropy max_aniso) {
-    J3DGDWriteBPCmd(BP_TEX_MODE0(wrap_s, wrap_t, mag_filt == TRUE, GX2HWFiltConv[min_filt], !do_edge_lod, (u8)(32.0f * lod_bias), max_aniso, bias_clamp, J3DGDTexMode0Ids[id]));
+    J3DGDWriteBPCmd(BP_TEX_MODE0(wrap_s, wrap_t, mag_filt == TRUE, GX2HWFiltConv[min_filt], !do_edge_lod, (u8)(s32)(32.0f * lod_bias), max_aniso, bias_clamp, J3DGDTexMode0Ids[id]));
     J3DGDWriteBPCmd(BP_TEX_MODE1((u8)(16.0f * min_lod), (u8)(16.0f * max_lod), J3DGDTexMode1Ids[id]));
 }
 
@@ -358,7 +369,11 @@ void J3DGDSetTexImgAttr(GXTexMapID id, u16 width, u16 height, GXTexFmt format) {
 }
 
 void J3DGDSetTexImgPtr(GXTexMapID id, void* image_ptr) {
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native build: no GX list and no translator texture token.
+    (void)id;
+    (void)image_ptr;
+#elif defined(DUSK_TARGET_3DS)
     u32 token=0;
     if (static_cast<unsigned>(id)>=8 || !dusk::native::gx::textureCommandToken(image_ptr,token))
         OSPanic(__FILE__, __LINE__, "J3D image needs a live registered native texture token");
@@ -380,7 +395,12 @@ void J3DGDSetTexTlut(GXTexMapID id, u32 tmem_addr, GXTlutFmt format) {
 }
 
 void J3DGDLoadTlut(void* tlut_ptr, u32 tmem_addr, GXTlutSize size) {
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native build: no GX list and no translator palette token.
+    (void)tlut_ptr;
+    (void)tmem_addr;
+    (void)size;
+#elif defined(DUSK_TARGET_3DS)
     u32 token=0;
     if ((tmem_addr&0x1ff)||tmem_addr<0x80000||tmem_addr>=0x100000||
         static_cast<unsigned>(size)==0||static_cast<unsigned>(size)>0x400||
@@ -646,7 +666,9 @@ void J3DGDSetFogRangeAdj(GXBool enable, u16 center, GXFogAdjTable* table) {
 #if defined(DUSK_TARGET_3DS)
 // Native PICA engine: matrices go straight into the XF register bank as typed
 // words, instead of 13-15 serialized FIFO writes each re-parsed by the stream.
+#if !defined(DUSK_PICA_GAME_DRAW)
 extern "C" void GXNativeLoadXf(u16 address, const u32* values, u32 count);
+#endif
 namespace {
 inline u32 nativeWord(f32 value) {
     u32 bits;
@@ -660,14 +682,14 @@ inline void nativeLoad3x4(const M& mtx, u16 address, bool zeroW) {
         for (int c = 0; c < 3; c++) words[r * 4 + c] = nativeWord(mtx[r][c]);
         words[r * 4 + 3] = zeroW ? 0 : nativeWord(mtx[r][3]);
     }
-    GXNativeLoadXf(address, words, 12);
+    DUSK_GX_ONLY(GXNativeLoadXf(address, words, 12));
 }
 template <typename M>
 inline void nativeLoad3x3(const M& mtx, u16 address) {
     u32 words[9];
     for (int r = 0; r < 3; r++)
         for (int c = 0; c < 3; c++) words[r * 3 + c] = nativeWord(mtx[r][c]);
-    GXNativeLoadXf(address, words, 9);
+    DUSK_GX_ONLY(GXNativeLoadXf(address, words, 9));
 }
 template <typename M>
 inline void nativeLoadNrmToTex(const M& mtx, u16 address) {
@@ -676,7 +698,7 @@ inline void nativeLoadNrmToTex(const M& mtx, u16 address) {
         for (int c = 0; c < 3; c++) words[r * 4 + c] = nativeWord(mtx[r][c]);
         words[r * 4 + 3] = 0;
     }
-    GXNativeLoadXf(address, words, 12);
+    DUSK_GX_ONLY(GXNativeLoadXf(address, words, 12));
 }
 }  // namespace
 
@@ -772,9 +794,18 @@ static u8 J3DTexImage2Ids[8] = {
 
 void J3DFifoLoadTexCached(GXTexMapID id, u32 tmem_even, GXTexCacheSize size_even,
                           u32 tmem_odd, GXTexCacheSize size_odd) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native build: no texture cache (TMEM) registers.
+    (void)id;
+    (void)tmem_even;
+    (void)size_even;
+    (void)tmem_odd;
+    (void)size_odd;
+#else
     J3DFifoLoadBPCmd(BP_TEX_CACHE_EVEN(tmem_even >> 5, size_even + 3, size_even + 3, 0, J3DTexImage1Ids[id]));
 
     if (size_odd != 3 && tmem_odd < 0x100000) {
         J3DFifoLoadBPCmd(BP_TEX_CACHE_ODD(tmem_odd >> 5, size_odd + 3, size_odd + 3, J3DTexImage2Ids[id]));
     }
+#endif
 }

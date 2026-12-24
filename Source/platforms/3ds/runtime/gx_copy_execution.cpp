@@ -128,7 +128,7 @@ void setCopyPaletteFastPath(bool on){paletteFastPath=on;}
 // Every JUTTexture::load asks; nearly all name no indexed copy image (the
 // minimap's is the only one). Those are answered from the image table alone:
 // asking for the GPU owner first meant a sync with the second-core worker
-// (Alpha 13, Azahar village: 140 such syncs and 6,389 shapes handed back to
+// (Azahar village: 140 such syncs and 6,389 shapes handed back to
 // the game thread in 300 pictures). Identity and palette of an image change
 // only in the registration calls, which own the GPU (nothing is queued then).
 bool refreshCopyImagePalette(const void* identity){
@@ -138,7 +138,7 @@ bool refreshCopyImagePalette(const void* identity){
     // palette goes to refreshCopyImagePaletteOwned, whose GPU owner check takes
     // the front end back before the palette bytes the draws read change.
     if(paletteFastPath){
-        // Alpha 15: the image's palette bytes are written only by
+        // The image's palette bytes are written only by
         // refreshCopyImagePaletteOwned on this thread, so comparing them needs
         // no render owner; only a changed palette asks for it (with the
         // second-core worker on, asking meant drawing everything queued:
@@ -237,9 +237,9 @@ int gpuCaptureState=-1;unsigned gpuCaptureOrientation=0,gpuCaptureCheckFrames=0;
 bool gpuCaptureEnabled(){
     if(gpuCaptureState<0){
         gpuCaptureState=1;
-        if(auto* f=std::fopen("sdmc:/3ds/dusklight/gpu-capture.txt","rb")){const int c=std::fgetc(f);std::fclose(f);if(c=='0')gpuCaptureState=0;}
-        if(auto* f=std::fopen("sdmc:/3ds/dusklight/gpu-capture-orient.txt","rb")){unsigned v=0;if(std::fscanf(f,"%u",&v)==1&&v<16)gpuCaptureOrientation=v;std::fclose(f);}
-        if(auto* f=std::fopen("sdmc:/3ds/dusklight/gpu-capture-check.txt","rb")){std::fclose(f);gpuCaptureCheckFrames=3;}
+        if(auto* f=std::fopen("sdmc:/3ds/zeldatp/gpu-capture.txt","rb")){const int c=std::fgetc(f);std::fclose(f);if(c=='0')gpuCaptureState=0;}
+        if(auto* f=std::fopen("sdmc:/3ds/zeldatp/gpu-capture-orient.txt","rb")){unsigned v=0;if(std::fscanf(f,"%u",&v)==1&&v<16)gpuCaptureOrientation=v;std::fclose(f);}
+        if(auto* f=std::fopen("sdmc:/3ds/zeldatp/gpu-capture-check.txt","rb")){std::fclose(f);gpuCaptureCheckFrames=3;}
         OSReport("Native GPU-resident capture: %s orientation=%u check=%u\n",gpuCaptureState?"on":"off",gpuCaptureOrientation,gpuCaptureCheckFrames);
     }
     return gpuCaptureState==1;

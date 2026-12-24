@@ -4,7 +4,7 @@
 // SD writes that survive the console being switched off right after them.
 // Each call opens the file through the FS service, writes with FS_WRITE_FLUSH
 // and closes it: no C library buffer is left in RAM. Paths are SD-relative,
-// e.g. "/3ds/DuskLight/gpu-journal.txt". Any thread; no GSP or GPU call.
+// e.g. "/3ds/zeldatp/gpu-journal.txt". Any thread; no GSP or GPU call.
 namespace dusk::native {
 bool durableReplace(const char* path,const void* data,std::size_t bytes);
 bool durableAppend(const char* path,const void* data,std::size_t bytes);

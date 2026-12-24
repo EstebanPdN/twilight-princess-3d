@@ -1,4 +1,9 @@
 #include "JSystem/JSystem.h" // IWYU pragma: keep
+#include "helpers/native_gx_free.h"
+#include "helpers/native_frame.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/JFramework/JFWDisplay.h"
+#endif
 
 #include "JSystem/JUtility/JUTVideo.h"
 #include "JSystem/JUtility/JUTDirectPrint.h"
@@ -49,7 +54,7 @@ JUTVideo::JUTVideo(GXRenderModeObj const* param_0) {
     mPreCallback = NULL;
     mPostCallback = NULL;
     OSInitMessageQueue(&mMessageQueue, &mMessage, 1);
-    GXSetDrawDoneCallback(drawDoneCallback);
+    DUSK_GX_PORT(GXSetDrawDoneCallback(drawDoneCallback), dnframe::setDrawDoneCallback(drawDoneCallback));
 }
 
 JUTVideo::~JUTVideo() {
@@ -133,8 +138,12 @@ void JUTVideo::preRetraceProc(u32 retrace_count) {
             s16 index = xfb->getDrawnXfbIndex();
             if (index >= 0) {
                 xfb->setDisplayingXfbIndex(index);
+#if defined(DUSK_PICA_GAME_DRAW)
+                dnframe::present(JFWDisplay::getManager()->getClearColor(), JFWDisplay::getManager()->getZClear());
+#else
                 GXCopyDisp(xfb->getDisplayingXfb(), GX_TRUE);
                 GXFlush();
+#endif
                 xfb->setSDrawingFlag(2);
                 frameBuffer = xfb->getDisplayingXfb();
                 if (VIGetNextFrameBuffer()) {
@@ -150,7 +159,7 @@ void JUTVideo::preRetraceProc(u32 retrace_count) {
 
 void JUTVideo::drawDoneStart() {
     data_80451544 = true;
-    GXSetDrawDone();
+    DUSK_GX_PORT(GXSetDrawDone(), dnframe::drawDone());
 }
 
 void JUTVideo::dummyNoDrawWait() {

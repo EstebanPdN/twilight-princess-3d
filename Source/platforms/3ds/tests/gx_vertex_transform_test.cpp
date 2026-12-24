@@ -120,6 +120,39 @@ static void pairedScreenProjectors(CommandStream& stream){
     auto regs=stream.registers();
     VertexTransformPlan transform;
     assert(planVertexTransform(regs,7,transform)&&transform.projectiveMask()==6);
+    // Compare reuse of the current position with an identical matrix in
+    // a separate slot. Unit 0 overwrites scratch first. Exercise both
+    // projection dimensions, the post matrices and the normalized form.
+    for(unsigned normalized:{0u,256u})for(unsigned projected:{0u,2u}){
+        auto same=regs;
+        same.xf[0x1041]=(same.xf[0x1041]&~2u)|projected;
+        same.xf[0x1051]|=normalized;
+        constexpr Matrix other{.75f,.25f,0,5,-.5f,2,.25f,12,0,.25f,1,-1};
+        for(unsigned k=0;k<12;++k){
+            same.xf[k]=same.xf[12+k]=std::bit_cast<u32>(other[k]);
+            same.xfValid.set(12+k);
+        }
+        VertexTransformPlan comparison;
+        assert(planVertexTransform(same,7,comparison));
+        for(int n=-512;n<512;++n){
+            auto a=vertex();
+            a.position[0]=n*.25f;a.position[1]=(n%11)*.7f;a.position[2]=n*1.05f;
+            a.present|=(1u<<GX_VA_PNMTXIDX)|(1u<<GX_VA_TEX1MTXIDX)|(1u<<GX_VA_TEX2MTXIDX);
+            a.matrix[0]=a.matrix[2]=a.matrix[3]=n%2?3:0;
+            TransformedVertex shared,independent;
+            assert(transformVertex(comparison,a,shared));
+            a.matrix[2]=a.matrix[3]=3-a.matrix[0];
+            assert(transformVertex(comparison,a,independent));
+            for(unsigned j=0;j<3;++j)for(unsigned k=0;k<3;++k)
+                assert(std::bit_cast<u32>(shared.texcoord[j][k])==std::bit_cast<u32>(independent.texcoord[j][k]));
+        }
+        auto missing=vertex();
+        missing.present|=1u<<GX_VA_TEX1MTXIDX;
+        missing.matrix[2]=255;
+        VertexTransformError cause{};
+        TransformedVertex out;
+        assert(!transformVertex(comparison,missing,out,&cause)&&cause==VertexTransformError::matrixIndex);
+    }
     std::array<Texture,3> textures{};
     for(auto& t:textures){t.width=t.height=64;t.immutablePixels=true;t.minFilter=t.magFilter=1;}
     PicaMaterialPlan original{};
@@ -150,6 +183,19 @@ static void pairedScreenProjectors(CommandStream& stream){
         assert(!screenProjectorsMatchPosition(regs,6,v));
     }
     constexpr std::array<float,2> extent{240.f/256,400.f/512};
+    // A camera crossing from a rejected D_MN08C projector vertex to a
+    // visible point. Clipping before the divide preserves the projector UV.
+    const std::array<float,4> behind{-415.620514f,186.521439f,-1.002280f,-363.744690f};
+    for(float w:{1.f,10.f,100.f}){
+        const std::array<float,4> front{.25f,.5f,-.25f,w};
+        const float d=behind[2]+behind[3], t=d/(d-front[2]-front[3]);
+        std::array<float,4> crossing{};
+        for(unsigned k=0;k<4;++k)crossing[k]=behind[k]+t*(front[k]-behind[k]);
+        assert(crossing[3]>0&&std::abs(crossing[2]+crossing[3])<1e-4f);
+        const auto a=screenProjectorUV(behind,extent),b=screenProjectorUV(front,extent);
+        const auto uv=screenProjectorUV(crossing,extent);
+        for(unsigned k=0;k<2;++k)assert(std::abs(uv[k]-(a[k]+t*(b[k]-a[k])))<1e-4f);
+    }
     for(unsigned i=0;i<=20;++i)for(unsigned j=0;j<=20-i;++j){
         const double weights[]{i/20.0,j/20.0,1-(i+j)/20.0};
         double ndc[2]{},screen[2]{},uv[2][2]{},q[2]{};

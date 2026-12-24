@@ -50,8 +50,8 @@ needs the native instance/animation producer before claiming equivalent gameplay
 After success, `PoseView::palette(ids, output)` gathers1..8 native recipe IDs into
 the existing shader Palette ABI. IDs are1-based recipe ordinals, matching the
 native ModelPlan's pose references. Failed gather sets palette count0. The host
-inspector verifies all77 scoped existing plan slots, including anchor lookup;
-this is data binding, not rendered original-model acceptance.
+inspector (`Tools/3ds/inspect_native_pose.cpp`) verifies plan slots, including
+anchor lookup.
 
 ## Failure, ownership and numeric contract
 
@@ -114,7 +114,6 @@ scale compensation rather than silently dropping work. Source trig is modeled
 with its quantized13-bit table angles and float32 arithmetic; original PPC
 reciprocal/FMA/libm behavior is not claimed bit-exact.
 
-Animation curves, procedural callbacks, camera billboards, dynamic model-base
-scales, original scene lighting/texgen and gameplay integration remain unfinished.
-All current checks are host arithmetic/format/binding and ARM compilation. No
-Azahar, GPU rendering, hardware memory/performance or full-game acceptance.
+Animation, procedural callbacks and billboards are not part of a pose pack: the
+game computes those matrices as it always did, and the producer in
+`game_source.cpp` copies them into the palette (GAME_DRAW_CONTRACT.md).

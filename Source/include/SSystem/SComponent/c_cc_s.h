@@ -56,6 +56,8 @@ public:
     // a collider of freed memory.
     unsigned RemoveActor(const fopAc_ac_c* actor, const void* begin0, const void* end0,
                          const void* begin1, const void* end1);
+    // Set when a hit runs an actor's callback, which may change any collider (ChkCo).
+    static bool sNativeHitCallback;
 #endif
     virtual void SetCoGObjInf(bool, bool, cCcD_GObjInf*, cCcD_GObjInf*,
                                                    cCcD_Stts*, cCcD_Stts*, cCcD_GStts*,

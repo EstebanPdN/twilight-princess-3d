@@ -1,4 +1,5 @@
 #include "os_thread.hpp"
+#include "profile.hpp"
 #include "thread_backend.hpp"
 #include "bootstrap.hpp"
 #include "primitives.hpp"
@@ -23,7 +24,17 @@ constexpr std::uint64_t stopTimeout = 2000000000;
 // The exit barrier stops the workers one after another and a loader may be
 // inside an SD read that takes over a second on the console.
 constexpr std::uint64_t barrierTimeout = 5000000000;
+// Whoever asks something of a worker (suspend, cancel, join, the exit barrier)
+// repeats its signal and looks for the answer this often.
 constexpr std::int64_t waitSlice = 25000000;
+// A worker with nothing to do sleeps until it is signalled: every change it
+// must see signals the condition it sleeps on (rouse, or the broadcasts of the
+// queue itself). This only bounds the harm of a change that forgets to: one
+// second lost instead of a hung console, and less than stopTimeout, so even
+// then the request is answered in time. Each idle worker used to look every
+// waitSlice, taking the state lock 40 times a second.
+constexpr std::int64_t waitNet = 1000000000;
+static_assert(std::uint64_t(waitNet) < stopTimeout);
 // A lock wait observes suspension/cancellation at least this often, close to
 // the 1 ms polls it replaces (OSSuspendThread waits for that acknowledgement).
 constexpr std::int64_t lockSlice = 2000000;
@@ -34,9 +45,23 @@ struct Control {
     void* argument{};
     std::uint32_t stackBytes{};
     bool cancelled{}, paused{}, done{}, joining{}, exiting{};
-    std::int32_t* waitingCondition{};
+    std::int32_t* waitingCondition{}; // The caller's condition; it outlives the wait, so it is alive while set here.
     std::array<char, 64> name{};
     std::uint32_t order{}; // creation order: the exit barrier stops the oldest worker first
+    // Zero: this worker has nothing to act on, so its next checkpoint need not
+    // take the state lock (I-THR-24). Raised under that lock with every request
+    // (suspended start, suspend, cancel, its own sleep); lowered only by the
+    // worker, in checkpoint(), under the same lock and with nothing pending: a
+    // request is never overwritten. Reading zero while a request is being made
+    // is the checkpoint that ran just before it. The requester believes only
+    // `paused` or `done`, and a worker looks at the request itself, under the
+    // lock, before it sleeps.
+    alignas(std::atomic_ref<std::uint32_t>::required_alignment) std::uint32_t attention{1};
+    void publish(bool needed) { std::atomic_ref(attention).store(needed,std::memory_order_release); }
+    bool needsAttention() { return std::atomic_ref(attention).load(std::memory_order_acquire)!=0; }
+#if defined(DUSK_GAME_DIAGNOSTICS) || !defined(__3DS__)
+    const std::int32_t* netted{}; // the condition whose wait the safety net has just ended (its own thread only)
+#endif
 };
 std::array<Control, capacity> controls{};
 std::uint32_t stackBytes;
@@ -53,18 +78,39 @@ struct ThreadExit { void* value; };
 // storage (Alpha 21 on the console: an exit while the title was still loading
 // ended in "Corrupt native thread mutex ownership"). Destructors that unlock
 // such a mutex on the way up find it not theirs, which OSUnlockMutex ignores.
-[[noreturn]] void leave(void* value) { native::releaseCurrentThreadMutexes(); throw ThreadExit{value}; }
+[[noreturn]] void leave(void* value) { native::releaseCurrentThreadMutexes(); native::profile::beforeUnwind(); throw ThreadExit{value}; }
 struct State {
-    std::int32_t lock{}, changed{};
-    State() { native::lockInit(&lock); native::conditionInit(&changed); }
+    std::int32_t lock{}, changed{}, loanLock{};
+    std::array<std::int32_t, capacity> wake{};
+    State() {
+        native::lockInit(&lock); native::conditionInit(&changed); native::lockInit(&loanLock);
+        for (auto& condition : wake) native::conditionInit(&condition);
+    }
 };
 State& state() { static State value; return value; }
 struct Guard {
     Guard() { native::lock(&state().lock); }
     ~Guard() { native::unlock(&state().lock); }
 };
+// For those who wait on another worker (`paused`, `done`, a released claim), in
+// slices of waitSlice. A worker's own sleep never waits here: see ownWake.
 void notify() { native::conditionBroadcast(&state().changed); }
 void waitChanged() { native::conditionWaitTimeout(&state().changed, &state().lock, waitSlice); }
+// The condition on which a suspended or sleeping worker waits: its own, because
+// only one waiter per condition is safe when each waits for something else
+// (I-THR-25). libctru counts a waiter, unlocks, and then sleeps only while the
+// count is negative. A broadcast in between zeroes it; a second waiter on the
+// same word would make it negative again and the first would sleep through its
+// wake-up (51 of 20,000 resumes in the host model of the old shared condition).
+std::int32_t* ownWake(const Control& slot) { return &state().wake[&slot - controls.data()]; }
+// State lock held. Makes a worker look at what has just changed in its slot,
+// wherever it sleeps. One that has announced a wait on its caller's condition
+// but is not counted there yet misses the broadcast, so whoever needs an
+// answer repeats this every waitSlice until it comes.
+void rouse(Control& slot) {
+    native::conditionBroadcast(ownWake(slot));
+    if (slot.waitingCondition) native::conditionBroadcast(slot.waitingCondition);
+}
 [[noreturn]] void reject(const char* message) { OSPanic(__FILE__, __LINE__, "%s", message); }
 Control* find(OSThread* record) {
     for (auto& slot : controls) if (slot.record == record) return &slot;
@@ -118,10 +164,10 @@ void collect(Control* slot, std::uint64_t timeout) {
     const auto start = native::platformThreadTime();
     for (;;) {
         bool aggregate;
-        { Guard guard; aggregate = stopping && current; }
+        { Guard guard; aggregate = stopping && current; rouse(*slot); }
         const auto elapsed = native::platformThreadTime() - start;
         const auto remaining = elapsed < timeout ? timeout - elapsed : 0;
-        const auto slice = aggregate || (current && remaining > std::uint64_t(waitSlice)) ? std::uint64_t(waitSlice) : remaining;
+        const auto slice = aggregate || remaining > std::uint64_t(waitSlice) ? std::uint64_t(waitSlice) : remaining;
         if (native::platformJoinThread(slot->handle, slice)) break;
         // Cancellation/destructor collection may itself be noexcept cleanup.
         // During aggregate stop the main barrier owns the only deadline and
@@ -180,8 +226,46 @@ void worker(void* argument) {
 
 namespace dusk::native {
 namespace {
+#if defined(DUSK_GAME_DIAGNOSTICS) || !defined(__3DS__)
+std::atomic<bool> checkpointHint{true};
+std::atomic<std::uint32_t> hintHits{}, netEnds{}, netLates{};
+// audio-checkpoint.txt 0 also brings back the idle workers' polls.
+std::int64_t idleWait() { return checkpointHint.load(std::memory_order_relaxed) ? waitNet : waitSlice; }
+void noteLate() { netLates.fetch_add(1, std::memory_order_relaxed); }
+// The net ended a wait; `late` when the thread layer sees what it should have
+// been signalled for. Otherwise only the caller of a wait on `condition` knows,
+// and its next step tells: back to the same wait, or on to something else.
+void noteNet(const std::int32_t* condition, bool late) {
+    netEnds.fetch_add(1, std::memory_order_relaxed);
+    if (late) noteLate(); else current->netted = condition;
+}
+void settleNet(const std::int32_t* next) {
+    if (current->netted && current->netted != next) noteLate();
+    current->netted = nullptr;
+}
+#else
+constexpr std::int64_t idleWait() { return waitNet; }
+void noteNet(const std::int32_t*, bool) {}
+void settleNet(const std::int32_t*) {}
+#endif
+// State lock held: the calling worker sleeps until it is roused. True: the net ended it.
+bool sleepOwn() { return conditionWaitTimeout(ownWake(*current), &state().lock, idleWait()); }
+// The calling worker may pass its checkpoint without the state lock. Every
+// OSMutex and message queue call is a checkpoint, and the audio mixer makes 15
+// or more per 17.5 ms block. A worker of core 0 interrupted by the game while
+// it held that lock kept the mixer waiting here for 48 to 63 ms (console test
+// 027); the device holds 52.5 ms of sound.
+bool undisturbed() {
+#if defined(DUSK_GAME_DIAGNOSTICS) || !defined(__3DS__)
+    if (!checkpointHint.load(std::memory_order_relaxed) || current->needsAttention()) return false;
+    hintHits.fetch_add(1, std::memory_order_relaxed);
+    return true;
+#else
+    return !current->needsAttention();
+#endif
+}
 void checkpoint(bool mutexAcquisition) {
-    if (!current) return;
+    if (!current || undisturbed()) return;
     {
         Guard guard;
         // Normal-return destructors (not only exception unwinding) can acquire
@@ -193,10 +277,14 @@ void checkpoint(bool mutexAcquisition) {
             current->paused = true;
             current->record->state = OS_THREAD_STATE_WAITING;
             notify();
-            conditionWait(&state().changed, &state().lock);
+            if (sleepOwn()) noteNet(nullptr, !current->record->suspend || current->cancelled);
         }
         current->paused = false;
-        if (!current->cancelled) { current->record->state = OS_THREAD_STATE_RUNNING; return; }
+        if (!current->cancelled) {
+            current->record->state = OS_THREAD_STATE_RUNNING;
+            current->publish(false);
+            return;
+        }
         current->exiting = true;
     }
     leave(nullptr);
@@ -231,8 +319,88 @@ void noteWatchedWait(bool worker, std::uint64_t nanoseconds) {
     (worker ? watchedWorkerNanoseconds : watchedMainNanoseconds).fetch_add(nanoseconds, std::memory_order_relaxed);
     (worker ? watchedWorkerWaits : watchedMainWaits).fetch_add(1, std::memory_order_relaxed);
 }
+// Priority loan of the watched lock (I-THR-26). The kernel lends none for it: a
+// loader that wakes on core 0 while the game thread (0x30) is inside would keep
+// the mixer of core 3 out for its whole burst, and the device holds 52.5 ms of
+// sound. Only the game thread borrows. The other owners are as urgent as the
+// loaders, and the main thread is never suspended, cancelled or unwound: what
+// it was lent, it gives back.
+constexpr int lentPriority = 0x1b; // above every loader (JASDvd, 0x1c), below libctru's GSP and NDSP threads (0x1a, 0x18)
+struct Loan {
+    // 1 from before the game thread tries the lock until after it has released
+    // it, 2 when it was lent a priority in between. One exchange ends that time
+    // and tells which it was: a loan is seen there or cannot be made any more.
+    std::atomic<std::uint32_t> inside{};
+    unsigned depth{}; // of the game thread's sections; its own
+    // Under state().loanLock:
+    NativeThreadHandle borrower{}; // the game thread; none: nobody lends
+    int own{};                     // its priority to go back to; 0: nothing is lent
+    std::atomic<std::uint32_t> count{};
+} loan;
+struct LoanGuard {
+    LoanGuard() { lock(&state().loanLock); }
+    ~LoanGuard() { unlock(&state().loanLock); }
+};
+// A slice of waiting was not enough: the owner is not running. Shorter waits
+// are the rule, and cost the game thread nothing.
+void lend() {
+#if defined(DUSK_GAME_DIAGNOSTICS) || !defined(__3DS__)
+    if (!checkpointHint.load(std::memory_order_relaxed)) return; // audio-checkpoint.txt 0
+#endif
+    if (!tryLock(&state().loanLock)) return; // Someone else is at it; the next slice looks again.
+    std::uint32_t inside = 1;
+    if (loan.borrower && loan.inside.compare_exchange_strong(inside, 2)) {
+        const int own = platformGetThreadPriority(loan.borrower);
+        if (own > lentPriority && platformSetThreadPriority(loan.borrower, lentPriority)) {
+            loan.own = own;
+            loan.count.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    unlock(&state().loanLock);
+}
+// The calling unmanaged thread's own priority: a loan does not show in it. A
+// loan is noted before it is made, so none had come when this reads and then
+// finds no note.
+int ownPriority() {
+    const int priority = platformGetThreadPriority({});
+    if (!platformIsMainThread() || loan.inside.load() != 2) return priority;
+    LoanGuard guard; return loan.own ? loan.own : priority;
+}
+// Inside a section a change waits for its end, as if a loan ran. Raised first:
+// a loader that stopped the game thread with loanLock held would keep every
+// lender out.
+bool setOwnPriority(int priority) {
+    if (!platformIsMainThread() || !loan.depth) return platformSetThreadPriority({}, priority);
+    if (!platformSetThreadPriority({}, lentPriority)) return false;
+    LoanGuard guard; loan.own = priority; loan.inside.store(2);
+    return true;
+}
+}
+bool allowPriorityLoan() {
+    LoanGuard guard;
+    if (!loan.borrower && platformIsMainThread()) loan.borrower = platformShareMainThread();
+    return bool(loan.borrower);
+}
+void enterWatchedLock() {
+    if (platformIsMainThread() && !loan.depth++) loan.inside.store(1, std::memory_order_relaxed);
+}
+void leaveWatchedLock() {
+    if (!platformIsMainThread() || --loan.depth || loan.inside.exchange(0, std::memory_order_relaxed) != 2) return;
+    std::atomic_thread_fence(std::memory_order_acquire); // The lender had loanLock before it wrote 2.
+    int own;
+    {
+        // The lender may not have raised us yet: after it, or its raise would stay.
+        LoanGuard guard; own = loan.own; loan.own = 0;
+    }
+    // Without that lock: from here on the loaders go first.
+    if (own) platformSetThreadPriority({}, own);
 }
 void threadCheckpoint() { checkpoint(false); }
+#if defined(DUSK_GAME_DIAGNOSTICS) || !defined(__3DS__)
+void useCheckpointHint(bool enabled) { checkpointHint.store(enabled, std::memory_order_relaxed); }
+std::uint32_t checkpointHintHits() { return hintHits.load(std::memory_order_relaxed); }
+WaitNetTotals waitNetTotals() { return {netEnds.load(std::memory_order_relaxed), netLates.load(std::memory_order_relaxed)}; }
+#endif
 bool threadExiting() { return current && current->exiting; }
 void threadLock(std::int32_t* value) {
     const bool watched = value == watchedLock.load(std::memory_order_relaxed);
@@ -244,10 +412,25 @@ void threadLock(std::int32_t* value) {
         noteWatchedWait(false, platformThreadTime() - start);
         return;
     }
+    settleNet(nullptr);
+#if defined(DUSK_JAS_HOLD_PROBE)
+    const auto beforeCheckpoint=watched?platformThreadTime():0;
+#endif
     checkpoint(true);
+#if defined(DUSK_JAS_HOLD_PROBE)
+    if(watched){
+        // The worker state lock has been released. The JAS lock has not
+        // been taken yet. A delayed scheduling checkpoint is distinct from
+        // waiting behind an owner of the audio mutex.
+        const auto ns=platformThreadTime()-beforeCheckpoint;
+        if(ns>=2000000)
+            OSReport("DLJAS_CHECK %lu\n",static_cast<unsigned long>(ns/1000));
+    }
+#endif
     if (tryLock(value)) return;
     const auto start = platformThreadTime();
     while (!lockWithin(value, lockSlice)) {
+        if (watched) lend();
         // Suspension/cancellation requests are observed between slices.
         checkpoint(true);
         if (tryLock(value)) break;
@@ -257,16 +440,25 @@ void threadLock(std::int32_t* value) {
 void watchLockWaits(const std::int32_t* lock) { watchedLock.store(lock, std::memory_order_relaxed); }
 LockWaitTotals watchedLockWaits() {
     return {watchedMainNanoseconds.load(std::memory_order_relaxed), watchedWorkerNanoseconds.load(std::memory_order_relaxed),
-            watchedMainWaits.load(std::memory_order_relaxed), watchedWorkerWaits.load(std::memory_order_relaxed)};
+            watchedMainWaits.load(std::memory_order_relaxed), watchedWorkerWaits.load(std::memory_order_relaxed),
+            loan.count.load(std::memory_order_relaxed)};
 }
 void threadConditionWait(std::int32_t* condition, std::int32_t* value) {
     if (!current) { conditionWait(condition, value); return; }
-    bool wait;
+    settleNet(condition);
+    bool wait, ended = false;
     {
-        Guard guard; current->waitingCondition = condition; wait = !current->cancelled || current->exiting;
+        // A request made before this is seen here; a later one finds the
+        // condition and rouses it. An exiting worker's cleanup does wait.
+        Guard guard; current->waitingCondition = condition;
+        wait = current->exiting || !(current->cancelled || current->record->suspend);
     }
-    if (wait) conditionWaitTimeout(condition, value, waitSlice);
-    { Guard guard; current->waitingCondition = nullptr; }
+    if (wait) ended = conditionWaitTimeout(condition, value, idleWait());
+    {
+        Guard guard; current->waitingCondition = nullptr;
+        if (ended) noteNet(condition, current->needsAttention() && !current->exiting);
+    }
+    if (undisturbed()) return;
     // Never park a suspended worker while holding another queue's wait lock.
     // Reacquire before propagating exit so the caller's guard can unlock it.
     unlock(value);
@@ -350,13 +542,13 @@ WorkerShutdownResult shutdownWorkers(std::uint64_t timeout) {
                 // Do not claim a live child needed by a parent's cleanup. Let
                 // existing nested join claims finish or unwind cooperatively.
                 if (!ready && slot.done && !slot.joining) ready = &slot;
-                if (slot.cancelled && !slot.done) leaving = true;
+                if (slot.cancelled && !slot.done) { leaving = true; rouse(slot); }
                 if (!slot.cancelled && !slot.done && (!next || slot.order < next->order)) next = &slot;
             }
             if (!leaving && next) {
                 next->cancelled = true;
-                if (next->waitingCondition) conditionBroadcast(next->waitingCondition);
-                notify(); // Suspended start, OS sleep, suspension and claim waiters.
+                next->publish(true);
+                rouse(*next); // Suspended start, OS sleep, suspension, queues and conditions.
             }
             if (ready) ready->joining = true;
             else if (any) {
@@ -395,6 +587,7 @@ void sleepThreadWhile(OSThreadQueue* queue, const bool* paused) {
         if (paused && !std::atomic_ref<bool>(*const_cast<bool*>(paused)).load(std::memory_order_acquire)) return;
         auto* record = current->record;
         if (record->queue) reject("Native thread already belongs to a wait queue");
+        current->publish(true); // `paused` and the state change here: the checkpoint after the sleep restores them.
         record->queue = queue; record->link.prev = queue->tail;
         if (queue->tail) queue->tail->link.next = record; else queue->head = record;
         queue->tail = record;
@@ -402,7 +595,7 @@ void sleepThreadWhile(OSThreadQueue* queue, const bool* paused) {
         while (record->queue && !current->cancelled) {
             current->paused = record->suspend > 0;
             notify();
-            waitChanged();
+            if (sleepOwn()) noteNet(nullptr, !record->queue || current->cancelled || (record->suspend > 0) != current->paused);
         }
         dequeue(record);
     }
@@ -411,6 +604,14 @@ void sleepThreadWhile(OSThreadQueue* queue, const bool* paused) {
 }
 
 namespace dusk::native {
+#if !defined(__3DS__)
+// The host contract uses the real JKR constructors with a host thread backend.
+// APT placement exists only in the console backend.
+bool createLoaderThread(const char*,OSThread* record,void* (*entry)(void*),void* argument,
+                        void* stackTop,std::uint32_t size,int priority,std::uint16_t attr,int core){
+    return createThreadOnCore(record,entry,argument,stackTop,size,priority,attr,core);
+}
+#endif
 bool createThreadOnCore(OSThread* record, void* (*entry)(void*), void* argument,
                     void* stackTop, std::uint32_t size, int priority, std::uint16_t attr, int core) {
     // -2 the title's core; 0-3 a core of the New 3DS (the kernel decides: 1
@@ -453,7 +654,7 @@ s32 OSResumeThread(OSThread* record) {
     if (!slot || slot->done) return 0;
     const auto previous = record->suspend;
     if (previous) --record->suspend;
-    notify();
+    rouse(*slot);
     return previous;
 }
 s32 OSSuspendThread(OSThread* record) {
@@ -465,12 +666,13 @@ s32 OSSuspendThread(OSThread* record) {
         if (slot->done) return 0;
         if (record->suspend == INT32_MAX) reject("Native suspend count overflow");
         previous = record->suspend++;
-        notify();
+        slot->publish(true);
         if (slot != current) {
             const auto start = native::platformThreadTime();
             while (!slot->paused && !slot->done) {
                 if (native::platformThreadTime() - start >= stopTimeout)
                     reject("Native suspension was not acknowledged at a cooperative boundary");
+                rouse(*slot);
                 waitChanged();
             }
             return previous;
@@ -490,7 +692,7 @@ void OSCancelThread(OSThread* record) {
         }
         if (slot->joining) reject("Concurrent native thread join/cancellation");
         slot->cancelled = true;
-        notify();
+        slot->publish(true); // collect() rouses it
         if (slot == current) slot->exiting = true;
         else slot->joining = true;
     }
@@ -553,7 +755,8 @@ BOOL OSSetThreadPriority(OSThread* record, OSPriority priority) {
     if (!record || priority < 0 || priority > 31) return FALSE;
     Guard guard; auto* slot = find(record);
     if (slot ? slot->done : record != OSGetCurrentThread()) return FALSE;
-    if (!native::platformSetThreadPriority(slot ? slot->handle : native::NativeThreadHandle{}, nativePriority(priority))) return FALSE;
+    if (!(slot ? native::platformSetThreadPriority(slot->handle, nativePriority(priority))
+               : native::setOwnPriority(nativePriority(priority)))) return FALSE;
     record->base = record->priority = priority;
     return TRUE;
 }
@@ -562,7 +765,7 @@ s32 OSGetThreadPriority(OSThread* record) {
     Guard guard; auto* slot = find(record);
     if (slot) return record->base;
     if (record != OSGetCurrentThread()) reject("Unknown native priority owner");
-    const int priority = native::platformGetThreadPriority({});
+    const int priority = native::ownPriority();
     if (priority < 0x18 || priority > 0x3f) reject("Native kernel priority query failed");
     return ((priority - 0x18) * 31 + 19) / 39;
 }
@@ -586,10 +789,11 @@ void OSWakeupThread(OSThreadQueue* queue) {
     Guard guard;
     while (queue->head) {
         auto* record = queue->head;
-        if (!find(record)) reject("Foreign worker in native wait queue");
+        auto* slot = find(record);
+        if (!slot) reject("Foreign worker in native wait queue");
         dequeue(record); record->state = OS_THREAD_STATE_READY;
+        rouse(*slot);
     }
-    notify();
 }
 void OSSetCurrentThreadName(const char* name) {
     if (!name) reject("Null native thread name");

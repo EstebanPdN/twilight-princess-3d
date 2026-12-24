@@ -1089,6 +1089,16 @@ void dBgWKCol::ShdwDraw(cBgS_ShdwDraw* param_0) {
                                         Vec cross2_spB0;
 
                                         if (!ChkShdwDrawThrough(&polyCode_sp108)) {
+#if defined(DUSK_TARGET_3DS)
+                                            // Most polygons under a caster face
+                                            // away from its light: the plane
+                                            // before the corners.
+                                            cM3dGPla pla_spF4 = GetTriPla(p_prismList[0]);
+                                            if (param_0->mNativePlaneCheck != NULL &&
+                                                !param_0->mNativePlaneCheck(param_0, &pla_spF4)) {
+                                                continue;
+                                            }
+#endif
                                             prismData_sp20 = getPrismData(p_prismList[0]);
 
                                             sp11C[0] =
@@ -1123,8 +1133,10 @@ void dBgWKCol::ShdwDraw(cBgS_ShdwDraw* param_0) {
                                                     PSVECAdd(&cross2_spB0, &sp11C[0],
                                                              &sp11C[1]);
 
+#if !defined(DUSK_TARGET_3DS)
                                                     cM3dGPla pla_spF4;
                                                     pla_spF4 = GetTriPla(p_prismList[0]);
+#endif
                                                     (param_0->mCallbackFun)(
                                                         param_0, (cBgD_Vtx_t*)&sp11C,
                                                         0, 1, 2, &pla_spF4);

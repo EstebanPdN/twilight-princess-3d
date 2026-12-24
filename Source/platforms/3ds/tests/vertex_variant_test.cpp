@@ -6,19 +6,35 @@
 // the chosen variant on the plan's rows and vertices and compares the bits.
 #include "../runtime/gx_vertex_variant.hpp"
 #include <cstdio>
+#include <cassert>
 #include <cstring>
 #include <vector>
 using namespace dusk::native::gx;
 namespace {
-// gx_pica.cpp VertexPlanRecord.
-struct Record {
-    std::uint32_t key,lights,stride,vertexCount;
-    UniformRows rows;
-    std::array<std::uint8_t,16*36> vertices;
-};
-static_assert(sizeof(Record)==2096);
+using Record=VertexPlanRecord;
+void checkSamples(){
+    for(unsigned stride:{32u,36u}){
+        std::vector<std::uint8_t> pool(31*stride);
+        for(unsigned i=0;i<pool.size();++i)pool[i]=std::uint8_t((i*19)^i>>8);
+        for(unsigned length:{3u,6u,9u,12u,15u,18u,30u}){
+            std::vector<std::uint16_t> indices(length);
+            for(unsigned i=0;i<length;++i)indices[i]=(30+13*i)%31;
+            Record r{};r.stride=stride;r.vertices.fill(0xab);
+            assert(r.sample(pool.data(),indices));
+            assert(r.vertexCount==(length<16?length:16));
+            for(unsigned i=0;i<r.vertexCount;++i)
+                assert(!std::memcmp(r.vertices.data()+i*stride,pool.data()+indices[i]*stride,stride));
+            for(unsigned i=stride*r.vertexCount;i<r.vertices.size();++i)assert(r.vertices[i]==0xab);
+            assert(!r.sample(nullptr,indices)&&r.vertexCount==0);
+            assert(!r.sample(pool.data(),{})&&r.vertexCount==0);
+            r.stride=37;
+            assert(!r.sample(pool.data(),indices)&&r.vertexCount==0);
+        }
+    }
+}
 }
 int main(int argc,char** argv){
+    checkSamples();
     if(argc==2&&!std::strcmp(argv[1],"--table")){
         for(unsigned v=1;v<vertexVariantCount;++v)
             std::printf("%u %08lx %08lx %s\n",v,static_cast<unsigned long>(vertexVariants[v].mask),

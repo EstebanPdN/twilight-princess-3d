@@ -4,6 +4,15 @@
 #include "JSystem/JParticle/JPADynamicsBlock.h"
 #include "JSystem/JParticle/JPAResource.h"
 #include <cstring>
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/JParticle/JPATexture.h"
+#include "JSystem/JParticle/JPANative.h"
+
+void JPAResourceManager::load(u16 idx, GXTexMapID texMapID) {
+    // Recorded for the native draw (JPANative.h); nothing is bound here.
+    jpanative::setMap(u8(texMapID), pTexAry[idx]->getJUTTexture());
+}
+#endif
 
 struct JPAResourceLoader {
     JPAResourceLoader(u8 const*, JPAResourceManager*);

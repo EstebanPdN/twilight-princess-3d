@@ -88,7 +88,13 @@ J2DMaterial* J2DMaterialFactory::create(J2DMaterial* param_0, int index, u32 par
         char* local_37c = param_3->getResReference(texNo);
         void* local_380 = NULL;
         if (local_37c != NULL) {
+#if defined(__3DS__)
+            local_380 = mLayoutLookups.read<true>(param_5,param_3,texNo,u8(local_37c[0]),[&]{
+                return aJStack_12c.getResource(local_37c, 'TIMG', param_5);
+            });
+#else
             local_380 = aJStack_12c.getResource(local_37c, 'TIMG', param_5);
+#endif
             if (local_380 == NULL && param_5 != NULL) {
                 local_380 = aJStack_12c.getResource(local_37c, 'TIMG', NULL);
             }
@@ -107,7 +113,14 @@ J2DMaterial* J2DMaterialFactory::create(J2DMaterial* param_0, int index, u32 par
     char* local_384 = param_4->getResReference(param_0->getTevBlock()->getFontNo());
     void* local_388 = NULL;
     if (local_384 != NULL) {
+#if defined(__3DS__)
+        const auto fontSlot=param_0->getTevBlock()->getFontNo();
+        local_388 = mLayoutLookups.read<false>(param_5,param_4,fontSlot,u8(local_384[0]),[&]{
+            return aJStack_12c.getResource(local_384,'FONT',param_5);
+        });
+#else
         local_388 = aJStack_12c.getResource(local_384, 'FONT', param_5);
+#endif
         if (local_388 == NULL && param_5 != NULL) {
             local_388 = aJStack_12c.getResource(local_384, 'FONT', NULL);
         }

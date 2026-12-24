@@ -538,7 +538,17 @@ struct jmessage_tRenderingProcessor : public JMessage::TRenderingProcessor {
 
     void setTextInitOffsetPos(f32 offset) { mTextInitOffsetPos = offset; }
     void setOutFont(COutFont_c* font) { mpOutFont = font; }
-    void setCharInfoPtr(CharInfo_c* info) { mCharInfoPtr = info; }
+    void setCharInfoPtr(CharInfo_c* info) {
+        mCharInfoPtr = info;
+#if AVOID_UB
+        // resetRendering() clears the count before do_begin() looks for it: when
+        // a conversation went on in another kind of window, it wrote its two
+        // zeros where the window before had it, into a pane of the new one.
+        if (info != NULL) {
+            mpCharInfoCnt = (s16*)((u8*)info + 0x1068);
+        }
+#endif
+    }
 
     /* 0x038 */ COutFont_c* mpOutFont;
     /* 0x03C */ CharInfo_c* mCharInfoPtr;

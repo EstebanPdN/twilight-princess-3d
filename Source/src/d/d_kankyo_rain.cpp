@@ -3,6 +3,7 @@
 #include "JSystem/JUtility/JUTTexture.h"
 #include "SSystem/SComponent/c_counter.h"
 #include "SSystem/SComponent/c_math.h"
+#include "SSystem/SComponent/c_rad2s.h"
 #include "d/actor/d_a_player.h"
 #include "d/d_com_inf_game.h"
 #include "d/d_demo.h"
@@ -13,15 +14,27 @@
 #include "m_Do/m_Do_lib.h"
 #include <cstring>
 #include "helpers/platform_features.h"
+#include "helpers/native_gx_free.h"
 #if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "d/d_native_fx.h"
+#include "d/d_native_logic.h"
+#include "../../platforms/3ds/runtime/side_job.hpp"
+#if defined(DUSK_GAME_DIAGNOSTICS)
+#include "../../platforms/3ds/native/model_profile.hpp"
+#endif
+#else
 #include "helpers/native_mist_batch.h"
 #include "helpers/native_weather_quad.h"
 #include "../../platforms/3ds/runtime/texture_resources.hpp"
 #include "../../platforms/3ds/runtime/gx_state.hpp"
 #include "../../platforms/3ds/runtime/gx_profile.hpp"
 #include "../../platforms/3ds/runtime/gx_stream.hpp"
+#include "../../platforms/3ds/runtime/perf_features.hpp"
+#endif
 #include <cmath>
 #include <cstdio>
+#if !defined(DUSK_PICA_GAME_DRAW)
 // Raw stream bytes and the end of a primitive, in their place among the GX
 // calls (the second painter: runtime/gx_front_wrap.cpp).
 extern "C" void duskNativeStreamWrite(const void* data, unsigned size);
@@ -30,7 +43,7 @@ extern "C" void duskNativeStreamFinish(void);
 
 static bool nativeMistBatches() {
     static const bool enabled = [] {
-        if (auto* file = std::fopen("sdmc:/3ds/DuskLight/mist-batch-off.txt", "rb")) {
+        if (auto* file = std::fopen("sdmc:/3ds/zeldatp/mist-batch-off.txt", "rb")) {
             std::fclose(file);
             return false;
         }
@@ -46,6 +59,270 @@ static void drawNativeSnowQuad(const cXyz (&corners)[4], GXColor color, f32 scal
     duskNativeStreamWrite(&quad, sizeof(quad));
     GXEnd();
 }
+
+// features.txt `weatherbatch` (perf_features.hpp More::weatherBatch): the snow
+// flakes of dKyr_drawSnow and the rain streaks of dKyr_drawRain are sent 32
+// quads to a GX_QUADS list. Off: one list per quad, as before (snow:
+// drawNativeSnowQuad; rain: GXBegin, twelve scalar vertex calls, GXEnd).
+// Game thread only (the painter).
+struct KyrWeatherBatch {
+    const bool on;
+    KyrWeatherBatch() : on(dusk::native::features::on(dusk::native::features::More::weatherBatch)) {}
+    void draw(const cXyz (&corners)[4], GXColor color, f32 scale, const Vec& offset) {
+        if (!on) {
+            drawNativeSnowQuad(corners, color, scale, offset);
+            return;
+        }
+        // The same corner sums as drawNativeSnowQuad.
+        if (quads().add(corners, color, {scale * offset.x, scale * offset.y, scale * offset.z})) {
+            flush();
+        }
+    }
+    // Rain (switch on only): the corners moved by `offset`, as the scalar
+    // calls write them (corner + offset, colour, texture corners 0/0xFF).
+    void drawTranslated(const cXyz (&corners)[4], GXColor color, const Vec& offset) {
+        if (quads().add(corners, color, offset)) {
+            flush();
+        }
+    }
+    void flush() {
+        quads().flush([](const NativeWeatherQuad* batch, unsigned count) {
+            GXBegin(GX_QUADS, GX_VTXFMT0, u16(4 * count));
+            duskNativeStreamWrite(batch, unsigned(sizeof(NativeWeatherQuad) * count));
+            GXEnd();
+        });
+    }
+    // 2,560 bytes: kept off the game thread's stack.
+    static NativeWeatherQuadBatch<32>& quads() {
+        static NativeWeatherQuadBatch<32> batch;
+        return batch;
+    }
+};
+#endif
+
+#if defined(DUSK_PICA_GAME_DRAW)
+// The weather quads drawn natively: corners (plus an offset) with one vertex
+// colour and the effects' texture corners 0/0xFF (8 fraction bits), sent 32
+// quads to a draw with the effect's material.
+// 384 corners per draw (game_draw.cpp drawFlat asserts that such a record
+// fits its queue record), written in place (every build since
+// 094). The same quads in the same order with the same material.
+struct KyrNativeQuads {
+    static constexpr u32 storeCorners = 384;
+    const dnativefx::Effect& fx;
+    u32 count = 0;
+    const u32 limit = storeCorners;
+    explicit KyrNativeQuads(const dnativefx::Effect& effect) : fx(effect) {}
+    ~KyrNativeQuads() { flush(); }
+    // `last`: the far texture coordinate (GXTexCoord2s16 with 8 fraction bits).
+    void add(const cXyz (&c)[4], GXColor color, const Vec& offset, f32 last = 255 / 256.0f) {
+        const f32 uv[4][2] = {{0, 0}, {last, 0}, {last, last}, {0, last}};
+        const u32 rgba = (u32(color.r) << 24) | (u32(color.g) << 16) | (u32(color.b) << 8) | color.a;
+        for (int i = 0; i < 4; i++) {
+            corners()[count++] = {c[i].x + offset.x, c[i].y + offset.y, c[i].z + offset.z, rgba, uv[i][0], uv[i][1]};
+        }
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        ++dusk::pica::profile::weatherTimes.quads;
+#endif
+        if (count >= limit) {
+            flush();
+        }
+    }
+    void flush() {
+        if (count != 0) {
+#if defined(DUSK_GAME_DIAGNOSTICS)
+            auto& w = dusk::pica::profile::weatherTimes;
+            const std::uint64_t start = dusk::pica::profile::weatherTimers ? dusk::native::gxProfileTick() : 0;
+#endif
+            fx.draw(corners(), count, j2dnative::Primitive::quads);
+            count = 0;
+#if defined(DUSK_GAME_DIAGNOSTICS)
+            ++w.draws;
+            if (start != 0) {
+                w.flush += dusk::native::gxProfileTick() - start;
+            }
+#endif
+        }
+    }
+    static j2dnative::Corner* corners() {
+        static j2dnative::Corner store[storeCorners];
+        return store;
+    }
+};
+extern void mDoExt_nativeWorldFog(dusk::pica::LinearFog& fog);
+// KyrWeatherBatch's interface (snow) for the native quads.
+struct KyrNativeWeatherBatch {
+    const bool on = true;
+    KyrNativeQuads quads;
+    explicit KyrNativeWeatherBatch(const dnativefx::Effect& fx) : quads(fx) {}
+    void draw(const cXyz (&corners)[4], GXColor color, f32 scale, const Vec& offset) {
+        quads.add(corners, color, {scale * offset.x, scale * offset.y, scale * offset.z});
+    }
+    void flush() { quads.flush(); }
+};
+// The dark mist's quads (dKyr_evil_draw, dKyr_evil_draw2) as billboards
+// (native/billboards.hpp). The original turns (+-size, +-size, 0) by camMtx
+// into four world corners per quad and the transform unit takes them to view
+// space. The same corners in view space are
+//   view * centre + origin + size * (sx * axisX + sy * axisY)
+// with axisX, axisY the view's rotation of camMtx's first two columns and
+// origin its rotation of camMtx's translation: one product per quad here,
+// a 28-byte record, and the corners written by the drawing side. The
+// corner order, texture corners, colour, material and draw splits are the
+// original quads'. A batch the native path refuses is drawn as corners.
+// Measured (B of the A/B "weather"): the mist's flat draws 12.4 -> 2.8 ms
+// a picture in 205, the game thread -9.6 ms (206 -4.2, 208 -1.4), the
+// same pictures; every build since. The snow flakes lean (snow
+// 7.6 -> 3.2 ms a picture in 167, the game thread -5.7 ms, 161 -4.4, 164
+// -1.5, the same pictures; every build since). `on` false: the caller draws its
+// corners as before. `corner`: each corner's (sx, sy, sk, st) in camMtx's
+// space, the local corner (sx * size, sy * size + sk * skew, st * turn)
+// (null: the mist's corners, no lean, no turn).
+struct KyrNativeBillboards {
+    static constexpr u32 capacity = 256;
+    const dnativefx::Effect& fx;
+    const bool on;
+    const f32 (*const corner)[4];
+    u32 count = 0;
+    f32 axisX[3], axisY[3], axisZ[3], origin[3];
+    KyrNativeBillboards(const dnativefx::Effect& effect, const Mtx camMtx, f32 last, bool wanted = true,
+                        const f32 (*corners)[4] = nullptr)
+        : fx(effect), on(wanted && effect.view != nullptr), corner(corners) {
+        st[0][0] = 0.0f; st[0][1] = 0.0f;
+        st[1][0] = last; st[1][1] = 0.0f;
+        st[2][0] = last; st[2][1] = last;
+        st[3][0] = 0.0f; st[3][1] = last;
+        if (!on) {
+            return;
+        }
+        const f32 (*m)[4] = fx.view;
+        for (int r = 0; r < 3; r++) {
+            axisX[r] = m[r][0] * camMtx[0][0] + m[r][1] * camMtx[1][0] + m[r][2] * camMtx[2][0];
+            axisY[r] = m[r][0] * camMtx[0][1] + m[r][1] * camMtx[1][1] + m[r][2] * camMtx[2][1];
+            axisZ[r] = m[r][0] * camMtx[0][2] + m[r][1] * camMtx[1][2] + m[r][2] * camMtx[2][2];
+        }
+        originOf(m, camMtx, origin);
+    }
+    // The view-space origin of the frame and a record, also for the mist's
+    // particles prepared on core 3 (the same operations).
+    static void originOf(const f32 (*m)[4], const Mtx camMtx, f32 (&origin)[3]) {
+        for (int r = 0; r < 3; r++) {
+            origin[r] = m[r][0] * camMtx[0][3] + m[r][1] * camMtx[1][3] + m[r][2] * camMtx[2][3] + m[r][3];
+        }
+    }
+    static void fill(dusk::pica::Billboard& b, const f32 (*m)[4], const f32 (&origin)[3], const cXyz& c, f32 size,
+                     GXColor color, f32 skew) {
+        b.centre = {m[0][0] * c.x + m[0][1] * c.y + m[0][2] * c.z + origin[0],
+                    m[1][0] * c.x + m[1][1] * c.y + m[1][2] * c.z + origin[1],
+                    m[2][0] * c.x + m[2][1] * c.y + m[2][2] * c.z + origin[2]};
+        b.size = size;
+        b.skew = skew;
+        b.turn = 0.0f;
+        b.color = {color.r, color.g, color.b, color.a};
+    }
+    ~KyrNativeBillboards() { flush(); }
+    // The candidate of the A/B "weather" (diagnostic builds; none elsewhere).
+    static bool candidate() {
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        return dusk::pica::profile::weatherCandidate;
+#else
+        return false;
+#endif
+    }
+    void add(const cXyz& c, f32 size, GXColor color, f32 skew = 0.0f) {
+        fill(store()[count++], fx.view, origin, c, size, color, skew);
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        ++dusk::pica::profile::weatherTimes.quads;
+#endif
+        if (count == capacity) {
+            flush();
+        }
+    }
+    // A record add() would have made (the mist's prepared particles).
+    void addPrepared(const dusk::pica::Billboard& b) {
+        store()[count++] = b;
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        ++dusk::pica::profile::weatherTimes.quads;
+#endif
+        if (count == capacity) {
+            flush();
+        }
+    }
+    void flush() {
+        if (count == 0) {
+            return;
+        }
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        auto& w = dusk::pica::profile::weatherTimes;
+        const std::uint64_t start = dusk::pica::profile::weatherTimers ? dusk::native::gxProfileTick() : 0;
+#endif
+        if (!send() && (!drawable() || !send())) {
+            corners();
+        }
+        count = 0;
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        ++w.draws;
+        if (start != 0) {
+            w.flush += dusk::native::gxProfileTick() - start;
+        }
+#endif
+    }
+    bool send() {
+        return j2dnative::drawWorldBillboards(fx.program, axisX, axisY, axisZ, st, corner, store(), count, fx.fog);
+    }
+    // One quad without a place refuses its whole group (a flake of
+    // D_MN11 R9 sent 256 others one by one, 800 draws and 12 ms a picture):
+    // such quads, which no picture shows, are left out. False: the group had
+    // none, so it was refused for another reason.
+    bool drawable() {
+        dusk::pica::BillboardFrame frame;
+        frame.axisX = {axisX[0], axisX[1], axisX[2]};
+        frame.axisY = {axisY[0], axisY[1], axisY[2]};
+        frame.axisZ = {axisZ[0], axisZ[1], axisZ[2]};
+        const u32 kept = dusk::pica::billboards::keepValid(frame, store(), count);
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        dusk::pica::profile::weatherRefusals.leftOut += count - kept;
+#endif
+        const bool some = kept != count;
+        count = kept;
+        return some;
+    }
+    // Refused: the same quads as view-space corners through drawWorld (it
+    // counts why it refuses them, if it does), as many to a draw as the
+    // weather's other quads.
+    void corners() {
+        static const f32 identity[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
+        static const f32 mist[4][4] = {{-1, 1, 0, 0}, {1, 1, 0, 0}, {1, -1, 0, 0}, {-1, -1, 0, 0}};
+        const f32 (*signs)[4] = corner != nullptr ? corner : mist;
+        // The store of KyrNativeQuads: no caller of the boards has quads there.
+        j2dnative::Corner* const out = KyrNativeQuads::corners();
+        u32 n = 0;
+        for (u32 q = 0; q < count; q++) {
+            const dusk::pica::Billboard& b = store()[q];
+            const u32 rgba = (u32(b.color[0]) << 24) | (u32(b.color[1]) << 16) | (u32(b.color[2]) << 8) | b.color[3];
+            for (int k = 0; k < 4; k++) {
+                const f32 x = signs[k][0] * b.size, y = signs[k][1] * b.size + signs[k][2] * b.skew;
+                const f32 z = signs[k][3] * b.turn;
+                out[n++] = {b.centre[0] + x * axisX[0] + y * axisY[0] + z * axisZ[0],
+                            b.centre[1] + x * axisX[1] + y * axisY[1] + z * axisZ[1],
+                            b.centre[2] + x * axisX[2] + y * axisY[2] + z * axisZ[2], rgba, st[k][0], st[k][1]};
+            }
+            if (n == KyrNativeQuads::storeCorners || q + 1 == count) {
+                j2dnative::drawWorld(fx.program, identity, out, n, j2dnative::Primitive::quads, fx.fog);
+                n = 0;
+            }
+        }
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        dusk::pica::profile::weatherRefusals.asCorners += count;
+#endif
+    }
+    static dusk::pica::Billboard* store() {
+        static dusk::pica::Billboard quads[capacity];
+        return quads;
+    }
+    f32 st[4][2];
+};
+#endif
 
 #endif
 
@@ -81,6 +358,17 @@ void clear_weather_samples() {
 }
 }  // namespace dusk::interp
 #endif
+#endif
+
+#if defined(DUSK_TARGET_3DS)
+// The control of the A/B "weatherwork" (diagnostic builds; none elsewhere): the former work.
+static bool kyrFormerWeather() {
+#if defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
+    return dusk::pica::profile::weatherFormer;
+#else
+    return false;
+#endif
+}
 #endif
 
 static void vectle_calc(DOUBLE_POS* i_pos, cXyz* o_out) {
@@ -141,6 +429,7 @@ void dKy_set_eyevect_calc2(camera_class* i_camera, Vec* o_out, f32 param_2, f32 
     }
 }
 
+#if !defined(DUSK_PICA_GAME_DRAW)
 static void dKyr_set_btitex_common(TGXTexObj* i_obj, ResTIMG* i_img, GXTexMapID i_mapID) {
 #ifdef TARGET_PC
     i_obj->reset();
@@ -204,6 +493,7 @@ static GXTexObj* load_cached_tex(CachedTexObjs<N>& cache, ResTIMG* img, GXTexMap
     dKyr_set_btitex_common(&cache.texObj[slot], img, mapID);
     return &cache.texObj[slot];
 }
+#endif
 #endif
 
 #if TARGET_PC
@@ -472,6 +762,20 @@ void dKyr_sun_move() {
         cLib_addCalc(&sun_packet->mVisibility, 0.0f, 0.2f, 0.3f, 0.001f);
     }
 
+#if defined(DUSK_TARGET_3DS)
+    {
+        // A/B trace: the sun's depth peeks drive the sky, fog and actor colour
+        // ratios, so a different depth read changes the whole picture.
+        static unsigned traceTick;
+        if (++traceTick % 30 == 0 && sun_packet->mSunAlpha > 0.0f) {
+            OSReport("Native sun peek: vis=%.4f alpha=%.3f points=%u/%u culled=%d z=%06x %06x %06x %06x %06x\n",
+                     sun_packet->mVisibility, sun_packet->mSunAlpha, unsigned(numCenterPointsVisible),
+                     unsigned(numPointsVisible), int(numPointsCulled), unsigned(sun_packet->field_0x44[0]),
+                     unsigned(sun_packet->field_0x44[1]), unsigned(sun_packet->field_0x44[2]),
+                     unsigned(sun_packet->field_0x44[3]), unsigned(sun_packet->field_0x44[4]));
+        }
+    }
+#endif
     if (sun_packet->mVisibility <= 0.0f) {
         g_env_light.mpSunLenzPacket->mDrawLenzInSky = TRUE;
     } else {
@@ -1056,6 +1360,104 @@ static BOOL d_krain_cut_turn_check() {
     return ret;
 }
 
+#if defined(DUSK_TARGET_3DS)
+// Native New 3DS: the tick of the spores that only drift (status 1, no point wind in the room, no
+// speed left from one), which is nearly every spore of every tick. The operations of
+// dKyr_housi_move on the same values in the same order, so every field gets the same bits
+// (Tools/3ds/test_repeated_work.py spores). That loop makes anew for each of the 200 spores what the
+// whole tick shares (the stage, the dark world, the wind times 2.5, the walk of the 30 point
+// winds), and in the dark world an alpha it then replaces and the distance to the eye twice.
+struct KyrSporeTick {
+    cXyz wind;    // the wind of the tick times 2.5
+    cXyz centre;  // of the sphere the spores live in
+    cXyz eye;
+    f32 target;   // the alpha a spore fades to
+    f32 fade;     // and its factor under water
+    bool dark;    // the alpha comes from the distance to the eye
+    bool jumped;  // the sphere did: alpha 0
+};
+
+static inline f32 kyrSquareDistance(f32 x, f32 y, f32 z, const cXyz& to) {
+    const f32 dx = x - to.x, dy = y - to.y, dz = z - to.z;
+    return (dx * dx + dy * dy) + dz * dz;  // PSVECSquareDistance
+}
+
+// From spore `i` down to 0. Gives the first one the loop below has to make, with nothing of it
+// written (-1: none): one to put back into the sphere, one with another status or some speed, or
+// one with an angle that c_rad2s.h leaves to cM_rad2s. Its own function, so that the loop keeps the
+// tick's values in registers.
+__attribute__((noinline)) static int kyrSporesDrift(HOUSI_EFF* effects, int i, const KyrSporeTick& tick) {
+    const f32 windX = tick.wind.x, windY = tick.wind.y, windZ = tick.wind.z;
+    for (; i >= 0; i--) {
+        HOUSI_EFF* const effect = &effects[i];
+        u32 speed[3], angle[3];
+        std::memcpy(speed, &effect->mSpeed, sizeof(speed));
+        std::memcpy(angle, &effect->mScale, sizeof(angle));
+        // Every speed is +0, every angle positive and below 2^20 (0x49800000).
+        if (effect->mStatus != 1 || (speed[0] | speed[1] | speed[2]) != 0 ||
+            (angle[0] | angle[1] | angle[2]) >= 0x49800000)
+        {
+            return i;
+        }
+        const u32 turnX = cM_radTurn(effect->mScale.x);
+        const u32 turnY = cM_radTurn(effect->mScale.y);
+        const u32 turnZ = cM_radTurn(effect->mScale.z);
+        if (!(cM_radTurnClear(turnX) & cM_radTurnClear(turnY) & cM_radTurnClear(turnZ))) {
+            return i;
+        }
+        const f32 pace = effect->field_0x34;
+        const f32 x = (effect->mPosition.x + pace * windX) + cM_ssin(turnX >> 16) * pace;
+        const f32 y = ((effect->mPosition.y + pace * windY) - pace * 0.6f) + pace * 0.5f * cM_ssin(turnY >> 16);
+        const f32 z = (effect->mPosition.z + pace * windZ) + cM_ssin(turnZ >> 16) * pace;
+        const f32 worldX = effect->mBasePos.x + x, worldY = effect->mBasePos.y + y, worldZ = effect->mBasePos.z + z;
+        if (effect->field_0x3c != 0) {
+            effect->field_0x3c--;
+        } else if (kyrSquareDistance(worldX, worldY, worldZ, tick.centre) > 1000000.0f || worldY < -99979.9f) {
+            // abs() > 1000: already the root of the next float after 1000000 rounds to more.
+            return i;
+        }
+        const u16 phase = effect->field_0x4c + 600;
+        effect->field_0x4c = phase;
+        effect->mPosition.x = x;
+        effect->mPosition.y = y;
+        effect->mPosition.z = z;
+        effect->mScale.x += 0.03f;
+        effect->mScale.y += 0.02f;
+        effect->mScale.z += 0.01f;
+
+        const f32 distance = sqrtf(kyrSquareDistance(worldX, worldY, worldZ, tick.eye));
+        const f32 part = distance / 2000.0f;
+        effect->field_0x48 = 1.0f - (part * part);
+        if (!tick.dark) {
+            cLib_addCalc(&effect->mAlpha, phase > 30000 ? 0.0f : tick.target, 0.5f, 0.02f, 0.00001f);
+            effect->mAlpha *= tick.fade;
+            if (tick.jumped) {
+                effect->mAlpha = 0.0f;
+            }
+        } else if (distance >= 800.0f) {
+            const f32 alpha = (distance - 800.0f) / 825.0f;
+            effect->mAlpha = alpha > 1.0f ? 1.0f : alpha;
+        } else {
+            effect->mAlpha = 0.0f;
+        }
+#if defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
+        ++dusk::pica::profile::weatherTimes.made;
+#endif
+    }
+    return i;
+}
+
+// A point wind that may move the spores (dKyw_pntwind_get_vecpow asks those of kind 0).
+static bool kyrPointWind() {
+    for (int i = 0; i < (int)ARRAY_SIZEU(g_env_light.pntwind); i++) {
+        if (g_env_light.pntwind[i] != NULL && g_env_light.pntwind[i]->field_0x29 == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
 void dKyr_housi_move() {
     dKankyo_housi_Packet* housi_packet = g_env_light.mpHousiPacket;
     HOUSI_EFF* effect;
@@ -1156,7 +1558,25 @@ void dKyr_housi_move() {
         }
     }
 
+#if defined(DUSK_TARGET_3DS)
+    KyrSporeTick tick;
+    tick.wind = cXyz(sp78.x * 2.5f, sp78.y * 2.5f, sp78.z * 2.5f);
+    tick.centre = sp84;
+    tick.eye = camera->view.lookat.eye;
+    tick.target = 0.4f * housi_packet->field_0x5de8;
+    tick.fade = var_f31;
+    tick.dark = dKy_darkworld_check() == true || var_r24 == 1;
+    tick.jumped = var_r27 != 0;
+    // The fishing hole's petals have a loop of their own below.
+    const bool drift = g_env_light.field_0xea9 != 2 && !kyrPointWind() && !kyrFormerWeather();
+#endif
+
     for (int i = housi_packet->mHousiCount - 1; i >= 0; i--) {
+#if defined(DUSK_TARGET_3DS)
+        if (drift && (i = kyrSporesDrift(housi_packet->mHousiEff, i, tick)) < 0) {
+            break;
+        }
+#endif
         f32 var_f26 = 0.4f * housi_packet->field_0x5de8;
         effect = &housi_packet->mHousiEff[i];
 
@@ -1169,7 +1589,9 @@ void dKyr_housi_move() {
             }
 
             effect->field_0x3c = 0;
-            effect->field_0x4c = cM_rndFX(65536.0f);
+            // Through s32 as the original does: half of these phases are below zero, and ARM
+            // turns a negative float into u16 0.
+            effect->field_0x4c = (u16)(s32)cM_rndFX(65536.0f);
             effect->mBasePos.x = sp84.x;
             effect->mBasePos.y = sp84.y;
             effect->mBasePos.z = sp84.z;
@@ -2242,6 +2664,7 @@ void vrkumo_move() {
 #endif
 }
 
+#if !defined(DUSK_PICA_GAME_DRAW)
 static void dKr_cullVtx_Set(IF_DUSK(bool const vtxColor = false)) {
     GXSetCullMode(GX_CULL_NONE);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGBA, GX_F32, 0);
@@ -2260,6 +2683,7 @@ static void dKr_cullVtx_Set(IF_DUSK(bool const vtxColor = false)) {
     }
 #endif
 }
+#endif
 
 // Native 3DS: a colour that changes per sprite travels in the vertices instead
 // of a TEV register, so a whole loop of sprites shares one GX state and the
@@ -2273,8 +2697,13 @@ static void dKr_cullVtx_Set(IF_DUSK(bool const vtxColor = false)) {
 #define KYR_NOT_3DS(x) x
 #define KYR_3DS_ELSE(a, b) b
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+#define KYR_PICA_ELSE(a, b) a
+#else
+#define KYR_PICA_ELSE(a, b) b
+#endif
 
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
 // Native 3DS: snow is drawn with GX clipping disabled, one quad per flake
 // and pass (plus a reflection in some Snowpeak rooms). Quads that cannot
 // produce a pixel are skipped before GXBegin: no GX encoding and no CPU-route
@@ -2400,6 +2829,183 @@ struct KyrSnowCull {
 static const int kyrStarPrimitiveVertices = 3600;
 #endif
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// Native: a quad whose four corners are all behind the eye (clip w <= 0),
+// or all above or all below the clip volume (y > w, y < -w, with 1 %
+// slack), is left out by hand (1,972 of 2,000 flakes in 170,
+// 11.4 ms of work a picture; the shots unchanged). Each test is one half-space
+// of homogeneous clip space, so the whole quad lies in it and the PICA would
+// clip it whole. The stereo left eye changes only the clip x row (the
+// screen's horizontal), which is never tested; w and y are the same for
+// both eyes. Corners as drawn: pos[n] + scale * add, in the world space of
+// the view's projection-view matrix. NaN never culls.
+struct KyrSnowCull {
+    u32 quads = 0, behind = 0, outside = 0;
+    bool behindTest = false, lateral = false;
+    const Mtx44* clip = NULL;
+    explicit KyrSnowCull(Mtx) {
+        if (dComIfGd_getView() != NULL) {
+            clip = dComIfGd_getProjViewMtx();
+            behindTest = true;
+        }
+    }
+    // The billboard form (every build): rows y and w of the
+    // clip matrix times camMtx's first two columns and translation, so a
+    // corner c + camMtx * (sx * size, sy * size + sk * skew, 0) needs two
+    // products and no world corner. Same tests, same slack.
+    f32 axisX[2], axisY[2], shift[2];
+    void axes(const Mtx camMtx) {
+        if (clip == NULL) {
+            return;
+        }
+        const Mtx44& m = *clip;
+        for (int i = 0; i < 2; i++) {
+            const int r = i == 0 ? 1 : 3;
+            axisX[i] = m[r][0] * camMtx[0][0] + m[r][1] * camMtx[1][0] + m[r][2] * camMtx[2][0];
+            axisY[i] = m[r][0] * camMtx[0][1] + m[r][1] * camMtx[1][1] + m[r][2] * camMtx[2][1];
+            shift[i] = m[r][0] * camMtx[0][3] + m[r][1] * camMtx[1][3] + m[r][2] * camMtx[2][3] + m[r][3];
+        }
+    }
+    bool skipBoard(const cXyz& c, f32 size, f32 skew, const f32 (*corner)[4]) {
+        ++quads;
+        if (clip == NULL) {
+            return false;
+        }
+        const Mtx44& m = *clip;
+        const f32 centreY = m[1][0] * c.x + m[1][1] * c.y + m[1][2] * c.z + shift[0];
+        const f32 centreW = m[3][0] * c.x + m[3][1] * c.y + m[3][2] * c.z + shift[1];
+        u32 back = 0, above = 0, below = 0;
+        for (int k = 0; k < 4; k++) {
+            const f32 ox = corner[k][0] * size, oy = corner[k][1] * size + corner[k][2] * skew;
+            const f32 cy = centreY + axisX[0] * ox + axisY[0] * oy;
+            const f32 cw = centreW + axisX[1] * ox + axisY[1] * oy;
+            const f32 slack = 0.01f * fabsf(cw) + 0.01f;
+            back += cw <= 0.0f ? 1u : 0u;
+            above += cy > cw + slack ? 1u : 0u;
+            below += cy < -cw - slack ? 1u : 0u;
+        }
+        return counted(back, above, below);
+    }
+    bool counted(u32 back, u32 above, u32 below) {
+        if (back == 4) {
+            ++behind;
+        } else if (above == 4 || below == 4) {
+            ++outside;
+        } else {
+            return false;
+        }
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        ++dusk::pica::profile::weatherTimes.culled;
+#endif
+        return true;
+    }
+    bool skip(const cXyz* pos, f32 scale, const cXyz& add) {
+        ++quads;
+        if (clip == NULL) {
+            return false;
+        }
+        const Mtx44& m = *clip;
+        u32 back = 0, above = 0, below = 0;
+        for (int k = 0; k < 4; k++) {
+            const f32 x = pos[k].x + scale * add.x;
+            const f32 y = pos[k].y + scale * add.y;
+            const f32 z = pos[k].z + scale * add.z;
+            const f32 cy = m[1][0] * x + m[1][1] * y + m[1][2] * z + m[1][3];
+            const f32 cw = m[3][0] * x + m[3][1] * y + m[3][2] * z + m[3][3];
+            const f32 slack = 0.01f * fabsf(cw) + 0.01f;
+            back += cw <= 0.0f ? 1u : 0u;
+            above += cy > cw + slack ? 1u : 0u;
+            below += cy < -cw - slack ? 1u : 0u;
+        }
+        return counted(back, above, below);
+    }
+};
+#endif
+#if defined(DUSK_PICA_GAME_DRAW)
+static void dKyr_draw_rev_moon(Mtx drawMtx, u8** tex);
+// The moon and its halo as native draws: the stages, maps, colours and quads
+// of dKyr_drawSun and dKyr_draw_rev_moon. camMtx arrives turned for the moon;
+// the halo turns it again, as the original does. withReflection: the moon's
+// reflection (F_SP127) is drawn after each of the two quads, as there.
+static void dKyr_nativeMoon(Mtx drawMtx, u8** tex, int texidx, int weekday, f32 flipX, const cXyz& center,
+                            Mtx camMtx, f32 size, bool withReflection) {
+    dKankyo_sun_Packet* sun_packet = g_env_light.mpSunPacket;
+    dKankyo_sunlenz_Packet* lenz_packet = g_env_light.mpSunLenzPacket;
+    static const f32 dayscale[8] = {
+        1.0f, 0.83f, 0.6f, 0.78f,
+        1.0f, 0.78f, 0.6f, 0.83f,
+    };
+    GXColor color_reg0 = {0, 0, 0, u8(255.0f * sun_packet->mMoonAlpha)};
+    GXColor color_reg1 = {0, 0, 0, 0xFF};
+    dnativefx::Effect fx;
+    fx.map(GX_TEXMAP0, (ResTIMG*)tex[0]);
+    fx.map(GX_TEXMAP1, (ResTIMG*)tex[1]);
+    fx.map(GX_TEXMAP2, (ResTIMG*)tex[texidx + 2]);
+    fx.noChannel();
+    fx.texgens(3);
+    fx.stages(3);
+    fx.order(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
+    fx.colorIn(GX_TEVSTAGE0, GX_CC_TEXC, GX_CC_ZERO, GX_CC_ZERO, GX_CC_C0);
+    fx.alphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO);
+    fx.add(GX_TEVSTAGE0, true);
+    fx.order(GX_TEVSTAGE1, GX_TEXCOORD1, GX_TEXMAP1, GX_COLOR_NULL);
+    fx.colorIn(GX_TEVSTAGE1, GX_CC_CPREV, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO);
+    fx.alphaIn(GX_TEVSTAGE1, GX_CA_ZERO, GX_CA_A0, GX_CA_TEXA, GX_CA_ZERO);
+    fx.add(GX_TEVSTAGE1, false);
+    fx.order(GX_TEVSTAGE2, GX_TEXCOORD2, GX_TEXMAP2, GX_COLOR_NULL);
+    fx.colorIn(GX_TEVSTAGE2, GX_CC_CPREV, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO);
+    fx.alphaIn(GX_TEVSTAGE2, GX_CA_ZERO, GX_CA_TEXA, GX_CA_APREV, GX_CA_ZERO);
+    fx.add(GX_TEVSTAGE2, false);
+    fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_COPY);
+    fx.alphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
+    fx.zmode(true, GX_LEQUAL, false);
+    fx.cull(GX_CULL_NONE);
+    fx.position(drawMtx);
+    for (int i = 0; i < 2; i++) {
+        if (i == 1) {
+            // The halo: one stage, the ball image, added light.
+            fx.map(GX_TEXMAP0, (ResTIMG*)lenz_packet->mpResBall);
+            fx.stages(1);
+            fx.colorIn(GX_TEVSTAGE0, GX_CC_C1, GX_CC_C0, GX_CC_TEXC, GX_CC_ZERO);
+            fx.alphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_A0, GX_CA_TEXA, GX_CA_ZERO);
+            fx.add(GX_TEVSTAGE0, true);
+            fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_ONE, GX_LO_COPY);
+            size *= 2.3f;
+            color_reg0.a = 40.0f * sun_packet->mMoonAlpha;
+            color_reg0.r = 0xFF;
+            color_reg0.g = 0xFF;
+            color_reg0.b = 0xCF;
+            color_reg1.r = 0xC5;
+            color_reg1.g = 0x69;
+            color_reg1.b = 0x23;
+            Mtx rotMtx;
+            MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(50.0f * flipX));
+            MTXConcat(camMtx, rotMtx, camMtx);
+        }
+        fx.color(GX_TEVREG0, color_reg0);
+        fx.color(GX_TEVREG1, color_reg1);
+        const f32 corner[4][2] = {
+            {-size * flipX, size},
+            {size * flipX, size},
+            {i == 0 ? size * flipX : (size * flipX) * dayscale[weekday], i == 0 ? -size : -size * dayscale[weekday]},
+            {-size * flipX, -size},
+        };
+        cXyz pos[4];
+        for (int k = 0; k < 4; k++) {
+            Vec in = {corner[k][0], corner[k][1], 0.0f}, out;
+            cMtx_multVec(camMtx, &in, &out);
+            pos[k].x = center.x + out.x;
+            pos[k].y = center.y + out.y;
+            pos[k].z = center.z + out.z;
+        }
+        fx.quad(pos, 0, 0, 0xFF, 0xFF);
+        if (withReflection) {
+            dKyr_draw_rev_moon(drawMtx, tex);
+        }
+    }
+}
+#endif
+
 static void dKyr_draw_rev_moon(Mtx drawMtx, u8** tex) {
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
@@ -2491,6 +3097,25 @@ static void dKyr_draw_rev_moon(Mtx drawMtx, u8** tex) {
             return;
         }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+        {
+            cXyz camfwd;
+            dKyr_get_vectle_calc(&camera->view.lookat.eye, &camera->view.lookat.center, &camfwd);
+            f32 cam_theta = atan2f(camfwd.x, camfwd.z);
+            f32 moon_theta = atan2f(moon_pos.x, moon_pos.z);
+            f32 sp3C = (moon_theta - cam_theta) / -(M_PI * 2);
+            f32 rot = -(45.0f + (360.0f * sp3C));
+            Mtx rotMtx;
+            MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(rot));
+            MTXConcat(camMtx, rotMtx, camMtx);
+            f32 size = 8000.0f;
+            if (strcmp(dComIfGp_getStartStageName(), "F_SP127") == 0) {
+                size = 11000.0f;
+            }
+            dKyr_nativeMoon(drawMtx, tex, texidx, weekday, flipX, sp60, camMtx, size, false);
+            return;
+        }
+#else
 #if TARGET_PC
         static CachedTexObjs<8> texobj;
         load_cached_tex(texobj, (ResTIMG*)tex[0], GX_TEXMAP0);
@@ -2689,6 +3314,7 @@ static void dKyr_draw_rev_moon(Mtx drawMtx, u8** tex) {
         }
 
         J3DShape::resetVcdVatCache();
+#endif
     }
 }
 
@@ -2854,6 +3480,39 @@ void dKyr_drawSun(Mtx drawMtx, cXyz* ppos, GXColor& unused, u8** tex) {
                 return;
             }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+            if (draw_moon == true) {
+                if (strcmp(dComIfGp_getStartStageName(), "F_SP200") != 0) {
+                    cXyz camfwd;
+                    dKyr_get_vectle_calc(&camera->view.lookat.eye, &camera->view.lookat.center, &camfwd);
+                    f32 cam_theta = atan2f(camfwd.x, camfwd.z);
+                    f32 moon_theta = atan2f(moon_pos.x, moon_pos.z);
+                    f32 sp3C = (moon_theta - cam_theta) / -(M_PI * 2);
+                    rot = 45.0f + (360.0f * sp3C);
+                }
+                Mtx rotMtx;
+                MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(rot));
+                MTXConcat(camMtx, rotMtx, camMtx);
+                f32 size = 8000.0f;
+                if (strcmp(dComIfGp_getStartStageName(), "F_SP127") == 0) {
+                    size = 11000.0f;
+                } else if (strcmp(dComIfGp_getStartStageName(), "F_SP200") == 0) {
+                    size = 10000.0f;
+                }
+                if (strcmp(dComIfGp_getStartStageName(), "F_SP103") == 0 && dKy_daynight_check()) {
+                    size = 1200.0f;
+                    dEvent_manager_c* eventMng = &dComIfGp_getEventManager();
+                    if (eventMng != NULL) {
+                        if (strcmp(eventMng->getRunEventName(), "APPEAR_HAWKER") == 0) {
+                            size = 2400.0f;
+                        }
+                    }
+                }
+                dKyr_nativeMoon(drawMtx, tex, texidx, weekday, flipX, spB4, camMtx, size,
+                                strcmp(dComIfGp_getStartStageName(), "F_SP127") == 0);
+            }
+            return;
+#else
 #if TARGET_PC
             static CachedTexObjs<8> texobj;
             load_cached_tex(texobj, (ResTIMG*)tex[0], GX_TEXMAP0);
@@ -3071,6 +3730,7 @@ void dKyr_drawSun(Mtx drawMtx, cXyz* ppos, GXColor& unused, u8** tex) {
             }
 
             J3DShape::resetVcdVatCache();
+#endif
         }
     }
 }
@@ -3149,6 +3809,14 @@ void dKyr_drawLenzflare(Mtx drawMtx, cXyz* ppos, GXColor& param_2, u8** tex) {
             return;
         }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+        // The flare as native draws: the same stages and quads as below.
+        dnativefx::Effect fx;
+        fx.position(drawMtx);
+        fx.cull(GX_CULL_NONE);
+        fx.alphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
+        fx.zmode(false, GX_LEQUAL, false);
+#else
         j3dSys.reinitGX();
 
 #if TARGET_PC
@@ -3176,11 +3844,14 @@ void dKyr_drawLenzflare(Mtx drawMtx, cXyz* ppos, GXColor& param_2, u8** tex) {
         GXSetZMode(GX_DISABLE, GX_LEQUAL, GX_DISABLE);
         GXSetNumIndStages(0);
         dKr_cullVtx_Set();
+#endif
 
         MTXRotRad(rotMtx, 'Z', 0.0f);
         MTXConcat(camMtx, rotMtx, camMtx);
+#if !defined(DUSK_PICA_GAME_DRAW)
         GXLoadPosMtxImm(drawMtx, GX_PNMTX0);
         GXSetCurrentMtx(GX_PNMTX0);
+#endif
 
         if (sun_packet->field_0x6c > 0.0f) {
             spC = (s16)S_rot_work1 - 0x7F6;
@@ -3192,12 +3863,26 @@ void dKyr_drawLenzflare(Mtx drawMtx, cXyz* ppos, GXColor& param_2, u8** tex) {
                 MTXInverse(dComIfGd_getView()->viewMtxNoTrans, camMtx);
             }
 
+            color_reg0.a = sun_packet->field_0x6c * (15.0f * (spA8 * spA8 * spA8));
+#if defined(DUSK_PICA_GAME_DRAW)
+            // The rays: the constant colour C0, no texture.
+            fx.texgens(0);
+            fx.stages(1);
+            fx.noChannel();
+            fx.color(GX_TEVREG0, color_reg0);
+            fx.order(GX_TEVSTAGE0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR_NULL);
+            fx.colorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_C0);
+            fx.alphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_A0);
+            fx.add(GX_TEVSTAGE0, true);
+            fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+            j2dnative::Corner rays[16 * 3];
+            u32 rayCount = 0;
+#else
             GXSetNumChans(1);
             GXSetChanCtrl(GX_COLOR0, GX_DISABLE, GX_SRC_REG, GX_SRC_REG, GX_LIGHT_NULL, GX_DF_CLAMP, GX_AF_NONE);
             GXSetNumTexGens(0);
             GXSetNumTevStages(1);
 
-            color_reg0.a = sun_packet->field_0x6c * (15.0f * (spA8 * spA8 * spA8));
             GXSetTevColor(GX_TEVREG0, color_reg0);
             GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
             GXSetTevColorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_C0);
@@ -3211,6 +3896,7 @@ void dKyr_drawLenzflare(Mtx drawMtx, cXyz* ppos, GXColor& param_2, u8** tex) {
             GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
             GXLoadPosMtxImm(drawMtx, GX_PNMTX0);
             GXSetCurrentMtx(GX_PNMTX0);
+#endif
 
             for (int i = 0; i < 16; i++) {
                 f32 spA0;
@@ -3330,14 +4016,38 @@ void dKyr_drawLenzflare(Mtx drawMtx, cXyz* ppos, GXColor& param_2, u8** tex) {
                 pos[2].y = DUSK_IF_ELSE(sunpos, sun_packet->mPos[0]).y + spD8.y;
                 pos[2].z = DUSK_IF_ELSE(sunpos, sun_packet->mPos[0]).z + spD8.z;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                for (int k = 0; k < 3; k++) {
+                    rays[rayCount++] = {pos[k].x, pos[k].y, pos[k].z, 0xffffffff, 0.0f, 0.0f};
+                }
+#else
                 GXBegin(GX_TRIANGLES, GX_VTXFMT0, 3);
                 GXPosition3f32(pos[0].x, pos[0].y, pos[0].z);
                 GXPosition3f32(pos[1].x, pos[1].y, pos[1].z);
                 GXPosition3f32(pos[2].x, pos[2].y, pos[2].z);
                 GXEnd();
+#endif
             }
+#if defined(DUSK_PICA_GAME_DRAW)
+            fx.draw(rays, rayCount, j2dnative::Primitive::triangles);
+#endif
         }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+        // The flare discs: lerp(C1, C0, texture) and A0 times its alpha.
+        fx.noChannel();
+        fx.texgens(1);
+        fx.stages(1);
+        fx.order(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
+        fx.colorIn(GX_TEVSTAGE0, GX_CC_C1, GX_CC_C0, GX_CC_TEXC, GX_CC_ZERO);
+        fx.alphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_A0, GX_CA_TEXA, GX_CA_ZERO);
+        fx.add(GX_TEVSTAGE0, true);
+        fx.noFog();
+        fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+        fx.alphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
+        fx.zmode(false, GX_LEQUAL, false);
+        fx.cull(GX_CULL_NONE);
+#else
         GXSetNumChans(0);
         GXSetTevColor(GX_TEVREG0, color_reg0);
         GXSetTevColor(GX_TEVREG1, color_reg1);
@@ -3356,6 +4066,7 @@ void dKyr_drawLenzflare(Mtx drawMtx, cXyz* ppos, GXColor& param_2, u8** tex) {
         GXSetZMode(GX_DISABLE, GX_LEQUAL, GX_DISABLE);
         GXSetNumIndStages(0);
         dKr_cullVtx_Set();
+#endif
 
         static const f32 scale_dat[] = {
             8000.0f, 10500.0f, 3.2f, 1.8f, 1.8f, 6.2f, 1.2f, 4.0f
@@ -3382,7 +4093,11 @@ void dKyr_drawLenzflare(Mtx drawMtx, cXyz* ppos, GXColor& param_2, u8** tex) {
                         color_reg0.a = sun_packet->field_0x6c * (0.2f * (spC4 * col_dat[i].a));
                     }
                 } else if (i == 2) {
+#if defined(DUSK_PICA_GAME_DRAW)
+                    fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_ONE, GX_LO_COPY);
+#else
                     GXSetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_ONE, GX_LO_COPY);
+#endif
                     GXColorS10 spD0;
                     spD0.r = 0.5f * sun_packet->mColor.r;
                     spD0.g = 0.5f * sun_packet->mColor.g;
@@ -3443,8 +4158,13 @@ void dKyr_drawLenzflare(Mtx drawMtx, cXyz* ppos, GXColor& param_2, u8** tex) {
                     color_reg1.a = spAC * (0.5f * (250.0f * spC4) * lenz_packet->mDistFalloff);
                 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                fx.color(GX_TEVREG0, color_reg0);
+                fx.color(GX_TEVREG1, color_reg1);
+#else
                 GXSetTevColor(GX_TEVREG0, color_reg0);
                 GXSetTevColor(GX_TEVREG1, color_reg1);
+#endif
 
                 f32 var_f31;
                 if (i < 2) {
@@ -3461,6 +4181,9 @@ void dKyr_drawLenzflare(Mtx drawMtx, cXyz* ppos, GXColor& param_2, u8** tex) {
                     var_f31 = 60.0f * (sun_visibility * scale_dat[i]) * (1.0f - (lenz_packet->mDistFalloff * lenz_packet->mDistFalloff * lenz_packet->mDistFalloff));
                 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                fx.map(GX_TEXMAP0, (ResTIMG*)tex[i == 1 ? 2 : i == 2 ? 3 : 0]);
+#else
                 if (i == 1) {
 #if TARGET_PC
                     load_cached_tex(texobj, (ResTIMG*)tex[2], GX_TEXMAP0);
@@ -3480,6 +4203,7 @@ void dKyr_drawLenzflare(Mtx drawMtx, cXyz* ppos, GXColor& param_2, u8** tex) {
                     dKyr_set_btitex(&texobj, (ResTIMG*)tex[0]);
 #endif
                 }
+#endif
 
                 spE4.x = -var_f31;
                 spE4.y = var_f31;
@@ -3520,6 +4244,9 @@ void dKyr_drawLenzflare(Mtx drawMtx, cXyz* ppos, GXColor& param_2, u8** tex) {
                     sp8 = 0xFF;
                 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                fx.quad(pos, 0, 0, sp8, sp8);
+#else
                 GXBegin(GX_QUADS, GX_VTXFMT0, 4);
                 GXPosition3f32(pos[0].x, pos[0].y, pos[0].z);
                 GXTexCoord2s16(0, 0);
@@ -3530,11 +4257,14 @@ void dKyr_drawLenzflare(Mtx drawMtx, cXyz* ppos, GXColor& param_2, u8** tex) {
                 GXPosition3f32(pos[3].x, pos[3].y, pos[3].z);
                 GXTexCoord2s16(0, sp8);
                 GXEnd();
+#endif
             }
         }
 
+#if !defined(DUSK_PICA_GAME_DRAW)
         dKy_GxFog_set();
         J3DShape::resetVcdVatCache();
+#endif
     }
 }
 
@@ -3575,13 +4305,37 @@ void dKyr_drawRain(Mtx drawMtx, u8** tex) {
                 return;
             }
 
-#if TARGET_PC
+#if defined(DUSK_PICA_GAME_DRAW)
+            // Native: one stage, texture times the vertex colour; the world fog.
+            dnativefx::Effect fx;
+            static dusk::pica::LinearFog rainFog;
+            mDoExt_nativeWorldFog(rainFog);
+            fx.map(GX_TEXMAP0, (ResTIMG*)tex[0]);
+            fx.channel(true, true, color_reg0);
+            fx.texgens(1);
+            fx.stages(1);
+            fx.order(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
+            fx.colorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_RASC, GX_CC_TEXC, GX_CC_ZERO);
+            fx.alphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_RASA, GX_CA_TEXA, GX_CA_ZERO);
+            fx.add(GX_TEVSTAGE0, true);
+            fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+            fx.alphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
+            fx.zmode(true, GX_LEQUAL, false);
+            fx.cull(GX_CULL_NONE);
+            fx.withFog(&rainFog);
+            fx.position(drawMtx);
+            Mtx rotMtx;
+            MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(rot));
+            MTXConcat(camMtx, rotMtx, camMtx);
+            KyrNativeQuads rainBatch(fx);
+#elif TARGET_PC
             static CachedTexObjs<1> texobj;
             load_cached_tex(texobj, (ResTIMG*)tex[0], GX_TEXMAP0);
 #else
             TGXTexObj texobj;
             dKyr_set_btitex(&texobj, (ResTIMG*)tex[0]);
 #endif
+#if !defined(DUSK_PICA_GAME_DRAW)
 #if defined(DUSK_TARGET_3DS)
             GXSetNumChans(1);
             GXSetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHT_NULL, GX_DF_NONE, GX_AF_NONE);
@@ -3609,6 +4363,10 @@ void dKyr_drawRain(Mtx drawMtx, u8** tex) {
             MTXConcat(camMtx, rotMtx, camMtx);
             GXLoadPosMtxImm(drawMtx, GX_PNMTX0);
             GXSetCurrentMtx(GX_PNMTX0);
+#if defined(DUSK_TARGET_3DS)
+            KyrWeatherBatch rainBatch;
+#endif
+#endif
 
             for (int i = 0; i < rain_packet->raincnt; i++) {
                 f32 temp_f30 = -1.0f;
@@ -3681,6 +4439,16 @@ void dKyr_drawRain(Mtx drawMtx, u8** tex) {
                             cXyz(45.0f, 480.0f, 45.0f),
                         };
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                        rainBatch.add(pos, color_reg0, add_table[j]);
+                        continue;
+#else
+#if defined(DUSK_TARGET_3DS)
+                        if (rainBatch.on) {
+                            rainBatch.drawTranslated(pos, color_reg0, add_table[j]);
+                            continue;
+                        }
+#endif
                         GXBegin(GX_QUADS, GX_VTXFMT0, 4);
                         GXPosition3f32(pos[0].x + add_table[j].x, pos[0].y + add_table[j].y, pos[0].z + add_table[j].z);
                         KYR_3DS(GXColor4u8(color_reg0.r, color_reg0.g, color_reg0.b, color_reg0.a));
@@ -3695,12 +4463,21 @@ void dKyr_drawRain(Mtx drawMtx, u8** tex) {
                         KYR_3DS(GXColor4u8(color_reg0.r, color_reg0.g, color_reg0.b, color_reg0.a));
                         GXTexCoord2s16(0, 0xFF);
                         GXEnd();
+#endif
                     }
                 }
             }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+            rainBatch.flush();
+#else
+#if defined(DUSK_TARGET_3DS)
+            // weatherbatch: the last streaks, before the next GX call.
+            rainBatch.flush();
+#endif
             GXSetClipMode(GX_CLIP_ENABLE);
             J3DShape::resetVcdVatCache();
+#endif
         }
     }
 }
@@ -3733,7 +4510,7 @@ void dKyr_drawSibuki(Mtx drawMtx, u8** tex) {
         alpha = 200.0f;
     }
 
-    DUSK_DESKTOP_ORIGINAL(dusk::vdt::present_addCalc, cLib_addCalc)(&rain_packet->mSibukiAlpha, alpha, 0.2f, 30.0f, 0.001f);
+    DUSK_EACH_TICK DUSK_DESKTOP_ORIGINAL(dusk::vdt::present_addCalc, cLib_addCalc)(&rain_packet->mSibukiAlpha, alpha, 0.2f, 30.0f, 0.001f);
     dKy_set_eyevect_calc(camera, &eyevect, 7000.0f, 4000.0f);
     cXyz camdir;
     dKyr_get_vectle_calc(&camera->view.lookat.eye, &camera->view.lookat.center, &camdir);
@@ -3755,6 +4532,31 @@ void dKyr_drawSibuki(Mtx drawMtx, u8** tex) {
     color.b = 0xC8;
     color.a = rain_packet->mSibukiAlpha * alphaFade;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native: lerp(C1, C0, TEXC), A0 x TEXA, added on top; the world fog
+    // (the GX pass kept the fog of the material drawn before it).
+    dnativefx::Effect fx;
+    static dusk::pica::LinearFog sibukiFog;
+    mDoExt_nativeWorldFog(sibukiFog);
+    fx.map(GX_TEXMAP0, (ResTIMG*)tex[1]);
+    fx.noChannel();
+    fx.color(GX_TEVREG0, color);
+    fx.color(GX_TEVREG1, color);
+    fx.texgens(1);
+    fx.stages(1);
+    fx.order(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
+    fx.colorIn(GX_TEVSTAGE0, GX_CC_C1, GX_CC_C0, GX_CC_TEXC, GX_CC_ZERO);
+    fx.alphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_A0, GX_CA_TEXA, GX_CA_ZERO);
+    fx.add(GX_TEVSTAGE0, true);
+    fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_ONE, GX_LO_COPY);
+    fx.alphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
+    fx.zmode(true, GX_GEQUAL, false);
+    fx.cull(GX_CULL_NONE);
+    fx.withFog(&sibukiFog);
+    fx.position(drawMtx);
+    KyrNativeQuads sibukiBatch(fx);
+    static const Vec noOffset = {0.0f, 0.0f, 0.0f};
+#else
 #if TARGET_PC
     static CachedTexObjs<1> texobj;
     load_cached_tex(texobj, (ResTIMG*)tex[1], GX_TEXMAP0);
@@ -3785,6 +4587,7 @@ void dKyr_drawSibuki(Mtx drawMtx, u8** tex) {
     dKr_cullVtx_Set();
     GXLoadPosMtxImm(drawMtx, GX_PNMTX0);
     GXSetCurrentMtx(GX_PNMTX0);
+#endif
 
     f32 scale;
     if (dComIfGd_getView() != NULL) {
@@ -3826,6 +4629,9 @@ void dKyr_drawSibuki(Mtx drawMtx, u8** tex) {
         pos[3].y = sp20.y;
         pos[3].z = sp20.z + size;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+        sibukiBatch.add(pos, color, noOffset, 0x1FF / 256.0f);
+#else
         GXBegin(GX_QUADS, GX_VTXFMT0, 4);
         GXPosition3f32(pos[0].x, pos[0].y, pos[0].z);
         GXTexCoord2s16(0, 0);
@@ -3839,11 +4645,94 @@ void dKyr_drawSibuki(Mtx drawMtx, u8** tex) {
         GXPosition3f32(pos[3].x, pos[3].y, pos[3].z);
         GXTexCoord2s16(0, 0x1FF);
         GXEnd();
+#endif
     }
 
+#if !defined(DUSK_PICA_GAME_DRAW)
     GXSetClipMode(GX_CLIP_ENABLE);
     J3DShape::resetVcdVatCache();
+#endif
 }
+
+#if defined(DUSK_PICA_GAME_DRAW)
+// The spores as records whose corners the vertex unit builds (native/billboards.hpp). The GameCube's
+// CPU turned a matrix and four corners for each of them and its transform unit took the corners to
+// the screen; here that was also four 60-byte vertices, for every spore. Now a spore is one record,
+// and none is made for one that no pixel comes from: a faded one (the alpha test stops it) or one
+// whose corners all lie behind the eye, above or below the picture (KyrSnowCull's three half-spaces,
+// for the sphere around them; never beside it, where the other eye of the 3D picture sees more).
+// In the twilight and the palace they stand on their place and turn about the world's Y axis;
+// elsewhere they face the camera and breathe in width and height. The petals of the fishing hole
+// keep the loop below. False: nothing was drawn.
+[[gnu::noinline]] static bool kyrDrawSpores(const dnativefx::Effect& fx, const Mtx camMtx, bool upright, GXColor color, f32 opacity) {
+    static const Mtx standing = {{0, 1, 0, 0}, {1, 0, 0, 0}, {0, 0, 1, 0}};
+    static const f32 standingCorners[4][4] = {{-1, 0, -1, -1}, {1, 0, -1, -1}, {1, 0, 1, 1}, {-1, 0, 1, 1}};
+    static const f32 facingCorners[4][4] = {{1, 0, 1, 0}, {-1, 0, 1, 0}, {-1, 0, -1, 0}, {1, 0, -1, 0}};
+    KyrNativeBillboards boards(fx, upright ? standing : camMtx, (upright ? 0xFA : 0x1FF) / 256.0f, true,
+                               upright ? standingCorners : facingCorners);
+    const Mtx44& p = dComIfGd_getView()->projMtx;
+    if (!boards.on || p[1][0] != 0.0f || p[1][2] != 0.0f || p[1][3] != 0.0f || p[3][0] != 0.0f || p[3][1] != 0.0f ||
+        p[3][2] != -1.0f || p[3][3] != 0.0f) {
+        return false;
+    }
+    // How far a point lies above the picture's upper edge, or below its lower one: |y| p11 - w over
+    // the length of the plane's normal, w = -z a thousandth larger for the GPU's rounding.
+    const f32 normal = sqrtf(p[1][1] * p[1][1] + 1.0f);
+    const f32 edgeY = fabsf(p[1][1]) / normal, edgeZ = 1.001f / normal;
+    const f32 (*m)[4] = fx.view;
+    const f32 (&origin)[3] = boards.origin;
+    const f32 step = g_env_light.field_0xea9 == 1 ? 18.0f : 9.0f;
+    const f32 turn = (f32)(g_Counter.mCounter0 * 600);
+    f32 phase = 0.0f;  // j * 123, a whole number
+    const int count = g_env_light.mpHousiPacket->mHousiCount;
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    auto& counts = dusk::pica::profile::weatherTimes;
+    counts.culled += count + counts.quads;
+#endif
+    for (int j = 0; j < count; j++, phase += 123.0f) {
+        const HOUSI_EFF& spore = g_env_light.mpHousiPacket->mHousiEff[j];
+        color.a = spore.mAlpha * opacity;
+        if (color.a == 0) {
+            continue;
+        }
+        const f32 x = spore.mBasePos.x + spore.mPosition.x;
+        const f32 y = spore.mBasePos.y + spore.mPosition.y;
+        const f32 z = spore.mBasePos.z + spore.mPosition.z;
+        const f32 half = spore.field_0x48 * step;
+        // The corners' reach: 1.81 of at most 10.4 upright, 1.70 of `half` facing the camera.
+        const f32 radius = upright ? 20.0f : 1.0f + fabsf(half) * 1.75f;
+        dusk::pica::Billboard b;
+        b.centre[1] = m[1][0] * x + m[1][1] * y + m[1][2] * z + origin[1];
+        b.centre[2] = m[2][0] * x + m[2][1] * y + m[2][2] * z + origin[2];
+        if (b.centre[2] > radius || fabsf(b.centre[1]) * edgeY + b.centre[2] * edgeZ > radius) {
+            continue;
+        }
+        b.centre[0] = m[0][0] * x + m[0][1] * y + m[0][2] * z + origin[0];
+        if (upright) {
+            const f32 wave = cM_ssin(phase + turn);
+            const f32 scale = 8.0f * (1.0f + (wave * 0.3f));
+            const s16 angle = wave * 65536.0f;
+            // Half a size over the place: the corners are at -0.5 and 1.5.
+            for (int i = 0; i < 3; i++) {
+                b.centre[i] += 0.5f * scale * boards.axisX[i];
+            }
+            b.size = scale;
+            b.skew = cM_scos(angle) * scale;
+            b.turn = -cM_ssin(angle) * scale;
+        } else {
+            b.size = half - (half * 0.2f) * cM_fcos(spore.mScale.y * 6.0f);
+            b.skew = half - (half * 0.2f) * cM_fsin(spore.mScale.x * 5.0f);
+            b.turn = 0.0f;
+        }
+        b.color = {color.r, color.g, color.b, color.a};
+        boards.addPrepared(b);
+    }
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    counts.culled -= counts.quads;
+#endif
+    return true;
+}
+#endif
 
 void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
 #if !defined(DUSK_TARGET_3DS)
@@ -3855,7 +4744,8 @@ void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
     Mtx camMtx;
     Mtx rotMtx;
     cXyz pos[4];
-#if TARGET_PC
+#if defined(DUSK_PICA_GAME_DRAW)
+#elif TARGET_PC
     static CachedTexObjs<1> texobj;
 #else
     TGXTexObj spDC;
@@ -3873,7 +4763,7 @@ void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
         if (strcmp(dComIfGp_getStartStageName(), "D_MN08") != 0 ||
             dComIfGp_roomControl_getStayNo() == 0 || dComIfGp_roomControl_getStayNo() == 11)
         {
-            j3dSys.reinitGX();
+            DUSK_GX_ONLY(j3dSys.reinitGX());
             f32 var_f25 = 120.0f;
 
             if (g_env_light.field_0xea9 == 1) {
@@ -3946,6 +4836,40 @@ void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
             f32 temp_f24 = 6.5f;
 
             for (int i = 0; i < 1; i++) {
+#if defined(DUSK_PICA_GAME_DRAW)
+                // Native: lerp(C1, vertex colour, TEXC), vertex alpha x TEXA;
+                // no fog (reinitGX turned it off in the GX pass).
+                dnativefx::Effect fx;
+                fx.map(GX_TEXMAP0, (ResTIMG*)*tex);
+                fx.channel(true, true, color_reg0);
+                fx.color(GX_TEVREG1, color_reg1);
+                fx.texgens(1);
+                fx.stages(1);
+                fx.order(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
+                fx.colorIn(GX_TEVSTAGE0, GX_CC_C1, GX_CC_RASC, GX_CC_TEXC, GX_CC_ZERO);
+                fx.alphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_RASA, GX_CA_TEXA, GX_CA_ZERO);
+                fx.add(GX_TEVSTAGE0, true);
+                if (strcmp(dComIfGp_getStartStageName(), "F_NW01") == 0 || g_env_light.field_0xea9 == 1) {
+                    fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_ONE, GX_LO_COPY);
+                } else {
+                    fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+                }
+                fx.alphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
+                fx.zmode(true, i == 1 ? GX_GEQUAL : GX_LEQUAL, false);
+                fx.cull(GX_CULL_NONE);
+                fx.noFog();
+                fx.position(drawMtx);
+                KyrNativeQuads housiBatch(fx);
+                static const Vec noOffset = {0.0f, 0.0f, 0.0f};
+                rot += 1.2f * dusk::game_clock::original_frames();
+                MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(rot));
+                MTXConcat(camMtx, rotMtx, camMtx);
+                const bool upright = dKy_darkworld_check() == 1 || isPalaceOfTwilight == 1;
+                if ((upright || g_env_light.field_0xea9 != 2) && !kyrFormerWeather() &&
+                    kyrDrawSpores(fx, camMtx, upright, color_reg0, var_f25)) {
+                    continue;
+                }
+#else
 #if TARGET_PC
                 load_cached_tex(texobj, (ResTIMG*)*tex, GX_TEXMAP0);
 #else
@@ -4003,6 +4927,7 @@ void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
                 u32 vertCount = 4 * housi_packet->mHousiCount;
                 GXBegin(GX_QUADS, GX_VTXFMT0, vertCount);
 #endif
+#endif
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
                 f32 housi_counter = (f32)g_Counter.mCounter0;
@@ -4035,7 +4960,11 @@ void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
                         color_reg1.g = 0;
                         color_reg1.b = 0;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                        fx.color(GX_TEVREG1, color_reg1);
+#else
                         GXSetTevColor(GX_TEVREG1, color_reg1);
+#endif
                     }
 
                     if (i == 1) {
@@ -4077,6 +5006,22 @@ void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
                                 cXyz(1.0f, -0.5f, 0.0f),
                             };
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                            {
+                                // The original rebuilt the same matrix for each
+                                // corner (the angle depends on j only): built
+                                // once, the same operations give the same corners
+                                // (2.02 -> 1.81 ms a picture in 205).
+                                const f32 temp_f26_2 = cM_ssin((f32)j * 123.0f + (f32)(g_Counter.mCounter0 * 600));
+                                const f32 scale = 8.0f * (1.0f + (temp_f26_2 * 0.3f));
+                                mDoMtx_stack_c::transS(spD0.x, spD0.y, spD0.z);
+                                mDoMtx_stack_c::YrotM(temp_f26_2 * 65536.0f);
+                                for (int k = 0; k < 4; k++) {
+                                    cXyz spAC(sp7C[k].x * scale, sp7C[k].y * scale, sp7C[k].z * scale);
+                                    mDoMtx_stack_c::multVec(&spAC, &pos[k]);
+                                }
+                            }
+#else
                             for (int k = 0; k < 4; k++) {
                                 cXyz spAC;
                                 cXyz spA0;
@@ -4093,6 +5038,7 @@ void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
                                 mDoMtx_stack_c::multVec(&spAC, &spA0);
                                 pos[k] = spA0;
                             }
+#endif
                         } else if (g_env_light.field_0xea9 == 2) {
                             cXyz sp4C[] = {
                                 cXyz(-1.0f, -0.9f, 0.0f),
@@ -4101,41 +5047,83 @@ void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
                                 cXyz(1.0f, -0.9f, 0.0f),
                             };
 
-                            for (int k = 0; k < 4; k++) {
-                                cXyz sp94;
-                                cXyz sp88;
+                            // The wave and the size are the same for the four corners.
+                            f32 var_f24;
+                            if (housi_packet->mHousiEff[j].mStatus == 1 ||
+                                housi_packet->mHousiEff[j].mStatus == 3)
+                            {
+                                var_f24 =
+                                    0.2f +
+                                    (housi_packet->mHousiEff[j].field_0x34 *
+                                        (fabsf(cM_ssin((f32)j * 213.0f +
+                                                    DUSK_DESKTOP_ORIGINAL(housi_counter * 330.0f, (f32)(g_Counter.mCounter0 * 330)))) *
+                                        0.8f));
+                            } else {
+                                var_f24 = cM_ssin((f32)j * 123.0f +
+                                                    DUSK_DESKTOP_ORIGINAL(housi_counter * 80.0f, (f32)(g_Counter.mCounter0 * 80)));
+                            }
 
-                                f32 var_f24;
+                            f32 var_f2;
+                            if (g_env_light.fishing_hole_season == 3) {
+                                var_f2 = 15.0f;
+
+                                if (housi_packet->mHousiEff[j].mStatus == 1) {
+                                    var_f24 =
+                                        housi_packet->mHousiEff[j].field_0x34 *
+                                        fabsf(cM_ssin((f32)j * 250.0f +
+                                                        DUSK_DESKTOP_ORIGINAL(housi_counter * 88.0f, (f32)(g_Counter.mCounter0 * 88))));
+                                } else {
+                                    var_f24 = cM_ssin((f32)j * 685.0f +
+                                                        DUSK_DESKTOP_ORIGINAL(housi_counter * 20.0f, (f32)(g_Counter.mCounter0 * 20)));
+                                }
+                            } else {
+                                var_f2 = 6.0f;
+                            }
+
+                            // The original turns the leaf a step before each corner. A picture of
+                            // several ticks makes the steps of the ticks it does not draw first
+                            // (a tick is four corners), so that the drawn corners stay one step
+                            // apart and the leaf keeps its shape.
+                            const auto turn = [&]() {
                                 if (housi_packet->mHousiEff[j].mStatus == 1 ||
                                     housi_packet->mHousiEff[j].mStatus == 3)
                                 {
-                                    var_f24 =
-                                        0.2f +
-                                        (housi_packet->mHousiEff[j].field_0x34 *
-                                            (fabsf(cM_ssin((f32)j * 213.0f +
-                                                        DUSK_DESKTOP_ORIGINAL(housi_counter * 330.0f, (f32)(g_Counter.mCounter0 * 330)))) *
-                                            0.8f));
-                                } else {
-                                    var_f24 = cM_ssin((f32)j * 123.0f +
-                                                        DUSK_DESKTOP_ORIGINAL(housi_counter * 80.0f, (f32)(g_Counter.mCounter0 * 80)));
+                                    housi_packet->mHousiEff[j].field_0x38 +=
+                                        483.0f * (0.5f + (var_f24 * 0.5f)) DUSK_DESKTOP_ONLY(* dusk::game_clock::original_frames());
+
+                                    housi_packet->mHousiEff[j].field_0x44 =
+                                        (s16)housi_packet->mHousiEff[j].field_0x38;
+                                    return;
                                 }
 
-                                f32 var_f2;
-                                if (g_env_light.fishing_hole_season == 3) {
-                                    var_f2 = 15.0f;
-
-                                    if (housi_packet->mHousiEff[j].mStatus == 1) {
-                                        var_f24 =
-                                            housi_packet->mHousiEff[j].field_0x34 *
-                                            fabsf(cM_ssin((f32)j * 250.0f +
-                                                            DUSK_DESKTOP_ORIGINAL(housi_counter * 88.0f, (f32)(g_Counter.mCounter0 * 88))));
+                                if (housi_packet->mHousiEff[j].mStatus == 2) {
+                                    if (g_env_light.fishing_hole_season == 3) {
+                                        housi_packet->mHousiEff[j].field_0x38 += var_f24 * 30.0f DUSK_DESKTOP_ONLY(* dusk::game_clock::original_frames());
                                     } else {
-                                        var_f24 = cM_ssin((f32)j * 685.0f +
-                                                            DUSK_DESKTOP_ORIGINAL(housi_counter * 20.0f, (f32)(g_Counter.mCounter0 * 20)));
+                                        housi_packet->mHousiEff[j].field_0x38 +=
+                                            var_f24 * 100.0f DUSK_DESKTOP_ONLY(* dusk::game_clock::original_frames());
                                     }
-                                } else {
-                                    var_f2 = 6.0f;
                                 }
+
+                                if (housi_packet->mHousiEff[j].field_0x38 > 32765.0f) {
+                                    DUSK_DESKTOP_ORIGINAL(dusk::vdt::present_addCalc, cLib_addCalc)(
+                                        &housi_packet->mHousiEff[j].field_0x44,
+                                        -16384.0f, 0.1f, 500.0f, 0.0001f);
+                                } else {
+                                    DUSK_DESKTOP_ORIGINAL(dusk::vdt::present_addCalc, cLib_addCalc)(
+                                        &housi_packet->mHousiEff[j].field_0x44,
+                                        16384.0f, 0.1f, 500.0f, 0.0001f);
+                                }
+                            };
+                            DUSK_EACH_UNDRAWN_TICK {
+                                for (int k = 0; k < 4; k++) {
+                                    turn();
+                                }
+                            }
+
+                            for (int k = 0; k < 4; k++) {
+                                cXyz sp94;
+                                cXyz sp88;
 
                                 cXyz* temp_r3_2 = &sp4C[k];
                                 sp94.x = temp_r3_2->x * (var_f2 * (1.0f + (var_f24 * 0.3f)));
@@ -4143,37 +5131,14 @@ void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
                                 sp94.z = temp_r3_2->z * (var_f2 * (1.0f + (var_f24 * 0.3f)));
                                 mDoMtx_stack_c::transS(spD0.x, spD0.y, spD0.z);
 
+                                turn();
                                 if (housi_packet->mHousiEff[j].mStatus == 1 ||
                                     housi_packet->mHousiEff[j].mStatus == 3)
                                 {
-                                    housi_packet->mHousiEff[j].field_0x38 +=
-                                        483.0f * (0.5f + (var_f24 * 0.5f)) IF_DUSK(* dusk::game_clock::original_frames());
-
-                                    housi_packet->mHousiEff[j].field_0x44 =
-                                        (s16)housi_packet->mHousiEff[j].field_0x38;
                                     mDoMtx_stack_c::YrotM(housi_packet->mHousiEff[j].field_0x38);
                                     mDoMtx_stack_c::XrotM(housi_packet->mHousiEff[j].field_0x38);
                                     mDoMtx_stack_c::ZrotM(housi_packet->mHousiEff[j].field_0x38);
                                 } else {
-                                    if (housi_packet->mHousiEff[j].mStatus == 2) {
-                                        if (g_env_light.fishing_hole_season == 3) {
-                                            housi_packet->mHousiEff[j].field_0x38 += var_f24 * 30.0f IF_DUSK(* dusk::game_clock::original_frames());
-                                        } else {
-                                            housi_packet->mHousiEff[j].field_0x38 +=
-                                                var_f24 * 100.0f IF_DUSK(* dusk::game_clock::original_frames());
-                                        }
-                                    }
-
-                                    if (housi_packet->mHousiEff[j].field_0x38 > 32765.0f) {
-                                        DUSK_DESKTOP_ORIGINAL(dusk::vdt::present_addCalc, cLib_addCalc)(
-                                            &housi_packet->mHousiEff[j].field_0x44,
-                                            -16384.0f, 0.1f, 500.0f, 0.0001f);
-                                    } else {
-                                        DUSK_DESKTOP_ORIGINAL(dusk::vdt::present_addCalc, cLib_addCalc)(
-                                            &housi_packet->mHousiEff[j].field_0x44,
-                                            16384.0f, 0.1f, 500.0f, 0.0001f);
-                                    }
-
                                     mDoMtx_stack_c::YrotM(housi_packet->mHousiEff[j].field_0x38);
                                     mDoMtx_stack_c::XrotM(housi_packet->mHousiEff[j].field_0x44);
                                     mDoMtx_stack_c::ZrotM(housi_packet->mHousiEff[j].field_0x38);
@@ -4216,12 +5181,14 @@ void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
                             pos[3].z = spD0.z + spB8.z;
                         }
 
-                        IF_NOT_DUSK(GXBegin(GX_QUADS, GX_VTXFMT0, 4));
-
                         s16 var_r17 = 0x1FF;
                         if (dKy_darkworld_check() == true || isPalaceOfTwilight == 1) {
                             var_r17 = 0xFA;
                         }
+#if defined(DUSK_PICA_GAME_DRAW)
+                        housiBatch.add(pos, color_reg0, noOffset, var_r17 / 256.0f);
+#else
+                        IF_NOT_DUSK(GXBegin(GX_QUADS, GX_VTXFMT0, 4));
 
                         GXPosition3f32(pos[0].x, pos[0].y, pos[0].z);
                         IF_DUSK(GXColor4u8(color_reg0.r, color_reg0.g, color_reg0.b, color_reg0.a));
@@ -4238,19 +5205,302 @@ void dKyr_drawHousi(Mtx drawMtx, u8** tex) {
 
 
                         IF_NOT_DUSK(GXEnd());
+#endif
                     }
                 }
 
-#if TARGET_PC
+#if TARGET_PC && !defined(DUSK_PICA_GAME_DRAW)
                 GXEnd();
 #endif
             }
 
+#if !defined(DUSK_PICA_GAME_DRAW)
             GXSetClipMode(GX_CLIP_ENABLE);
             J3DShape::resetVcdVatCache();
+#endif
         }
     }
 }
+
+#if defined(DUSK_PICA_GAME_DRAW)
+// The flakes of dKyr_drawSnow as the records its loop makes, in its order (logic.txt snowdraw;
+// I-LOGIC-43). The loop gives each copy of a flake and its reflection a colour, a size with a root
+// and two divisions and a test of four corners, and most of them the picture never shows: 1,970 of
+// 2,000 in case 170. Here a quad's centre is asked first. No quad is wider than kWidest or leans
+// further than `lean`, so its centre alone nearly always says what KyrSnowCull::skipBoard would; one
+// at the picture's upper or lower edge still asks it. What hangs on a flake's number alone (i & 15)
+// is worked out once a picture, with the colours at the scale a falling flake keeps.
+struct KyrSnowflakes {
+    // What a copy of a flake has besides itself: nothing, its reflection, or a second quad in a storm.
+    enum Second { none, mirror, storm };
+    static constexpr u32 kMost = 4;  // quads of one flake: two copies, two of these
+    static constexpr f32 kWidest = 18.01f;  // half a side: 4 + 14, and what the products round up
+    static constexpr f32 kUsual = 0.5f;
+    static constexpr u32 kEnd = 0x7F000000;  // a float from 0 to 2^127 has its bits below: no NaN does
+
+    KyrNativeBillboards& boards;
+    KyrSnowCull& cull;
+    const f32 (*const corner)[4];
+    const dKankyo_snow_Packet& snow;
+    const cXyz eye;
+    const int stay;
+    const bool mirrors, twice;
+    const bool passed;      // the loop passes over every flake
+    const f32 zoom, ratio;  // dKyr_drawSnow's sp50 and S_fubuki_ratio
+    const f32 lean;         // of a flake: its number / 500 times this
+    f32 ground;             // the height that mirrors
+    // A centre at height y and depth w of the clip volume is of a quad skipBoard keeps where
+    // w - |y| >= inside, and of one it leaves out where w <= -behind or |y| - 1.0101 w >= outside.
+    f32 inside, behind, outside;
+    f32 whole;  // the square of the distance from which a flake has its whole size
+    struct Kind {
+        f32 glow, lift, size;
+        f32 usual;     // the size at the usual scale, far from the eye
+        u32 color[3];  // at the usual scale: of the two copies and of a reflection
+    } kinds[16];
+    // The rows y and w of the clip volume for a copy's centre and for its second quad's, summed as
+    // skipBoard sums them.
+    struct Centres {
+        f32 y, w, y2, w2;
+    };
+
+    static u32 bitsOf(f32 value) {
+        u32 bits;
+        std::memcpy(&bits, &value, sizeof(bits));
+        return bits;
+    }
+
+    KyrSnowflakes(KyrNativeBillboards& i_boards, KyrSnowCull& i_cull, const f32 (*i_corner)[4], const cXyz& i_eye, GXColor i_light, bool i_twice,
+                  f32 i_zoom, f32 i_ratio)
+        : boards(i_boards), cull(i_cull), corner(i_corner), snow(*g_env_light.mpSnowPacket), eye(i_eye),
+          stay(dComIfGp_roomControl_getStayNo()),
+          mirrors(stay == 0 ? g_env_light.field_0xe90 != 0 : stay == 3 || stay == 6 || stay == 9 || stay == 13), twice(i_twice),
+          passed(snow.field_0x6d88 != 0 && strcmp(dComIfGp_getStartStageName(), "D_MN11") == 0),
+          zoom(i_zoom), ratio(i_ratio), lean(2.0f * snow.field_0x6d80) {
+        ground = stay == 0 || stay == 3 ? -24.0f : stay == 6 ? 952.0f : stay == 9 ? -52.0f : 2.0f;
+        const f32 askew = fabsf(lean);
+        // How far a corner lies from its centre, in depth and in height.
+        const f32 deep = (fabsf(cull.axisX[1]) + fabsf(cull.axisY[1])) * kWidest + fabsf(cull.axisY[1]) * askew + 0.01f;
+        const f32 high = (fabsf(cull.axisX[0]) + fabsf(cull.axisY[0])) * kWidest + fabsf(cull.axisY[0]) * askew;
+        // The first and the third corner together lie askew below the centre: one of the two is no
+        // further from it than half of that.
+        inside = fabsf(cull.axisY[0]) * askew * 0.5f + deep;
+        behind = deep;
+        outside = high + 1.03f * deep + 0.1f;
+        whole = (1000.0f / zoom) * (1000.0f / zoom) * 1.000001f;
+        const f32 sine = cM_ssin(g_Counter.mCounter0);
+        for (int n = 0; n < 16; n++) {
+            Kind& kind = kinds[n];
+            const f32 share = n / 15.0f;
+            kind.lift = 1.5f + (share * sine);
+            kind.glow = 0.3f * share;
+            kind.size = 4.0f + (int)((g_env_light.field_0xe92 == 0 ? 10.0f : 14.0f) * share);
+            kind.usual = ((kUsual - (kUsual * kUsual)) + kUsual) * kind.size;
+            GXColor shade;
+            shade.r = (255.0f * kind.glow) + (i_light.r * (1.0f - kind.glow));
+            shade.g = (255.0f * kind.glow) + (i_light.g * (1.0f - kind.glow));
+            shade.b = (255.0f * kind.glow) + (i_light.b * (1.0f - kind.glow));
+            for (int k = 0; k < 3; k++) {
+                shade.a = alpha(kind, k, kUsual);
+                std::memcpy(&kind.color[k], &shade, sizeof(shade));
+            }
+        }
+    }
+
+    // Not usable: room 4 of the Snowpeak Ruins, which hides flakes by their place; a storm over a
+    // floor that mirrors, which no place has; bounds that are no numbers.
+    bool usable() const {
+        return cull.clip != NULL && zoom > 0.0f && bitsOf(whole) < kEnd && bitsOf(inside) < kEnd && bitsOf(outside) < kEnd &&
+               !(mirrors && twice) && !(stay == 4 && strcmp(dComIfGp_getStartStageName(), "D_MN11") == 0);
+    }
+    void draw(int count) {
+        u32 made = 0;
+        for (int i = 0; i < count;) {
+            const u32 n = make(i, count, KyrNativeBillboards::store() + boards.count, KyrNativeBillboards::capacity - boards.count);
+            boards.count += n;
+            made += n;
+            if (i < count) {
+                boards.flush();
+            }
+        }
+        dNativeLogic::census.flakesDrawn += count;
+        dNativeLogic::census.flakeQuads += made;
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        // What is left out of all the quads the packet could have.
+        auto& counts = dusk::pica::profile::weatherTimes;
+        counts.quads += made;
+        counts.trial += made;
+        counts.culled = culledBefore + count * (mirrors || twice ? 4 : 2) - made;
+#endif
+    }
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    const u32 culledBefore = dusk::pica::profile::weatherTimes.culled;
+#endif
+    // The records of the flakes from `io_flake` on, until `last` or until the next flake's may not
+    // fit in `room`. Returns how many they are.
+    u32 make(int& io_flake, int last, dusk::pica::Billboard* out, u32 room) {
+        if (passed) {
+            io_flake = last;
+            return 0;
+        }
+        return (mirrors ? run<mirror>(io_flake, last, out, room) : twice ? run<storm>(io_flake, last, out, room) : run<none>(io_flake, last, out, room)) - out;
+    }
+    // Verify (snowdraw=2): around the loop's body for one flake, whose records it compares.
+    struct Check {
+        KyrSnowflakes& flakes;
+        const int i;
+        const bool on;
+        u32 before;
+        Check(KyrSnowflakes& i_flakes, int i_flake, bool i_on) : flakes(i_flakes), i(i_flake), on(i_on) {
+            if (on && KyrNativeBillboards::capacity - flakes.boards.count <= kMost) {
+                flakes.boards.flush();  // so that the body does not, between two of them
+            }
+            before = flakes.boards.count;
+        }
+        ~Check() {
+            if (on) {
+                dusk::pica::Billboard own[kMost];
+                int next = i;
+                const u32 n = flakes.make(next, i + 1, own, kMost);
+                auto& census = dNativeLogic::census;
+                ++census.flakeChecks;
+                census.flakeMismatches += n != flakes.boards.count - before ||
+                                          std::memcmp(own, KyrNativeBillboards::store() + before, n * sizeof(own[0])) != 0;
+            }
+        }
+    };
+
+private:
+    template <Second second>
+    [[gnu::noinline]] dusk::pica::Billboard* run(int& io_flake, int last, dusk::pica::Billboard* out, u32 room) {
+        const Mtx44& clip = *cull.clip;
+        const f32 xY = clip[1][0], yY = clip[1][1], zY = clip[1][2], shiftY = cull.shift[0];
+        const f32 xW = clip[3][0], yW = clip[3][1], zW = clip[3][2], shiftW = cull.shift[1];
+        // The two ways to be left out, read from the bits; neither holds of a NaN.
+        const u32 back = bitsOf(-behind), backSpan = kEnd - bitsOf(behind);
+        const u32 over = bitsOf(outside), overSpan = kEnd - bitsOf(outside);
+        const dusk::pica::Billboard* const full = out + room - kMost;
+        int i = io_flake;
+        const SNOW_EFF* e = &snow.mSnowEff[i];
+        for (; i < last && out <= full; i++, e++) {
+            __builtin_prefetch(&e[4]);
+            __builtin_prefetch(&e[4].mBasePos.z);
+            if (e->mStatus == 0) {
+                continue;
+            }
+            const auto y = [&](const cXyz& at) { return xY * at.x + yY * at.y + zY * at.z + shiftY; };
+            const auto w = [&](const cXyz& at) { return xW * at.x + yW * at.y + zW * at.z + shiftW; };
+            const cXyz &p = e->mPosition, &q = e->mBasePos;
+            Centres a = {y(p), w(p)}, b = {y(q), w(q)};
+            if (second != none) {
+                const cXyz p2 = other<second>(p, i), q2 = other<second>(q, i);
+                a.y2 = y(p2), a.w2 = w(p2), b.y2 = y(q2), b.w2 = w(q2);
+            }
+            u32 live = 0;
+            const auto ask = [&](f32 y, f32 w, u32 bit) {
+                if (bitsOf(w) - back >= backSpan && bitsOf(fabsf(y) - 1.0101f * w) - over >= overSpan) {
+                    live |= bit;
+                }
+            };
+            ask(a.y, a.w, 1), ask(b.y, b.w, 4);
+            if (second != none) {
+                ask(a.y2, a.w2, 2), ask(b.y2, b.w2, 8);
+            }
+            if (live != 0 || odd(*e)) {
+                out = write<second>(*e, i, live, a, b, out);
+            }
+        }
+        io_flake = i;
+        return out;
+    }
+    // The bounds go by scales from 0 to 2.
+    static bool odd(const SNOW_EFF& e) { return (bitsOf(e.mScale) | bitsOf(e.field_0x30)) >= 0x40000000; }
+    template <Second second>
+    cXyz other(const cXyz& at, int i) const {
+        if (second == none) {
+            return at;
+        }
+        if (second == mirror) {
+            return cXyz(at.x, ground - (at.y - ground), at.z);
+        }
+        const f32 by = kinds[i & 15].lift * 50.0f;
+        return cXyz(at.x + by, at.y + by, at.z + by);
+    }
+    // The records of one flake, whose quads `live` names may show: a copy, its second quad, the other
+    // copy and its second one.
+    template <Second second>
+    [[gnu::noinline]] dusk::pica::Billboard* write(const SNOW_EFF& e, int i, u32 live, Centres a, Centres b, dusk::pica::Billboard* out) {
+        const Kind& kind = kinds[i & 15];
+        const f32 skew = (i / 500.0f) * lean;
+        const cXyz &p = e.mPosition, &q = e.mBasePos;
+        // Without a branch between them these sums wait for each other's results together.
+        const f32 edge = inside;
+        const f32 in = a.w - fabsf(a.y) - edge, in3 = b.w - fabsf(b.y) - edge;
+        const f32 in2 = second == none ? 0.0f : a.w2 - fabsf(a.y2) - edge, in4 = second == none ? 0.0f : b.w2 - fabsf(b.y2) - edge;
+        const f32 far = squareTo(p), far2 = squareTo(q);
+        const f32 most = sizeAt(kind, e.mScale), most2 = sizeAt(kind, e.field_0x30);
+        const auto unsure = [&](f32 sum, u32 bit) { return bitsOf(sum) < kEnd ? 0 : bit; };
+        u32 left = live & (unsure(in, 1) | unsure(in2, 2) | unsure(in3, 4) | unsure(in4, 8));
+        const f32 size = near(most, far), size2 = near(most2, far2);
+        if (odd(e)) {
+            live = left = second == none ? 5 : 15;
+        }
+        if (second == mirror && stay == 0) {  // its floor ends
+            live &= (p.z < 3000.0f ? 15 : 13) & (q.z < 3000.0f ? 15 : 7);
+        }
+        const cXyz p2 = other<second>(p, i), q2 = other<second>(q, i);
+        for (left &= live; left != 0; left &= left - 1) {
+            const int n = __builtin_ctz(left);
+            if (cull.skipBoard(n == 0 ? p : n == 1 ? p2 : n == 2 ? q : q2, n < 2 ? size : size2, skew, corner)) {
+                live &= ~(1u << n);
+            }
+        }
+        const auto put = [&](const cXyz& c, f32 half, u32 shade) __attribute__((always_inline)) {
+            KyrNativeBillboards::fill(*out, boards.fx.view, boards.origin, c, half, GXColor(), skew);
+            std::memcpy(out->color.data(), &shade, sizeof(shade));
+            ++out;
+        };
+        if (live & 1) {
+            put(p, size, color(kind, 0, e.mScale));
+        }
+        if (second != none && (live & 2)) {
+            put(p2, size, second == mirror ? color(kind, 2, e.field_0x30) : color(kind, 0, e.mScale));
+        }
+        if (live & 4) {
+            put(q, size2, color(kind, 1, e.field_0x30));
+        }
+        if (second != none && (live & 8)) {
+            put(q2, size2, color(kind, second == mirror ? 2 : 1, e.field_0x30));
+        }
+        return out;
+    }
+    // cXyz::abs from the eye, before its root.
+    f32 squareTo(const cXyz& at) const {
+        const f32 x = eye.x - at.x, y = eye.y - at.y, z = eye.z - at.z;
+        return (x * x + y * y) + z * z;
+    }
+    static f32 sizeAt(const Kind& kind, f32 scale) {
+        return bitsOf(scale) == bitsOf(kUsual) ? kind.usual : ((scale - (scale * scale)) + scale) * kind.size;
+    }
+    // Near the eye a flake shrinks.
+    f32 near(f32 size, f32 square) const {
+        if (bitsOf(square) - bitsOf(whole) < kEnd - bitsOf(whole)) {
+            return size;
+        }
+        const f32 close = zoom * (sqrtf(square) / 1000.0f);
+        return (close > 1.0f ? 1.0f : close) * size;
+    }
+    // Of the first copy, the second one, and a reflection: both go by the second copy's scale.
+    u32 color(const Kind& kind, int k, f32 scale) const {
+        return bitsOf(scale) == bitsOf(kUsual) ? kind.color[k] : (kind.color[0] & 0xFFFFFF) | u32(alpha(kind, k, scale)) << 24;
+    }
+    u8 alpha(const Kind& kind, int k, f32 scale) const {
+        return k == 0 ? 180.0f * ((scale * 0.8f) + kind.glow) :
+               k == 1 ? ratio * (220.0f * ((0.8f * scale) + kind.glow)) :
+                        255.0f * ((0.4f * scale) + kind.glow);
+    }
+};
+#endif
 
 void dKyr_drawSnow(Mtx drawMtx, u8** tex) {
 #if !defined(DUSK_TARGET_3DS)
@@ -4288,7 +5538,7 @@ void dKyr_drawSnow(Mtx drawMtx, u8** tex) {
     static f32 S_fubuki_ratio = 0.0f;
 
     if (camera != NULL) {
-        j3dSys.reinitGX();
+        DUSK_GX_ONLY(j3dSys.reinitGX());
         if (snow_packet->field_0x6d88 != 0 || g_env_light.field_0xe90 != 0) {
             if (snow_packet->field_0x6d88 == 0) {
                 sp54 = g_env_light.field_0xe90 * 10;
@@ -4319,13 +5569,32 @@ void dKyr_drawSnow(Mtx drawMtx, u8** tex) {
                 }
 
                 if (tex[0] != NULL) {
-#if TARGET_PC
+#if defined(DUSK_PICA_GAME_DRAW)
+                    // Native: lerp(C1, vertex colour, texture), alpha vertex x
+                    // texture, added light, no fog (reinitGX above turned it off).
+                    dnativefx::Effect fx;
+                    fx.map(GX_TEXMAP0, (ResTIMG*)tex[0]);
+                    fx.channel(true, true, color_reg0);
+                    fx.color(GX_TEVREG1, color_reg1);
+                    fx.texgens(1);
+                    fx.stages(1);
+                    fx.order(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
+                    fx.colorIn(GX_TEVSTAGE0, GX_CC_C1, GX_CC_RASC, GX_CC_TEXC, GX_CC_ZERO);
+                    fx.alphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_RASA, GX_CA_TEXA, GX_CA_ZERO);
+                    fx.add(GX_TEVSTAGE0, true);
+                    fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_ONE, GX_LO_COPY);
+                    fx.alphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
+                    fx.zmode(true, GX_LEQUAL, false);
+                    fx.cull(GX_CULL_NONE);
+                    fx.position(drawMtx);
+#elif TARGET_PC
                     static CachedTexObjs<1> texobj;
                     load_cached_tex(texobj, (ResTIMG*)tex[0], GX_TEXMAP0);
 #else
                     TGXTexObj texobj;
                     dKyr_set_btitex(&texobj, (ResTIMG*)tex[0]);
 #endif
+#if !defined(DUSK_PICA_GAME_DRAW)
 #if TARGET_PC
                     // Dusklight optimization: enable draw call merging
                     // by using vertex color instead of GX_TEVREG0
@@ -4350,6 +5619,7 @@ void dKyr_drawSnow(Mtx drawMtx, u8** tex) {
                     GXSetClipMode(GX_CLIP_DISABLE);
                     GXSetNumIndStages(0);
                     dKr_cullVtx_Set(IF_DUSK(true));
+#endif
 
                     Mtx rotMtx;
                     MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(rot));
@@ -4360,14 +5630,35 @@ void dKyr_drawSnow(Mtx drawMtx, u8** tex) {
                     }
 
                     MTXConcat(camMtx, rotMtx, camMtx);
+#if !defined(DUSK_PICA_GAME_DRAW)
                     GXLoadPosMtxImm(drawMtx, GX_PNMTX0);
                     GXSetCurrentMtx(GX_PNMTX0);
+#endif
 #if defined(DUSK_TARGET_3DS)
                     KyrSnowCull snowCull(drawMtx);
+#if defined(DUSK_PICA_GAME_DRAW)
+                    KyrNativeWeatherBatch snowBatch(fx);
+                    // The flakes as billboards: their corners
+                    // (sp44 = -1 below) lean by sp38 on the first and the
+                    // last corner.
+                    static const f32 snowCorners[4][4] = {{1, 1, -1, 0}, {-1, 1, 0, 0}, {-1, -1, 0, 0}, {1, -1, -1, 0}};
+                    KyrNativeBillboards snowBoards(fx, camMtx, 255 / 256.0f, true, snowCorners);
+                    // The cull reads the billboard and the four world corners
+                    // are not built (snow -0.2 to -0.4 ms a picture
+                    // in 161, 164, 167 and 170, the same quads culled).
+                    const bool snowBoardCull = snowBoards.on;
+                    if (snowBoardCull) {
+                        snowCull.axes(camMtx);
+                    }
+#else
+                    KyrWeatherBatch snowBatch;
+#endif
+                    // weatherbatch: the stage does not change while the flakes are drawn.
+                    const bool snowStageMN11 = snowBatch.on && strcmp(dComIfGp_getStartStageName(), "D_MN11") == 0;
 #endif
 
                     if (g_env_light.field_0xe92 == 0 && sp4C == 0) {
-                        DUSK_DESKTOP_ORIGINAL(dusk::vdt::present_addCalc, cLib_addCalc)(
+                        DUSK_EACH_TICK DUSK_DESKTOP_ORIGINAL(dusk::vdt::present_addCalc, cLib_addCalc)(
                             &S_fubuki_ratio, 0.0f, 0.25f, 0.1f, 0.001f);
                         if (S_fubuki_ratio > 0.0f) {
                             spC = 2;
@@ -4376,7 +5667,7 @@ void dKyr_drawSnow(Mtx drawMtx, u8** tex) {
                         if (g_env_light.field_0xe92) {
                             spC = 2;
                         }
-                        DUSK_DESKTOP_ORIGINAL(dusk::vdt::present_addCalc, cLib_addCalc)(
+                        DUSK_EACH_TICK DUSK_DESKTOP_ORIGINAL(dusk::vdt::present_addCalc, cLib_addCalc)(
                             &S_fubuki_ratio, 1.0f, 0.25f, 0.1f, 0.001f);
                     }
 
@@ -4390,7 +5681,18 @@ void dKyr_drawSnow(Mtx drawMtx, u8** tex) {
                         sp50 = 1.0f;
                     }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                    KyrSnowflakes flakes(snowBoards, snowCull, snowCorners, camera->view.lookat.eye, sp60, spC == 2, sp50, S_fubuki_ratio);
+                    const int snowDraw = snowBoardCull && flakes.usable() ? dNativeLogic::config().snowDraw : dNativeLogic::Off;
+                    if (snowDraw == dNativeLogic::On) {
+                        flakes.draw(sp54);
+                        sp54 = 0;
+                    }
+#endif
                     for (int i = 0; i < sp54; i++) {
+#if defined(DUSK_PICA_GAME_DRAW)
+                        const KyrSnowflakes::Check check(flakes, i, snowDraw == dNativeLogic::Verify);
+#endif
                         for (int j = 0; j < 2; j++) {
                             f32 sp44 = -1.0f;
                             if (g_env_light.mpSnowPacket->mSnowEff[i].mStatus != 0) {
@@ -4420,7 +5722,11 @@ void dKyr_drawSnow(Mtx drawMtx, u8** tex) {
                                     color_reg0.a = S_fubuki_ratio * (220.0f * ((0.8f * (snow_packet->mSnowEff[i].field_0x30)) + temp_f29));
                                 }
 
+#if defined(DUSK_TARGET_3DS)
+                                if (snowBatch.on ? snowStageMN11 : strcmp(dComIfGp_getStartStageName(), "D_MN11") == 0) {
+#else
                                 if (strcmp(dComIfGp_getStartStageName(), "D_MN11") == 0) {
+#endif
                                     if (dComIfGp_roomControl_getStayNo() == 4) {
                                         if ((sp7C.x > 2079.0f && sp7C.x < 3013.0f && sp7C.y < 864.0f && sp7C.z > -6000.0f && sp7C.z < -4145.0f) ||
                                             sp7C.x < -2960.0f || sp7C.z > -880.0f || sp7C.z < -6000.0f ||
@@ -4446,6 +5752,7 @@ void dKyr_drawSnow(Mtx drawMtx, u8** tex) {
                                     var_f30 = sp68 * (sp3C * (sp6C + (int)(14.0f * ((i & 15) / 15.0f))));
                                 }
 
+                                if (KYR_PICA_ELSE(!snowBoardCull, true)) {
                                 sp94.x = -var_f30 * sp44;
                                 sp94.y = var_f30 - sp38;
                                 sp94.z = 0.0f;
@@ -4477,13 +5784,32 @@ void dKyr_drawSnow(Mtx drawMtx, u8** tex) {
                                 pos[3].x = sp7C.x + sp88.x;
                                 pos[3].y = sp7C.y + sp88.y;
                                 pos[3].z = sp7C.z + sp88.z;
+                                }
 
                                 for (int k = 0; k < spC; k++) {
+#if defined(DUSK_PICA_GAME_DRAW)
+                                    if (snowBoardCull) {
+                                        const cXyz c(sp7C.x + temp_f31 * add_table[k].x, sp7C.y + temp_f31 * add_table[k].y,
+                                                     sp7C.z + temp_f31 * add_table[k].z);
+                                        if (!snowCull.skipBoard(c, var_f30, sp38, snowCorners)) {
+                                            snowBoards.add(c, var_f30, color_reg0, sp38);
+                                        }
+                                        continue;
+                                    }
+#endif
 #if defined(DUSK_TARGET_3DS)
                                     if (snowCull.skip(pos, temp_f31, add_table[k])) {
                                         continue;
                                     }
-                                    drawNativeSnowQuad(pos, color_reg0, temp_f31, add_table[k]);
+#if defined(DUSK_PICA_GAME_DRAW)
+                                    if (snowBoards.on) {
+                                        snowBoards.add(cXyz(sp7C.x + temp_f31 * add_table[k].x, sp7C.y + temp_f31 * add_table[k].y,
+                                                            sp7C.z + temp_f31 * add_table[k].z),
+                                                       var_f30, color_reg0, sp38);
+                                        continue;
+                                    }
+#endif
+                                    snowBatch.draw(pos, color_reg0, temp_f31, add_table[k]);
 #else
                                     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
                                     GXPosition3f32(pos[0].x + (temp_f31 * add_table[k].x), pos[0].y + (temp_f31 * add_table[k].y), pos[0].z + (temp_f31 * add_table[k].z));
@@ -4525,6 +5851,16 @@ void dKyr_drawSnow(Mtx drawMtx, u8** tex) {
                                     sp34 = sp7C.y - sp30;
                                     sp34 = sp30 - sp34;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                                    if (snowBoardCull) {
+                                        const cXyz c(sp7C.x + temp_f31 * add_table[0].x, sp34 + temp_f31 * add_table[0].y,
+                                                     sp7C.z + temp_f31 * add_table[0].z);
+                                        if (!snowCull.skipBoard(c, var_f30, sp38, snowCorners)) {
+                                            snowBoards.add(c, var_f30, color_reg0, sp38);
+                                        }
+                                        continue;
+                                    }
+#endif
                                     sp94.x = -var_f30 * sp44;
                                     sp94.y = var_f30 - sp38;
                                     sp94.z = 0.0f;
@@ -4559,7 +5895,14 @@ void dKyr_drawSnow(Mtx drawMtx, u8** tex) {
 
 #if defined(DUSK_TARGET_3DS)
                                     if (!snowCull.skip(pos, temp_f31, add_table[0])) {
-                                        drawNativeSnowQuad(pos, color_reg0, temp_f31, add_table[0]);
+#if defined(DUSK_PICA_GAME_DRAW)
+                                        if (snowBoards.on) {
+                                            snowBoards.add(cXyz(sp7C.x + temp_f31 * add_table[0].x, sp34 + temp_f31 * add_table[0].y,
+                                                                sp7C.z + temp_f31 * add_table[0].z),
+                                                           var_f30, color_reg0, sp38);
+                                        } else
+#endif
+                                        snowBatch.draw(pos, color_reg0, temp_f31, add_table[0]);
                                     }
 #else
                                     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
@@ -4583,9 +5926,18 @@ void dKyr_drawSnow(Mtx drawMtx, u8** tex) {
                         }
                     }
 
+#if defined(DUSK_TARGET_3DS)
+                    // weatherbatch: the last quads, before the next GX call.
+                    snowBatch.flush();
+#if defined(DUSK_PICA_GAME_DRAW)
+                    snowBoards.flush();
+#endif
+#endif
+#if !defined(DUSK_PICA_GAME_DRAW)
                     GXSetClipMode(GX_CLIP_ENABLE);
                     J3DShape::resetVcdVatCache();
-#if defined(DUSK_TARGET_3DS)
+#endif
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
                     // Profiled frame only: quads met, and quads left out
                     // behind the camera or beyond a scissor edge.
                     if (dusk::native::gxSparseVertexProfiling && snowCull.quads != 0) {
@@ -4645,6 +5997,11 @@ struct KyrScreenProjection {
             mDoLib_project(&point, &screen);
             return;
         }
+        standardXy(matrix, width, height, left, point, screen);
+    }
+    // The standard viewport's projection (also for the mist's particles
+    // prepared on core 3, with a copy of the matrix).
+    static void standardXy(const Mtx44& matrix, f32 width, f32 height, f32 left, Vec& point, Vec& screen) {
         Vec clip;
         cMtx_multVec(matrix, &point, &clip);
         const f32 w = point.x * matrix[3][0] + point.y * matrix[3][1] +
@@ -4657,6 +6014,8 @@ struct KyrScreenProjection {
     }
 };
 
+#endif
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
 // Only the small procedural stars use this test. The whole triangle must
 // miss one homogeneous side of the actual PICA target, even after rounding
 // both dot products of the compact, origin-relative vertex path.
@@ -4817,6 +6176,7 @@ void dKyr_drawStar(Mtx drawMtx, u8** tex) {
 
         mDoLib_project(&moon_pos, &moon_proj);
 
+#if !defined(DUSK_PICA_GAME_DRAW)
         // Dusk optimization: we use vertex color rather than GX_TEVREG0 to set star color.
         // This allows us to merge all the stars into a single draw.
         GXSetNumChans(1);
@@ -4839,12 +6199,15 @@ void dKyr_drawStar(Mtx drawMtx, u8** tex) {
         GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
         IF_DUSK(GXSetVtxDesc(GX_VA_CLR0, GX_DIRECT));
 
+#endif
         Mtx rotMtx;
         MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(rot));
         MTXConcat(camMtx, rotMtx, camMtx);
 
+#if !defined(DUSK_PICA_GAME_DRAW)
         GXLoadPosMtxImm(drawMtx, GX_PNMTX0);
         GXSetCurrentMtx(GX_PNMTX0);
+#endif
 
         rot += 0.65f IF_DUSK(* dusk::game_clock::original_frames());
         if (rot > 719.0f) {
@@ -4901,6 +6264,120 @@ void dKyr_drawStar(Mtx drawMtx, u8** tex) {
             moon_threshold = 0.0f;
         }
         moon_proj.z = 0.0f;
+
+#if defined(DUSK_PICA_GAME_DRAW)
+        {
+            // Native: the vertex colour only, no texture, no fog; the field in
+            // blocks of 1,020 corners. A triangle every corner of which lies
+            // outside one side of the clip volume is not sent (the GPU would
+            // clip it whole); a star the moon hides has alpha 0 (alpha test).
+            dnativefx::Effect fx;
+            fx.channel(true, true, color_reg0);
+            fx.texgens(0);
+            fx.stages(1);
+            fx.order(GX_TEVSTAGE0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+            fx.colorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_RASC);
+            fx.alphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_RASA);
+            fx.add(GX_TEVSTAGE0, true);
+            fx.zmode(true, GX_LEQUAL, false);
+            fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+            fx.alphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
+            fx.cull(GX_CULL_NONE);
+            fx.noFog();
+            fx.position(drawMtx);
+            static j2dnative::Corner starCorners[1020];
+            u32 used = 0;
+            constexpr int nativeFieldLimit = 1200;
+            static Vec nativeField[nativeFieldLimit - 13];
+            static KyrStarSequence nativeTail;
+            static int nativeFilled = 13;
+            const int count = star_packet->mEffectNum;
+            for (; nativeFilled < count && nativeFilled < nativeFieldLimit; ++nativeFilled) {
+                nativeField[nativeFilled - 13] = nativeTail.next(nativeFilled);
+            }
+            KyrStarSequence nativeSequence = nativeTail;
+            const Mtx44& clip = *dComIfGd_getProjViewMtx();
+            const KyrScreenProjection project(*dComIfGd_getViewport());
+            const auto outside = [&](const Vec* v) {
+                u32 all = 0x3f;
+                for (int c = 0; c < 3; c++) {
+                    const f32 x = clip[0][0] * v[c].x + clip[0][1] * v[c].y + clip[0][2] * v[c].z + clip[0][3];
+                    const f32 y = clip[1][0] * v[c].x + clip[1][1] * v[c].y + clip[1][2] * v[c].z + clip[1][3];
+                    const f32 w = clip[3][0] * v[c].x + clip[3][1] * v[c].y + clip[3][2] * v[c].z + clip[3][3];
+                    all &= u32(x > w) | (u32(x < -w) << 1) | (u32(y > w) << 2) | (u32(y < -w) << 3) |
+                           (u32(w <= 0.0f) << 4);
+                }
+                return (all & 0x1f) != 0;
+            };
+            const auto put = [&](const Vec* v, const GXColor& col) {
+                if (outside(v)) {
+                    return;
+                }
+                const u32 rgba = (u32(col.r) << 24) | (u32(col.g) << 16) | (u32(col.b) << 8) | col.a;
+                for (int c = 0; c < 3; c++) {
+                    starCorners[used++] = {v[c].x, v[c].y, v[c].z, rgba, 0.0f, 0.0f};
+                }
+                if (used == 1020) {
+                    fx.draw(starCorners, used, j2dnative::Primitive::triangles);
+                    used = 0;
+                }
+            };
+            for (int i = 0; i < count; i++) {
+                f32 size;
+                Vec star_pos;
+                GXColor col;
+                if (i < 13) {
+                    star_pos.x = hokuto_position[i].x;
+                    star_pos.y = hokuto_position[i].y;
+                    star_pos.z = hokuto_position[i].z;
+                    size = (i <= 4 ? 540.0f : 400.0f) + star_packet->mEffect[0].field_0x28;
+                    size -= var_f30 * (0.5f * size);
+                    col.r = 0xA0;
+                    col.g = 0x8C;
+                    col.b = 0x96;
+                    col.a = 0xC3;
+                } else {
+                    size = 0.8f + (star_packet->mEffect[0].field_0x28 * (0.03125f * (i & 31)));
+                    star_pos = i < nativeFieldLimit ? nativeField[i - 13] : nativeSequence.next(i);
+                    static const GXColor star_col[] = {
+                        {0xFF, 0xBE, 0xC8, 0xA0},
+                        {0xC8, 0xFF, 0xBE, 0x78},
+                        {0xC8, 0xBE, 0xFF, 0x50},
+                        {0xFF, 0xFF, 0xFF, 0xC8},
+                    };
+                    col = star_col[i & 3];
+                    col.a = 70.0f + ((i & 63) * 2);
+                }
+                Vec center;
+                center.x = spBC.x + star_pos.x;
+                center.y = spBC.y + star_pos.y;
+                center.z = spBC.z + star_pos.z;
+                project.xy(center, star_proj);
+                star_proj.z = 0.0f;
+                if (moon_proj.abs(star_proj) <= moon_threshold) {
+                    continue;
+                }
+                Vec tri[3];
+                for (int c = 0; c < 3; c++) {
+                    tri[c].x = center.x + (size * (pos[c].x - spBC.x));
+                    tri[c].y = center.y + (size * (pos[c].y - spBC.y));
+                    tri[c].z = center.z + (size * (pos[c].z - spBC.z));
+                }
+                put(tri, col);
+                if (draw_mirrored) {
+                    center.y = spBC.y - star_pos.y;
+                    for (int c = 0; c < 3; c++) {
+                        tri[c].y = center.y + (size * (pos[c].y - spBC.y));
+                    }
+                    put(tri, col);
+                }
+            }
+            if (used != 0) {
+                fx.draw(starCorners, used, j2dnative::Primitive::triangles);
+            }
+        }
+        return;
+#else
 
         KyrStarSequence sequence = {};
 #if TARGET_PC
@@ -5136,6 +6613,7 @@ void dKyr_drawStar(Mtx drawMtx, u8** tex) {
 #endif
 
         J3DShape::resetVcdVatCache();
+#endif
     }
 }
 
@@ -5180,7 +6658,7 @@ void drawCloudShadow(Mtx drawMtx, u8** tex) {
     f32 var_f29 = 1.0f;
 
     if (cloud_packet->mCount > 0) {
-        j3dSys.reinitGX();
+        DUSK_GX_ONLY(j3dSys.reinitGX());
         
         if (dComIfGd_getView() != NULL) {
             MTXInverse(dComIfGd_getView()->viewMtxNoTrans, camMtx);
@@ -5189,6 +6667,148 @@ void drawCloudShadow(Mtx drawMtx, u8** tex) {
             return;
         }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+        if (g_env_light.mMoyaMode < 50) {
+            // Native sheets: lerp(C1, vertex colour, TEXC), vertex alpha x
+            // TEXA, the BG fog (dKy_GxFog_set), no depth test or write.
+            dKy_ParticleColor_get_bg(&camera->view.lookat.eye, NULL, &sp48, &sp44, &sp40, &sp3C, 0.0f);
+            const f32 temp_f30 = 0.4f;
+            color_reg0.r = (sp38.r * temp_f30) + (sp44.r * (1.0f - temp_f30));
+            color_reg0.g = (sp38.g * temp_f30) + (sp44.g * (1.0f - temp_f30));
+            color_reg0.b = (sp38.b * temp_f30) + (sp44.b * (1.0f - temp_f30));
+            color_reg1.r = (0.45f * sp38.r) + (0.55f * sp44.r);
+            color_reg1.g = (0.45f * sp38.g) + (0.55f * sp44.g);
+            color_reg1.b = (0.45f * sp38.b) + (0.55f * sp44.b);
+            dnativefx::Effect fx;
+            static dusk::pica::LinearFog cloudFog;
+            mDoExt_nativeWorldFog(cloudFog);
+            fx.map(GX_TEXMAP0, (ResTIMG*)tex[0]);
+            fx.channel(true, true, color_reg0);
+            fx.color(GX_TEVREG1, color_reg1);
+            fx.texgens(1);
+            fx.stages(1);
+            fx.order(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
+            fx.colorIn(GX_TEVSTAGE0, GX_CC_C1, GX_CC_RASC, GX_CC_TEXC, GX_CC_ZERO);
+            fx.alphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_RASA, GX_CA_TEXA, GX_CA_ZERO);
+            fx.add(GX_TEVSTAGE0, true);
+            const int mode = g_env_light.mMoyaMode;
+            if (mode == 3 || mode == 4 || mode == 6 || mode == 10 || mode == 11) {
+                fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_ONE, GX_LO_COPY);
+            } else {
+                fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+            }
+            fx.alphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
+            fx.zmode(false, GX_LEQUAL, false);
+            fx.cull(GX_CULL_NONE);
+            fx.withFog(&cloudFog);
+            fx.position(drawMtx);
+            MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(rot));
+            MTXConcat(camMtx, rotMtx, camMtx);
+            rot -= 0.45f * dusk::game_clock::original_frames();
+            if (rot < 0.0f) {
+                rot = 719.0f;
+            }
+            if (mode == 7 || mode == 8 || mode == 10 || mode == 11) {
+                var_f29 = g_env_light.field_0xebc;
+            }
+            KyrNativeQuads sheets(fx);
+            static const Vec noOffset = {0.0f, 0.0f, 0.0f};
+            for (int i = 0; i < cloud_packet->mCount; i++) {
+                const CLOUD_EFF& eff = cloud_packet->mCloudEff[i];
+                if (eff.mAlpha <= 0.01f) {
+                    continue;
+                }
+                color_reg0.a = 255.0f * (eff.mAlpha * var_f29);
+                sp5C.x = eff.mBasePos.x + eff.mPosition.x;
+                sp5C.y = eff.mBasePos.y + eff.mPosition.y;
+                sp5C.z = eff.mBasePos.z + eff.mPosition.z;
+                const f32 size = eff.mSize;
+                static const f32 corner[4][2] = {{-1, 1}, {1, 1}, {1, -1}, {-1, -1}};
+                cXyz pos[4];
+                for (int k = 0; k < 4; k++) {
+                    sp74.x = corner[k][0] * size;
+                    sp74.y = corner[k][1] * size;
+                    sp74.z = 0.0f;
+                    cMtx_multVec(camMtx, &sp74, &sp68);
+                    pos[k].x = sp5C.x + sp68.x;
+                    pos[k].y = sp5C.y + sp68.y;
+                    pos[k].z = sp5C.z + sp68.z;
+                }
+                sheets.add(pos, color_reg0, noOffset);
+            }
+            return;
+        }
+        {
+            // Native moya mode >= 50: the frame snapshot projected from the
+            // window camera (TEXMTX0 from the position), times C0 plus C1,
+            // its alpha times the cloud image's alpha (A0 per sheet); no fog
+            // (reinitGX), no alpha test, no depth.
+            color_reg0.r = 0xFF;
+            color_reg0.g = 0xFF;
+            color_reg0.b = 0x73;
+            color_reg1.r = 0x50;
+            color_reg1.g = 0x32;
+            color_reg1.b = 0;
+            color_reg1.a = 0xFF;
+            ResTIMG* fb_timg = mDoGph_gInf_c::getFrameBufferTimg();
+            dDlst_window_c* window = dComIfGp_getWindow(0);
+            camera_process_class* window_cam = dComIfGp_getCamera(window->getCameraID());
+            f32 scale = 0.49f;
+            C_MTXLightPerspective(sp120, window_cam->view.fovy, window_cam->view.aspect, scale, -scale, 0.5f, 0.5f);
+            #if WIDESCREEN_SUPPORT
+            mDoGph_gInf_c::setWideZoomLightProjection(sp120);
+            #endif
+            cMtx_concat(sp120, j3dSys.getViewMtx(), spF0);
+            rot += 2.0f * dusk::game_clock::original_frames();
+            MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(rot));
+            MTXConcat(camMtx, rotMtx, camMtx);
+            dnativefx::Effect fx;
+            fx.map(GX_TEXMAP0, fb_timg);
+            fx.map(GX_TEXMAP1, (ResTIMG*)tex[0]);
+            fx.channel(false, false, color_reg0);
+            fx.texgens(2);
+            fx.program.generators[0] = {0, 0, spF0};  // GX_TG_MTX3x4, GX_TG_POS, GX_TEXMTX0
+            fx.stages(2);
+            fx.order(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
+            fx.colorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_TEXC, GX_CC_C0, GX_CC_C1);
+            fx.alphaIn(GX_TEVSTAGE0, GX_CA_TEXA, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO);
+            fx.add(GX_TEVSTAGE0, true);
+            fx.order(GX_TEVSTAGE1, GX_TEXCOORD1, GX_TEXMAP1, GX_COLOR0A0);
+            fx.colorIn(GX_TEVSTAGE1, GX_CC_CPREV, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO);
+            fx.alphaIn(GX_TEVSTAGE1, GX_CA_ZERO, GX_CA_A0, GX_CA_TEXA, GX_CA_ZERO);
+            fx.add(GX_TEVSTAGE1, false);
+            fx.color(GX_TEVREG1, color_reg1);
+            fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_COPY);
+            fx.alphaCompare(GX_ALWAYS, 0, GX_AOP_OR, GX_ALWAYS, 0);
+            fx.zmode(false, GX_LEQUAL, false);
+            fx.cull(GX_CULL_NONE);
+            fx.position(drawMtx);
+            static const f32 corner[4][2] = {{-1, 1}, {1, 1}, {1, -1}, {-1, -1}};
+            for (int i = 0; i < cloud_packet->mCount; i++) {
+                const CLOUD_EFF& eff = cloud_packet->mCloudEff[i];
+                if (eff.mAlpha <= 0.01f) {
+                    continue;
+                }
+                color_reg0.a = 255.0f * (eff.mAlpha * var_f29);
+                fx.color(GX_TEVREG0, color_reg0);
+                sp5C.x = eff.mBasePos.x + eff.mPosition.x;
+                sp5C.y = eff.mBasePos.y + eff.mPosition.y;
+                sp5C.z = eff.mBasePos.z + eff.mPosition.z;
+                cXyz pos[4];
+                for (int k = 0; k < 4; k++) {
+                    sp74.x = corner[k][0] * eff.mSize;
+                    sp74.y = corner[k][1] * eff.mSize;
+                    sp74.z = 0.0f;
+                    cMtx_multVec(camMtx, &sp74, &sp68);
+                    pos[k].x = sp5C.x + sp68.x;
+                    pos[k].y = sp5C.y + sp68.y;
+                    pos[k].z = sp5C.z + sp68.z;
+                }
+                fx.quad(pos, 0, 0, 0xFF, 0xFF);
+            }
+            return;
+        }
+#else
         GXSetClipMode(GX_CLIP_DISABLE);
 
 #if TARGET_PC
@@ -5427,16 +7047,285 @@ void drawCloudShadow(Mtx drawMtx, u8** tex) {
 #endif
         GXSetClipMode(GX_CLIP_ENABLE);
         J3DShape::resetVcdVatCache();
+#endif
     }
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "d/d_native_pica_view.h"
+#include "../../platforms/3ds/native/sky.hpp"
+// Native New 3DS: the clouds of drawVrkumo. The loop of the original asks the stage's name and the
+// viewport, and a cloud's direction and colours, again in each of the three layers; and it makes the
+// corners of all hundred clouds around the camera, with twelve sines and cosines and up to four
+// projections a quad, to find that most of them lie outside the picture. Here what a picture or a
+// cloud shares is worked out once, and a quad that can only lie outside is left before that. The
+// quads are the original's, bit for bit and in its order.
+extern "C" void sincosf(float, float*, float*);  // newlib's: the bits of its sinf and cosf, for one call
+namespace {
+// What shows lies in a cone around the view's direction. A corner `turn` away from that direction
+// about the world's Y axis and at the elevation e has the cosine cos(e) level cos(turn) + sin(e) tilt
+// to it, and does not show when that is less than `rim`, the cosine at the picture's corners.
+struct KyrCloudCone {
+    f32 rim, level, tilt;
+    f32 lift;      // of all corners from the sphere around the eye, in its radiuses
+    f32 reach[2];  // no corner turned further shows: [0] over the horizon, [1] under it
+
+    void set(f32 i_rim, f32 i_level, f32 i_tilt, f32 i_lift) {
+        rim = i_rim * (i_rim > 0.0f ? 1.0f - fabsf(i_lift) : 1.0f + fabsf(i_lift));
+        level = i_level;
+        tilt = i_tilt;
+        lift = i_lift;
+        for (int i = 0; i < 2; i++) {
+            const f32 most = i == 0 ? tilt : -tilt;
+            const f32 cosine = rim - lift * tilt - (most > 0.0f ? most : 0.0f);
+            reach[i] = cosine <= 0.0f ? 2.0f * M_PI : cosine >= level ? 0.0f : acosf(cosine / level);
+        }
+    }
+    // Whether a corner may show that is up to `wide` nearer than `turn`.
+    bool holds(f32 turn, f32 wide, bool over, bool under) const {
+        return (over && turn - wide <= reach[0]) || (under && turn - wide <= reach[1]);
+    }
+    bool holds(f32 turn, f32 wide, f32 sine, f32 cosine) const {
+        const f32 rest = turn > wide ? (turn - wide) * (turn - wide) : 0.0f;
+        const f32 most = 1.0f - rest * (0.5f - rest * (1.0f / 24.0f));  // no less than the cosine
+        return cosine * level * most + (sine + lift) * tilt >= rim;
+    }
+};
+struct KyrCloudView {
+    static constexpr f32 radius = 100000.0f;
+    const cXyz eye;
+    const Mtx44& m;  // the projection times the view
+    const bool cull;
+    f32 xSize, xOffset, ySize, yOffset;  // the part of the screen mDoLib_project maps onto
+    f32 yaw;
+    KyrCloudCone cone, mirrored;  // of the clouds and of those the water mirrors, at -y
+
+    KyrCloudView(const view_class& view, const view_port_class& port, const cXyz& i_eye)
+        : eye(i_eye), m(view.projViewMtx), cull(view.fovy > 40.0f) {
+        if (port.x_orig != 0.0f) {
+            xOffset = (0.5f * ((2.0f * port.x_orig) + port.width)) - (int)(FB_WIDTH / 2);
+            xSize = FB_WIDTH;
+        } else {
+            xOffset = mDoGph_gInf_c::getMinXF();
+            xSize = mDoGph_gInf_c::getWidthF();
+        }
+        if (port.y_orig != 0.0f) {
+            yOffset = (0.5f * ((2.0f * port.y_orig) + port.height)) - (int)(FB_HEIGHT / 2);
+            ySize = FB_HEIGHT;
+        } else {
+            yOffset = port.y_orig;
+            ySize = port.height;
+        }
+
+        // The cone through the corners of the picture and the 100 pixels around it, a little wider
+        // for all the rounding. None (-2: all directions) for another projection than the game's or
+        // a view that does not stand at the eye.
+        const Mtx44& p = view.projMtx;
+        bool plain = p[0][1] == 0.0f && p[0][2] == 0.0f && p[0][3] == 0.0f && p[1][0] == 0.0f && p[1][2] == 0.0f &&
+                     p[1][3] == 0.0f && p[3][0] == 0.0f && p[3][1] == 0.0f && p[3][2] == -1.0f && p[3][3] == 0.0f;
+        for (int i = 0; i < 4; i++) {
+            plain = plain && (i == 2 || fabsf(m[i][0] * eye.x + m[i][1] * eye.y + m[i][2] * eye.z + m[i][3]) < 300.0f);
+        }
+        const f32 x = edge(xSize, xOffset, FB_WIDTH) / p[0][0], y = edge(ySize, yOffset, 458.0f) / p[1][1];
+        const f32 rim = plain ? 1.0f / sqrtf(1.0f + x * x + y * y) - 0.02f : -2.0f;
+        yaw = atan2f(m[3][0], m[3][2]);
+        const f32 level = sqrtf(m[3][0] * m[3][0] + m[3][2] * m[3][2]);
+        cone.set(rim, level, m[3][1], 0.0f);
+        mirrored.set(rim, level, m[3][1], -2.0f * eye.y / radius);
+    }
+    // The furthest edge of the picture and the 100 pixels around it, from its middle, in halves of it.
+    static f32 edge(f32 size, f32 offset, f32 last) {
+        const f32 from = fabsf((-100.0f - offset) / size - 0.5f), to = fabsf((last + 100.0f - offset) / size - 0.5f);
+        return 2.0f * (from > to ? from : to);
+    }
+    f32 turn(f32 azimuth) const {
+        const f32 away = fabsf(azimuth - yaw);
+        return away > (f32)M_PI ? fabsf(2.0f * (f32)M_PI - away) : away;
+    }
+    // mDoLib_project, and the limits of drawVrkumo for a corner of a quad that is drawn.
+    bool shows(const std::array<f32, 3>& at) const {
+        const f32 x = m[0][3] + ((m[0][2] * at[2]) + ((m[0][0] * at[0]) + (m[0][1] * at[1])));
+        const f32 y = m[1][3] + ((m[1][2] * at[2]) + ((m[1][0] * at[0]) + (m[1][1] * at[1])));
+        const f32 w = (at[0] * m[3][0]) + (at[1] * m[3][1]) + (at[2] * m[3][2]) + m[3][3];
+        const f32 scale = w <= 0.0f ? 500000.0f : 0.5f / w;
+        const f32 px = ((0.5f + (x * scale)) * xSize) + xOffset;
+        const f32 py = ((0.5f + (y * (-scale))) * ySize) + yOffset;
+        return px > -100.0f && px < (FB_WIDTH + 100.0f) && py > -100.0f && py < (458.0f + 100.0f);
+    }
+    bool shows(const std::array<std::array<f32, 3>, 4>& corners) const {
+        return !cull || shows(corners[0]) || shows(corners[1]) || shows(corners[2]) || shows(corners[3]);
+    }
+};
+struct KyrCloud {
+    f32 alpha, falloff, height, azimuth, elevation;
+    f32 up[3], across[3];  // the layers' places beside each other, in sizes of the cloud
+    GXColor color;
+    int index;
+};
+}  // namespace
+
+[[gnu::noinline]] static void kyrDrawClouds(int pass, Mtx drawMtx, const cXyz& eye, f32& phase) {
+    const dKankyo_vrkumo_Packet& packet = *g_env_light.mpVrkumoPacket;
+    const GXColorS10 &top = g_env_light.vrbox_kumo_top_col, &bottom = g_env_light.vrbox_kumo_bottom_col;
+    const KyrCloudView view(*dComIfGd_getView(), *dComIfGd_getViewport(), eye);
+    const char* const stage = dComIfGp_getStartStageName();
+    f32 size = 0.6f, cloudySize = 0.84f;
+    if (dKy_darkworld_check()) {
+        size = 0.8f;
+        cloudySize = 0.8f;
+    }
+    if (strcmp(stage, "D_MN07A") == 0) {
+        cloudySize = 0.65f;
+    }
+    size += g_env_light.mVrkumoStrength * (cloudySize - size);
+    const bool mirrored = strcmp(stage, "F_SP127") == 0 || strcmp(stage, "D_MN07") == 0 || strcmp(stage, "D_MN08") == 0 ||
+                          strcmp(stage, "D_MN07A") == 0 ||
+                          (strcmp(stage, "F_SP103") == 0 && dComIfGp_roomControl_getStayNo() == 0);
+
+    f32 sizes[16], steps[16];
+    const f32 frames = dusk::game_clock::original_frames();
+    for (int n = 0; n < 16; n++) {
+        const f32 share = n / 16.0f;
+        sizes[n] = (1.0f - (share * share * share)) * size;
+        steps[n] = 1.5f * share * frames;
+    }
+
+    KyrCloud clouds[100];
+    int count = 0;
+    for (int k = 0; k < 100; k++) {
+        const VRKUMO_EFF& effect = packet.mVrkumoEff[k];
+        if (effect.mAlpha <= 0.0000000001f) {
+            continue;
+        }
+        KyrCloud& cloud = clouds[count++];
+        cloud.index = k;
+        cloud.alpha = effect.mAlpha;
+        cloud.falloff = effect.mDistFalloff;
+        cloud.height = effect.mHeight;
+        const cXyz& at = effect.mPosition;
+        cloud.azimuth = atan2f(at.x, at.z);
+        cloud.elevation = atan2f(at.y, JMAFastSqrt((at.x * at.x) + (at.z * at.z)));
+        const f32 low = 0.2f + (0.2f * (k / 100.0f)), high = 0.55f + (0.3f * (k / 100.0f));
+        static const s8 places[4][4] = {{1, 2, 2, 1}, {-1, 1, -2, 2}, {2, -1, 1, -2}, {-2, 2, -1, 1}};
+        const f32 place[5] = {-high, -low, 0.0f, low, high};
+        cloud.up[0] = cloud.across[0] = 0.0f;
+        for (int j = 0; j < 2; j++) {
+            cloud.up[j + 1] = place[places[k & 3][2 * j] + 2];
+            cloud.across[j + 1] = place[places[k & 3][2 * j + 1] + 2];
+        }
+        const f32 far = 1.0f - effect.mDistFalloff;
+        cloud.color.r = (f32)top.r + (far * ((f32)bottom.r - (f32)top.r));
+        cloud.color.g = (f32)top.g + (far * ((f32)bottom.g - (f32)top.g));
+        cloud.color.b = (f32)top.b + (far * ((f32)bottom.b - (f32)top.b));
+        cloud.color.a = 255.0f * effect.mAlpha;
+    }
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    dusk::pica::profile::weatherTimes.made += count;
+#endif
+
+    for (; pass < 2; pass++) {
+        for (int j = 0; j < 3; j++) {
+            if (!dusk::pica::sky::begin(j, pass == 0, drawMtx)) {
+                dusk::pica::game::leftOut("cloud layer");
+                continue;
+            }
+            for (const KyrCloud *cloud = clouds, *end = clouds + count; cloud != end; cloud++) {
+                if (pass == 0 && cloud->alpha < 0.45f) {
+                    continue;
+                }
+                const int turn = (j + cloud->index) & 15;
+                const f32 wave = cM_fsin(j + (0.0001f * phase)) * cloud->falloff;
+                phase += steps[turn];
+                if (cloud->alpha <= 0.000001f) {
+                    continue;
+                }
+                f32 width = sizes[turn] * cloud->falloff;
+                width += 0.05f * width * wave;
+                const f32 height = width + (width * cloud->height);
+                const f32 azimuth = cloud->azimuth + (width * cloud->across[j]);
+                const f32 below = cloud->elevation + (width * cloud->up[j]);
+                f32 rise = below / 1.9f;
+                if (rise > 1.0f) {
+                    rise = 1.0f;
+                }
+                rise *= rise * rise;
+                const f32 wideAbove = 0.6f * width * (1.0f + (16.0f * rise));
+                const f32 wideBelow = 0.6f * width * (1.0f + (2.0f * rise));
+                f32 above = below + 0.9f * height * (1.0f + (-4.0f * rise));
+                if (above > 1.21f) {
+                    above = 1.21f;
+                }
+
+                bool shown = true, mirror = mirrored;
+                const bool cull = view.cull && fabsf(below) < 1.57f && above > -1.57f;
+                const f32 away = view.turn(azimuth), wide[2] = {fabsf(wideAbove), fabsf(wideBelow)};
+                if (cull) {
+                    const f32 widest = wide[0] > wide[1] ? wide[0] : wide[1];
+                    const bool over = above >= 0.0f || below >= 0.0f, under = above < 0.0f || below < 0.0f;
+                    shown = view.cone.holds(away, widest, over, under);
+                    mirror = mirror && view.mirrored.holds(away, widest, under, over);
+                    if (!shown && !mirror) {
+                        continue;
+                    }
+                }
+                f32 sinAbove, cosAbove, sinBelow, cosBelow;
+                sincosf(above, &sinAbove, &cosAbove);
+                sincosf(below, &sinBelow, &cosBelow);
+                if (cull) {
+                    shown = shown && (view.cone.holds(away, wide[0], sinAbove, cosAbove) ||
+                                      view.cone.holds(away, wide[1], sinBelow, cosBelow));
+                    mirror = mirror && (view.mirrored.holds(away, wide[0], -sinAbove, cosAbove) ||
+                                        view.mirrored.holds(away, wide[1], -sinBelow, cosBelow));
+                    if (!shown && !mirror) {
+                        continue;
+                    }
+                }
+                const f32 turns[4] = {azimuth + wideAbove, azimuth - wideAbove, azimuth - wideBelow, azimuth + wideBelow};
+                std::array<std::array<f32, 3>, 4> corners;
+                for (int i = 0; i < 4; i++) {
+                    const f32 up = i < 2 ? sinAbove : sinBelow, out = i < 2 ? cosAbove : cosBelow;
+                    f32 sine, cosine;
+                    sincosf(turns[i], &sine, &cosine);
+                    corners[i] = {(out * sine * view.radius) + view.eye.x, (up * view.radius) + view.eye.y,
+                                  (out * cosine * view.radius) + view.eye.z};
+                }
+
+                std::array<u8, 4> color = {u8(bottom.r), u8(bottom.g), u8(bottom.b), 1};
+                if (pass != 0) {
+                    color = {cloud->color.r, cloud->color.g, cloud->color.b, cloud->color.a};
+                    if (j != 0) {
+                        const f32 shade = j == 1 ? 0.8f : 0.92f;
+                        color = {u8(color[0] * shade), u8(color[1] * shade), u8(color[2] * shade), color[3]};
+                    }
+                }
+                if (shown && view.shows(corners) && !dusk::pica::sky::append(corners, color)) {
+                    dusk::pica::game::leftOut("cloud quad");
+                }
+                if (mirror) {
+                    for (auto& corner : corners) {
+                        corner[1] = -corner[1];
+                    }
+                    if (view.shows(corners) && !dusk::pica::sky::append(corners, color)) {
+                        dusk::pica::game::leftOut("cloud quad");
+                    }
+                }
+            }
+            if (!dusk::pica::sky::end()) {
+                dusk::pica::game::leftOut("cloud submission");
+            }
+        }
+    }
+}
+#endif
 void drawVrkumo(Mtx drawMtx, GXColor& color, u8** tex) {
+    static f32 howa_loop_cnt = 0.0f;
     dKankyo_sun_Packet* sun_packet = g_env_light.mpSunPacket;
     dScnKy_env_light_c* envlight = dKy_getEnvlight();
     dKankyo_vrkumo_Packet* vrkumo_packet = g_env_light.mpVrkumoPacket;
     camera_class* camera = (camera_class*)dComIfGp_getCamera(0);
     camera_process_class* camera2 = (camera_process_class*)dComIfGp_getCamera(0);
 
+#if !defined(DUSK_PICA_GAME_DRAW)
     Mtx camMtx;
     Mtx rotMtx;
 
@@ -5444,6 +7333,7 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** tex) {
     static CachedTexObjs<3> texobj;
 #else
     TGXTexObj texobj;
+#endif
 #endif
     cXyz proj;
 
@@ -5488,6 +7378,7 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** tex) {
     int sp88;
     int sp84;
     int sp80 = 0;
+#if !defined(DUSK_PICA_GAME_DRAW)
     GXColor color_reg1;
 #if defined(DUSK_TARGET_3DS)
     // The original never sets its alpha before the first GXSetTevColor below,
@@ -5497,6 +7388,7 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** tex) {
     color_reg1.a = 0;
 #endif
 
+#endif
     int j, k;
 
     if (camera2 != NULL) {
@@ -5504,14 +7396,18 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** tex) {
     }
 
     if (dComIfGd_getView() != NULL) {
+#if !defined(DUSK_PICA_GAME_DRAW)
         MTXInverse(dComIfGd_getView()->viewMtxNoTrans, camMtx);
+#endif
     } else {
         OS_REPORT("\ndrawCloud ikinasi return!!");
         return;
     }
 
+#if !defined(DUSK_PICA_GAME_DRAW)
     rot = cAngle::s2d(fopCamM_GetBank(camera));
 
+#endif
     sp88 = 0;
     spCC = 100000.0f;
 
@@ -5547,7 +7443,27 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** tex) {
         }
     }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Queued when the second core takes the pass (sky::drawQueued).
+    bool queuedPass = false;
+    if (!beginNativeWorldPass(&queuedPass)) {
+        dusk::pica::game::leftOut("sky camera");
+        return;
+    }
+    auto submitCloud=[&](const cXyz* pos, bool reflected) {
+        std::array<std::array<float,3>,4> corners;
+        for (unsigned i=0;i<4;++i)
+            corners[i]={pos[i].x,reflected ? -pos[i].y : pos[i].y,pos[i].z};
+        if (!dusk::pica::sky::append(corners,{color.r,color.g,color.b,color.a}))
+            dusk::pica::game::leftOut("cloud quad");
+    };
+    if (!kyrFormerWeather()) {
+        kyrDrawClouds(pass, drawMtx, camera->view.lookat.eye, howa_loop_cnt);
+        pass = 2;
+    }
+#endif
     for (; pass < 2; pass++) {
+#if !defined(DUSK_PICA_GAME_DRAW)
         if (pass == 0) {
             GXSetColorUpdate(GX_DISABLE);
             GXSetClipMode(GX_CLIP_DISABLE);
@@ -5555,11 +7471,18 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** tex) {
             GXSetClipMode(GX_CLIP_ENABLE);
         }
 
+#endif
         for (j = 0; j < 3; j++) {
             color.r = g_env_light.vrbox_kumo_bottom_col.r;
             color.g = g_env_light.vrbox_kumo_bottom_col.g;
             color.b = g_env_light.vrbox_kumo_bottom_col.b;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+            if (!dusk::pica::sky::begin(j,pass==0,drawMtx)) {
+                dusk::pica::game::leftOut("cloud layer");
+                continue;
+            }
+#else
             color_reg1.r = 0;
             color_reg1.g = 0;
             color_reg1.b = 0;
@@ -5615,6 +7538,7 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** tex) {
             GXLoadPosMtxImm(drawMtx, GX_PNMTX0);
             GXSetCurrentMtx(GX_PNMTX0);
 
+#endif
             for (k = 0; k < 100; k++) {
                 cXyz pos[4];
 
@@ -5627,8 +7551,6 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** tex) {
                     f32 sp58 = ((j + k) & 15) / 16.0f;
                     f32 sp54 = 1.0f - (sp58 * sp58 * sp58);
                     f32 sp50;
-
-                    static f32 howa_loop_cnt = 0.0f;
 
 #if DEBUG
                     spAC = g_kankyoHIO.navy.cloud_sunny_size;
@@ -5837,6 +7759,9 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** tex) {
                         }
 
                         if (sp84 == 0) {
+#if defined(DUSK_PICA_GAME_DRAW)
+                            submitCloud(pos,false);
+#else
                             GXBegin(GX_QUADS, GX_VTXFMT0, 4);
                             GXPosition3f32(pos[0].x, pos[0].y, pos[0].z);
                             KYR_3DS(GXColor4u8(color.r, color.g, color.b, color.a));
@@ -5851,6 +7776,7 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** tex) {
                             KYR_3DS(GXColor4u8(color.r, color.g, color.b, color.a));
                             GXTexCoord2s16(0, 0xFF);
                             GXEnd();
+#endif
                         }
 
                         if (strcmp(dComIfGp_getStartStageName(), "F_SP127") == 0 ||
@@ -5891,6 +7817,9 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** tex) {
                             }
 
                             if (sp84 == 0) {
+#if defined(DUSK_PICA_GAME_DRAW)
+                                submitCloud(pos,true);
+#else
                                 GXBegin(GX_QUADS, GX_VTXFMT0, 4);
 
                                 y_pos = -pos[0].y;
@@ -5913,23 +7842,33 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** tex) {
                                 KYR_3DS(GXColor4u8(color.r, color.g, color.b, color.a));
                                 GXTexCoord2s16(0, 0xFF);
                                 GXEnd();
+#endif
                             }
                         }
                     }
                 }
             }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+            if (!dusk::pica::sky::end()) dusk::pica::game::leftOut("cloud submission");
+#endif
             sp88 = 1;
         }
 
+#if !defined(DUSK_PICA_GAME_DRAW)
         if (pass == 0) {
             GXSetColorUpdate(GX_ENABLE);
         }
+#endif
     }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    endNativeWorldPass(queuedPass);
+#else
     GXSetClipMode(GX_CLIP_ENABLE);
     dKy_GxFog_set();
     J3DShape::resetVcdVatCache();
+#endif
 }
 
 void dKyr_thunder_init() {
@@ -6242,7 +8181,7 @@ void dKyr_odour_draw(Mtx drawMtx, u8** tex) {
     Mtx spF0;
     cXyz sp70;
 
-    j3dSys.reinitGX();
+    DUSK_GX_ONLY(j3dSys.reinitGX());
 
     if (dComIfGd_getView() != NULL) {
         MTXInverse(dComIfGd_getView()->viewMtxNoTrans, camMtx);
@@ -6255,7 +8194,7 @@ void dKyr_odour_draw(Mtx drawMtx, u8** tex) {
         return;
     }
 
-    GXSetClipMode(GX_CLIP_DISABLE);
+    DUSK_GX_ONLY(GXSetClipMode(GX_CLIP_DISABLE));
 
     GXColor color_reg0;
     GXColor color_reg1;
@@ -6318,6 +8257,84 @@ void dKyr_odour_draw(Mtx drawMtx, u8** tex) {
         break;
     }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    {
+        // Native: the frame snapshot projected from the window camera
+        // (TEXMTX0 from the position) times the vertex colour plus C1, its
+        // alpha times the scent image's alpha and the vertex alpha; no fog
+        // (reinitGX), no alpha test, depth test without update.
+        ResTIMG* fb_timg = mDoGph_gInf_c::getFrameBufferTimg();
+        dDlst_window_c* window = dComIfGp_getWindow(0);
+        camera_process_class* window_cam = dComIfGp_getCamera(window->getCameraID());
+        f32 scale = 0.49f;
+        C_MTXLightPerspective(sp120, window_cam->view.fovy, window_cam->view.aspect, scale, -scale, 0.5f, 0.5f);
+        cMtx_concat(sp120, j3dSys.getViewMtx(), spF0);
+        rot += 2.0f * dusk::game_clock::original_frames();
+        MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(rot));
+        MTXConcat(camMtx, rotMtx, camMtx);
+        dnativefx::Effect fx;
+        fx.map(GX_TEXMAP0, fb_timg);
+        fx.map(GX_TEXMAP1, (ResTIMG*)tex[0]);
+        fx.channel(true, true, color_reg0);
+        fx.color(GX_TEVREG1, color_reg1);
+        fx.texgens(2);
+        fx.program.generators[0] = {0, 0, spF0};  // GX_TG_MTX3x4, GX_TG_POS, GX_TEXMTX0
+        fx.stages(2);
+        fx.order(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
+        fx.colorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_TEXC, GX_CC_RASC, GX_CC_C1);
+        fx.alphaIn(GX_TEVSTAGE0, GX_CA_TEXA, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO);
+        fx.add(GX_TEVSTAGE0, true);
+        fx.order(GX_TEVSTAGE1, GX_TEXCOORD1, GX_TEXMAP1, GX_COLOR0A0);
+        fx.colorIn(GX_TEVSTAGE1, GX_CC_CPREV, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO);
+        fx.alphaIn(GX_TEVSTAGE1, GX_CA_ZERO, GX_CA_RASA, GX_CA_TEXA, GX_CA_ZERO);
+        fx.add(GX_TEVSTAGE1, false);
+        fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_COPY);
+        fx.alphaCompare(GX_ALWAYS, 0, GX_AOP_OR, GX_ALWAYS, 0);
+        fx.zmode(true, GX_LEQUAL, false);
+        fx.cull(GX_CULL_NONE);
+        fx.position(drawMtx);
+        KyrNativeQuads quads(fx);
+        static const Vec noOffset = {0.0f, 0.0f, 0.0f};
+        static const f32 corner[4][2] = {{-1, 1}, {1, 1}, {1, -1}, {-1, -1}};
+        for (int i = 0; i < 2000; i++) {
+            EF_ODOUR_EFF* effect = &odour_packet->mOdourEff[i];
+            if (effect->mStatus == 0 || effect->mStatus == 1 || effect->mStatus == 11) {
+                continue;
+            }
+            const f32 size = effect->field_0x2c;
+            const cXyz sp4C = effect->mBasePos + effect->mPosition;
+            f32 var_f31 = camera->view.lookat.eye.abs(sp4C);
+            if (var_f31 < 250.0f) {
+                if (var_f31 < 150.0f) {
+                    var_f31 = 0.0f;
+                } else {
+                    var_f31 = (var_f31 - 150.0f) / 150.0f;
+                    if (var_f31 < 0.0f) {
+                        var_f31 = 0.0f;
+                    } else if (var_f31 > 1.0f) {
+                        var_f31 = 1.0f;
+                    }
+                }
+            } else {
+                var_f31 = 1.0f;
+            }
+            const f32 temp_f29 = var_f31 * (effect->field_0x28 * (effect->field_0x24 * (envlight->senses_effect_strength * envlight->senses_effect_strength * envlight->senses_effect_strength)));
+            if (temp_f29 <= 0.000001f) {
+                continue;
+            }
+            color_reg0.a = 255.0f * temp_f29;
+            cXyz pos[4];
+            for (int k = 0; k < 4; k++) {
+                Vec sp64 = {corner[k][0] * size, corner[k][1] * size, 0.0f}, sp58;
+                cMtx_multVec(camMtx, &sp64, &sp58);
+                pos[k].x = sp4C.x + sp58.x;
+                pos[k].y = sp4C.y + sp58.y;
+                pos[k].z = sp4C.z + sp58.z;
+            }
+            quads.add(pos, color_reg0, noOffset);
+        }
+    }
+#else
 #if TARGET_PC
     static CachedTexObjs<1> texobj;
     TGXTexObj fb_texobj;
@@ -6474,6 +8491,7 @@ void dKyr_odour_draw(Mtx drawMtx, u8** tex) {
 
     GXSetClipMode(GX_CLIP_ENABLE);
     J3DShape::resetVcdVatCache();
+#endif
 }
 
 void dKyr_mud_init() {
@@ -6657,7 +8675,7 @@ void dKyr_mud_draw(Mtx drawMtx, u8** tex) {
     dKankyo_sunlenz_Packet* lenz_packet = g_env_light.mpSunLenzPacket;
 
     if (mud_packet->mEffectNum != 0) {
-        j3dSys.reinitGX();
+        DUSK_GX_ONLY(j3dSys.reinitGX());
         f32 var_f31 = 255.0f;
 
         if (g_env_light.field_0x1300 != -1) {
@@ -6729,6 +8747,52 @@ void dKyr_mud_draw(Mtx drawMtx, u8** tex) {
         }
     
         if (g_env_light.camera_water_in_status == 0) {
+#if defined(DUSK_PICA_GAME_DRAW)
+            {
+                // Native: lerp(C1, vertex colour, TEXC), vertex alpha x TEXA,
+                // no fog (reinitGX), depth test without update.
+                dnativefx::Effect fx;
+                fx.map(GX_TEXMAP0, (ResTIMG*)tex[0]);
+                fx.channel(true, true, color_reg0);
+                fx.color(GX_TEVREG1, color_reg1);
+                fx.texgens(1);
+                fx.stages(1);
+                fx.order(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
+                fx.colorIn(GX_TEVSTAGE0, GX_CC_C1, GX_CC_RASC, GX_CC_TEXC, GX_CC_ZERO);
+                fx.alphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_RASA, GX_CA_TEXA, GX_CA_ZERO);
+                fx.add(GX_TEVSTAGE0, true);
+                fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+                fx.alphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
+                fx.zmode(true, GX_LEQUAL, false);
+                fx.cull(GX_CULL_NONE);
+                fx.position(drawMtx);
+                MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(rot));
+                MTXConcat(camMtx, rotMtx, camMtx);
+                KyrNativeQuads quads(fx);
+                static const Vec noOffset = {0.0f, 0.0f, 0.0f};
+                for (int j = 0; j < mud_packet->mEffectNum; ++j) {
+                    color_reg0.a = mud_packet->mEffect[j].field_0x38 * var_f31;
+                    if (color_reg0.a == 0) continue;
+                    sp70.x = mud_packet->mEffect[j].mBasePos.x + mud_packet->mEffect[j].mPosition.x;
+                    sp70.y = mud_packet->mEffect[j].mBasePos.y + mud_packet->mEffect[j].mPosition.y;
+                    sp70.z = mud_packet->mEffect[j].mBasePos.z + mud_packet->mEffect[j].mPosition.z;
+                    f32 sp30 = 1.0f;
+                    f32 temp_f26 = 45.0f * (12.0f * sp30 * mud_packet->mEffect[j].field_0x3c);
+                    temp_f26 *= 0.25f;
+                    f32 temp_f30 = temp_f26;
+                    f32 temp_f28 = mud_packet->mEffect[j].field_0x3c * cM_fsin(mud_packet->mEffect[j].field_0x28 * (5.0f * mud_packet->mEffect[j].field_0x3c));
+                    f32 temp_f27 = mud_packet->mEffect[j].field_0x3c * cM_fcos(mud_packet->mEffect[j].field_0x2c * (5.0f * mud_packet->mEffect[j].field_0x3c));
+                    const f32 dx[4] = {temp_f30 - temp_f27, -temp_f30 - temp_f27, -temp_f30 - temp_f27, temp_f30 - temp_f27};
+                    const f32 dz[4] = {temp_f30 - temp_f28, temp_f30 - temp_f28, -temp_f30 - temp_f28, -temp_f30 - temp_f28};
+                    for (int k = 0; k < 4; k++) {
+                        pos[k].x = sp70.x + dx[k];
+                        pos[k].y = sp70.y + 0.0f;
+                        pos[k].z = sp70.z + dz[k];
+                    }
+                    quads.add(pos, color_reg0, noOffset);
+                }
+            }
+#else
             for (int i = 0; i < 1; i++) {
 #if TARGET_PC
                 static CachedTexObjs<1> texobj_cache;
@@ -6858,6 +8922,7 @@ void dKyr_mud_draw(Mtx drawMtx, u8** tex) {
 
             GXSetClipMode(GX_CLIP_ENABLE);
             J3DShape::resetVcdVatCache();
+#endif
         }
     }
 }
@@ -6887,6 +8952,28 @@ void dKyr_evil_move() {
     for (int i = 0; i < evil_packet->mEffectNum; i++) {}
 }
 
+#if defined(DUSK_PICA_GAME_DRAW) && defined(__3DS__)
+// The dark mist's particles prepared on core 3 (side_job.hpp).
+// 0 off (the passes run here), 1 verify (the passes run here and are
+// compared with core 3's records: diagnostic A/B), 2 replay (the draws take
+// core 3's records: every build unless mist-job-off.txt).
+// Set at start-up (main.cpp) and by the A/Bs "mistjob" and "mistverify".
+int g_kyrEvilJobMode = 0;
+// The mode main.cpp chose (the A/B gives it back when a case ends).
+int g_kyrEvilJobBootMode = 0;
+// The two passes' turns (each draw's own `rot` before; one place each so
+// that the job reads them).
+static f32 kyrEvilRotFirst = 0.0f;
+static f32 kyrEvilRotSecond = 0.0f;
+struct KyrEvilJob;
+// The job whose second pass dKyr_evil_draw2 replays or verifies, during
+// that call only.
+static KyrEvilJob* kyrEvilSecondJob = nullptr;
+static void kyrEvilReplaySecond(KyrEvilJob& job, KyrNativeBillboards& boards);
+static void kyrEvilVerifySecond(KyrEvilJob& job, const KyrNativeBillboards& boards, const cXyz& centre, f32 size,
+                                GXColor color);
+#endif
+
 static void dKyr_evil_draw2(Mtx drawMtx, u8** tex) {
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
@@ -6894,8 +8981,11 @@ static void dKyr_evil_draw2(Mtx drawMtx, u8** tex) {
     dScnKy_env_light_c* envlight = dKy_getEnvlight();
     dKankyo_evil_Packet* evil_packet = envlight->mpEvilPacket;
     camera_class* camera = (camera_class*)dComIfGp_getCamera(0);
-
+#if defined(DUSK_PICA_GAME_DRAW) && defined(__3DS__)
+    f32& rot = kyrEvilRotSecond;
+#else
     static f32 rot = 0.0f;
+#endif
 
     Mtx camMtx;
     Mtx rotMtx;
@@ -6906,7 +8996,7 @@ static void dKyr_evil_draw2(Mtx drawMtx, u8** tex) {
     if (evil_packet != NULL) {
         DUSK_DESKTOP_ONLY(GXPushDebugGroup("dKyr_evil_draw2"));
 
-        j3dSys.reinitGX();
+        DUSK_GX_ONLY(j3dSys.reinitGX());
         if (dComIfGd_getView() != NULL) {
             MTXInverse(dComIfGd_getView()->viewMtxNoTrans, camMtx);
         } else {
@@ -6927,6 +9017,62 @@ static void dKyr_evil_draw2(Mtx drawMtx, u8** tex) {
         color_reg0.b = 0x87;
         color_reg0.a = 0xFF;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+        // Native: the reference's batched look. Outside the wolf power-up
+        // lerp(K0, 1, TEXC) x vertex colour (C0), alpha TEXA x vertex alpha
+        // (C1 = C0 x K0, see the GX branch); in it lerp(C1, vertex colour,
+        // TEXC), alpha TEXA x vertex alpha (C0 per quad, C1 fixed). No fog
+        // (reinitGX), depth test without update.
+        rot += 0.7f * dusk::game_clock::original_frames();
+        MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(rot));
+        MTXConcat(camMtx, rotMtx, camMtx);
+        const bool evilBatch2 = !daPy_py_c::checkNowWolfPowerUp();
+        dnativefx::Effect fx;
+        fx.map(GX_TEXMAP0, (ResTIMG*)tex[1]);
+        fx.channel(true, true, color_reg0);
+        fx.texgens(1);
+        fx.order(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
+        if (evilBatch2) {
+            fx.program.combiner.konst[0] = {0xFF, 0xC0, 0x17, 0xFF};
+            fx.program.combiner.konstValid |= 1;
+            fx.program.combiner.stages[0].konstColor = GX_TEV_KCSEL_K0;
+            fx.stages(2);
+            fx.colorIn(GX_TEVSTAGE0, GX_CC_KONST, GX_CC_ONE, GX_CC_TEXC, GX_CC_ZERO);
+            fx.alphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_TEXA);
+            fx.add(GX_TEVSTAGE0, true);
+            fx.order(GX_TEVSTAGE1, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+            fx.colorIn(GX_TEVSTAGE1, GX_CC_ZERO, GX_CC_CPREV, GX_CC_RASC, GX_CC_ZERO);
+            fx.alphaIn(GX_TEVSTAGE1, GX_CA_ZERO, GX_CA_APREV, GX_CA_RASA, GX_CA_ZERO);
+            fx.add(GX_TEVSTAGE1, true);
+        } else {
+            const GXColor wolfC1 = {0x1E, 0, 0, 0x28};
+            fx.color(GX_TEVREG1, wolfC1);
+            fx.stages(1);
+            fx.colorIn(GX_TEVSTAGE0, GX_CC_C1, GX_CC_RASC, GX_CC_TEXC, GX_CC_ZERO);
+            fx.alphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_TEXA, GX_CA_RASA, GX_CA_ZERO);
+            fx.add(GX_TEVSTAGE0, true);
+        }
+        fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_COPY);
+        fx.alphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
+        fx.zmode(true, GX_LEQUAL, false);
+        fx.cull(GX_CULL_NONE);
+        fx.position(drawMtx);
+        KyrNativeQuads evil2Quads(fx);
+        KyrNativeBillboards evil2Boards(fx, camMtx, 255 / 256.0f);
+        // Per picture, not per particle (each particle read the same
+        // values): the stage, the room, the wolf's power-up, the camera's
+        // field of view, and mDoLib_project's matrix (KyrScreenProjection,
+        // as dKyr_evil_draw).
+        const bool evil2NotMN08 = strcmp(dComIfGp_getStartStageName(), "D_MN08") != 0;
+        const int evil2Room = dComIfGp_roomControl_getStayNo();
+        const bool evil2WolfPower = daPy_py_c::checkNowWolfPowerUp();
+        const bool evil2Wide = dComIfGd_getView()->fovy > 40.0f;
+        const KyrScreenProjection evil2Projection(*dComIfGd_getViewport());
+        static const Vec noOffset = {0.0f, 0.0f, 0.0f};
+        // Candidate of the A/B "weather": no camera distance
+        // past the fade's far end (dKyr_evil_draw's note).
+        const bool evil2Once = KyrNativeBillboards::candidate();
+#else
 #if TARGET_PC
         static CachedTexObjs<1> texobj;
         load_cached_tex(texobj, (ResTIMG*)tex[1], GX_TEXMAP0);
@@ -7012,7 +9158,13 @@ static void dKyr_evil_draw2(Mtx drawMtx, u8** tex) {
             GXSetTevAlphaOp(GX_TEVSTAGE1, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
         }
 #endif
+#endif
 
+#if defined(DUSK_PICA_GAME_DRAW) && defined(__3DS__)
+        if (kyrEvilSecondJob != nullptr && g_kyrEvilJobMode == 2 && evil2Boards.on) {
+            kyrEvilReplaySecond(*kyrEvilSecondJob, evil2Boards);
+        } else
+#endif
         for (int i = 0; i < g_env_light.field_0x1054; i++) {
             EF_EVIL_EFF* effect = &evil_packet->mEffect[i];
             camera_class* camera = (camera_class*)dComIfGp_getCamera(0);
@@ -7026,14 +9178,20 @@ static void dKyr_evil_draw2(Mtx drawMtx, u8** tex) {
                 f32 temp_f30 = 0.2f + (0.8f * fabsf(cM_ssin(effect->field_0x3c)));
                 sp7C = effect->mBasePos + effect->mPosition;
 
-                if ((strcmp(dComIfGp_getStartStageName(), "D_MN08") != 0 || dComIfGp_roomControl_getStayNo() != 1 || i < 1600 || !(camera->view.lookat.eye.x >= -5000.0f)) && !(var_f31 > 9000.0f)) {
-                    if (dComIfGd_getView()->fovy > 40.0f) {
+                if ((KYR_PICA_ELSE(evil2NotMN08, strcmp(dComIfGp_getStartStageName(), "D_MN08") != 0) ||
+                     KYR_PICA_ELSE(evil2Room, dComIfGp_roomControl_getStayNo()) != 1 || i < 1600 ||
+                     !(camera->view.lookat.eye.x >= -5000.0f)) && !(var_f31 > 9000.0f)) {
+                    if (KYR_PICA_ELSE(evil2Wide, dComIfGd_getView()->fovy > 40.0f)) {
                         cXyz proj;
                         Vec sp34;
                         sp34.x = 80.0f;
                         sp34.y = 80.0f;
                         sp34.z = 80.0f;
+#if defined(DUSK_PICA_GAME_DRAW)
+                        evil2Projection.xy(sp7C, proj);
+#else
                         mDoLib_project(&sp7C, &proj);
+#endif
 #if TARGET_PC
                         f32 cullMinX = mDoGph_gInf_c::getSafeMinXF() - sp34.x;
                         f32 cullMaxX = mDoGph_gInf_c::getSafeMinXF() + mDoGph_gInf_c::getSafeWidthF() + sp34.x;
@@ -7052,8 +9210,15 @@ static void dKyr_evil_draw2(Mtx drawMtx, u8** tex) {
                     f32 sp40;
                     f32 sp3C = 150.0f;
                     f32 sp38 = 250.0f;
-
+#if defined(DUSK_PICA_GAME_DRAW)
+                    // Past 250 (the square at or past 62,500, or NaN) the
+                    // original's root is not under 250 either: 1, unrooted.
+                    const f32 evil2Square = evil2Once ? camera->view.lookat.eye.abs2(sp7C) : 0.0f;
+                    f32 var_f29 = evil2Once && !(evil2Square < sp38 * sp38) ? sp38
+                                                                            : camera->view.lookat.eye.abs(sp7C);
+#else
                     f32 var_f29 = camera->view.lookat.eye.abs(sp7C);
+#endif
                     if (var_f29 < sp38) {
                         if (var_f29 < sp3C) {
                             var_f29 = 0.0f;
@@ -7072,14 +9237,14 @@ static void dKyr_evil_draw2(Mtx drawMtx, u8** tex) {
                     sp40 = effect->field_0x24 * var_f29;
                     var_f31 *= 0.5f + (0.5f * var_f29);
                     var_f31 *= 0.2f + (0.4f * temp_f30);
-                    if (dComIfGp_roomControl_getStayNo() == 0) {
+                    if (KYR_PICA_ELSE(evil2Room, dComIfGp_roomControl_getStayNo()) == 0) {
                         var_f31 = 100.0f;
                     }
 
                     if (!(sp40 <= 0.000001f)) {
                         color_reg0.a = 255.0f * sp40;
 
-                        if (daPy_py_c::checkNowWolfPowerUp()) {
+                        if (KYR_PICA_ELSE(evil2WolfPower, daPy_py_c::checkNowWolfPowerUp())) {
                             color_reg0.r = 80.0f * temp_f30;
                             color_reg0.g = 0;
                             color_reg0.b = 0;
@@ -7100,7 +9265,8 @@ static void dKyr_evil_draw2(Mtx drawMtx, u8** tex) {
                         }
 
                         color_reg0.a = 0xFF;
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+#elif defined(DUSK_TARGET_3DS)
                         if (!evilBatch2) {
                             GXSetTevColor(GX_TEVREG0, color_reg0);
                             GXSetTevColor(GX_TEVREG1, color_reg1);
@@ -7110,6 +9276,17 @@ static void dKyr_evil_draw2(Mtx drawMtx, u8** tex) {
                         GXSetTevColor(GX_TEVREG1, color_reg1);
 #endif
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                        if (evil2Boards.on) {
+#if defined(__3DS__)
+                            if (kyrEvilSecondJob != nullptr) {
+                                kyrEvilVerifySecond(*kyrEvilSecondJob, evil2Boards, sp7C, var_f31, color_reg0);
+                            }
+#endif
+                            evil2Boards.add(sp7C, var_f31, color_reg0);
+                            continue;
+                        }
+#endif
                         spA0 = sp7C;
 
                         sp94.x = -var_f31;
@@ -7144,6 +9321,10 @@ static void dKyr_evil_draw2(Mtx drawMtx, u8** tex) {
                         pos[3].y = spA0.y + sp88.y;
                         pos[3].z = spA0.z + sp88.z;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                        evil2Quads.add(pos, color_reg0, noOffset);
+                        continue;
+#else
 #if defined(DUSK_TARGET_3DS)
                         if (evilBatch2) {
                             evil2Batch[evil2Count].set(pos, color_reg0);
@@ -7165,11 +9346,16 @@ static void dKyr_evil_draw2(Mtx drawMtx, u8** tex) {
                             GXTexCoord2s16(0, 0xFF);
                             GXEnd();
                         }
+#endif
                     }
                 }
             }
         }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+        evil2Quads.flush();
+        evil2Boards.flush();
+#else
 #if defined(DUSK_TARGET_3DS)
         evil2Flush();
 #endif
@@ -7177,6 +9363,7 @@ static void dKyr_evil_draw2(Mtx drawMtx, u8** tex) {
 
         GXSetClipMode(GX_CLIP_ENABLE);
         J3DShape::resetVcdVatCache();
+#endif
     }
 }
 
@@ -7195,6 +9382,493 @@ static f32 dKyr_near_bosslight_check(cXyz pos) {
     return nearest_dist;
 }
 
+#if defined(DUSK_TARGET_3DS)
+// dKyr_near_bosslight_check for every particle of one mist picture: the
+// active lights are found once (the draw does not change them) and each
+// distance is taken once (the original computes the same value twice).
+struct KyrBossLights {
+    cXyz pos[6];
+    int count = 0;
+    // From positions read on the game thread (the mist's particles on core 3).
+    KyrBossLights(const f32 (*copied)[3], int copiedCount) : count(copiedCount) {
+        for (int i = 0; i < count; i++) {
+            pos[i].set(copied[i][0], copied[i][1], copied[i][2]);
+        }
+    }
+    KyrBossLights() {
+        dScnKy_env_light_c* envlight = dKy_getEnvlight();
+        for (int i = 0; i < 6; i++) {
+            if (envlight->field_0x0c18[i].field_0x26 == 1) {
+                pos[count++] = envlight->field_0x0c18[i].mPos;
+            }
+        }
+    }
+    f32 nearest(const cXyz& at) const {
+        f32 nearest_dist = 10000000.0f;
+        for (int i = 0; i < count; i++) {
+            const f32 dist = pos[i].abs(at);
+            if (dist < nearest_dist) {
+                nearest_dist = dist;
+            }
+        }
+        return nearest_dist;
+    }
+    // The same value with one square root: cXyz::abs is sqrtf(abs2), and
+    // sqrtf is correctly rounded and never decreasing, so the smallest root
+    // is the root of the smallest square (ties give the same root; a NaN
+    // square is skipped as the original skips a NaN root). Past 10^7, or
+    // with no light, the original keeps its start value; so does this.
+    f32 nearestOnce(const cXyz& at) const {
+        f32 least = HUGE_VALF;
+        for (int i = 0; i < count; i++) {
+            const f32 square = pos[i].abs2(at);
+            if (square < least) {
+                least = square;
+            }
+        }
+        const f32 dist = sqrtf(least);
+        return dist < 10000000.0f ? dist : 10000000.0f;
+    }
+};
+#endif
+
+#if defined(DUSK_PICA_GAME_DRAW) && defined(__3DS__)
+// ---- The dark mist prepared on core 3 ----
+// How the original draws it (dKyr_evil_draw, dKyr_evil_draw2): for each of
+// up to 2,000 particles the game's CPU tests the centre against the screen,
+// fades by the camera distance, eases the boss lights' glow
+// (cLib_addCalc), works out two colours, and writes four corners; the
+// GameCube's transform unit and TEV did the rest. Here the vertex unit
+// already builds the corners; what is left is the particles'
+// arithmetic, about 4 ms a picture of the game thread in the Palace (probe
+// 123: 2.7 ms in the first pass, 1.5 in the second, besides their draws).
+// None of it touches the renderer: core 3 does it from a copy of what the
+// passes read, while the game thread paints the opaque lists, and the draw
+// takes the same records in the same order. The draw reads those inputs
+// again and uses the records only when every one is equal (else it runs the
+// passes itself); the eased glow is written back only then, so a draw that
+// runs the passes itself eases it once, as the original.
+struct KyrEvilInputs {
+    const EF_EVIL_EFF* effects;
+    s32 count;
+    u32 counter;
+    f32 frames;
+    s32 ticks;
+    f32 rotFirst, rotSecond;
+    Mtx viewNoTrans;
+    Mtx draw;
+    Mtx44 projView;
+    f32 width, height, left;
+    f32 cullMinX, cullMaxX;
+    f32 eye[3];
+    f32 lights[6][3];
+    s32 lightCount;
+    s32 room;
+    u8 wide, lantern, wolfPower, notMN08;
+};
+struct KyrEvilJob {
+    KyrEvilInputs inputs;
+    // Set by the job: the first pass's records and the C1 each was drawn
+    // with, the second pass's records (no wolf power-up only), each
+    // particle's eased glow and whether the first pass eased it.
+    u32 firstCount, secondCount;
+    dusk::pica::Billboard first[2000];
+    GXColor firstC1[2000];
+    dusk::pica::Billboard second[1000];
+    f32 glow[2000];
+    u8 eased[2000];
+    // Game thread: posted this picture and not yet taken.
+    bool posted;
+    // Verify mode: records compared so far, and those that differed.
+    u32 firstChecked, secondChecked, differed;
+};
+static KyrEvilJob kyrEvilJob;
+
+#if defined(DUSK_GAME_DIAGNOSTICS)
+struct KyrEvilJobStats {
+    u32 posted, used, fallback, verified, differed;
+    u64 waited;
+};
+KyrEvilJobStats g_kyrEvilJobStats;
+// dev_console.cpp (A/B "mistjob", DLMISTJOB): the counts since the last call.
+void dKyr_evil_jobTake(unsigned& posted, unsigned& used, unsigned& fallback, unsigned& verified, unsigned& differed,
+                       unsigned long long& waited) {
+    const KyrEvilJobStats s = g_kyrEvilJobStats;
+    g_kyrEvilJobStats = {};
+    posted = s.posted;
+    used = s.used;
+    fallback = s.fallback;
+    verified = s.verified;
+    differed = s.differed;
+    waited = s.waited;
+}
+#endif
+
+// What both passes read, on the game thread. False: nothing for core 3 (no
+// mist, no view, a viewport the job cannot project).
+static bool kyrEvilCapture(KyrEvilInputs& in) {
+    std::memset(&in, 0, sizeof in);
+    dKankyo_evil_Packet* packet = g_env_light.mpEvilPacket;
+    view_class* view = dComIfGd_getView();
+    view_port_class* port = dComIfGd_getViewport();
+    camera_class* camera = (camera_class*)dComIfGp_getCamera(0);
+    if (packet == NULL || view == NULL || port == NULL || camera == NULL || dComIfGd_getProjViewMtx() == NULL) {
+        return false;
+    }
+    in.effects = packet->mEffect;
+    in.count = g_env_light.field_0x1054;
+    if (in.count <= 0 || in.count > 2000) {
+        return false;
+    }
+    const KyrScreenProjection projection(*port);
+    if (!projection.standard) {
+        return false;
+    }
+    in.counter = g_Counter.mCounter0;
+    in.frames = dusk::game_clock::original_frames();
+    in.ticks = dusk::game_clock::draw_ticks();
+    in.rotFirst = kyrEvilRotFirst;
+    in.rotSecond = kyrEvilRotSecond;
+    MTXCopy(view->viewMtxNoTrans, in.viewNoTrans);
+    MTXCopy(j3dSys.getViewMtx(), in.draw);
+    std::memcpy(in.projView, projection.matrix, sizeof in.projView);
+    in.width = projection.width;
+    in.height = projection.height;
+    in.left = projection.left;
+    in.cullMinX = mDoGph_gInf_c::getSafeMinXF() - 80.0f;
+    in.cullMaxX = mDoGph_gInf_c::getSafeMinXF() + mDoGph_gInf_c::getSafeWidthF() + 80.0f;
+    const cXyz& eye = camera->view.lookat.eye;
+    in.eye[0] = eye.x;
+    in.eye[1] = eye.y;
+    in.eye[2] = eye.z;
+    const KyrBossLights lights;
+    in.lightCount = lights.count;
+    for (int i = 0; i < lights.count; i++) {
+        in.lights[i][0] = lights.pos[i].x;
+        in.lights[i][1] = lights.pos[i].y;
+        in.lights[i][2] = lights.pos[i].z;
+    }
+    in.room = dComIfGp_roomControl_getStayNo();
+    daPy_py_c* player = (daPy_py_c*)dComIfGp_getPlayer(0);
+    in.wide = view->fovy > 40.0f;
+    in.lantern = player != NULL && player->getKandelaarFlamePos() != NULL;
+    in.wolfPower = daPy_py_c::checkNowWolfPowerUp();
+    in.notMN08 = strcmp(dComIfGp_getStartStageName(), "D_MN08") != 0;
+    return true;
+}
+
+// Core 3: both passes' particles, operation for operation as the draws do
+// them (dKyr_evil_draw's and dKyr_evil_draw2's DUSK_PICA_GAME_DRAW paths
+// with billboards), from the copied inputs only.
+static void kyrEvilCompute(void* argument) {
+    KyrEvilJob& job = *static_cast<KyrEvilJob*>(argument);
+    const KyrEvilInputs& in = job.inputs;
+    const cXyz eye(in.eye[0], in.eye[1], in.eye[2]);
+    const KyrBossLights lights(in.lights, in.lightCount);
+    job.firstCount = 0;
+    job.secondCount = 0;
+    // The first pass (dKyr_evil_draw).
+    {
+        f32 sp64 = fabsf(cM_ssin(in.counter * 40));
+        GXColor color_reg0;
+        GXColor color_reg1;
+        color_reg0.r = 69.0f * sp64;
+        color_reg0.g = 45.0f * sp64;
+        color_reg0.b = 137.0f * sp64;
+        color_reg0.a = 0;
+        color_reg1.r = 10;
+        color_reg1.g = 0;
+        color_reg1.b = 10;
+        color_reg1.a = 255;
+        Mtx camMtx, rotMtx;
+        MTXInverse(in.viewNoTrans, camMtx);
+        f32 rot = in.rotFirst;
+        rot += 1.0f * in.frames;
+        MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(rot));
+        MTXConcat(camMtx, rotMtx, camMtx);
+        f32 origin[3];
+        KyrNativeBillboards::originOf(in.draw, camMtx, origin);
+        for (int i = 0; i < in.count; i++) {
+            const EF_EVIL_EFF* effect = &in.effects[i];
+            job.eased[i] = 0;
+            f32 temp_f30 = effect->field_0x38;
+            if (effect->mStatus == 0) {
+                continue;
+            }
+            cXyz spA4 = effect->mBasePos + effect->mPosition;
+            if (temp_f30 > 9000.0f) {
+                continue;
+            }
+            if (in.wide) {
+                Vec proj;
+                KyrScreenProjection::standardXy(in.projView, in.width, in.height, in.left, spA4, proj);
+                if (!(proj.x > in.cullMinX) || !(proj.x < in.cullMaxX) || !(proj.y > -80.0f) ||
+                    !(proj.y < 458.0f + 80.0f)) {
+                    continue;
+                }
+            }
+            f32 sp5C;
+            f32 sp50 = 50.0f;
+            f32 sp4C = 800.0f;
+            f32 var_f31 = eye.abs(spA4);
+            if (var_f31 < sp4C) {
+                if (var_f31 < sp50) {
+                    var_f31 = 0.0f;
+                } else {
+                    var_f31 = (var_f31 - sp50) / (sp4C - sp50);
+                    if (var_f31 < 0.0f) {
+                        var_f31 = 0.0f;
+                    } else if (var_f31 > 1.0f) {
+                        var_f31 = 1.0f;
+                    }
+                    var_f31 = 1.0f - var_f31;
+                    var_f31 *= var_f31;
+                    var_f31 = 1.0f - var_f31;
+                }
+            } else {
+                var_f31 = 1.0f;
+            }
+            f32 sp54 = effect->field_0x24 * var_f31;
+            temp_f30 *= var_f31;
+            temp_f30 = 1.8f * temp_f30;
+            if (sp54 <= 0.000001f) {
+                continue;
+            }
+            color_reg0.a = 255.0f * sp54;
+            f32 bosslight_dist = lights.nearest(spA4);
+            if (bosslight_dist < 5000.0f) {
+                f32 sp34 = (1.0f - (bosslight_dist / 5000.0f));
+                sp5C = 0.1f + (0.9f * sp34 * fabsf(cM_ssin(in.counter * ((i & 7) + 601))));
+            } else {
+                sp5C = 0.0f;
+            }
+            f32 glow = effect->field_0x2c;
+            for (int tick = in.ticks; tick > 0; tick--) {
+                cLib_addCalc(&glow, sp5C, 0.5f, 0.1f, 0.01f);
+            }
+            job.glow[i] = glow;
+            job.eased[i] = 1;
+            if (in.lantern) {
+                color_reg1.r = 120.0f * glow;
+                color_reg1.g = 140.0f * glow;
+                color_reg1.b = 165.0f * glow;
+            } else {
+                color_reg1.r = 80.0f * glow;
+                color_reg1.g = 130.0f * glow;
+                color_reg1.b = 155.0f * glow;
+            }
+            if (in.room == 0 && effect->mBasePos.y < 0.0f) {
+                f32 sp48 = (1.0f - effect->mBasePos.y / -3000.0f);
+                if (sp48 > 1.0f) {
+                    sp48 = 1.0f;
+                } else if (sp48 < 0.0f) {
+                    sp48 = 0.0f;
+                }
+                color_reg0.a = 255.0f * sp48;
+            }
+            f32 sp2C = (f32)i / (f32)in.count;
+            sp2C = (i & 15) / 15.0f;
+            if (in.wolfPower) {
+                color_reg0.r = (int)(127.0f * fabsf(sp2C - sp64)) + 0x80;
+                color_reg0.g = 0x80;
+                color_reg0.b = (int)(127.0f * fabsf(sp2C - sp64)) + 0x80;
+                color_reg0.a = 0x23;
+            } else {
+                f32 sp28 = 0.0f;
+                if (effect->mStatus == 2) {
+                    sp28 = 1.0f - effect->field_0x24;
+                }
+                color_reg0.r = (50.0f * sp28) + (15.0f * fabsf(sp2C - sp64));
+                color_reg0.g = 100.0f * sp28;
+                color_reg0.b = (115.0f * sp28) + (15.0f * fabsf(sp2C - sp64));
+            }
+            job.firstC1[job.firstCount] = color_reg1;
+            KyrNativeBillboards::fill(job.first[job.firstCount++], in.draw, origin, spA4, temp_f30, color_reg0, 0.0f);
+        }
+    }
+    // The second pass (dKyr_evil_draw2), drawn only without the wolf's
+    // power-up, and then with the batched look.
+    if (!in.wolfPower) {
+        GXColor color_reg0;
+        color_reg0.r = 0xFF;
+        color_reg0.g = 0x9F;
+        color_reg0.b = 0x87;
+        color_reg0.a = 0xFF;
+        Mtx camMtx, rotMtx;
+        MTXInverse(in.viewNoTrans, camMtx);
+        f32 rot = in.rotSecond;
+        rot += 0.7f * in.frames;
+        MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(rot));
+        MTXConcat(camMtx, rotMtx, camMtx);
+        f32 origin[3];
+        KyrNativeBillboards::originOf(in.draw, camMtx, origin);
+        for (int i = 0; i < in.count; i++) {
+            const EF_EVIL_EFF* effect = &in.effects[i];
+            f32 var_f31 = effect->field_0x38;
+            if (effect->mStatus != 0 && (i & 1)) {
+                f32 temp_f30 = 0.2f + (0.8f * fabsf(cM_ssin(effect->field_0x3c)));
+                cXyz sp7C = effect->mBasePos + effect->mPosition;
+                if ((in.notMN08 || in.room != 1 || i < 1600 || !(eye.x >= -5000.0f)) && !(var_f31 > 9000.0f)) {
+                    if (in.wide) {
+                        Vec proj;
+                        KyrScreenProjection::standardXy(in.projView, in.width, in.height, in.left, sp7C, proj);
+                        if (!(proj.x > in.cullMinX) || !(proj.x < in.cullMaxX) || !(proj.y > -80.0f) ||
+                            !(proj.y < (458.0f + 80.0f))) {
+                            continue;
+                        }
+                    }
+                    f32 sp40;
+                    f32 sp3C = 150.0f;
+                    f32 sp38 = 250.0f;
+                    f32 var_f29 = eye.abs(sp7C);
+                    if (var_f29 < sp38) {
+                        if (var_f29 < sp3C) {
+                            var_f29 = 0.0f;
+                        } else {
+                            var_f29 = (var_f29 - sp3C) / (sp38 - sp3C);
+                            if (var_f29 < 0.0f) {
+                                var_f29 = 0.0f;
+                            } else if (var_f29 > 1.0f) {
+                                var_f29 = 1.0f;
+                            }
+                        }
+                    } else {
+                        var_f29 = 1.0f;
+                    }
+                    sp40 = effect->field_0x24 * var_f29;
+                    var_f31 *= 0.5f + (0.5f * var_f29);
+                    var_f31 *= 0.2f + (0.4f * temp_f30);
+                    if (in.room == 0) {
+                        var_f31 = 100.0f;
+                    }
+                    if (!(sp40 <= 0.000001f)) {
+                        color_reg0.r = 255.0f * temp_f30;
+                        color_reg0.g = 159.0f * (temp_f30 * temp_f30);
+                        color_reg0.b = 135.0f * (temp_f30 * temp_f30);
+                        color_reg0.a = 0xFF;
+                        KyrNativeBillboards::fill(job.second[job.secondCount++], in.draw, origin, sp7C, var_f31,
+                                                  color_reg0, 0.0f);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The painter's start (m_Do_graphic.cpp, once the camera and the lights of
+// the picture are set): hand both passes to core 3.
+void dKyr_evil_prepare() {
+    KyrEvilJob& job = kyrEvilJob;
+    job.posted = false;
+    // A job of an earlier picture that no draw took may still read the
+    // inputs: this picture's passes then run on the game thread.
+    if (g_kyrEvilJobMode == 0 || !dusk::native::side::ready() || dusk::native::side::busy() ||
+        !kyrEvilCapture(job.inputs)) {
+        return;
+    }
+    job.posted = dusk::native::side::post(kyrEvilCompute, &job);
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    g_kyrEvilJobStats.posted += job.posted;
+#endif
+}
+
+// The draw: core 3's records when this picture's job read what the passes
+// read now; null otherwise (the passes run here).
+static KyrEvilJob* kyrEvilTake() {
+    KyrEvilJob& job = kyrEvilJob;
+    if (!job.posted) {
+        return nullptr;
+    }
+    job.posted = false;
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    dusk::native::side::wait(&g_kyrEvilJobStats.waited);
+#else
+    dusk::native::side::wait();
+#endif
+    KyrEvilInputs now;
+    if (!kyrEvilCapture(now) || std::memcmp(&now, &job.inputs, sizeof now) != 0) {
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        ++g_kyrEvilJobStats.fallback;
+#endif
+        return nullptr;
+    }
+    job.firstChecked = job.secondChecked = job.differed = 0;
+    return &job;
+}
+
+// The first pass from core 3's records: the same flat draws, split where C1
+// changes (runC1 starts as the draw's) and at the batch capacity, and each
+// eased glow written back.
+static void kyrEvilReplayFirst(KyrEvilJob& job, dnativefx::Effect& fx, GXColor& runC1, KyrNativeQuads& quads,
+                               KyrNativeBillboards& boards) {
+    for (u32 k = 0; k < job.firstCount; k++) {
+        const GXColor c1 = job.firstC1[k];
+        if (c1.r != runC1.r || c1.g != runC1.g || c1.b != runC1.b || c1.a != runC1.a) {
+#if defined(DUSK_GAME_DIAGNOSTICS)
+            ++dusk::pica::profile::weatherTimes.evilRuns;
+#endif
+            quads.flush();
+            boards.flush();
+            runC1 = c1;
+            fx.color(GX_TEVREG1, runC1);
+        }
+        boards.addPrepared(job.first[k]);
+    }
+    EF_EVIL_EFF* effects = g_env_light.mpEvilPacket->mEffect;
+    for (int i = 0; i < job.inputs.count; i++) {
+        if (job.eased[i]) {
+            effects[i].field_0x2c = job.glow[i];
+        }
+    }
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    ++g_kyrEvilJobStats.used;
+#endif
+}
+
+static void kyrEvilReplaySecond(KyrEvilJob& job, KyrNativeBillboards& boards) {
+    for (u32 k = 0; k < job.secondCount; k++) {
+        boards.addPrepared(job.second[k]);
+    }
+}
+
+// Verify mode: the record the pass draws now against core 3's.
+static bool kyrEvilSame(const dusk::pica::Billboard& a, const dusk::pica::Billboard& b) {
+    return std::memcmp(&a, &b, sizeof a) == 0;
+}
+static void kyrEvilVerifyFirst(KyrEvilJob& job, const KyrNativeBillboards& boards, const cXyz& centre, f32 size,
+                               GXColor color, GXColor c1, int i, f32 glow) {
+    dusk::pica::Billboard b;
+    KyrNativeBillboards::fill(b, boards.fx.view, boards.origin, centre, size, color, 0.0f);
+    const u32 k = job.firstChecked++;
+    const GXColor j = k < job.firstCount ? job.firstC1[k] : GXColor{};
+    if (k >= job.firstCount || !kyrEvilSame(b, job.first[k]) || j.r != c1.r || j.g != c1.g || j.b != c1.b ||
+        j.a != c1.a || !job.eased[i] || job.glow[i] != glow) {
+        ++job.differed;
+    }
+}
+static void kyrEvilVerifySecond(KyrEvilJob& job, const KyrNativeBillboards& boards, const cXyz& centre, f32 size,
+                                GXColor color) {
+    dusk::pica::Billboard b;
+    KyrNativeBillboards::fill(b, boards.fx.view, boards.origin, centre, size, color, 0.0f);
+    const u32 k = job.secondChecked++;
+    if (k >= job.secondCount || !kyrEvilSame(b, job.second[k])) {
+        ++job.differed;
+    }
+}
+// Verify mode, after both passes: every record seen, none different.
+static void kyrEvilVerifyEnd(KyrEvilJob& job, bool second) {
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    if (job.firstChecked != job.firstCount || (second && job.secondChecked != job.secondCount)) {
+        ++job.differed;
+    }
+    ++g_kyrEvilJobStats.verified;
+    g_kyrEvilJobStats.differed += job.differed;
+#else
+    (void)job;
+    (void)second;
+#endif
+}
+#endif
 void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
@@ -7202,8 +9876,11 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
     dScnKy_env_light_c* envlight = dKy_getEnvlight();
     dKankyo_evil_Packet* evil_packet = envlight->mpEvilPacket;
     camera_class* camera = (camera_class*)dComIfGp_getCamera(0);
-
+#if defined(DUSK_PICA_GAME_DRAW) && defined(__3DS__)
+    f32& rot = kyrEvilRotFirst;
+#else
     static f32 rot = 0.0f;
+#endif
 
     Mtx camMtx;
     Mtx rotMtx;
@@ -7217,14 +9894,25 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
     if (evil_packet != NULL) {
         DUSK_DESKTOP_ONLY(GXPushDebugGroup("dKyr_evil_draw"));
 
-        j3dSys.reinitGX();
+        DUSK_GX_ONLY(j3dSys.reinitGX());
         if (dComIfGd_getView() != NULL) {
             MTXInverse(dComIfGd_getView()->viewMtxNoTrans, camMtx);
         } else {
             OS_REPORT("\nevil_draw return!!");
             return;
         }
+#if defined(DUSK_PICA_GAME_DRAW) && defined(__3DS__)
+        // Core 3's records of this picture, when it read what the passes
+        // read now (before this draw turns `rot`).
+        KyrEvilJob* const evilJob = g_kyrEvilJobMode != 0 ? kyrEvilTake() : nullptr;
+#endif
 
+#if defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
+        const std::uint64_t evilStart =
+            dusk::pica::profile::weatherTimers ? dusk::native::gxProfileTick() : 0;
+        const std::uint64_t evilFlushStart = dusk::pica::profile::weatherTimes.flush;
+        const unsigned evilQuadsStart = dusk::pica::profile::weatherTimes.quads;
+#endif
         color_reg0.r = 69.0f * sp64;
         color_reg0.g = 45.0f * sp64;
         color_reg0.b = 137.0f * sp64;
@@ -7235,7 +9923,8 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
         color_reg1.b = 10;
         color_reg1.a = 255;
 
-#if TARGET_PC
+#if defined(DUSK_PICA_GAME_DRAW)
+#elif TARGET_PC
         static CachedTexObjs<1> texobj;
         load_cached_tex(texobj, (ResTIMG*)tex[0], GX_TEXMAP0);
 #else
@@ -7247,6 +9936,26 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
         MTXRotRad(rotMtx, 'Z', DEG_TO_RAD(rot));
         MTXConcat(camMtx, rotMtx, camMtx);
 
+#if defined(DUSK_PICA_GAME_DRAW)
+        // Native: lerp(C1, vertex colour, TEXC), alpha TEXA x vertex alpha;
+        // C1 changes per quad, so each run of one C1 is a draw. No fog
+        // (reinitGX), depth test without update.
+        dnativefx::Effect fx;
+        fx.map(GX_TEXMAP0, (ResTIMG*)tex[0]);
+        fx.channel(true, true, color_reg0);
+        fx.color(GX_TEVREG1, color_reg1);
+        fx.texgens(1);
+        fx.stages(1);
+        fx.order(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
+        fx.colorIn(GX_TEVSTAGE0, GX_CC_C1, GX_CC_RASC, GX_CC_TEXC, GX_CC_ZERO);
+        fx.alphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_TEXA, GX_CA_RASA, GX_CA_ZERO);
+        fx.add(GX_TEVSTAGE0, true);
+        fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+        fx.alphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
+        fx.zmode(true, GX_LEQUAL, false);
+        fx.cull(GX_CULL_NONE);
+        fx.position(drawMtx);
+#else
         GXLoadPosMtxImm(drawMtx, GX_PNMTX0);
         GXSetCurrentMtx(GX_PNMTX0);
         GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
@@ -7285,10 +9994,32 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
         GXSetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_TEXA, GX_CA_RASA, GX_CA_ZERO);
         GXSetTevAlphaOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
 #endif
+#endif
 
         dComIfG_Ccsp()->PrepareMass();
 
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+        const KyrScreenProjection projection(*dComIfGd_getViewport());
+        const bool cullScreen = dComIfGd_getView()->fovy > 40.0f;
+        const f32 cullMinX = mDoGph_gInf_c::getSafeMinXF() - 80.0f;
+        const f32 cullMaxX = mDoGph_gInf_c::getSafeMinXF() + mDoGph_gInf_c::getSafeWidthF() + 80.0f;
+        GXColor runC1 = color_reg1;
+        // Per picture, not per particle: the lantern, the wolf's power-up,
+        // the room and the boss lights do not change while the mist is
+        // drawn (each particle read the same values).
+        daPy_py_c* const evilPlayer = (daPy_py_c*)dComIfGp_getPlayer(0);
+        const bool evilLantern = evilPlayer != NULL && evilPlayer->getKandelaarFlamePos() != NULL;
+        const bool evilWolfPower = daPy_py_c::checkNowWolfPowerUp();
+        const int evilRoom = dComIfGp_roomControl_getStayNo();
+        const KyrBossLights bossLights;
+        // Candidate of the A/B "weather": the same values with
+        // fewer square roots (KyrBossLights::nearestOnce, and no camera
+        // distance past the fade's far end).
+        const bool evilOnce = KyrNativeBillboards::candidate();
+        KyrNativeQuads evilQuads(fx);
+        KyrNativeBillboards evilBoards(fx, camMtx, 255 / 256.0f);
+        static const Vec noOffset = {0.0f, 0.0f, 0.0f};
+#elif defined(DUSK_TARGET_3DS)
         namespace mist = dusk::native::mist;
         const KyrScreenProjection projection(*dComIfGd_getViewport());
         const bool cullScreen = dComIfGd_getView()->fovy > 40.0f;
@@ -7335,6 +10066,11 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
         };
 #endif
 
+#if defined(DUSK_PICA_GAME_DRAW) && defined(__3DS__)
+        if (evilJob != nullptr && g_kyrEvilJobMode == 2 && evilBoards.on) {
+            kyrEvilReplayFirst(*evilJob, fx, runC1, evilQuads, evilBoards);
+        } else
+#endif
         for (int i = 0; i < g_env_light.field_0x1054; i++) {
             EF_EVIL_EFF* effect = &evil_packet->mEffect[i];
             camera_class* camera = (camera_class*)dComIfGp_getCamera(0);
@@ -7372,8 +10108,15 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
                     f32 sp5C;
                     f32 sp50 = 50.0f;
                     f32 sp4C = 800.0f;
-
+#if defined(DUSK_PICA_GAME_DRAW)
+                    // Past 800 (the square at or past 640,000, or NaN) the
+                    // original's root is not under 800 either: 1, unrooted.
+                    const f32 evilSquare = evilOnce ? camera->view.lookat.eye.abs2(spA4) : 0.0f;
+                    f32 var_f31 = evilOnce && !(evilSquare < sp4C * sp4C) ? sp4C
+                                                                          : camera->view.lookat.eye.abs(spA4);
+#else
                     f32 var_f31 = camera->view.lookat.eye.abs(spA4);
+#endif
                     if (var_f31 < sp4C) {
                         if (var_f31 < sp50) {
                             var_f31 = 0.0f;
@@ -7399,18 +10142,26 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
                     if (!(sp54 <= 0.000001f)) {
                         color_reg0.a = 255.0f * sp54;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                        f32 bosslight_dist = evilOnce ? bossLights.nearestOnce(spA4) : bossLights.nearest(spA4);
+#else
                         f32 bosslight_dist = dKyr_near_bosslight_check(spA4);
+#endif
                         if (bosslight_dist < 5000.0f) {
                             f32 sp34 = (1.0f - (bosslight_dist / 5000.0f));
                             sp5C = 0.1f + (0.9f * sp34 * fabsf(cM_ssin(g_Counter.mCounter0 * ((i & 7) + 601))));
                         } else {
                             sp5C = 0.0f;
                         }
-                        DUSK_DESKTOP_ORIGINAL(dusk::vdt::present_addCalc, cLib_addCalc)(
+                        DUSK_EACH_TICK DUSK_DESKTOP_ORIGINAL(dusk::vdt::present_addCalc, cLib_addCalc)(
                             &effect->field_0x2c, sp5C, 0.5f, 0.1f, 0.01f);
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                        const bool lantern = evilLantern;
+#else
                         daPy_py_c* player = (daPy_py_c*)dComIfGp_getPlayer(0);
                         const bool lantern = player != NULL && player->getKandelaarFlamePos() != NULL;
+#endif
                         if (lantern) {
                             color_reg1.r = 120.0f * effect->field_0x2c;
                             color_reg1.g = 140.0f * effect->field_0x2c;
@@ -7421,7 +10172,7 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
                             color_reg1.b = 155.0f * effect->field_0x2c;
                         }
 
-                        if (dComIfGp_roomControl_getStayNo() == 0 && effect->mBasePos.y < 0.0f) {
+                        if (KYR_PICA_ELSE(evilRoom, dComIfGp_roomControl_getStayNo()) == 0 && effect->mBasePos.y < 0.0f) {
                             f32 sp48 = (1.0f - effect->mBasePos.y / -3000.0f);
                             if (sp48 > 1.0f) {
                                 sp48 = 1.0f;
@@ -7435,7 +10186,7 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
                         f32 sp2C = (f32)i / (f32)g_env_light.field_0x1054;
                         sp2C = (i & 15) / 15.0f;
 
-                        if (daPy_py_c::checkNowWolfPowerUp()) {
+                        if (KYR_PICA_ELSE(evilWolfPower, daPy_py_c::checkNowWolfPowerUp())) {
                             color_reg0.r = (int)(127.0f * fabsf(sp2C - sp64)) + 0x80;
                             color_reg0.g = 0x80;
                             color_reg0.b = (int)(127.0f * fabsf(sp2C - sp64)) + 0x80;
@@ -7452,7 +10203,18 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
                         }
 
                         IF_NOT_DUSK(GXSetTevColor(GX_TEVREG0, color_reg0));
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+                        if (color_reg1.r != runC1.r || color_reg1.g != runC1.g || color_reg1.b != runC1.b ||
+                            color_reg1.a != runC1.a) {
+#if defined(DUSK_GAME_DIAGNOSTICS)
+                            ++dusk::pica::profile::weatherTimes.evilRuns;
+#endif
+                            evilQuads.flush();
+                            evilBoards.flush();
+                            runC1 = color_reg1;
+                            fx.color(GX_TEVREG1, runC1);
+                        }
+#elif defined(DUSK_TARGET_3DS)
                         if (usePalette && evilCount == mist::capacity) {
                             // The palette carries C1 per quad, including black.
                             // Keep the translucent order and avoid splitting an
@@ -7469,6 +10231,18 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
                         GXSetTevColor(GX_TEVREG1, color_reg1);
 #endif
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                        if (evilBoards.on) {
+#if defined(__3DS__)
+                            if (evilJob != nullptr) {
+                                kyrEvilVerifyFirst(*evilJob, evilBoards, spA4, temp_f30, color_reg0, color_reg1, i,
+                                                   effect->field_0x2c);
+                            }
+#endif
+                            evilBoards.add(spA4, temp_f30, color_reg0);
+                            continue;
+                        }
+#endif
                         spC8 = spA4;
 
                         spBC.x = -temp_f30;
@@ -7503,7 +10277,10 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
                         pos[3].y = spC8.y + spB0.y;
                         pos[3].z = spC8.z + spB0.z;
 
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+                        evilQuads.add(pos, color_reg0, noOffset);
+                        continue;
+#elif defined(DUSK_TARGET_3DS)
                         evilBatch.quads[evilCount].set(pos, color_reg0);
                         if (usePalette) {
                             evilBatch.colors[evilCount] = color_reg1;
@@ -7514,6 +10291,7 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
                         }
                         continue;
 #endif
+#if !defined(DUSK_PICA_GAME_DRAW)
                         GXBegin(GX_QUADS, GX_VTXFMT0, 4);
                         GXPosition3f32(pos[0].x, pos[0].y, pos[0].z);
                         IF_DUSK(GXColor4u8(color_reg0.r, color_reg0.g, color_reg0.b, color_reg0.a));
@@ -7528,11 +10306,16 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
                         IF_DUSK(GXColor4u8(color_reg0.r, color_reg0.g, color_reg0.b, color_reg0.a));
                         GXTexCoord2s16(0, 0xFF);
                         GXEnd();
+#endif
                     }
                 }
             }
         }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+        evilQuads.flush();
+        evilBoards.flush();
+#else
 #if defined(DUSK_TARGET_3DS)
         if (usePalette && evilCount) flushPalette(evilCount);
         else drawRun(0, evilCount);
@@ -7541,9 +10324,39 @@ void dKyr_evil_draw(Mtx drawMtx, u8** tex) {
 
         J3DShape::resetVcdVatCache();
         GXSetClipMode(GX_CLIP_ENABLE);
+#endif
 
+#if defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
+        // DLMIST: each pass's own time and its flat draws'.
+        auto& mistTimes = dusk::pica::profile::weatherTimes;
+        const bool mistTimed = dusk::pica::profile::weatherTimers;
+        const std::uint64_t mistSecond = mistTimed ? dusk::native::gxProfileTick() : 0;
+        if (mistTimed) {
+            mistTimes.evilFirst += mistSecond - evilStart;
+            mistTimes.evilFlushFirst += mistTimes.flush - evilFlushStart;
+            mistTimes.evilFirstQuads += mistTimes.quads - evilQuadsStart;
+        }
+        const std::uint64_t mistFlushSecond = mistTimes.flush;
+        const unsigned mistQuadsSecond = mistTimes.quads;
+#endif
+#if defined(DUSK_PICA_GAME_DRAW) && defined(__3DS__)
+        kyrEvilSecondJob = evilJob;
+#endif
         if (!daPy_py_c::checkNowWolfPowerUp()) {
             dKyr_evil_draw2(drawMtx, tex);
         }
+#if defined(DUSK_PICA_GAME_DRAW) && defined(__3DS__)
+        kyrEvilSecondJob = nullptr;
+        if (evilJob != nullptr && g_kyrEvilJobMode == 1) {
+            kyrEvilVerifyEnd(*evilJob, !daPy_py_c::checkNowWolfPowerUp());
+        }
+#endif
+#if defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
+        if (mistTimed) {
+            mistTimes.evilSecond += dusk::native::gxProfileTick() - mistSecond;
+            mistTimes.evilFlushSecond += mistTimes.flush - mistFlushSecond;
+            mistTimes.evilSecondQuads += mistTimes.quads - mistQuadsSecond;
+        }
+#endif
     }
 }

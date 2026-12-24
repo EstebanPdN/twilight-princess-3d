@@ -81,6 +81,9 @@ public:
     s32 FormatSync();
     void attach();
     void command_attach();
+#if TARGET_PC
+    void command_retry();
+#endif
     void detach();
     s32 mount();
     s32 loadfile();
@@ -101,7 +104,9 @@ public:
     s32 checkspaceNAND();
     #endif
 
-    bool isCardCommNone() { return mCardCommand == COMM_NONE_e; }
+    bool isCardCommNone() {
+        return mCardCommand == COMM_NONE_e IF_DUSK(&& mRunningCommand == COMM_NONE_e);
+    }
     u8 getProbeStat() { return mProbeStat; }
     void clearProbeStat() { mProbeStat = 2; }
     void setCopyToPos(u8 i_pos) { mCopyToPos = i_pos; }
@@ -135,6 +140,7 @@ public:
 #ifdef TARGET_PC
     bool mInitialized;
     std::string mFileName;
+    s32 mRunningCommand;  // taken from mCardCommand by the card thread, COMM_NONE_e when it is done
 #endif
 
 };  // Size: 0x2000

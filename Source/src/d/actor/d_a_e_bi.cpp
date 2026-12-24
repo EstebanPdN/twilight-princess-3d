@@ -95,6 +95,9 @@ static int daE_BI_Draw(e_bi_class* i_this) {
         model->getModelData()->getMaterialNodePointer(3)->getShape()->hide();
     }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    modelData->keepNativeValues(); // The blink colour is taken back below.
+#endif
     i_this->anm_p->entryDL();
     modelData->getMaterialNodePointer(1)->getTevColor(1)->r = 0;
 

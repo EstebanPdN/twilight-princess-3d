@@ -2354,7 +2354,7 @@ void daHorse_c::setEffect() {
         var_f31 = 1.0f;
     }
 
-    u8 sp21 = 255.0f * var_f31;
+    u8 sp21 = (u8)(s32)(255.0f * var_f31);  // below zero while the horse steps back
 
     for (int i = 0; i < 2; i++) {
         if (i != sp4C) {

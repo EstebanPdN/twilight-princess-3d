@@ -68,6 +68,16 @@ struct fs_koro2_s {
     /* 0x64 */ dBgW* bgw;
 };
 
+#if defined(DUSK_TARGET_3DS)
+// What a board of the marble game is placed from.
+struct fs_board_s {
+    cXyz pos;
+    f32 scale;
+    csXyz angle;
+    s16 hidden;
+};
+#endif
+
 /**
  * @ingroup actors-unsorted
  * @class fshop_class
@@ -123,6 +133,14 @@ public:
     /* 0x6B6C */ u32 field_0x6b6c[2];
     /* 0x6B74 */ u8 field_0x6B74[0x6B7C - 0x6B74];
     /* 0x6B7C */ u8 field_0x6b7c;
+#if defined(DUSK_TARGET_3DS)
+    // What rests (logic.txt shoprest, d_a_mg_fshop.cpp).
+    u8 mLuresHang;     // the lures have no sway and the matrices of that
+    u8 mRodsStand;     // the rods, their lines and their rings are in place
+    u8 mBoardTicks;    // ticks in a row that placed the board from mBoardGiven, up to 2
+    fs_board_s mBoardGiven;
+    Mtx mBoardStack;   // the matrix stack as placing the board leaves it
+#endif
 };
 
 #endif /* D_A_MG_FSHOP_H */

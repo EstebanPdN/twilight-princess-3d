@@ -2030,6 +2030,60 @@ void daAlink_blur_c::traceBlur(cXyz const* param_0, cXyz const* param_1, s16 par
     }
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// The sword trail below as a native world effect (d_native_fx.h): one stage,
+// colour C0 and alpha A0 x texture alpha of the 16x4 I4 trail image (clamped,
+// linear), blended over the scene, depth test LEQUAL without update, alpha
+// GREATER 0, no cull, no fog (reinitGX leaves it off), in the view camera.
+void daAlink_blur_c::draw() {
+    j3dSys.reinitGX();
+    static GXColor nColor0 = {0xFF, 0xFF, 0xFF, 0x14};
+    nColor0.a = field_0x20;
+
+    dnativefx::Effect fx;
+    fx.noChannel();
+    fx.color(GX_TEVREG0, nColor0);
+    fx.texgens(1);
+    fx.stages(1);
+    fx.order(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
+    fx.colorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_C0);
+    fx.alphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_A0, GX_CA_TEXA, GX_CA_ZERO);
+    fx.add(GX_TEVSTAGE0, true);
+    j2dnative::Map& map = fx.program.maps[0];
+    map.raw = reinterpret_cast<const void*>(reinterpret_cast<uintptr_t>(m_blurTex) + m_blurTex->imageOffset);
+    map.rawFormat = GX_TF_I4;
+    map.rawWidth = 16;
+    map.rawHeight = 4;
+    map.wrapS = GX_CLAMP;
+    map.wrapT = GX_CLAMP;
+    map.minFilter = GX_LINEAR;
+    map.magFilter = GX_LINEAR;
+    fx.program.mapCount = 1;
+    fx.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+    fx.cull(GX_CULL_NONE);
+    fx.zmode(true, GX_LEQUAL, false);
+    fx.alphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
+    fx.noFog();
+    fx.position(j3dSys.getViewMtx());
+
+    int temp_r26 = 0xFF / ((field_0x14 >> 1) + 1);
+    s16 var_r28 = temp_r26;
+    s16 var_r27 = 0;
+    // GXTexCoord2s16 with 8 fraction bits (GX_RGBA4 frac 8 in the VAT).
+    static j2dnative::Corner corners[4 * 61];
+    u32 n = 0;
+    for (int i = field_0x14; i >= 0; i--) {
+        const f32 s0 = var_r28 / 256.0f, s1 = var_r27 / 256.0f, t1 = 0xFF / 256.0f;
+        corners[n++] = {field_0x38[i].x, field_0x38[i].y, field_0x38[i].z, 0xffffffff, s0, 0.0f};
+        corners[n++] = {field_0x308[i].x, field_0x308[i].y, field_0x308[i].z, 0xffffffff, s0, t1};
+        corners[n++] = {field_0x308[i + 1].x, field_0x308[i + 1].y, field_0x308[i + 1].z, 0xffffffff, s1, t1};
+        corners[n++] = {field_0x38[i + 1].x, field_0x38[i + 1].y, field_0x38[i + 1].z, 0xffffffff, s1, 0.0f};
+        var_r27 = var_r28;
+        ANGLE_ADD_2(var_r28, temp_r26);
+    }
+    fx.draw(corners, n, j2dnative::Primitive::quads);
+}
+#else
 void daAlink_blur_c::draw() {
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
@@ -2115,6 +2169,7 @@ void daAlink_blur_c::draw() {
     GXEnd();
     J3DShape::resetVcdVatCache();
 }
+#endif
 
 #if TARGET_PC
 daAlink_lockCursor_c::~daAlink_lockCursor_c() {

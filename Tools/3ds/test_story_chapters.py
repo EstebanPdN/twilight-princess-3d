@@ -63,7 +63,7 @@ int main() {
             assert(chapterPad(step, state, 41, keys, x, y, cstickY) &&
                    keys == 0 && x > 0 && y == 0);
         }
-        if (step.chapter.goal == ChapterGoal::legacy && step.script != Script::warp) {
+        if (step.chapter.goal == ChapterGoal::legacy && step.script < Script::warp) {
             assert(std::string_view(step.id) == earlySteps[early++].id);
         }
         bool roomFound = false;
@@ -76,8 +76,45 @@ int main() {
     }
     assert(early == std::size(earlySteps));
 
-    const auto& duel = steps.back();
+    // Ledgers, pictures and reports name the first 81 steps by number: new ones go behind them.
+    const auto& duel = steps[80];
+    assert(std::string_view(steps[0].id) == "ordon-spring-opening");
     assert(std::string_view(duel.id) == "ganondorf-final-duel");
+    assert(!leadsLink(duel) && !leadsLink(steps[0]));
+    for (unsigned n = 81; n < stepCount; ++n) {
+        const auto& scene = steps[n];
+        if (scene.script == Script::patrol) {
+            // The only step that may leave its room without leaving its stage, and only for changes of room it passes.
+            assert(scene.via && !scene.destination.stage && onPatrol(scene, {scene.start.stage, scene.start.room + 1}));
+            assert(!onPatrol(scene, {"F_SP122", scene.start.room}) && !onPatrol(duel, {duel.start.stage, 1}));
+            assert(std::string_view(outcome(scene, origin | rendered | moved, 12, 0)) == "outcome-missing");
+            assert(std::string_view(outcome(scene, origin | rendered | moved | chapterAction, 12, 0)) == "pass");
+            continue;
+        }
+        if (scene.script == Script::deeds) {
+            // It stays in its stage and passes when every deed of its list was done or had nothing left to be done to.
+            assert(amongDeeds(scene, {scene.start.stage, scene.start.room + 1}) && !amongDeeds(scene, {"F_SP122", 1}));
+            assert(!amongDeeds(duel, {duel.start.stage, duel.start.room}));
+            assert(!scene.destination.stage && !scene.chapter.subject && scene.chapter.act > Act::zant);
+            assert(!bossFalls(scene.chapter.act));
+            assert(std::string_view(outcome(scene, origin | rendered | moved, 12, 0)) == "outcome-missing");
+            assert(std::string_view(outcome(scene, origin | rendered | moved | chapterAction, 12, 0)) == "pass");
+            continue;
+        }
+        if (scene.script == Script::walk) {
+            // Link stays where he is for a while: moving is all it asks for.
+            assert(scene.chapter.goal == ChapterGoal::movement && !scene.destination.stage && !scene.chapter.subject);
+            continue;
+        }
+        assert(scene.script == Script::cutscene && scene.chapter.goal == ChapterGoal::event);
+        assert(scene.chapter.hour >= 0 && scene.chapter.hour < 24);
+        assert(bool(scene.destination.stage) == (scene.exit >= 0 || scene.chapter.act == Act::zant)); // he asks himself
+        assert(leadsLink(scene)); // Its evidence names the room asked for, not Link's.
+        for (unsigned m = 0; m < n; ++m) // One scene, one step; a few events show more than one place.
+            assert(!steps[m].chapter.subject || std::string_view(steps[m].chapter.subject) != scene.chapter.subject ||
+                   (!scene.chapter.timeline && std::string_view(steps[m].start.stage) != scene.start.stage) ||
+                   (!scene.chapter.timeline && steps[m].start.room != scene.start.room));
+    }
     assert((requirements(duel) & (requested | arrived | chapterAction)) ==
            (requested | arrived | chapterAction));
     assert(std::string_view(outcome(duel, origin | rendered | chapterAction, 12, 0)) == "outcome-missing");
@@ -449,6 +486,25 @@ class StoryChapterTest(unittest.TestCase):
                 str(cpp), '-o', str(executable),
             ], check=True)
             subprocess.run([executable], check=True)
+
+    def test_scene_that_reloads_its_own_spawn_point_on_another_layer(self):
+        plan = {
+            'step': 'ordon-spring-epona-wash', 'required': 4147, 'stage': 'F_SP104', 'room': 1, 'point': 26,
+            'layer': 14, 'form': 'human', 'to_stage': 'F_SP104', 'to_room': 1, 'to_point': 26, 'to_layer': 1,
+            'exit': 17, 'chapter_goal': 'event', 'subject': 'demo01_04',
+        }
+        receipt = {
+            **plan, 'result': 'pass', 'facts': 4147, 'ticks': 900, 'pictures': 900, 'life': 12, 'rejected': 0,
+            'movement': 0, 'enemies': 0, 'damage_samples': 0, 'cutscene_first': 0, 'cutscene_last': 900,
+            'lantern_pictures': 0, 'attack_pictures': 0, 'midna_pictures': 0, 'portal_activated': 0,
+            'origin_scene': 4, 'origin_stage': 'F_SP104', 'origin_room': 1, 'origin_point': 26, 'origin_layer': 14,
+            'origin_form': 'human', 'from_stage': 'F_SP104', 'from_room': 1, 'final_stage': 'F_SP104',
+            'final_room': 1, 'final_scene': 5, 'final_point': 26, 'final_layer': 1, 'arrival_pictures': 3,
+            'demo_ticks': 900, 'timeline_ticks': 899,
+        }
+        self.assertEqual(evaluate_step(plan, receipt), 'pass')
+        self.assertIn('arrival', evaluate_step(plan, {**receipt, 'final_layer': 14}))
+        self.assertIn('exit-request', evaluate_step({**plan, 'to_layer': -1}, receipt))
 
     def test_receipt_binds_reloaded_room_to_origin_and_actual_demo(self):
         plan = {

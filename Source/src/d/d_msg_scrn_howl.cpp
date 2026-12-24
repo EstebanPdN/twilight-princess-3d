@@ -3,6 +3,7 @@
 //
 
 #include "d/dolzel.h" // IWYU pragma: keep
+#include "helpers/native_gx_free.h"
 #include "helpers/platform_features.h"
 
 #include "JSystem/J2DGraph/J2DGrafContext.h"
@@ -382,7 +383,7 @@ void dMsgScrnHowl_c::exec() {
 
 void dMsgScrnHowl_c::drawSelf() {
     J2DGrafContext* grafContext = dComIfGp_getCurrentGrafPort();
-    GXGetScissor(&field_0x2114, &field_0x2118, &field_0x211c, &field_0x2120);
+    DUSK_GX_PORT(GXGetScissor(&field_0x2114, &field_0x2118, &field_0x211c, &field_0x2120), dnport::getScissor(&field_0x2114, &field_0x2118, &field_0x211c, &field_0x2120));
     if (field_0x2138 != 0) {
         if ((field_0x2798 == 0) || field_0x2798 == 4) {
             drawGuide();

@@ -1,96 +1,125 @@
-# Local game data, saves and controls
+# Game data, saves and controls
 
-This repository contains source and project artwork. Runtime content must come
-from your own compatible original game. Never upload the disc, prepared bundle,
-saves or extracted content to this repository or its issues.
+The game needs data from your own disc. Never upload the disc, the prepared file or saves
+to this repository or its issues.
 
-## Compatible input and preparation
+## Compatible discs and `data.twilight`
 
-The native adapter validates **GameCube USA (`GZ2E01`) or European/PAL
-(`GZ2P01`) revision 0**. Packing preserves the original disc ID, DOL, FST and
-resource bytes; the existing game version selection chooses PAL resources and
-offsets without relabeling the disc as USA. Other revisions and Wii images
-remain unsupported by this native adapter.
+The game reads one file, `data.twilight`: the files of your disc, its models
+ready for the 3DS and a few banks of images made from it
+([format](../Source/platforms/3ds/runtime/DATA_FILE_FORMAT.md)). It accepts the
+**GameCube disc of the USA (`GZ2E01`) or Europe (`GZ2P01`), revision 0**, and
+keeps its identity, file table and files; other revisions and Wii images are
+refused. Both have been converted. The grass is read from fixed places of
+`d_a_grass.rel`, which are the same bytes in the two discs.
 
-On a POSIX host, inspect the tool and then prepare a new local output:
+The disc decides the languages. The European one has English, German, French,
+Spanish and Italian, and the game takes the language of the console, English if
+the console has another one. The USA disc has only English texts.
 
-```sh
-python3 Tools/3ds/twilight_pack.py --help
-python3 Tools/3ds/twilight_pack.py --input /path/to/your/twilight.iso \
-  --output /path/to/private/zelda.twilight
-```
-
-The tool verifies the source structure, writes an indexed `DLTWPK01` container,
-checks payload readback and refuses to replace an existing output. It preserves
-the source input. The generated file contains game data and must remain private.
-Both regions use the same bundle format and command. Validate the synthetic
-regional packing regression with `python3 Tools/3ds/test_twilight_pack.py`.
-The tool's signal handling and publication mechanics use POSIX facilities;
-Windows compatibility is not claimed by this guide.
-
-This is a developer data-preparation route. It does not install an application
-and no ready-to-install package accompanies this source publication.
-
-### Desktop converter
-
-[Tools/converter](../Tools/converter/README.md) holds the source of Forge 3DS
-Converter, a desktop app (Electron, with a packaged Python) for macOS, Windows
-and Linux. For DuskLight it runs the same `twilight_pack.py` on a dropped or
-chosen disc image and saves `zelda.twilight` beside the input; the same app has
-screens for two other 3DS ports. It runs offline. Build it locally with
-`npm ci` and `npm run build` in that folder (see its README); no package of it
-is published.
-
-### Optional levels of detail
-
-`zelda.lod` holds reduced index lists for the models of the disc, used by the
-`lod` and `shadow` improvements (far models and shadow casters drawn with
-fewer triangles). [Forge 3DS Converter](https://github.com/EstebanPdN/forge-3ds-converter/releases/latest)
-1.4 or newer writes it next to `zelda.twilight` from the same vendored tool
-(byte-identical output). It is optional: if its step fails, the converter still
-finishes `zelda.twilight`, which can be installed on its own. Developers can also make it on a Mac from their own
-`zelda.twilight`:
+On a Mac with Apple silicon, the desktop app Forge 3DS Converter does it with
+nothing else installed: open it, choose Twilight Princess 3D and drop the ISO or
+RVZ on it ([Tools/converter](../Tools/converter/README.md)). The rest of this section is
+the command behind it.
 
 ```sh
-python3 -I Tools/3ds/model_lod.py --disc /path/to/private/zelda.twilight \
-  --out /path/to/private/lod
+python3 -I Tools/3ds/data_twilight.py --iso /path/to/your/game.iso \
+  --output /path/to/private/data.twilight
 ```
 
-The tool builds its converter with the host compiler, reads the bundle only,
-never overwrites a file and writes `zelda.lod` (about 14.5 MiB for the whole
-disc), `report.json` and `shapes.txt`. `--test` adds the proof that it cuts
-every display list exactly as the runtime does. Copy `zelda.lod` next to
-`zelda.twilight`. Without it, or with a store made for another runtime
-(it is checked model by model), the game draws every model as before. The file
-is derived from game data and must remain private.
+It needs Python 3.12 or newer, `clang++`, devkitPro's `libctru`, `lz4`
+(Homebrew) and the source of `tex3ds` with `rg_etc1` (`--help` has the options
+to say where the last two are); what is missing is said at once. The first run
+takes about 20 to 40 minutes and shows how far it is. What it makes on the way
+stays in a work folder (3 GB, `~/.cache/dusklight/data-twilight` or `--work`):
+the same command goes on where a run was stopped, a later run makes again only
+what changed in the converter, and with nothing changed it takes seconds.
 
-## SD paths
+Models converted before, for example in parts by several runs of
+`compile_native_assets.py`, need no second conversion:
+
+```sh
+python3 -I Tools/3ds/data_twilight.py --iso /path/to/your/game.iso \
+  --output /path/to/private/data.twilight --banks FOLDER REPORT [REPORT ...]
+```
+
+FOLDER has the `.dna` banks and nothing is left out of the reports. Their
+archives are taken from there, the others are converted as always, and a second
+`--banks` goes over the first one. The command compares each bank with the sum
+in its report and refuses a folder that lacks some, has others, or was made for
+another version of the game. Looks, images, clouds and grass are always its own.
+
+Before anything else it looks at the image and says in one sentence what is
+wrong with it: a packed one (RVZ, GCZ, WBFS, ZIP and others: make a plain ISO of
+it first), a Wii disc, another game or revision, an image cut short, or one
+whose files are not those of the original USA disc, which means a bad copy or a
+changed game. `--any-contents` converts the last kind all the same. There is
+no list of sums for the European disc yet, so its contents go unchecked, and the
+command says so.
+
+The file gets its name only after a check that reads all of it with the game's
+own reader and compares it with the disc. A run that fails says which file it
+was working on and leaves the output that was there. The disc image is only
+read. `python3 Tools/3ds/test_data_twilight.py` tests the command on a made-up
+disc.
+
+### Files of earlier versions
+
+Up to Beta 03 the game read `zelda.twilight` (`Tools/3ds/twilight_pack.py`, or
+Forge 3DS Converter before its version 2.0) and, if it was there,
+`zelda.lod` (`Tools/3ds/model_lod.py`). This version opens neither, except that
+the GX build used for comparisons (`DUSK_PICA_GAME_DRAW=OFF`) still takes its
+model levels from `zelda.lod`.
+
+## Saves
 
 | Purpose | Source-defined path |
 | --- | --- |
-| Native game data | `sdmc:/3ds/DuskLight/zelda.twilight` |
-| Optional levels of detail | `sdmc:/3ds/DuskLight/zelda.lod` |
-| Save container | `sdmc:/3ds/dusklight/saves/native-card0.bin` |
-| Pending save write | `sdmc:/3ds/dusklight/saves/native-card0.pending` |
+| Game data | `sdmc:/3ds/zeldatp/data.twilight` |
+| Save | `sdmc:/3ds/zeldatp/USA/Card A/01-GZ2E-gczelda2.gci` (PAL: `EUR/Card A/01-GZ2P-gczelda2.gci`) |
+| The save before it | the same name and `.backup` |
+| A file that could not be read when the next one was saved | the same name and `.damaged` |
+| The file that was there when the game formatted the card | the same name and `.formatted` |
+| Save of the versions before v1.0 | `native-card0.bin` in `sdmc:/3ds/zeldatp/saves/`, `sdmc:/3ds/zeldatp/` or `sdmc:/3ds/DuskLight/saves/` |
+| The same file, once it was taken over | `old_native-card0.bin` in the same folder |
 
-Preserve the exact spellings. Data and save paths currently differ in case in
-the source. The save container uses `DSVCARD1`, preserves the original game save
-payload and is neither a raw GameCube memory card nor a Dolphin GCI file.
-New save metadata uses the game/maker ID passed by the original memory-card
-initialization, including `GZ2P` for PAL. A container with a different game/maker
-is rejected without exposing or overwriting its payload; metadata updates cannot
-change its ownership. The 3DS card-menu controller reaches an existing terminal
-error/no-save flow instead of remaining busy or offering to format that container.
+The save is the GCI file of Dusklight on a computer or a phone, with its folders
+and its name: a 64-byte big-endian directory entry and the game's own 32,768
+bytes. Copy it from one to the other as it is; Dolphin reads it too.
 
-This adapter holds one save container at the path above, not separate regional
-slots. Keep independent backups when switching between USA and PAL. Existing
-saves are not relabeled, converted or automatically migrated. Do not rename a
-raw card or GCI file into this path. Keep backups outside Git.
-Full progression save/reload has not been accepted across the game.
+The first start that finds no GCI file looks for a save of an older version, in
+the three folders in the order of the table (`native-card0.bin`, then
+`.pending`, then `.GZ2E.backup`), writes the GCI file, reads it back, and then
+renames every old file of that folder: `old_native-card0.bin`, or
+`old_2_native-card0.bin` when that name is taken. An old file is never changed
+or deleted, and one with `old_` is never read. When a GCI file is there, the old
+ones are not looked at. To go back to an old save, take the GCI file and its
+`.backup` away and remove `old_` from the name.
 
-## Input mapping
+Keep the names exactly as they are. A file that belongs to another game or region is
+refused and never written over.
 
-| New3DS input | Original controller input |
+One save of the game is one change of the file. It first writes the save
+that is on the card to the backup and then the new save, both in place, and the
+first eight bytes of a file last (`DSVCARD0` until then): when a write fails or the
+power goes, one of the two is complete. A start that finds no complete
+GCI file uses the backup, so deleting only that file does not start
+over: delete the backup too. A change is only written over the save that it was
+made from: when the card shows another one than the game read, the save is
+refused and the game reads the card again.
+
+Whatever the card does, the game's own save and file select windows say when a
+save, copy, erase, new file or format did not happen, and the next try starts
+from what is on the card. The first save after an update needs about 33 KB for
+the backup; a card without room for it keeps the old save and the game says that
+there is insufficient space.
+
+The USA and the European disc keep their saves apart, each in its own folder. A save of one
+is not converted for the other.
+
+## Controls
+
+| New 3DS | GameCube controller |
 | --- | --- |
 | Circle Pad | Main stick |
 | C-Stick | C-stick |
@@ -100,9 +129,7 @@ Full progression save/reload has not been accepted across the game.
 | ZL or ZR | Z trigger |
 | START | START |
 
-The source maps the controller API; the game's current context assigns actions.
-Analog trigger pressure is synthesized from digital shoulder presses. The port
-does not provide a rumble motor. Calibration and physical gameplay acceptance
-remain separate from host mapping tests.
+The console has no rumble. L and R have no half press. In first person you can also aim by
+moving the console; an empty file `gyro-off.txt` in `/3ds/zeldatp/` turns that off.
 
-For developer dump controls and handling, see [Diagnostics](DIAGNOSTICS.md).
+L+R+SELECT writes a dump for a report ([Diagnostics](DIAGNOSTICS.md#dumps)).

@@ -3927,6 +3927,10 @@
       "group": "actual-first-room-service"
     },
     {
+      "path": "src/d/d_kept_heap.cpp",
+      "group": "actual-first-room-service"
+    },
+    {
       "path": "src/d/d_meter_button.cpp",
       "group": "actual-first-room-service"
     },
@@ -4292,6 +4296,10 @@
     },
     {
       "path": "src/d/d_msg_scrn_jimaku.cpp",
+      "group": "original-room-service-32"
+    },
+    {
+      "path": "src/d/d_msg_scrn_keep.cpp",
       "group": "original-room-service-32"
     },
     {

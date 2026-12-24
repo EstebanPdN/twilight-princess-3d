@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / 'Diagnostics/implementation-21/texture-backend'
+OUT = ROOT / 'Diagnostics/host/texture-backend'
 DEVKITPRO = Path(os.environ.get('DEVKITPRO', '/opt/devkitpro'))
 
 

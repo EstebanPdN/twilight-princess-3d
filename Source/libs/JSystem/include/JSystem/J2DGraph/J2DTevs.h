@@ -63,6 +63,10 @@ public:
     void getTextureMtxMaya(J2DTextureSRTInfo const&, Mtx);
     J2DTexMtxInfo& getTexMtxInfo() { return mInfo; }
     void setTexMtxInfo(J2DTexMtxInfo info) { mInfo = info; }
+#if defined(DUSK_TARGET_3DS)
+    // Native PICA 2D (J2DNative.cpp): the matrix load() sends.
+    const f32 (*nativeMtx() const)[4] { return mTexMtx; }
+#endif
 
 private:
     /* 0x00 */ J2DTexMtxInfo mInfo;
@@ -105,6 +109,8 @@ public:
         return *this;
     }
     void setIndTexOrderInfo(const J2DIndTexOrderInfo& info) { mInfo = info; }
+    // Native 2D (j2dnative::fromMaterial): the order as authored.
+    const J2DIndTexOrderInfo& nativeInfo() const { return mInfo; }
     void load(u8);
 
 private:
@@ -150,6 +156,7 @@ public:
         return *this;
     }
     void setIndTexMtxInfo(const J2DIndTexMtxInfo& info) { mIndTexMtxInfo = info; }
+    const J2DIndTexMtxInfo& nativeInfo() const { return mIndTexMtxInfo; }
     void load(u8);
     void load(u32);
     void calc();
@@ -195,6 +202,7 @@ public:
         return *this;
     }
     void setIndTexCoordScaleInfo(const J2DIndTexCoordScaleInfo& info) { mInfo = info; }
+    const J2DIndTexCoordScaleInfo& nativeInfo() const { return mInfo; }
     void load(u8);
 
 private:
@@ -256,6 +264,14 @@ public:
     }
 
     void setIndTevStageInfo(const J2DIndTevStageInfo& info) { mFlags = J2DCalcIndTevStage(info); }
+#if defined(DUSK_TARGET_3DS)
+    // Native PICA 2D: true when the stage does what a direct stage does (no
+    // matrix, wrap, bias, previous-coordinate add or bump alpha).
+    bool nativeDirect() const { return (mFlags & ~0x0fu & ~(1u << 21)) == 0 && getBiasSel() == 0; }
+    // Native 2D warps (j2dnative warpOf): stage 0-1, format 2-3, bias 4-6, wrap S 8-10,
+    // wrap T 11-13, matrix 16-19, add previous 20, LOD 21, alpha 22-23.
+    u32 nativeFlags() const { return mFlags; }
+#endif
 
 private:
     /* 0x0 */ u32 mFlags;

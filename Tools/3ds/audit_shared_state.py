@@ -47,6 +47,7 @@ import pathlib
 import re
 import struct
 import subprocess
+import tempfile
 import sys
 
 SHT_SYMTAB, SHT_REL, SHT_NOBITS = 2, 9, 8
@@ -171,7 +172,13 @@ def load(build, wrapped=frozenset()):
 def demangle(names, tool):
     names = list(names)
     try:
-        out = subprocess.run([tool], input="\n".join(names), capture_output=True, text=True, check=True).stdout.split("\n")
+        # The names go in through a file, not a pipe: with both directions on
+        # pipes, Python and c++filt can each block in write() with the other's
+        # pipe full (seen on macOS 2026-12-03, every audit of the batch hung).
+        with tempfile.TemporaryFile("w+") as source:
+            source.write("\n".join(names))
+            source.seek(0)
+            out = subprocess.run([tool], stdin=source, capture_output=True, text=True, check=True).stdout.split("\n")
     except (OSError, subprocess.CalledProcessError) as error:
         # The roots and the verdicts are written against demangled names.
         sys.exit(f"cannot demangle with {tool!r}: {error} (pass --cxxfilt)")
@@ -201,6 +208,8 @@ def main():
 
     patterns = {"consumer": list(args.consumer), "barrier": list(args.barrier), "game": list(args.game), "stop": list(args.stop),
                 "window": list(args.window)}
+    conditional = []
+
     def read_roots(path, kinds=None):
         # include<TAB>file<TAB>kinds: the lines of those kinds of another
         # roots file (the second painter's audit takes the worker's barriers).
@@ -214,7 +223,14 @@ def main():
             if len(parts) < 2 or parts[0] not in patterns:
                 sys.exit(f"{path}:{number}: expected consumer|game|window|barrier|stop|include<TAB>regex")
             if kinds is None or parts[0] in kinds:
-                patterns[parts[0]].append(parts[1])
+                # A third column "if:<regex>": the line holds only in builds
+                # that link a function matching it (a build variant without
+                # that code, such as the GX reference without the native game
+                # draw, has nothing for the root to name).
+                if len(parts) >= 3 and parts[2].startswith("if:"):
+                    conditional.append((parts[0], parts[1], parts[2][3:]))
+                else:
+                    patterns[parts[0]].append(parts[1])
 
     if args.roots:
         read_roots(args.roots)
@@ -238,6 +254,11 @@ def main():
 
     def show(node):
         return pretty.get(node_name(node), node_name(node))
+
+    for kind, pattern, condition in conditional:
+        rx = re.compile(condition)
+        if any(node_kind(n) == "code" and rx.search(show(n)) for n in nodes):
+            patterns[kind].append(pattern)
 
     stale = []
 

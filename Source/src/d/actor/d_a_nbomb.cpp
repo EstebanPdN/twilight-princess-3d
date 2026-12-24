@@ -1641,6 +1641,9 @@ int daNbomb_c::draw() {
         mat->setTevColor(1, &bomb_color);
     }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    modelData->keepNativeValues(); // The blink colour is taken back below.
+#endif
     mDoExt_modelEntryDL(mpModel);
     daMirror_c::entry(mpModel);
 

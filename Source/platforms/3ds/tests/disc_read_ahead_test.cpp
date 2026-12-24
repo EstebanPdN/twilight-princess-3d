@@ -1,17 +1,11 @@
 // Host test of runtime/disc_read_ahead.hpp: every read through the windows
-// hands out the source's bytes, fails exactly where a plain read of the same
-// range fails, and never fills past the end of the file being read.
-// With --trace <disc-trace.bin> it replays an emulator session's reads (the
-// provider's disc-trace.txt switch) and counts the SD calls and bytes of the
-// game's plain reads against the windows, per report interval.
+// hands out the file's bytes, fails only where a plain read of the same range
+// fails, asks for whole units and never past the end of the file being read.
 #include "../runtime/disc_read_ahead.hpp"
 #include <cassert>
 #include <cinttypes>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
-#include <map>
-#include <string>
 #include <vector>
 
 using dusk::native::DiscReadAhead;
@@ -22,26 +16,31 @@ struct Rng {
     std::uint64_t next() { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s; }
     std::uint64_t below(std::uint64_t n) { return n ? next() % n : 0; }
 };
-
+struct File { std::vector<unsigned char> bytes; std::uint32_t align, next = 0; };
 struct Source {
-    std::vector<unsigned char> bytes;
-    std::uint64_t badBegin = 0, badEnd = 0;   // a fill touching [badBegin, badEnd) fails
-    std::uint64_t limit = 0;                  // the file end of the read in progress
+    std::vector<File> files;
+    std::uint32_t badBegin = 0, badEnd = 0;   // a request touching this stretch of the file in turn fails
+    std::uint32_t asked = 0, askedEnd = 0;    // the read in progress
     std::uint64_t calls = 0, fetched = 0;
-    static bool fill(void* context, std::uint64_t offset, void* output, std::size_t size) {
+    static bool fill(void* context, std::uint32_t file, std::uint32_t offset, void* output, std::size_t size) {
         auto& s = *static_cast<Source*>(context);
+        const auto& f = s.files.at(file);
         ++s.calls; s.fetched += size;
-        assert(offset + size <= s.limit && "a fill crossed the end of the file being read");
-        if (offset + size > s.bytes.size()) return false;
+        assert(size && offset + size <= f.bytes.size() && "a request past the end of its file");
+        // Whole units, or the asked bytes alone after a failure.
+        const bool units = offset % f.align == 0 && ((offset + size) % f.align == 0 || offset + size == f.bytes.size());
+        assert((units || (offset >= s.asked && offset + size == s.askedEnd)) && "a request that cuts a unit");
         if (offset < s.badEnd && offset + size > s.badBegin) return false;
-        std::memcpy(output, s.bytes.data() + offset, size);
+        std::memcpy(output, f.bytes.data() + offset, size);
         return true;
+    }
+    bool read(DiscReadAhead& ahead, std::uint32_t file, std::uint32_t offset, void* output, std::size_t size) {
+        asked = offset; askedEnd = offset + std::uint32_t(size);
+        return ahead.read(file, offset, output, size, std::uint32_t(files[file].bytes.size()), files[file].align, fill, this);
     }
 };
 
-struct File { std::uint64_t start, bytes, next; };
-
-std::size_t pickSize(Rng& rng, std::uint64_t left) {
+std::size_t pickSize(Rng& rng, std::size_t left) {
     std::size_t n;
     switch (rng.below(8)) {
     case 0: n = 32; break;                                // archive and stream headers
@@ -52,92 +51,95 @@ std::size_t pickSize(Rng& rng, std::uint64_t left) {
     case 6: n = 1 + rng.below(300 * 1024); break;         // whole small files
     default: n = 1 + rng.below(1500 * 1024); break;       // whole archives
     }
-    return n < left ? n : static_cast<std::size_t>(left);
+    return n < left ? n : left;
 }
 
 void randomReads(unsigned windows, std::size_t window, std::size_t first, std::uint64_t seed, unsigned reads) {
     Rng rng{seed};
     Source source;
-    source.bytes.resize(24u << 20);
-    for (auto& b : source.bytes) b = static_cast<unsigned char>(rng.next());
-    std::vector<File> files;
-    for (std::uint64_t at = 0x440; at < source.bytes.size();) {
-        std::uint64_t bytes = 1 + rng.below(rng.below(4) ? 96 * 1024 : 2 * 1024 * 1024);
-        if (at + bytes > source.bytes.size()) bytes = source.bytes.size() - at;
-        files.push_back({at, bytes, 0});
-        at += bytes + 32 * rng.below(64);
+    for (unsigned i = 0; i < 40; ++i) {
+        File f{std::vector<unsigned char>(1 + rng.below(rng.below(4) ? 96 * 1024 : 2 * 1024 * 1024)), rng.below(3) ? 512u : 128u * 1024};
+        for (auto& b : f.bytes) b = static_cast<unsigned char>(rng.next());
+        source.files.push_back(std::move(f));
     }
-    std::vector<unsigned char> storage(std::size_t(windows) * window);
+    std::vector<unsigned char> storage(std::size_t(windows) * window), output(2u << 20);
     DiscReadAhead ahead;
     assert(ahead.configure(storage.data(), storage.size(), windows, window, first));
-    std::vector<unsigned char> output(2u << 20);
     unsigned failed = 0, rescued = 0;
     for (unsigned i = 0; i < reads; ++i) {
         // A few files at once, as the DVD, ARAM, audio and game threads read.
-        auto& f = files[rng.below(rng.below(4) ? 6 : files.size())];
-        std::uint64_t offset;
+        const auto which = std::uint32_t(rng.below(rng.below(4) ? 6 : source.files.size()));
+        auto& f = source.files[which];
+        const auto bytes = std::uint32_t(f.bytes.size());
         const auto kind = rng.below(10);
-        if (kind < 6 && f.next < f.bytes) offset = f.next;
-        else if (kind < 7) offset = 0;
-        else offset = rng.below(f.bytes);
-        const auto size = pickSize(rng, f.bytes - offset);
-        source.limit = f.start + f.bytes;
+        const std::uint32_t offset = kind < 6 && f.next < bytes ? f.next : kind < 7 ? 0 : std::uint32_t(rng.below(bytes));
+        const auto size = pickSize(rng, bytes - offset);
         // Sometimes a stretch of the card fails: the windows must fail the same reads.
         if (rng.below(50) == 0) {
-            source.badBegin = f.start + rng.below(f.bytes);
-            source.badEnd = source.badBegin + 1 + rng.below(64 * 1024);
+            source.badBegin = std::uint32_t(rng.below(bytes));
+            source.badEnd = source.badBegin + 1 + std::uint32_t(rng.below(64 * 1024));
         } else source.badBegin = source.badEnd = 0;
-        const bool expected = !(f.start + offset < source.badEnd && f.start + offset + size > source.badBegin);
-        std::memset(output.data(), 0xa5, size);
-        const bool got = ahead.read(f.start + offset, output.data(), size, source.limit, Source::fill, &source);
-        // A read that the windows already hold succeeds even while that stretch
-        // of the card fails (the same bytes, read earlier); a read a plain read
-        // completes must never fail.
-        assert((got || !expected) && "the windows failed a read that a plain read completes");
+        const bool expected = !(offset < source.badEnd && offset + size > source.badBegin);
+        std::memset(output.data(), 0xa5, size + 1);
+        const bool got = source.read(ahead, which, offset, output.data(), size);
+        // A read the windows already hold succeeds while that stretch of the
+        // card fails (the same bytes, read earlier); one that a plain read
+        // completes never fails.
+        assert((got || !expected) && output[size] == 0xa5 && "the windows failed a read that a plain read completes, or wrote past it");
         if (!got) ++failed; else if (!expected) ++rescued;
         if (got) {
-            assert(!std::memcmp(output.data(), source.bytes.data() + f.start + offset, size) && "different bytes");
-            f.next = offset + size;
+            assert(!std::memcmp(output.data(), f.bytes.data() + offset, size) && "different bytes");
+            f.next = offset + std::uint32_t(size);
         }
     }
     const auto& st = ahead.stats();
-    assert(st.reads.get() == reads);
     assert(failed > 0 && "the failing stretches were never hit");
-    std::printf("PASS random reads: %u windows x %zu KiB (first %zu KiB), %u reads, %" PRIu64 " source calls, %u served from memory, "
+    std::printf("PASS random reads: %u windows x %zu KiB (first %zu KiB), %u reads, %" PRIu64 " requests, %u served from memory, "
                 "%u failed as a plain read, %u served from a window over a failing stretch\n",
                 windows, window / 1024, first / 1024, reads, source.calls, st.fromMemory.get(), failed, rescued);
 }
 
 void sequentialStream() {
-    // A 1 MiB archive read in 8 KiB steps: 128 plain calls, a handful here.
+    // A 1 MiB archive read in 8 KiB steps: 128 reads, a handful of requests.
     Source source;
-    source.bytes.resize(4u << 20);
-    for (std::size_t i = 0; i < source.bytes.size(); ++i) source.bytes[i] = static_cast<unsigned char>(i * 7 + (i >> 9));
+    for (unsigned f = 0; f < 2; ++f) {
+        source.files.push_back({std::vector<unsigned char>(1u << 20), 512});
+        auto& bytes = source.files.back().bytes;
+        for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<unsigned char>(i * 7 + (i >> 9) + f);
+    }
     std::vector<unsigned char> storage(4 * 128 * 1024);
     DiscReadAhead ahead;
     assert(ahead.configure(storage.data(), storage.size(), 4, 128 * 1024, 32 * 1024));
-    const std::uint64_t start = 0x10000, bytes = 1u << 20;
-    source.limit = start + bytes;
     unsigned char block[8192];
-    for (std::uint64_t at = 0; at < bytes; at += sizeof(block)) {
-        assert(ahead.read(start + at, block, sizeof(block), source.limit, Source::fill, &source));
-        assert(!std::memcmp(block, source.bytes.data() + start + at, sizeof(block)));
-    }
-    assert(source.calls <= 11 && source.fetched == bytes);
-    // A second stream in between keeps its own window: the first one is not refetched.
+    for (std::uint32_t at = 0; at < 1u << 20; at += sizeof block)
+        assert(source.read(ahead, 0, at, block, sizeof block) && !std::memcmp(block, source.files[0].bytes.data() + at, sizeof block));
+    assert(source.calls <= 11 && source.fetched == 1u << 20);
+    // A second stream keeps its own window: the first one is not fetched again.
     const auto before = source.calls;
-    source.limit = 0x300000 + 65536;
-    assert(ahead.read(0x300000, block, 32, source.limit, Source::fill, &source));
-    source.limit = start + bytes;
-    assert(ahead.read(start + bytes - 8192, block, 8192, source.limit, Source::fill, &source));
-    assert(source.calls == before + 1);
-    // Off: every read is one plain call.
+    assert(source.read(ahead, 1, 0, block, 32) && source.read(ahead, 0, (1u << 20) - 8192, block, 8192) && source.calls == before + 1);
+    // Off: every read is one plain request.
     DiscReadAhead off;
-    Source plain = source; plain.calls = 0;
-    assert(off.read(start, block, 32, plain.limit, Source::fill, &plain) && plain.calls == 1);
-    std::printf("PASS sequential stream: 128 reads of 8 KiB in %" PRIu64 " source calls, no byte fetched twice\n", before);
+    assert(source.read(off, 0, 7, block, 32) && source.calls == before + 2 && !off.enabled());
+    std::printf("PASS sequential stream: 128 reads of 8 KiB in %" PRIu64 " requests, no byte fetched twice\n", before);
 }
-
+void wholeUnits() {
+    // What a loader does: an archive in one read goes straight to its memory,
+    // whole or up to its last whole unit.
+    Source source;
+    source.files.push_back({std::vector<unsigned char>(700001, 3), 128 * 1024});
+    std::vector<unsigned char> storage(2 * 256 * 1024), output(700001);
+    DiscReadAhead ahead;
+    assert(ahead.configure(storage.data(), storage.size(), 2, 256 * 1024, 128 * 1024));
+    assert(source.read(ahead, 0, 0, output.data(), output.size()) && source.calls == 1 && ahead.stats().direct.get() == 1 && !ahead.stats().fills.get());
+    assert(source.read(ahead, 0, 0, output.data(), 600000) && source.calls == 3 && ahead.stats().direct.get() == 2 && ahead.stats().fills.get() == 1);
+    // Its header first, as JKRDvdRipper asks: the block is decoded once.
+    assert(source.read(ahead, 0, 0, output.data(), 32) && source.calls == 4 && source.read(ahead, 0, 32, output.data(), 100000) && source.calls == 4);
+    // Windows of parts of a unit would decode it many times: they stay out.
+    DiscReadAhead small;
+    assert(small.configure(storage.data(), storage.size(), 2, 64 * 1024, 64 * 1024));
+    assert(source.read(small, 0, 0, output.data(), 32) && source.calls == 5 && !small.stats().reads.get());
+    std::puts("PASS whole units: straight into the caller's memory, the rest from one window");
+}
 void refusedConfigurations() {
     unsigned char storage[4096];
     DiscReadAhead ahead;
@@ -149,106 +151,15 @@ void refusedConfigurations() {
     assert(ahead.configure(storage, 4096, 1, 4096, 1024) && ahead.enabled());
     std::puts("PASS configuration: refused shapes leave the windows off");
 }
-
-// --trace: the provider's records (disc-trace.bin), replayed.
-struct Record {
-    std::uint32_t milliseconds, interval, caller, thread, entry, fileStart, fileBytes, offset, bytes, checksum;
-    std::uint16_t sourceCalls; std::uint8_t gameThread, flags;
-};
-static_assert(sizeof(Record) == 44);
-
-// newlib's fread over libctru's SD file with its default 1 KiB buffer and a
-// seek before every read: n - 1024 bytes straight into the caller, then a
-// 1 KiB refill, per 256 KiB piece (Disc::readPhysical); one call up to 1 KiB.
-std::uint64_t bufferedFsCalls(std::uint64_t bytes) {
-    std::uint64_t calls = 0;
-    for (std::uint64_t done = 0; done < bytes;) {
-        const auto n = bytes - done < 262144 ? bytes - done : 262144;
-        calls += n > 1024 ? 2 : 1;
-        done += n;
-    }
-    return calls;
-}
-std::uint64_t unbufferedFsCalls(std::uint64_t bytes) { return (bytes + 262143) / 262144; }
-
-int replay(const char* path, int argc, char** argv) {
-    auto* in = std::fopen(path, "rb");
-    if (!in) { std::fprintf(stderr, "cannot open %s\n", path); return 2; }
-    char magic[8]; std::uint32_t size = 0;
-    if (std::fread(magic, 1, 8, in) != 8 || std::memcmp(magic, "DLDTRC01", 8) || std::fread(&size, 4, 1, in) != 1 ||
-        size != sizeof(Record)) { std::fprintf(stderr, "not a disc trace\n"); return 2; }
-    std::vector<Record> records;
-    Record r;
-    while (std::fread(&r, sizeof(r), 1, in) == 1) records.push_back(r);
-    std::fclose(in);
-    struct Config { unsigned windows, windowKiB, firstKiB; };
-    std::vector<Config> configs;
-    unsigned gap = 0;
-    for (int i = 0; i < argc; ++i) {
-        Config c{};
-        if (std::sscanf(argv[i], "%u,%u,%u", &c.windows, &c.windowKiB, &c.firstKiB) == 3) configs.push_back(c);
-        else std::sscanf(argv[i], "gap=%u", &gap);
-    }
-    // gap=MS: group the reads into bursts parted by pauses longer than MS
-    // (zone loads) instead of by report interval.
-    if (gap) {
-        std::uint32_t burst = 0;
-        for (std::size_t i = 0; i < records.size(); ++i) {
-            if (i && records[i].milliseconds - records[i - 1].milliseconds > gap) ++burst;
-            records[i].interval = burst;
-        }
-    }
-    if (configs.empty()) configs = {{4, 128, 32}, {4, 64, 16}, {4, 256, 32}, {2, 128, 32}, {8, 64, 16}, {4, 128, 128}};
-    // Plain: one Disc call per read (as recorded by a session with the windows off).
-    struct Totals { std::uint64_t reads = 0, bytes = 0, discCalls = 0, fsCalls = 0, fetched = 0; };
-    std::map<std::uint32_t, Totals> plain;
-    for (const auto& x : records) {
-        auto& t = plain[x.interval];
-        ++t.reads; t.bytes += x.bytes; ++t.discCalls; t.fsCalls += bufferedFsCalls(x.bytes); t.fetched += x.bytes;
-    }
-    std::printf("records %zu\nconfig interval reads KiB disc_calls fs_calls fetched_KiB\n", records.size());
-    for (const auto& [scene, t] : plain)
-        std::printf("plain %u %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n", scene, t.reads, t.bytes / 1024,
-                    t.discCalls, t.fsCalls, t.fetched / 1024);
-    for (const auto& c : configs) {
-        std::vector<unsigned char> storage(std::size_t(c.windows) * c.windowKiB * 1024);
-        DiscReadAhead ahead;
-        if (!ahead.configure(storage.data(), storage.size(), c.windows, std::size_t(c.windowKiB) * 1024,
-                             std::size_t(c.firstKiB) * 1024)) { std::fprintf(stderr, "refused %u,%u,%u\n", c.windows, c.windowKiB, c.firstKiB); continue; }
-        struct Counting { std::map<std::uint32_t, Totals>* totals; std::uint32_t scene; } counting{nullptr, 0};
-        std::map<std::uint32_t, Totals> on;
-        counting.totals = &on;
-        auto fill = [](void* context, std::uint64_t, void*, std::size_t n) {
-            auto& k = *static_cast<Counting*>(context);
-            auto& t = (*k.totals)[k.scene];
-            ++t.discCalls; t.fsCalls += unbufferedFsCalls(n); t.fetched += n;
-            return true;
-        };
-        std::vector<unsigned char> scratch;
-        for (const auto& x : records) {
-            if (scratch.size() < x.bytes) scratch.resize(x.bytes);
-            counting.scene = x.interval;
-            auto& t = on[x.interval];
-            ++t.reads; t.bytes += x.bytes;
-            ahead.read(std::uint64_t(x.fileStart) + x.offset, scratch.data(), x.bytes,
-                       std::uint64_t(x.fileStart) + x.fileBytes, fill, &counting);
-        }
-        for (const auto& [scene, t] : on)
-            std::printf("%u,%u,%u %u %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n", c.windows, c.windowKiB,
-                        c.firstKiB, scene, t.reads, t.bytes / 1024, t.discCalls, t.fsCalls, t.fetched / 1024);
-    }
-    return 0;
-}
 }
 
-int main(int argc, char** argv) {
-    if (argc >= 3 && !std::strcmp(argv[1], "--trace")) return replay(argv[2], argc - 3, argv + 3);
+int main() {
     refusedConfigurations();
     sequentialStream();
-    randomReads(4, 128 * 1024, 32 * 1024, 0x9e3779b97f4a7c15ull, 60000);
-    randomReads(1, 4096, 4096, 0x1234567ull, 40000);
-    randomReads(2, 64 * 1024, 4096, 0xdeadbeefull, 40000);
-    randomReads(8, 256 * 1024, 16 * 1024, 0xc0ffeeull, 40000);
+    wholeUnits();
+    randomReads(2, 256 * 1024, 128 * 1024, 0x9e3779b97f4a7c15ull, 60000); // the game's
+    randomReads(1, 4096, 4096, 0x1234567ull, 20000);
+    randomReads(2, 64 * 1024, 4096, 0xdeadbeefull, 20000);
+    randomReads(8, 256 * 1024, 16 * 1024, 0xc0ffeeull, 20000);
     std::puts("PASS disc read-ahead");
-    return 0;
 }

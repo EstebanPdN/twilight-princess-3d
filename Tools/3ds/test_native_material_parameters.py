@@ -16,7 +16,7 @@ def main():
     records=fixture();packed=compile_materials(records);assert struct.unpack_from('<I',packed,8)[0]==2 and packed==compile_materials(records);(out/'fixture.dnm').write_bytes(packed)
     literal=copy.deepcopy(records);literal[0]['stages'][0]['constant_bindings']=[0]*4;assert struct.unpack_from('<I',compile_materials(literal),8)[0]==1
     rejected=0
-    for bad in [[33,0,0,0],[-1,0,0,0],[True,0,0,0],[0,0,0],None]:
+    for bad in [[69,0,0,0],[-1,0,0,0],[True,0,0,0],[0,0,0],None]:
         records=fixture();records[0]['stages'][0]['constant_bindings']=bad
         try:compile_materials(records)
         except ValueError:rejected+=1
@@ -49,10 +49,13 @@ def main():
         assert max(abs(x-y) for x,y in zip(a,b))<1e-12,(a,b);samples_checked+=1
     # Preserving parameters must reject the old branched fixture, rather than
     # specialize its current zero/one values to bypass temporary allocation.
-    for bad in [source,dict(original,registers=[[-1,0,0,0]]+original['registers'][1:])]:
+    for bad in [source,dict(original,konst=[[-1,0,0,0]]+original['konst'][1:])]:
         try:compile_material(bad,allow_normalized_arithmetic=True,preserve_color_parameters=True)
         except Unsupported:rejected+=1
         else:raise AssertionError('Unsupported live source admitted')
+    # A signed live register is read through its signed forms (vectors 8-16).
+    signed,_=compile_material(dict(original,registers=[[-1,0,0,0]]+original['registers'][1:]),allow_normalized_arithmetic=True,preserve_color_parameters=True)
+    assert {(b-1)//4 for s in signed['stages'] for b in s.get('constant_bindings',[]) if b}&{8,11,14}
     try:compile_material(original,allow_normalized_arithmetic=True,preserve_color_parameters=True,specialize_initial_constants=True)
     except Unsupported:rejected+=1
     else:raise AssertionError('Conflicting parameter policies admitted')

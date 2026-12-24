@@ -190,7 +190,7 @@ f32 daB_ZANTZ_c::getGroundPos() {
     sp88.y += 4000.0f;
 
 #if defined(DUSK_TARGET_3DS)
-    // Suspect of the Palace of Twilight console freezes (2026-12-03): this
+    // Suspect of the Palace of Twilight console freezes: this
     // loop ends only when the ground below is not this actor's own collision
     // or there is none; a ground check that keeps answering at or above its
     // start never lets it end. It normally runs a few times; past 2000 it is

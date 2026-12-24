@@ -1,0 +1,10 @@
+# Roots and barriers of the lower-screen painter's shared-state audit (audit_shared_state.py).
+# The painter (runtime/companion_game.cpp painterMain, core 3) draws the lower screen from a copy of the game's
+# state, and its map from a list of paths, while the game thread runs on. The game side is the whole main loop: the
+# platform functions that game code refers to and what runOriginalGame reaches. The painter reaches no variable of
+# the game's own (--game-data prints none).
+consumer	\(anonymous namespace\)::painterMain\(void\*\)$
+game	^dusk::native::runOriginalGame\(\)$	the main loop: companionFrame, the developer console, the dump's screen
+barrier	\(anonymous namespace\)::painterMain\(void\*\)$	the game thread starts the painter with it (startCompanion) and never runs it
+stop	^OSPanic$	the program ends there
+stop	^dusk::native::fatal\(	the program ends there

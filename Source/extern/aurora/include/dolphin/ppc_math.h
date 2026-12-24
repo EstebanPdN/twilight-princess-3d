@@ -144,20 +144,19 @@ static const int32_t RSQRTE_TABLE24[32][2] = {
     {0x8304000, -0x0d78}, {0x7c48000, -0x0cc8}, {0x75e4000, -0x0c28}, {0x6fd0000, -0x0b98},
 };
 
-// x must be a positive normal float (exponent field 1..254, sign 0).
+// x must be a positive normal float (exponent field 1..254, sign 0). With e
+// its exponent field: bit 23, the low bit of e, stands above the mantissa's
+// first four, which makes the table's row; the double's exponent field,
+// (3068 - (e + 896)) >> 1, is 1086 - ((e + 1) >> 1).
 static inline double dusk_frsqrte_f32_fast(float x) {
     union c32 in;
     union c64 result;
-    uint32_t mantissa, dexp, k, hi;
-    int32_t m;
+    const int32_t* row;
+    uint32_t m;
     in.f = x;
-    mantissa = in.u & 0x7fffffu;
-    dexp = ((in.u >> 23) & 0xffu) + 896u;
-    k = (mantissa >> 8) & 0x7ffu;
-    m = RSQRTE_TABLE24[((dexp & 1u) << 4) | (mantissa >> 19)][0] +
-        RSQRTE_TABLE24[((dexp & 1u) << 4) | (mantissa >> 19)][1] * (int32_t)k;
-    hi = ((((0xbfcu - dexp) >> 1) & 0x7ffu) << 20) | ((uint32_t)m >> 8);
-    result.u = ((uint64_t)hi << 32) | (uint64_t)((uint32_t)m << 24);
+    row = RSQRTE_TABLE24[(in.u >> 19) & 31u];
+    m = (uint32_t)(row[0] + (int16_t)row[1] * (int16_t)((in.u >> 8) & 0x7ffu));
+    result.u = ((uint64_t)((1086u << 20) - (((in.u + 0x800000u) >> 24) << 20) + (m >> 8)) << 32) | (m << 24);
     return result.f;
 }
 

@@ -7,8 +7,21 @@
 #include "JSystem/JParticle/JPAEmitter.h"
 #include "JSystem/JParticle/JPAResourceManager.h"
 #include "JSystem/JMath/JMATrigonometric.h"
+#include "helpers/native_gx_free.h"
 #include <mtx.h>
 #include <gx.h>
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/JParticle/JPANative.h"
+#endif
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../../../../platforms/3ds/native/model_profile.hpp"
+#endif
+#ifndef DUSK_PAINT_SPAN
+#define DUSK_PAINT_SPAN(var, part)
+#endif
+#ifndef DUSK_PAINT_COUNT
+#define DUSK_PAINT_COUNT(...) ((void)0)
+#endif
 
 #if TARGET_PC
 #include "dusk/interp/particle.h"
@@ -49,20 +62,25 @@ GXColor emitter_env_color(JPAEmitterWorkData* work) {
 #define JPA_DRAW_CTX_PARAM
 #endif
 
+// Native: the size is recorded; JPADrawPoint/JPADrawLine draw quads of it.
 void JPASetPointSize(JPAEmitterWorkData* work) {
-    GXSetPointSize((u8)(25.0f * work->mGlobalPtclScl.x), GX_TO_ONE);
+    DUSK_GX_PORT(GXSetPointSize((u8)(25.0f * work->mGlobalPtclScl.x), GX_TO_ONE),
+                 jpanative::setPointSize((u8)(25.0f * work->mGlobalPtclScl.x)));
 }
 
 void JPASetLineWidth(JPAEmitterWorkData* work) {
-    GXSetLineWidth((u8)(25.0f * work->mGlobalPtclScl.x), GX_TO_ONE);
+    DUSK_GX_PORT(GXSetLineWidth((u8)(25.0f * work->mGlobalPtclScl.x), GX_TO_ONE),
+                 jpanative::setLineWidth((u8)(25.0f * work->mGlobalPtclScl.x)));
 }
 
 void JPASetPointSize(JPAEmitterWorkData* work, JPABaseParticle* ptcl JPA_DRAW_CTX_PARAM) {
-    GXSetPointSize((u8)(ptcl->mParticleScaleX * (25.0f * work->mGlobalPtclScl.x)), GX_TO_ONE);
+    DUSK_GX_PORT(GXSetPointSize((u8)(ptcl->mParticleScaleX * (25.0f * work->mGlobalPtclScl.x)), GX_TO_ONE),
+                 jpanative::setPointSize((u8)(ptcl->mParticleScaleX * (25.0f * work->mGlobalPtclScl.x))));
 }
 
 void JPASetLineWidth(JPAEmitterWorkData* work, JPABaseParticle* ptcl JPA_DRAW_CTX_PARAM) {
-    GXSetLineWidth((u8)(ptcl->mParticleScaleX * (25.0f * work->mGlobalPtclScl.x)), GX_TO_ONE);
+    DUSK_GX_PORT(GXSetLineWidth((u8)(ptcl->mParticleScaleX * (25.0f * work->mGlobalPtclScl.x)), GX_TO_ONE),
+                 jpanative::setLineWidth((u8)(ptcl->mParticleScaleX * (25.0f * work->mGlobalPtclScl.x))));
 }
 
 void JPARegistPrm(JPAEmitterWorkData* work) {
@@ -75,7 +93,12 @@ void JPARegistPrm(JPAEmitterWorkData* work) {
     prm.g = COLOR_MULTI(prm.g, emtr->mGlobalPrmClr.g);
     prm.b = COLOR_MULTI(prm.b, emtr->mGlobalPrmClr.b);
     prm.a = COLOR_MULTI(prm.a, emtr->mGlobalPrmClr.a);
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::setPrm(prm);
+    return;
+#else
     GXSetTevColor(GX_TEVREG0, prm);
+#endif
 }
 
 void JPARegistEnv(JPAEmitterWorkData* work) {
@@ -87,7 +110,12 @@ void JPARegistEnv(JPAEmitterWorkData* work) {
     env.r = COLOR_MULTI(env.r, emtr->mGlobalEnvClr.r);
     env.g = COLOR_MULTI(env.g, emtr->mGlobalEnvClr.g);
     env.b = COLOR_MULTI(env.b, emtr->mGlobalEnvClr.b);
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::setEnv(env);
+    return;
+#else
     GXSetTevColor(GX_TEVREG1, env);
+#endif
 }
 
 void JPARegistPrmEnv(JPAEmitterWorkData* work) {
@@ -104,8 +132,14 @@ void JPARegistPrmEnv(JPAEmitterWorkData* work) {
     env.r = COLOR_MULTI(env.r, emtr->mGlobalEnvClr.r);
     env.g = COLOR_MULTI(env.g, emtr->mGlobalEnvClr.g);
     env.b = COLOR_MULTI(env.b, emtr->mGlobalEnvClr.b);
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::setPrm(prm);
+    jpanative::setEnv(env);
+    return;
+#else
     GXSetTevColor(GX_TEVREG0, prm);
     GXSetTevColor(GX_TEVREG1, env);
+#endif
 }
 
 void JPARegistAlpha(JPAEmitterWorkData* work, JPABaseParticle* ptcl JPA_DRAW_CTX_PARAM) {
@@ -128,7 +162,11 @@ void JPARegistAlpha(JPAEmitterWorkData* work, JPABaseParticle* ptcl JPA_DRAW_CTX
         return;
     }
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::setPrm(prm);
+#else
     GXSetTevColor(GX_TEVREG0, prm);
+#endif
 }
 
 void JPARegistPrmAlpha(JPAEmitterWorkData* work, JPABaseParticle* ptcl JPA_DRAW_CTX_PARAM) {
@@ -151,7 +189,11 @@ void JPARegistPrmAlpha(JPAEmitterWorkData* work, JPABaseParticle* ptcl JPA_DRAW_
         return;
     }
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::setPrm(prm);
+#else
     GXSetTevColor(GX_TEVREG0, prm);
+#endif
 }
 
 void JPARegistPrmAlphaEnv(JPAEmitterWorkData* work, JPABaseParticle* ptcl JPA_DRAW_CTX_PARAM) {
@@ -176,8 +218,13 @@ void JPARegistPrmAlphaEnv(JPAEmitterWorkData* work, JPABaseParticle* ptcl JPA_DR
         return;
     }
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::setPrm(prm);
+    jpanative::setEnv(env);
+#else
     GXSetTevColor(GX_TEVREG0, prm);
     GXSetTevColor(GX_TEVREG1, env);
+#endif
 }
 
 void JPARegistAlphaEnv(JPAEmitterWorkData* work, JPABaseParticle* ptcl JPA_DRAW_CTX_PARAM) {
@@ -202,8 +249,13 @@ void JPARegistAlphaEnv(JPAEmitterWorkData* work, JPABaseParticle* ptcl JPA_DRAW_
         return;
     }
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::setPrm(prm);
+    jpanative::setEnv(env);
+#else
     GXSetTevColor(GX_TEVREG0, prm);
     GXSetTevColor(GX_TEVREG1, env);
+#endif
 }
 
 void JPARegistEnv(JPAEmitterWorkData* work, JPABaseParticle* ptcl JPA_DRAW_CTX_PARAM) {
@@ -222,7 +274,11 @@ void JPARegistEnv(JPAEmitterWorkData* work, JPABaseParticle* ptcl JPA_DRAW_CTX_P
         return;
     }
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::setEnv(env);
+#else
     GXSetTevColor(GX_TEVREG1, env);
+#endif
 }
 
 void JPACalcClrIdxNormal(JPAEmitterWorkData* work) {
@@ -311,15 +367,30 @@ void JPACalcColorCopy(JPAEmitterWorkData* work, JPABaseParticle* ptcl) {
 }
 
 void JPAGenTexCrdMtxIdt(JPAEmitterWorkData* param_0) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::setEmitterTexMatrix(nullptr);
+    return;
+#else
     GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
+#endif
 }
 
 void JPAGenTexCrdMtxAnm(JPAEmitterWorkData* param_0) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::setEmitterTexMatrix(nullptr);
+    return;
+#else
     GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_TEXMTX0);
+#endif
 }
 
 void JPAGenTexCrdMtxPrj(JPAEmitterWorkData* param_0) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::setEmitterTexMatrix(nullptr);
+    return;
+#else
     GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX3x4, GX_TG_POS, GX_TEXMTX0);
+#endif
 }
 
 void JPAGenCalcTexCrdMtxAnm(JPAEmitterWorkData* work) {
@@ -352,8 +423,13 @@ void JPAGenCalcTexCrdMtxAnm(JPAEmitterWorkData* work) {
     local_108[2][1] = 0.0f;
     local_108[2][2] = 1.0f;
     local_108[2][3] = 0.0f;
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::setEmitterTexMatrix(local_108);
+    return;
+#else
     GXLoadTexMtxImm(local_108, 0x1e, GX_MTX2x4);
     GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_TEXMTX0);
+#endif
 }
 
 void JPALoadCalcTexCrdMtxAnm(JPAEmitterWorkData* work, JPABaseParticle* param_1 JPA_DRAW_CTX_PARAM) {
@@ -392,7 +468,7 @@ void JPALoadCalcTexCrdMtxAnm(JPAEmitterWorkData* work, JPABaseParticle* param_1 
         return;
     }
 #endif
-    GXLoadTexMtxImm(local_108, 0x1e, GX_MTX2x4);
+    DUSK_GX_ONLY(GXLoadTexMtxImm(local_108, 0x1e, GX_MTX2x4));
 }
 
 void JPALoadTex(JPAEmitterWorkData* work) {
@@ -483,17 +559,23 @@ void JPACalcTexIdxRandom(JPAEmitterWorkData* work, JPABaseParticle* param_1) {
 }
 
 void JPALoadPosMtxCam(JPAEmitterWorkData* work) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    return;
+#else
     GXLoadPosMtxImm(work->mPosCamMtx, GX_PNMTX0);
+#endif
 }
 
 static void noLoadPrj(JPAEmitterWorkData const* work, const Mtx srt) {
     /* empty function */
 }
 
+// Native: never called (the batch and the stripes project on the CPU,
+// JPANativePrjTexMtx).
 void loadPrj(JPAEmitterWorkData const* work, const Mtx srt) {
     Mtx mtx;
     MTXConcat(work->mPrjMtx, srt, mtx);
-    GXLoadTexMtxImm(mtx, GX_TEXMTX0, GX_MTX3x4);
+    DUSK_GX_ONLY(GXLoadTexMtxImm(mtx, GX_TEXMTX0, GX_MTX3x4));
 }
 
 static void loadPrjAnm(JPAEmitterWorkData const* work, const Mtx srt) {
@@ -525,7 +607,7 @@ static void loadPrjAnm(JPAEmitterWorkData const* work, const Mtx srt) {
     local_108[2][3] = 0.0f;
     MTXConcat(local_108, work->mPrjMtx, local_108);
     MTXConcat(local_108, srt, local_108);
-    GXLoadTexMtxImm(local_108, 0x1e, GX_MTX3x4);
+    DUSK_GX_ONLY(GXLoadTexMtxImm(local_108, 0x1e, GX_MTX3x4));
 }
 
 #if defined(DUSK_TARGET_3DS)
@@ -566,7 +648,7 @@ void JPANativePrjTexMtx(JPAEmitterWorkData const* work, Mtx out) {
 }
 #endif
 
-// const (3DS port, Alpha 15): constant data, inside the range the second-core
+// const (3DS port): constant data, inside the range the second-core
 // worker's queue takes particle runs from (CommandProcessor::setImmutableMemory);
 // as writable statics every particle quad was drawn on the game thread after
 // a sync that handed it the whole queued picture.
@@ -621,8 +703,9 @@ static void native_batch_uv(const ParticleDrawCtx* ctx, const Vec& p, f32 rawS, 
     texS = rawS;
     texT = rawT;
     if (ctx->prj) {
-        // Projected texture: the divide is done per corner here; across
-        // one small quad the difference from a per-pixel divide is nil.
+        // Projected texture: divided per corner here. That is exact for a
+        // quad that faces the eye; the native draw divides any other again
+        // per pixel (FlatDraw::screenUv).
         const f32 q = ctx->texMtx[2][0] * p.x + ctx->texMtx[2][1] * p.y +
                       ctx->texMtx[2][2] * p.z + ctx->texMtx[2][3];
         if (q > 1.0e-6f || q < -1.0e-6f) {
@@ -637,6 +720,16 @@ static void native_batch_uv(const ParticleDrawCtx* ctx, const Vec& p, f32 rawS, 
         texS = ctx->texMtx[0][0] * rawS + ctx->texMtx[0][1] * rawT + ctx->texMtx[0][3];
         texT = ctx->texMtx[1][0] * rawS + ctx->texMtx[1][1] * rawT + ctx->texMtx[1][3];
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    else {
+        // The emitter's own matrix (JPAGenCalcTexCrdMtxAnm), applied on the GPU by GX.
+        const f32 (*m)[4] = jpanative::emitterTexMatrix();
+        if (m != nullptr) {
+            texS = m[0][0] * rawS + m[0][1] * rawT + m[0][3];
+            texT = m[1][0] * rawS + m[1][1] * rawT + m[1][3];
+        }
+    }
+#endif
 }
 
 // The vertices of one particle go to the GX stream in one block, the bytes
@@ -650,11 +743,16 @@ static unsigned sNativeBatchUsed;
 // command bytes, written for its front thread or into the stream at once.
 extern "C" void duskNativeStreamWrite(const void* data, unsigned size);
 static void native_batch_flush() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::particleDone();
+    return;
+#else
     if (sNativeBatchUsed == 0) {
         return;
     }
     duskNativeStreamWrite(sNativeBatchBytes, sNativeBatchUsed);
     sNativeBatchUsed = 0;
+#endif
 }
 
 static inline void native_batch_put(f32 value) {
@@ -667,6 +765,10 @@ static inline void native_batch_put(f32 value) {
 
 static void native_batch_vertex(const ParticleDrawCtx* ctx, const Vec& p, f32 texS, f32 texT,
                                 f32 rawS, f32 rawT) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::vertex(p, ctx->clr0, ctx->useClr0, texS, texT, rawS, rawT, ctx->prj ? ctx->texMtx : nullptr);
+    return;
+#else
     if (sNativeBatchUsed + 32 > sizeof(sNativeBatchBytes)) {
         native_batch_flush();
     }
@@ -688,14 +790,161 @@ static void native_batch_vertex(const ParticleDrawCtx* ctx, const Vec& p, f32 te
         native_batch_put(rawS);
         native_batch_put(rawT);
     }
+#endif
 }
 
 static f32 native_clamp(f32 value, f32 low, f32 high) {
     return value < low ? low : value > high ? high : value;
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// The quads of every batch but the swaying and the projected ones
+// (ParticleDrawCtx::direct; emit_batch_quad below draws those): the corners
+// go straight where the open primitive keeps them. A template quad lies in
+// one plane of the particle's space (BatchInfo::edge), so a corner is
+// centre + a * u + b * v: the sums MTXMultVec makes of it, without the terms
+// that are zero. The centre takes + 0 first, as those terms gave it.
+
+// Whether every corner is beyond one side of the view. mPrjMtx maps view
+// space to (s*q, t*q, q) with the screen at 0..1, for perspective and
+// orthographic groups alike. A corner on screen settles it.
+static bool native_quad_outside(const f32 (*m)[4], const jpanative::Point* corners, unsigned count) {
+    unsigned outside = 0x1f;
+    for (unsigned i = 0; i < count && outside != 0; i++) {
+        const Vec& p = corners[i].position;
+        const f32 q = m[2][0] * p.x + m[2][1] * p.y + m[2][2] * p.z + m[2][3];
+        const f32 sq = m[0][0] * p.x + m[0][1] * p.y + m[0][2] * p.z + m[0][3];
+        const f32 tq = m[1][0] * p.x + m[1][1] * p.y + m[1][2] * p.z + m[1][3];
+        outside &= (q <= 0.0f ? 1u : 0u) | (sq < 0.0f ? 2u : 0u) | (sq > q ? 4u : 0u) |
+                   (tq < 0.0f ? 8u : 0u) | (tq > q ? 16u : 0u);
+    }
+    return outside != 0;
+}
+
+static void native_quad_coords(const ParticleDrawCtx* ctx, const JPAResource::BatchInfo& info, unsigned count,
+                               jpanative::Coord* out) {
+    for (unsigned i = 0; i < count; i++) {
+        const f32 rawS = info.vtxUv[i][0], rawT = info.vtxUv[i][1];
+        f32 texS, texT;
+        native_batch_uv(ctx, Vec{}, rawS, rawT, texS, texT);
+        out[i] = {texS, texT, rawS, rawT};
+    }
+}
+
+#if !defined(__3DS__) || defined(DUSK_GAME_DIAGNOSTICS)
+// "particleverify": the quad again as emit_batch_quad builds it, from the
+// particle's matrix alone, against the one in place. By value: a centre of
+// -0 may give a corner of +0 there.
+static void native_quad_check(JPAEmitterWorkData* work, const ParticleDrawCtx* ctx, const JPAResource::BatchInfo& info,
+                              const Mtx m) {
+    const jpanative::Point* const placed = jpanative::room();
+    jpanative::Point corners[8];
+    Vec centre;
+    const JPABaseParticle* ptcl = work->mpCurNode->getObject();
+    MTXMultVec(work->mPosCamMtx, &ptcl->mPosition, &centre);
+    bool same = ctx->placed != ptcl ||
+                (centre.x == ctx->centre.x && centre.y == ctx->centre.y && centre.z == ctx->centre.z);
+    const GXColor color = ctx->useClr0 ? ctx->clr0 : jpanative::prm();
+    for (unsigned i = 0; i < info.vtxCount; i++) {
+        const Vec local = {info.vtxPos[i][0], info.vtxPos[i][1], info.vtxPos[i][2]};
+        Vec& p = corners[i].position;
+        MTXMultVec(m, &local, &p);
+        const Vec& q = placed[i].position;
+        same = same && p.x == q.x && p.y == q.y && p.z == q.z && std::memcmp(&placed[i].color, &color, 4) == 0;
+    }
+    same = same && !(ctx->inside && native_quad_outside(work->mPrjMtx, corners, info.vtxCount));
+    jpanative::quadCheck.checked++;
+    jpanative::quadCheck.different += same ? 0 : 1;
+}
+#endif
+
+// The quad whose corners are at jpanative::room(), drawn unless it is off
+// screen.
+static void native_quad_take(JPAEmitterWorkData* work, ParticleDrawCtx* ctx, const JPAResource::BatchInfo& info) {
+    const unsigned count = info.vtxCount;
+    if (!ctx->inside && native_quad_outside(work->mPrjMtx, jpanative::room(), count)) {
+        ctx->culled++;
+        return;
+    }
+    if (!ctx->open) {
+        // Without a matrix per particle all quads have the same coordinates
+        // (the second quad of a cross repeats the first one's).
+        jpanative::Coord quad[4];
+        if (!ctx->useTexMtx) {
+            native_quad_coords(ctx, info, 4, quad);
+        }
+        jpanative::open(false, ctx->useTexMtx ? nullptr : quad);
+        ctx->open = true;
+    }
+    if (ctx->useTexMtx) {
+        native_quad_coords(ctx, info, count, jpanative::coordRoom());
+    }
+    jpanative::particle(count);
+}
+
+// A quad that faces the screen: turned and scaled in the screen's plane, so
+// its depth is the centre's.
+static void native_facing_quad(JPAEmitterWorkData* work, ParticleDrawCtx* ctx, const Vec& centre, f32 ax, f32 bx,
+                               f32 ay, f32 by) {
+    DUSK_PAINT_SPAN(fxSpan, jpaQuad);
+    const JPAResource::BatchInfo& info = ctx->child ? work->mpRes->mChildBatchInfo : work->mpRes->mBatchInfo;
+    const GXColor color = ctx->useClr0 ? ctx->clr0 : jpanative::prm();
+    const f32 (*edge)[2] = info.edge;
+    const f32 x = centre.x + 0.0f, y = centre.y + 0.0f, z = centre.z + 0.0f;
+    const f32 u0 = edge[0][0], v0 = edge[0][1], u1 = edge[1][0], v1 = edge[1][1];
+    const f32 u2 = edge[2][0], v2 = edge[2][1], u3 = edge[3][0], v3 = edge[3][1];
+    const f32 x0 = x + (ax * u0 + bx * v0), x1 = x + (ax * u1 + bx * v1);
+    const f32 x2 = x + (ax * u2 + bx * v2), x3 = x + (ax * u3 + bx * v3);
+    const f32 y0 = y + (ay * u0 + by * v0), y1 = y + (ay * u1 + by * v1);
+    const f32 y2 = y + (ay * u2 + by * v2), y3 = y + (ay * u3 + by * v3);
+    jpanative::Point* const out = jpanative::room();
+    out[0] = {{x0, y0, z}, color};
+    out[1] = {{x1, y1, z}, color};
+    out[2] = {{x2, y2, z}, color};
+    out[3] = {{x3, y3, z}, color};
+#if !defined(__3DS__) || defined(DUSK_GAME_DIAGNOSTICS)
+    if (jpanative::quads == jpanative::Quads::checked) {
+        const Mtx m = {{ax, bx, 0.0f, centre.x}, {ay, by, 0.0f, centre.y}, {0.0f, 0.0f, 1.0f, centre.z}};
+        native_quad_check(work, ctx, info, m);
+    }
+#endif
+    native_quad_take(work, ctx, info);
+}
+
+// Any other quad, or the two of a cross, by the particle's matrix.
+static void native_quad(JPAEmitterWorkData* work, ParticleDrawCtx* ctx, const Mtx m) {
+    DUSK_PAINT_SPAN(fxSpan, jpaQuad);
+    const JPAResource::BatchInfo& info = ctx->child ? work->mpRes->mChildBatchInfo : work->mpRes->mBatchInfo;
+    const GXColor color = ctx->useClr0 ? ctx->clr0 : jpanative::prm();
+    const f32 x = m[0][3] + 0.0f, y = m[1][3] + 0.0f, z = m[2][3] + 0.0f;
+    jpanative::Point* const out = jpanative::room();
+    for (unsigned first = 0; first < info.vtxCount; first += 4) {
+        const u8 a = info.axis[first / 4][0], b = info.axis[first / 4][1];
+        const f32 ax = m[0][a], ay = m[1][a], az = m[2][a], bx = m[0][b], by = m[1][b], bz = m[2][b];
+        const f32 (*edge)[2] = info.edge + first;
+        const f32 u0 = edge[0][0], v0 = edge[0][1], u1 = edge[1][0], v1 = edge[1][1];
+        const f32 u2 = edge[2][0], v2 = edge[2][1], u3 = edge[3][0], v3 = edge[3][1];
+        const Vec p0 = {x + (ax * u0 + bx * v0), y + (ay * u0 + by * v0), z + (az * u0 + bz * v0)};
+        const Vec p1 = {x + (ax * u1 + bx * v1), y + (ay * u1 + by * v1), z + (az * u1 + bz * v1)};
+        const Vec p2 = {x + (ax * u2 + bx * v2), y + (ay * u2 + by * v2), z + (az * u2 + bz * v2)};
+        const Vec p3 = {x + (ax * u3 + bx * v3), y + (ay * u3 + by * v3), z + (az * u3 + bz * v3)};
+        out[first] = {p0, color};
+        out[first + 1] = {p1, color};
+        out[first + 2] = {p2, color};
+        out[first + 3] = {p3, color};
+    }
+#if !defined(__3DS__) || defined(DUSK_GAME_DIAGNOSTICS)
+    if (jpanative::quads == jpanative::Quads::checked) {
+        native_quad_check(work, ctx, info, m);
+    }
+#endif
+    native_quad_take(work, ctx, info);
+}
+#endif
+
 static void emit_batch_quad(JPAEmitterWorkData* work, ParticleDrawCtx* ctx,
                             const Mtx posMtx) {
+    DUSK_PAINT_SPAN(fxSpan, jpaQuad);
     const JPAResource::BatchInfo& info =
         ctx->child ? work->mpRes->mChildBatchInfo : work->mpRes->mBatchInfo;
 
@@ -720,7 +969,11 @@ static void emit_batch_quad(JPAEmitterWorkData* work, ParticleDrawCtx* ctx,
         return;
     }
     if (!ctx->open) {
+#if defined(DUSK_PICA_GAME_DRAW)
+        jpanative::open(sNativeBatchExtra.sway);
+#else
         GXBegin(sNativeBatchExtra.sway ? GX_TRIANGLES : GX_QUADS, GX_VTXFMT1, GX_AUTO);
+#endif
         ctx->open = true;
     }
 
@@ -833,13 +1086,213 @@ static void emit_batch_quad(JPAEmitterWorkData* work, ParticleDrawCtx* ctx,
 static void submit_particle_quad(
     JPAEmitterWorkData* work, ParticleDrawCtx* ctx, const Mtx posMtx, const u8* dl, u32 dlSize) {
     if (ctx->batch) {
+#if defined(DUSK_PICA_GAME_DRAW)
+        if (ctx->direct) {
+            native_quad(work, ctx, posMtx);
+            return;
+        }
+#endif
         emit_batch_quad(work, ctx, posMtx);
         return;
     }
 
+#if !defined(DUSK_PICA_GAME_DRAW)
     GXLoadPosMtxImm(posMtx, GX_PNMTX0);
     p_prj[work->mPrjType](work, posMtx);
     GXCallDisplayList(dl, dlSize);
+#else
+    // Native: every particle goes through the batch (JPAResource.cpp).
+    (void)dl;
+    (void)dlSize;
+#endif
+}
+#endif
+
+#if defined(DUSK_PICA_GAME_DRAW)
+// Points and lines (base types 0 and 1), native: GX draws them in pixels of
+// the 608x448 frame (sizes in sixths of a pixel, GXSetPointSize/LineWidth)
+// with texture offsets 0..1 across them (GX_TO_ONE). Here they are quads of
+// the same size on screen: a pixel offset becomes a view-space offset at the
+// vertex's depth through the projection the batch already uses (mPrjMtx:
+// view space to s*q, t*q, q with the screen at 0..1).
+static constexpr f32 kNativeFrameWidth = 608.0f, kNativeFrameHeight = 448.0f;
+
+static bool native_screen_offset(const JPAEmitterWorkData* work, const Vec& p, f32 pixelsX, f32 pixelsY,
+                                 Vec& out) {
+    const f32 (*m)[4] = work->mPrjMtx;
+    const f32 q = m[2][0] * p.x + m[2][1] * p.y + m[2][2] * p.z + m[2][3];
+    if (!(q > 1.0e-6f) || m[0][0] == 0.0f || m[1][1] == 0.0f) {
+        return false;
+    }
+    out.x = pixelsX / kNativeFrameWidth * q / m[0][0];
+    out.y = pixelsY / kNativeFrameHeight * q / m[1][1];
+    out.z = 0.0f;
+    return true;
+}
+
+static void native_screen_quad(JPAEmitterWorkData* work, ParticleDrawCtx* ctx, const Vec* corners,
+                               const f32 (*offsets)[2]) {
+    if (!ctx->open) {
+        jpanative::open(false);
+        ctx->open = true;
+    }
+    for (int i = 0; i < 4; i++) {
+        f32 texS, texT;
+        native_batch_uv(ctx, corners[i], 0.0f, 0.0f, texS, texT);
+        native_batch_vertex(ctx, corners[i], texS + offsets[i][0], texT + offsets[i][1], offsets[i][0],
+                            offsets[i][1]);
+    }
+    native_batch_flush();
+}
+
+static void native_draw_point(JPAEmitterWorkData* work, JPABaseParticle* ptcl, ParticleDrawCtx* ctx) {
+    Vec centre, half;
+    MTXMultVec(work->mPosCamMtx, &ptcl->mPosition, &centre);
+    const f32 size = jpanative::pointSize() / 6.0f;
+    if (size <= 0.0f || !native_screen_offset(work, centre, 0.5f * size, 0.5f * size, half)) {
+        return;
+    }
+    // Offsets in screen order (s, t growing): the texture's first row at the top.
+    const Vec corners[4] = {
+        {centre.x - half.x, centre.y - half.y, centre.z},
+        {centre.x + half.x, centre.y - half.y, centre.z},
+        {centre.x + half.x, centre.y + half.y, centre.z},
+        {centre.x - half.x, centre.y + half.y, centre.z},
+    };
+    static const f32 offsets[4][2] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}};
+    native_screen_quad(work, ctx, corners, offsets);
+}
+
+// GX widens a line along its minor screen axis: vertically for a mostly
+// horizontal line, horizontally otherwise.
+static void native_draw_line(JPAEmitterWorkData* work, const Vec& from, const Vec& to, ParticleDrawCtx* ctx) {
+    Vec a, b;
+    MTXMultVec(work->mPosCamMtx, &from, &a);
+    MTXMultVec(work->mPosCamMtx, &to, &b);
+    const f32 (*m)[4] = work->mPrjMtx;
+    const f32 qa = m[2][0] * a.x + m[2][1] * a.y + m[2][2] * a.z + m[2][3];
+    const f32 qb = m[2][0] * b.x + m[2][1] * b.y + m[2][2] * b.z + m[2][3];
+    if (!(qa > 1.0e-6f) || !(qb > 1.0e-6f)) {
+        return;
+    }
+    const f32 dx = ((m[0][0] * b.x + m[0][1] * b.y + m[0][2] * b.z + m[0][3]) / qb -
+                    (m[0][0] * a.x + m[0][1] * a.y + m[0][2] * a.z + m[0][3]) / qa) * kNativeFrameWidth;
+    const f32 dy = ((m[1][0] * b.x + m[1][1] * b.y + m[1][2] * b.z + m[1][3]) / qb -
+                    (m[1][0] * a.x + m[1][1] * a.y + m[1][2] * a.z + m[1][3]) / qa) * kNativeFrameHeight;
+    const f32 half = 0.5f * (jpanative::lineWidth() / 6.0f);
+    if (half <= 0.0f) {
+        return;
+    }
+    const bool xMajor = std::fabs(dx) >= std::fabs(dy);
+    Vec offA, offB;
+    if (!native_screen_offset(work, a, xMajor ? 0.0f : half, xMajor ? half : 0.0f, offA) ||
+        !native_screen_offset(work, b, xMajor ? 0.0f : half, xMajor ? half : 0.0f, offB)) {
+        return;
+    }
+    const Vec corners[4] = {
+        {a.x - offA.x, a.y - offA.y, a.z},
+        {a.x + offA.x, a.y + offA.y, a.z},
+        {b.x + offB.x, b.y + offB.y, b.z},
+        {b.x - offB.x, b.y - offB.y, b.z},
+    };
+    static const f32 offsets[4][2] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}};
+    native_screen_quad(work, ctx, corners, offsets);
+}
+
+// Stripes (types 5 and 6), native: the triangle strip as triangles through
+// the capture, in view space; the colour is register 0 (no per-particle
+// colour reaches a stripe), the texture coordinates are projected per
+// vertex or go through the emitter's matrix, as the GX texgen does.
+struct NativeStripe {
+    bool faint; // too faint to show (JPANative.h faintAlpha): only the axes step
+    bool projected;
+    Mtx prj;
+    bool havePrevious;
+    struct Side {
+        Vec view;
+        jpanative::Coord coord;
+    } previous[2];
+};
+
+// One end of a pair: s is 0 on the left side and 1 on the right.
+static NativeStripe::Side native_stripe_side(const JPAEmitterWorkData* work, const NativeStripe& stripe,
+                                             const Vec& position, f32 s, f32 t) {
+    NativeStripe::Side side;
+    Vec& view = side.view;
+    MTXMultVec(work->mPosCamMtx, &position, &view);
+    f32 texS = s, texT = t;
+    if (stripe.projected) {
+        const f32 (*m)[4] = stripe.prj;
+        const f32 q = m[2][0] * view.x + m[2][1] * view.y + m[2][2] * view.z + m[2][3];
+        if (q > 1.0e-6f || q < -1.0e-6f) {
+            texS = (m[0][0] * view.x + m[0][1] * view.y + m[0][2] * view.z + m[0][3]) / q;
+            texT = (m[1][0] * view.x + m[1][1] * view.y + m[1][2] * view.z + m[1][3]) / q;
+        } else {
+            texS = texT = 0.0f;
+        }
+    } else {
+        const f32 (*m)[4] = jpanative::emitterTexMatrix();
+        if (m != nullptr) {
+            texS = m[0][0] * s + m[0][1] * t + m[0][3];
+            texT = m[1][0] * s + m[1][1] * t + m[1][3];
+        }
+    }
+    side.coord = {texS, texT, s, t};
+    return side;
+}
+
+static void native_stripe_begin(JPAEmitterWorkData* work, NativeStripe& stripe) {
+    stripe.faint = jpanative::prm().a <= jpanative::faintAlpha();
+    stripe.projected = work->mPrjType != 0;
+    if (stripe.projected) {
+        JPANativePrjTexMtx(work, stripe.prj);
+    }
+    stripe.havePrevious = false;
+    jpanative::open(true);
+}
+
+// One pair of the strip (world space): two triangles with the previous pair.
+static void native_stripe_pair(JPAEmitterWorkData* work, NativeStripe& stripe, const Vec& left, const Vec& right,
+                               f32 coord) {
+    if (stripe.faint) {
+        return;
+    }
+    const NativeStripe::Side l = native_stripe_side(work, stripe, left, 0.0f, coord);
+    const NativeStripe::Side r = native_stripe_side(work, stripe, right, 1.0f, coord);
+    if (stripe.havePrevious) {
+        const NativeStripe::Side* const corners[6] = {&stripe.previous[0], &stripe.previous[1], &l,
+                                                      &l,                  &stripe.previous[1], &r};
+        if (stripe.projected) {
+            for (const auto* c : corners) {
+                jpanative::vertex(c->view, GXColor{}, false, c->coord.s, c->coord.t, c->coord.rawS, c->coord.rawT, stripe.prj);
+            }
+            jpanative::particleDone();
+        } else {
+            const GXColor color = jpanative::prm();
+            jpanative::Point* const points = jpanative::room();
+            jpanative::Coord* const coords = jpanative::coordRoom();
+            for (unsigned i = 0; i < 6; i++) {
+                points[i] = {corners[i]->view, color};
+                coords[i] = corners[i]->coord;
+            }
+            jpanative::particle(6);
+        }
+    }
+    stripe.previous[0] = l;
+    stripe.previous[1] = r;
+    stripe.havePrevious = true;
+}
+#endif
+
+#if defined(DUSK_TARGET_3DS)
+// The particle's centre in view space: the native batch's cull test has it.
+static inline void native_centre(const JPAEmitterWorkData* work, const JPABaseParticle* ptcl,
+                                 const ParticleDrawCtx* ctx, Vec* out) {
+    if (ctx->placed == ptcl) {
+        *out = ctx->centre;
+    } else {
+        MTXMultVec(work->mPosCamMtx, &ptcl->mPosition, out);
+    }
 }
 #endif
 
@@ -853,8 +1306,19 @@ void JPADrawBillboard(JPAEmitterWorkData* work, JPABaseParticle* ptcl JPA_DRAW_C
 #endif
     JGeometry::TVec3<f32> pos;
     {
+#if defined(DUSK_TARGET_3DS)
+        native_centre(work, ptcl, ctx, &pos);
+#else
         MTXMultVec(work->mPosCamMtx, &ptcl->mPosition, &pos);
+#endif
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (ctx->direct) {
+        native_facing_quad(work, ctx, pos, work->mGlobalPtclScl.x * ptcl->mParticleScaleX, 0.0f, 0.0f,
+                           work->mGlobalPtclScl.y * ptcl->mParticleScaleY);
+        return;
+    }
+#endif
     Mtx posMtx;
     posMtx[0][0] = work->mGlobalPtclScl.x * ptcl->mParticleScaleX;
     posMtx[0][3] = pos.x;
@@ -887,12 +1351,23 @@ void JPADrawRotBillboard(JPAEmitterWorkData* work, JPABaseParticle* ptcl JPA_DRA
     JGeometry::TVec3<f32> pos;
     f32 sinRot, cosRot;
     {
+#if defined(DUSK_TARGET_3DS)
+        native_centre(work, ptcl, ctx, &pos);
+#else
         MTXMultVec(work->mPosCamMtx, &ptcl->mPosition, &pos);
+#endif
         sinRot = JMASSin(ptcl->mRotateAngle);
         cosRot = JMASCos(ptcl->mRotateAngle);
     }
     f32 particleX = work->mGlobalPtclScl.x * ptcl->mParticleScaleX;
     f32 particleY = work->mGlobalPtclScl.y * ptcl->mParticleScaleY;
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (ctx->direct) {
+        native_facing_quad(work, ctx, pos, cosRot * particleX, -sinRot * particleY, sinRot * particleX,
+                           cosRot * particleY);
+        return;
+    }
+#endif
     Mtx posMtx;
     posMtx[0][0] = cosRot * particleX;
     posMtx[0][1] = -sinRot * particleY;
@@ -921,7 +1396,11 @@ void JPADrawYBillboard(JPAEmitterWorkData* work, JPABaseParticle* param_1 JPA_DR
     ZoneScoped;
 #endif
     JGeometry::TVec3<f32> local_48;
+#if defined(DUSK_TARGET_3DS)
+    native_centre(work, param_1, ctx, &local_48);
+#else
     MTXMultVec(work->mPosCamMtx, &param_1->mPosition, &local_48);
+#endif
     Mtx local_38;
     f32 particleX = work->mGlobalPtclScl.x * param_1->mParticleScaleX;
     f32 particleY = work->mGlobalPtclScl.y * param_1->mParticleScaleY;
@@ -952,7 +1431,11 @@ void JPADrawRotYBillboard(JPAEmitterWorkData* work, JPABaseParticle* param_1 JPA
     ZoneScoped;
 #endif
     JGeometry::TVec3<f32> local_48;
+#if defined(DUSK_TARGET_3DS)
+    native_centre(work, param_1, ctx, &local_48);
+#else
     MTXMultVec(work->mPosCamMtx, &param_1->mPosition, &local_48);
+#endif
     f32 sinRot = JMASSin(param_1->mRotateAngle);
     f32 cosRot = JMASCos(param_1->mRotateAngle);
     Mtx local_38;
@@ -1284,9 +1767,20 @@ void JPADrawDBillboard(JPAEmitterWorkData* param_0, JPABaseParticle* param_1 JPA
     local_70.normalize();
     MTXMultVecSR(param_0->mPosCamMtx, &local_70, &local_70);
     JGeometry::TVec3<f32> local_88;
+#if defined(DUSK_TARGET_3DS)
+    native_centre(param_0, param_1, ctx, &local_88);
+#else
     MTXMultVec(param_0->mPosCamMtx, &param_1->mPosition, &local_88);
+#endif
     f32 particleX = param_0->mGlobalPtclScl.x * param_1->mParticleScaleX;
     f32 particleY = param_0->mGlobalPtclScl.y * param_1->mParticleScaleY;
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (ctx->direct) {
+        native_facing_quad(param_0, ctx, local_88, local_70.x * particleX, -local_70.y * particleY,
+                           local_70.y * particleX, local_70.x * particleY);
+        return;
+    }
+#endif
     Mtx local_60;
     local_60[0][0] = local_70.x * particleX;
     local_60[0][1] = -local_70.y * particleY;
@@ -1376,6 +1870,9 @@ void JPADrawPoint(JPAEmitterWorkData* work, JPABaseParticle* ptcl JPA_DRAW_CTX_P
     ZoneScoped;
 #endif
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    native_draw_point(work, ptcl, ctx);
+#else
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
     GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
     GXBegin(GX_POINTS, GX_VTXFMT1, 1);
@@ -1384,6 +1881,7 @@ void JPADrawPoint(JPAEmitterWorkData* work, JPABaseParticle* ptcl JPA_DRAW_CTX_P
     GXEnd();
     GXSetVtxDesc(GX_VA_POS, GX_INDEX8);
     GXSetVtxDesc(GX_VA_TEX0, GX_INDEX8);
+#endif
 }
 
 void JPADrawLine(JPAEmitterWorkData* param_0, JPABaseParticle* param_1 JPA_DRAW_CTX_PARAM) {
@@ -1405,6 +1903,9 @@ void JPADrawLine(JPAEmitterWorkData* param_0, JPABaseParticle* param_1 JPA_DRAW_
 
     local_28.setLength(param_0->mGlobalPtclScl.y * (25.0f * param_1->mParticleScaleY));
     local_28.sub(local_1c, local_28);
+#if defined(DUSK_PICA_GAME_DRAW)
+    native_draw_line(param_0, local_1c, local_28, ctx);
+#else
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
     GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
     GXBegin(GX_LINES, GX_VTXFMT1, 2);
@@ -1415,6 +1916,7 @@ void JPADrawLine(JPAEmitterWorkData* param_0, JPABaseParticle* param_1 JPA_DRAW_
     GXEnd();
     GXSetVtxDesc(GX_VA_POS, GX_INDEX8);
     GXSetVtxDesc(GX_VA_TEX0, GX_INDEX8);
+#endif
 }
 
 JPANode<JPABaseParticle>* getNext(JPANode<JPABaseParticle>* param_0) {
@@ -1461,11 +1963,16 @@ void JPADrawStripe(JPAEmitterWorkData* param_0) {
         node_func = getNext;
     }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    NativeStripe stripe;
+    native_stripe_begin(param_0, stripe);
+#else
     GXLoadPosMtxImm(param_0->mPosCamMtx, 0);
     p_prj[param_0->mPrjType](param_0, param_0->mPosCamMtx);
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
     GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
     GXBegin(GX_TRIANGLESTRIP, GX_VTXFMT1, ptcl_num << 1);
+#endif
     for (JPANode<JPABaseParticle>* node = startNode; node != param_0->mpAlivePtcl->getEnd();
                                                      node = node_func(node), coord += step) {
         param_0->mpCurNode = node;
@@ -1510,16 +2017,28 @@ void JPADrawStripe(JPAEmitterWorkData* param_0) {
         local_c8[2][2] = particle->mBaseAxis.z;
         local_c8[2][3] = 0.0f;
         MTXMultVecArraySR(local_c8, (Vec*)local_e0, (Vec*)local_e0, 2);
+#if defined(DUSK_PICA_GAME_DRAW)
+        {
+            const Vec left = {local_e0[0].x + local_ec.x, local_e0[0].y + local_ec.y, local_e0[0].z + local_ec.z};
+            const Vec right = {local_e0[1].x + local_ec.x, local_e0[1].y + local_ec.y, local_e0[1].z + local_ec.z};
+            native_stripe_pair(param_0, stripe, left, right, coord);
+        }
+#else
         GXPosition3f32(local_e0[0].x + local_ec.x, local_e0[0].y + local_ec.y,
                        local_e0[0].z + local_ec.z);
         GXTexCoord2f32(0.0f, coord);
         GXPosition3f32(local_e0[1].x + local_ec.x, local_e0[1].y + local_ec.y,
                        local_e0[1].z + local_ec.z);
         GXTexCoord2f32(1.0f, coord);
+#endif
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::close();
+#else
     GXEnd();
     GXSetVtxDesc(GX_VA_POS, GX_INDEX8);
     GXSetVtxDesc(GX_VA_TEX0, GX_INDEX8);
+#endif
 }
 
 void JPADrawStripeX(JPAEmitterWorkData* param_0) {
@@ -1559,11 +2078,16 @@ void JPADrawStripeX(JPAEmitterWorkData* param_0) {
         node_func = getNext;
     }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    NativeStripe stripe;
+    native_stripe_begin(param_0, stripe);
+#else
     GXLoadPosMtxImm(param_0->mPosCamMtx, 0);
     p_prj[param_0->mPrjType](param_0, param_0->mPosCamMtx);
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
     GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
     GXBegin(GX_TRIANGLESTRIP, GX_VTXFMT1, ptcl_num << 1);
+#endif
     for (JPANode<JPABaseParticle>* node = startNode; node != param_0->mpAlivePtcl->getEnd();
                                                      node = node_func(node), coord += step) {
         param_0->mpCurNode = node;
@@ -1608,17 +2132,31 @@ void JPADrawStripeX(JPAEmitterWorkData* param_0) {
         local_90[2][2] = particle->mBaseAxis.z;
         local_90[2][3] = 0.0f;
         MTXMultVecArraySR(local_90, (Vec*)local_a8, (Vec*)local_a8, 2);
+#if defined(DUSK_PICA_GAME_DRAW)
+        {
+            const Vec left = {local_a8[0].x + local_b4.x, local_a8[0].y + local_b4.y, local_a8[0].z + local_b4.z};
+            const Vec right = {local_a8[1].x + local_b4.x, local_a8[1].y + local_b4.y, local_a8[1].z + local_b4.z};
+            native_stripe_pair(param_0, stripe, left, right, coord);
+        }
+#else
         GXPosition3f32(local_a8[0].x + local_b4.x, local_a8[0].y + local_b4.y,
                        local_a8[0].z + local_b4.z);
         GXTexCoord2f32(0.0f, coord);
         GXPosition3f32(local_a8[1].x + local_b4.x, local_a8[1].y + local_b4.y,
                        local_a8[1].z + local_b4.z);
         GXTexCoord2f32(1.0f, coord);
+#endif
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The second strip, crossing the first.
+    coord = start_coord;
+    stripe.havePrevious = false;
+#else
     GXEnd();
 
     coord = start_coord;
     GXBegin(GX_TRIANGLESTRIP, GX_VTXFMT1, ptcl_num << 1);
+#endif
     for (JPANode<JPABaseParticle>* node = startNode; node != param_0->mpAlivePtcl->getEnd();
                                                      node = node_func(node), coord += step) {
         param_0->mpCurNode = node;
@@ -1663,16 +2201,28 @@ void JPADrawStripeX(JPAEmitterWorkData* param_0) {
         local_90[2][2] = particle->mBaseAxis.z;
         local_90[2][3] = 0.0f;
         MTXMultVecArraySR(local_90, (Vec*)local_a8, (Vec*)local_a8, 2);
+#if defined(DUSK_PICA_GAME_DRAW)
+        {
+            const Vec left = {local_a8[0].x + local_b4.x, local_a8[0].y + local_b4.y, local_a8[0].z + local_b4.z};
+            const Vec right = {local_a8[1].x + local_b4.x, local_a8[1].y + local_b4.y, local_a8[1].z + local_b4.z};
+            native_stripe_pair(param_0, stripe, left, right, coord);
+        }
+#else
         GXPosition3f32(local_a8[0].x + local_b4.x, local_a8[0].y + local_b4.y,
                        local_a8[0].z + local_b4.z);
         GXTexCoord2f32(0.0f, coord);
         GXPosition3f32(local_a8[1].x + local_b4.x, local_a8[1].y + local_b4.y,
                        local_a8[1].z + local_b4.z);
         GXTexCoord2f32(1.0f, coord);
+#endif
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::close();
+#else
     GXEnd();
     GXSetVtxDesc(GX_VA_POS, GX_INDEX8);
     GXSetVtxDesc(GX_VA_TEX0, GX_INDEX8);
+#endif
 }
 
 void JPADrawEmitterCallBackB(JPAEmitterWorkData* work) {
@@ -1696,6 +2246,49 @@ void JPADrawParticleCallBack(JPAEmitterWorkData* work, JPABaseParticle* ptcl JPA
 
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
+#endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (emtr->mpPtclCallBack->drawsParticle()) {
+        // A callback that draws (d_particle's lit fans) reads this
+        // particle's state from the capture, as the original's callback
+        // reads the GX registers the particle's draw functions just set,
+        // and draws after what the batch holds so far. The batch keeps the
+        // per-particle state in `ctx` and binds it only before the quad;
+        // here it is bound before the callback: the colours (TEV registers
+        // 0 and 1), the animation frame's texture (JPALoadTexAnm) and the
+        // particle's texture matrix (JPALoadCalcTexCrdMtxAnm into TEXMTX0,
+        // read through the shape's texgen).
+        jpanative::flush();
+        bool matrixSwapped = false;
+        bool hadMatrix = false;
+        Mtx saved;
+        if (ctx->batch) {
+            if (ctx->useClr0) {
+                jpanative::setPrm(ctx->clr0);
+            }
+            if (ctx->useClr1) {
+                jpanative::setEnv(ctx->clr1);
+            }
+            const JPAResource::BatchInfo& info = ctx->child ? work->mpRes->mChildBatchInfo : work->mpRes->mBatchInfo;
+            if (!ctx->child && info.hasPtclTex) {
+                work->mpResMgr->load(work->mpRes->getTexIdx(ctx->texIdx), GX_TEXMAP0);
+            }
+            if (ctx->useTexMtx && !ctx->prj) {
+                const f32 (*current)[4] = jpanative::emitterTexMatrix();
+                hadMatrix = current != nullptr;
+                if (hadMatrix) {
+                    MTXCopy(current, saved);
+                }
+                jpanative::setEmitterTexMatrix(ctx->texMtx);
+                matrixSwapped = true;
+            }
+        }
+        emtr->mpPtclCallBack->draw(emtr, ptcl);
+        if (matrixSwapped) {
+            jpanative::setEmitterTexMatrix(hadMatrix ? saved : nullptr);
+        }
+        return;
+    }
 #endif
     emtr->mpPtclCallBack->draw(emtr, ptcl);
 }
@@ -1865,6 +2458,10 @@ JPABaseShape::JPABaseShape(u8 const* pData, JKRHeap* pHeap) {
 }
 
 void JPABaseShape::setGX(JPAEmitterWorkData* work) const {
+#if defined(DUSK_PICA_GAME_DRAW)
+    jpanative::setShape(*this);
+    return;
+#else
     JPAExtraShape* extraShape = work->mpRes->getEsp();
     const GXTevColorArg* colorArg = st_ca[(pBsd->mFlags >> 0x0F) & 0x07];
     const GXTevAlphaArg* alphaArg = st_aa[(pBsd->mFlags >> 0x12) & 0x01];
@@ -1876,4 +2473,5 @@ void JPABaseShape::setGX(JPAEmitterWorkData* work) const {
     GXSetTevDirect(GX_TEVSTAGE0);
     GXSetTevDirect(GX_TEVSTAGE1);
     GXSetZCompLoc((pBsd->mZModeCfg >> 5) & 0x01);
+#endif
 }

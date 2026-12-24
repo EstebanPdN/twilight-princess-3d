@@ -54,7 +54,7 @@ int main(int, char** argv) {
         if (std::string_view(argv[1])=="interrupt") { record(nativeTickFrequency/8); std::_Exit(0); }
     }
     if (asyncWriter) {
-        assert(std::filesystem::is_empty("sdmc:/3ds/DuskLight"));
+        assert(std::filesystem::is_empty("sdmc:/3ds/zeldatp"));
         std::thread([]{ assert(writePendingZoneFrameCsv()); }).join();
     }
     assert(writeFrameTelemetry(true));
@@ -74,7 +74,7 @@ def main():
                         '-o',str(exe)],check=True)
         for mode in ('complete','async','interrupt','overflow'):
             cwd = tmp/mode
-            sd = cwd/'sdmc:/3ds/DuskLight'
+            sd = cwd/'sdmc:/3ds/zeldatp'
             sd.mkdir(parents=True)
             subprocess.run([exe,mode],cwd=cwd,check=True)
             path, = sd.glob('frame-seconds-*.csv')

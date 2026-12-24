@@ -33,6 +33,9 @@ public:
     void entryResourceManager(JPAResourceManager*, u8);
     void clearResourceManager(u8);
     void calcYBBCam();
+#if defined(DUSK_TARGET_3DS)
+    void nativeOwedSteps(u8 group_id);
+#endif
     JPAResourceManager* getResourceManager(u16 idx) const { return pResMgrAry[idx]; }
     JPAResourceManager* getResourceManager(u8 res_mgr_id) const { 
         JUT_ASSERT(147, res_mgr_id < ridMax);
@@ -51,6 +54,9 @@ public:
     /* 0x28 */ u32 ptclNum;
     /* 0x2C */ u8 gidMax;
     /* 0x2D */ u8 ridMax;
+#if defined(DUSK_TARGET_3DS)
+    u16 mNativeOwed; // emitters with JPAEmtrStts_NativeStepsOwed
+#endif
 };
 
 #endif /* JPAEMITTERMANAGER_H */

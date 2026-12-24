@@ -6,6 +6,9 @@
 #include "d/d_com_inf_game.h"
 #include "d/d_stage.h"
 #include "d/d_particle.h"
+#if TARGET_PC
+#include "dusk/game_clock.h"
+#endif
 
 int daTag_MynaLight_c::create() {
     fopAcM_ct(this, daTag_MynaLight_c);
@@ -53,9 +56,9 @@ int daTag_MynaLight_c::Execute() {
 
 int daTag_MynaLight_c::Draw() {
     if (mTurnOnFlag) {
-        cLib_addCalc(&field_0x56c, 1.0f, 0.5f, 0.1f, 0.0001f);
+        DUSK_EACH_TICK cLib_addCalc(&field_0x56c, 1.0f, 0.5f, 0.1f, 0.0001f);
     } else {
-        cLib_addCalc(&field_0x56c, 0.0f, 0.5f, 0.1f, 0.0001f);
+        DUSK_EACH_TICK cLib_addCalc(&field_0x56c, 0.0f, 0.5f, 0.1f, 0.0001f);
     }
 
     if (field_0x56c >= 0.000001f) {

@@ -8,9 +8,19 @@
 #include "JSystem/JUtility/JUTResource.h"
 #include "JSystem/JSupport/JSURandomInputStream.h"
 #include <gx.h>
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/J2DGraph/J2DNative.h"
+#endif
+// Screen tapes and HUD change detection retain and skip GX command streams;
+// both belong to the GX translator and are left out of the native build.
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
+#define J2D_PICTURE_TAPES 1
+#endif
+#if defined(J2D_PICTURE_TAPES)
 #include "../../../../platforms/3ds/runtime/screen_tape.hpp"
+#include "../../../../platforms/3ds/runtime/hud_tape.hpp"
 int j2dNativePictureTapeBegin(J2DPicture& picture, f32 x, f32 y, f32 width, f32 height, bool mirrorX, bool mirrorY, bool rotate90);
+bool j2dNativeHudCollectPicture(J2DPicture& picture);
 #endif
 
 J2DPicture::J2DPicture() : mPalette(NULL) {
@@ -533,8 +543,30 @@ void J2DPicture::drawFullSet(f32 param_0, f32 param_1, f32 param_2, f32 param_3,
 void J2DPicture::draw(f32 x, f32 y, f32 width, f32 height, bool mirrorX, bool mirrorY,
                       bool rotate90) {
     GX_AND_TRACY_SCOPED("J2DPicture::draw")
+#if defined(J2D_PICTURE_TAPES)
+    // hudchange (hud_tape.hpp): inside a HUD pass being collected, the
+    // picture and its textures are what this draw reads besides its arguments
+    // (the caller computes those from what is collected or hashed).
+    struct HudCover {
+        bool on;
+        explicit HudCover(J2DPicture& picture) : on(dusk::native::hudchange::collecting()) {
+            if (!on) {
+                return;
+            }
+            if (!j2dNativeHudCollectPicture(picture)) {
+                dusk::native::hudchange::uncovered(dusk::native::hudchange::causeScreen);
+            }
+            dusk::native::hudchange::enterCovered();
+        }
+        ~HudCover() {
+            if (on) {
+                dusk::native::hudchange::leaveCovered();
+            }
+        }
+    } hudCover(*this);
+#endif
     if (isVisible() && mTextureNum != 0 && mTexture[0] != NULL) {
-#if defined(DUSK_TARGET_3DS)
+#if defined(J2D_PICTURE_TAPES)
         // Retained like a screen (J2DScreen.cpp j2dNativePictureTapeBegin).
         const int nativeTape = j2dNativePictureTapeBegin(*this, x, y, width, height, mirrorX, mirrorY, rotate90);
         if (nativeTape == 2) {
@@ -546,6 +578,29 @@ void J2DPicture::draw(f32 x, f32 y, f32 width, f32 height, bool mirrorX, bool mi
 #endif
         f32 x2 = x + width;
         f32 y2 = y + height;
+#if defined(DUSK_PICA_GAME_DRAW)
+        {
+            mColorAlpha = mAlpha;
+            JUtility::TColor color[4];
+            getNewColor(color);
+            makeMatrix(x, y, 0.0f, 0.0f);
+            JGeometry::TVec2<s16> coords[4];
+            setTexCoord(coords, mTexture[0], BIND15, (J2DMirror)((mirrorX << 1) | mirrorY), rotate90);
+            const f32 k = 1.0f / 256.0f;
+            const j2dnative::Corner corners[4] = {
+                {0.0f, 0.0f, 0.0f, color[0], coords[0].x * k, coords[0].y * k},
+                {width, 0.0f, 0.0f, color[1], coords[1].x * k, coords[1].y * k},
+                {width, height, 0.0f, color[3], coords[3].x * k, coords[3].y * k},
+                {0.0f, height, 0.0f, color[2], coords[2].x * k, coords[2].y * k},
+            };
+            nativeDraw(mPositionMtx, corners);  // a refusal is counted (j2dnative::statistics)
+            // What the original draw leaves: identity position matrix, cull kept.
+            Mtx m;
+            MTXIdentity(m);
+            j2dnative::setPosition(m);
+            return;
+        }
+#else
         for (u8 i = 0; i < mTextureNum; i++) {
             load(i);
         }
@@ -604,6 +659,7 @@ void J2DPicture::draw(f32 x, f32 y, f32 width, f32 height, bool mirrorX, bool mi
             duskScreenTapeRest(this);
         }
 #endif
+#endif
     }
 }
 
@@ -611,11 +667,13 @@ void J2DPicture::draw(f32 x, f32 y, f32 width, f32 height, bool mirrorX, bool mi
 void J2DPicture::drawOut(JGeometry::TBox2<f32> const& posBox,
                          JGeometry::TBox2<f32> const& texRect) {
     if (isVisible() && mTextureNum != 0 && mTexture[0] != NULL) {
+#if !defined(DUSK_PICA_GAME_DRAW)
         for (u8 i = 0; i < mTextureNum; i++) {
             load(i);
         }
 
         GXSetNumTexGens(mTextureNum);
+#endif
 
         f32 s0 = (posBox.i.x - texRect.i.x) / texRect.getWidth();
         f32 s1 = (posBox.f.x - texRect.f.x) / texRect.getWidth() + 1.0f;
@@ -626,6 +684,20 @@ void J2DPicture::drawOut(JGeometry::TBox2<f32> const& posBox,
         mColorAlpha = mAlpha;
         JUtility::TColor color[4];
         getNewColor(color);
+#if defined(DUSK_PICA_GAME_DRAW)
+        {
+            const f32 x0 = (s16)posBox.i.x, y0 = (s16)posBox.i.y, x1 = (s16)posBox.f.x, y1 = (s16)posBox.f.y;
+            const j2dnative::Corner corners[4] = {
+                {x0, y0, 0.0f, color[0], s0, t0},
+                {x1, y0, 0.0f, color[1], s1, t0},
+                {x1, y1, 0.0f, color[3], s1, t1},
+                {x0, y1, 0.0f, color[2], s0, t1},
+            };
+            // drawOut draws through the loaded position matrix.
+            nativeDraw(j2dnative::position(), corners);
+            return;
+        }
+#else
         setTevMode();
 
         GXClearVtxDesc();
@@ -662,6 +734,7 @@ void J2DPicture::drawOut(JGeometry::TBox2<f32> const& posBox,
         GXSetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHT_NULL, GX_DF_NONE,
                       GX_AF_NONE);
         GXSetVtxDesc(GX_VA_TEX0, GX_NONE);
+#endif
     }
 }
 
@@ -670,12 +743,29 @@ void J2DPicture::drawTexCoord(f32 param_0, f32 param_1, f32 param_2, f32 param_3
                               s16 param_5, s16 param_6, s16 param_7, s16 param_8, s16 param_9,
                               s16 param_10, s16 param_11, Mtx* param_12) {
     if (mTextureNum != 0) {
+        f32 tmp1 = param_0 + param_2;
+        f32 tmp2 = param_1 + param_3;
+#if defined(DUSK_PICA_GAME_DRAW)
+        {
+            JUtility::TColor color[4];
+            getNewColor(color);
+            Mtx position;
+            MTXConcat((MtxP)param_12, mGlobalMtx, position);
+            const f32 k = 1.0f / 256.0f;
+            const j2dnative::Corner corners[4] = {
+                {param_0, param_1, 0.0f, color[0], param_4 * k, param_5 * k},
+                {tmp1, param_1, 0.0f, color[1], param_6 * k, param_7 * k},
+                {tmp1, tmp2, 0.0f, color[3], param_10 * k, param_11 * k},
+                {param_0, tmp2, 0.0f, color[2], param_8 * k, param_9 * k},
+            };
+            nativeDraw(position, corners);
+            j2dnative::setPosition(position);
+            return;
+        }
+#else
         for (u8 i = 0; i < mTextureNum; i++) {
             load(i);
         }
-
-        f32 tmp1 = param_0 + param_2;
-        f32 tmp2 = param_1 + param_3;
 
         GXSetNumTexGens(mTextureNum);
 
@@ -716,10 +806,29 @@ void J2DPicture::drawTexCoord(f32 param_0, f32 param_1, f32 param_2, f32 param_3
 
         GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_CLR_RGBA, GX_RGBX8, 0xf);
         GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGBA, GX_RGBA4, 0);
+#endif
     }
 }
 
 
+#if defined(DUSK_PICA_GAME_DRAW)
+bool J2DPicture::nativeDraw(const f32 (*position)[4], const j2dnative::Corner* corners) {
+    // setTevMode as a program: the colour stage when the corners or the
+    // alpha are not plain white.
+    const bool colorStage = mColorAlpha != 0xFF || mCornerColor[0] != 0xFFFFFFFF || mCornerColor[1] != 0xFFFFFFFF ||
+                            mCornerColor[2] != 0xFFFFFFFF || mCornerColor[3] != 0xFFFFFFFF;
+    j2dnative::Program program;
+    j2dnative::fromPicture(program, mTexture, mTextureNum, mBlendKonstColor, mBlendKonstAlpha, mBlack, mWhite,
+                           colorStage, j2dnative::cull());
+    return j2dnative::draw(program, position, corners, 4, j2dnative::Primitive::quads);
+}
+#elif defined(DUSK_TARGET_3DS)
+bool J2DPicture::nativeDraw(const f32 (*)[4], const j2dnative::Corner*) {
+    return false;
+}
+#endif
+
+#if !defined(DUSK_PICA_GAME_DRAW)  // the native draw states this look as data (j2dnative::fromPicture)
 void J2DPicture::setTevMode() {
     u8 i;
     for (i = 0; i < mTextureNum; i++) {
@@ -803,6 +912,7 @@ void J2DPicture::setTevMode() {
         GXSetTevDirect((GXTevStageID)i);
     }
 }
+#endif
 
 void J2DPicture::swap(f32& lhs, f32& rhs) {
     f32 tmp = lhs;

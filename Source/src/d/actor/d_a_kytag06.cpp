@@ -13,6 +13,9 @@
 #include "f_op/f_op_camera_mng.h"
 #include "Z2AudioLib/Z2Instances.h"
 #include <cstring>
+#if TARGET_PC
+#include "dusk/game_clock.h"
+#endif
 
 static void dice_wether_init(u8 i_weatherMode, f32 i_weatherTime, f32 i_currentTime) {
     dScnKy_env_light_c* env_light = dKy_getEnvlight();
@@ -45,10 +48,15 @@ static void dice_wether_execute(u8 i_weatherMode, f32 i_weatherTime, f32 i_curre
     }
 }
 
+#if TARGET_PC
+// daKytag06_Draw: how many ticks the one being stepped is behind the counter.
+static int l_ticksBehind;
+#endif
+
 static void dice_rain_minus() {
     dScnKy_env_light_c* env_light = dKy_getEnvlight();
 
-    if ((g_Counter.mCounter0 & 3) == 0) {
+    if (((g_Counter.mCounter0 IF_DUSK(- l_ticksBehind)) & 3) == 0) {
         // run block every 4 frames
         if (env_light->raincnt > 40) {
             env_light->raincnt -= 3;
@@ -289,6 +297,12 @@ static dPnt* near_rail_get(kytag06_class* i_this, cXyz* i_pos) {
 
 static int daKytag06_Draw(kytag06_class* i_this) {
     if (i_this->mType == 4) {
+#if TARGET_PC
+        // The ticks that were not drawn: the rain grows and stops by the tick.
+        for (l_ticksBehind = dusk::game_clock::draw_ticks() - 1; l_ticksBehind > 0; l_ticksBehind--) {
+            daKytag06_type_04_Execute(i_this);
+        }
+#endif
         daKytag06_type_04_Execute(i_this);
     }
 

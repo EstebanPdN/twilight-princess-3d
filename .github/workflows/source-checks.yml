@@ -1,29 +1,76 @@
 name: Source checks
+
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   public-source:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      # Each compares the source with a reviewed list (Tools/3ds/*_judged.tsv).
+      SOURCE_GATES: >-
+        check_diagnostics_off check_feature_switch_sites check_learned_strikes
+        check_original_only_sites check_save_layout check_sd_writer_sites
+      BANK_TESTS: >-
+        test_j3d_native_geometry test_j3d_native_materials test_native_material_pack
+        test_native_pack test_native_texture_pack
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          # 3.14: the packed-dump verifier uses compression.zstd from the standard library.
-          python-version: '3.14'
-      - name: Check publication content and documentation
+          python-version: '3.14' # compression.zstd, which reads the dumps
+
+      - name: Tracked files, links of the guides and firmware
         run: python3 Tools/3ds/check_publication.py
-      - name: Run synthetic host checks
+
+      - name: Short set of host tests
         run: python3 Tools/3ds/test_public_host.py
-      - name: Check native offline conversion and bank formats
+
+      - name: Reviewed exceptions of the source
         run: |
-          python3 Tools/3ds/test_j3d_native_geometry.py --output Build/ci-native-geometry
-          python3 Tools/3ds/test_j3d_native_materials.py --output Build/ci-native-materials
-          python3 Tools/3ds/test_native_pack.py --output Build/ci-native-mesh
-          python3 Tools/3ds/test_native_texture_pack.py --output Build/ci-native-textures
-          python3 Tools/3ds/test_native_material_pack.py --output Build/ci-native-fragments
+          for gate in $SOURCE_GATES; do
+            python3 -I "Tools/3ds/$gate.py"
+          done
+
+      - name: Conversion and bank formats
+        run: python3 Tools/3ds/run_host_tests.py --exact $BANK_TESTS
+
+  # Property tests of the rules in docs/INVARIANTS.md that need neither devkitPro nor game
+  # data. run_host_tests.py without arguments runs every test a computer can.
+  property-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: Picture
+            tests: >-
+              test_gx_arena_reservations test_mirror_room test_missing_vertex_color
+              test_raster_channels test_record_key test_record_store test_reuse_properties
+              test_rigid_origin test_screen_mix test_skin_palette test_world_mip_bias
+              test_world_mips
+          - group: Game, threads and loading
+            tests: >-
+              test_camera_view_ticks test_dump_chord test_howl_guide_ticks
+              test_hud_change_inputs test_hud_counters test_hud_rows
+              test_hud_text_properties test_hud_ticks test_jkr_list_locks test_logic_pace
+              test_logic_rows test_not_drawn_ticks test_pace_threads
+    name: ${{ matrix.group }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14' # compression.zstd, which reads the dumps
+
+      - name: ${{ matrix.group }}
+        run: python3 Tools/3ds/run_host_tests.py --exact ${{ matrix.tests }}

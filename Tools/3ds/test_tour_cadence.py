@@ -7,6 +7,7 @@ from contextlib import redirect_stdout, redirect_stderr
 from io import StringIO
 
 from test_story_benchmark import PLAN, RECEIPT, write_csv
+from stereo_budget import intervals, rendering
 from analyze_cadence import CLOCK, HEADER, ROW, ROW_V3, analyze, metrics, read_step
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,6 +23,22 @@ def main():
                         '-o', str(exe)], check=True)
         output = subprocess.check_output([str(exe), temp], text=True)
         assert 'frame=2000 us interval=1000000 loop=500000 exec=250000 join=125000 gpuwait=0 disappear=0' in output
+        captured = list(read_step(folder / 'cadence-097.bin', 97))
+        assert captured[0].scene == 0xc0
+        assert rendering(0) == 'unknown' and rendering(0x80) == 'mono'
+        assert rendering(0xf3) == 'stereo+incomplete+reduced'
+        fast = captured[0]._replace(ticks=(CLOCK+29)//30, cpu=26666)
+        slow = fast._replace(ticks=fast.ticks+1, cpu=26667, frame=fast.frame+1)
+        assert next(intervals(97, [fast]))['timing'] == 'within'
+        pair = next(intervals(97, [fast, slow]))
+        assert (pair['missed_30'], pair['exec_over_80pct'], pair['rendering']) == (1, 1, 'stereo')
+        assert len(list(intervals(97, captured))) == 2
+        try:
+            list(intervals(97, [fast, fast]))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('duplicate frame accepted')
         (folder / 'cadence-097.bin').unlink()
         partial = folder / 'cadence-003.bin'
         try:

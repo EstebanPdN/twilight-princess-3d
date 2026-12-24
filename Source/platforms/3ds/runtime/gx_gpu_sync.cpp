@@ -46,7 +46,7 @@ bool nativeGxSyncWaits() {
     if (syncWaitOverride >= 0) return syncWaitOverride != 0;
     static int value = -1;
     if (value < 0) {
-        auto* file = std::fopen("sdmc:/3ds/DuskLight/gx-sync-wait.txt", "rb");
+        auto* file = std::fopen("sdmc:/3ds/zeldatp/gx-sync-wait.txt", "rb");
         value = file != nullptr;
         if (file) std::fclose(file);
     }
@@ -76,7 +76,7 @@ void GXInvalidateTexAll() {
     // in the worker's queue (gx_worker_sync.hpp), or here once what is queued
     // is drawn. The painter calls this after each of its frame copies, in
     // the middle of the 3D lists: as a sync it handed 8 to 33 shapes of every
-    // picture to the game thread (Alpha 10, three zones). Every image a draw
+    // picture to the game thread (three zones). Every image a draw
     // reads is a copy this port keeps and rewrites itself, in draw order, so
     // nothing the game writes meanwhile reaches a queued draw.
     if (!dusk::native::nativeGxSyncWaits()) {

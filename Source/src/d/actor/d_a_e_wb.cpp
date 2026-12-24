@@ -21,6 +21,9 @@
 #include "res/Object/Always.h"
 #include <cstring>
 
+#if TARGET_PC
+#include "dusk/game_clock.h"
+#endif
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "dusk/dusk.h"
 #include "dusk/interp/frame_interpolation.h"
@@ -407,6 +410,10 @@ static int daE_WB_Draw(e_wb_class* i_this) {
                            &i_this->enemy.tevStr, 0, 1.0f, dDlst_shadowControl_c::getSimpleTex());
 
     if (l_HIO.mNoReins == 0) {
+        // The reins hang and swing a step at each of these passes.
+        DUSK_EACH_TICK
+        {
+        IF_DUSK(model = i_this->anm_p->getModel());
         MTXCopy(model->getAnmMtx((i_this->field_0x688 + 0xb) + YREG_S(3)), *calc_mtx);
         MtxPush();
 
@@ -507,6 +514,7 @@ static int daE_WB_Draw(e_wb_class* i_this) {
 
         himo_control2(i_this, &i_this->rein_hand_pos[0], 0, ride_check);
         himo_control2(i_this, &i_this->rein_hand_pos[1], 1, ride_check);
+        }
         i_this->himo_mat[0].update(0x10, l_color, &actor->tevStr);
         dComIfGd_set3DlineMat(&i_this->himo_mat[0]);
         i_this->himo_mat[1].update(0x10, l_color, &actor->tevStr);

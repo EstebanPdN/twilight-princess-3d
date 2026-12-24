@@ -510,6 +510,9 @@ int daE_VA_c::draw() {
                 } else {
                     blend->setDstFactor(1);
                 }
+#if defined(DUSK_PICA_GAME_DRAW)
+                model->setNativePixels(material);
+#endif
             }
 
             mInvisModel.entryDL(NULL);

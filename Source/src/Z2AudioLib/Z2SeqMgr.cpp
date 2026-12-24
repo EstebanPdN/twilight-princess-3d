@@ -620,6 +620,11 @@ void Z2SeqMgr::changeBgmStatus(s32 status) {
         f32 volume4 = 1.0f;
         #else
         f32 volume1, volume2, volume3, volume4;
+
+        #if AVOID_UB
+        // The original's registers hold 0: the music fades out in the pits of Hyrule Castle.
+        volume1 = volume2 = volume3 = volume4 = 0.0f;
+        #endif
         #endif
 
         switch (getMainBgmID()) {

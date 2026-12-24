@@ -17,7 +17,7 @@ struct CompactRigidVertex {
     std::array<std::int16_t,2> texcoord{};
     // Never read (shader input v5). It gives this record the six-attribute,
     // 32-byte shape of CompactRigidVertexMT: on the console PICA every draw of
-    // the five-attribute 28-byte layout stopped (2026-11-13), while all
+    // the five-attribute 28-byte layout stopped, while all
     // six-attribute formats completed.
     std::array<std::int16_t,2> unused{};
     std::array<std::int8_t,2> matrix{0,3}; // position, normal uniform rows

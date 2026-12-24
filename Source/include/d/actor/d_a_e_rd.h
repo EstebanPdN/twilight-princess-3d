@@ -188,6 +188,7 @@ public:
     // logic.txt rdjoints (d_a_e_rd.cpp): the last calc, when it was partial.
     struct NativeJoints {
         u8 pending = 0;        // the whole calc of that tick is owed to a draw
+        u8 waitingForPose = 0; // scripted reveal can precede the first model calculation
         J3DAnmTransform* anm = nullptr;  // its animation and frame
         f32 frame;
         Mtx base;              // the model's base matrix and scale then

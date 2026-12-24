@@ -104,6 +104,9 @@ public:
         mRoomNoSingle = 0;
         mRenderedFloor = 0;
         mIsDraw = false;
+#if defined(DUSK_TARGET_3DS)
+        mPaletteOnly = false;
+#endif
     }
 
     s8 calcFloorNoForObjectByMapPathRend(f32, int) const;
@@ -145,6 +148,9 @@ public:
     /* 0x2C */ int mRoomNoSingle;
     /* 0x30 */ s8 mRenderedFloor;
     /* 0x31 */ bool mIsDraw;
+#if defined(DUSK_TARGET_3DS)
+    bool mPaletteOnly;  // draw() only brings the image's colours up to date
+#endif
 };  // Size: 0x34
 
 class stage_tgsc_data_class;

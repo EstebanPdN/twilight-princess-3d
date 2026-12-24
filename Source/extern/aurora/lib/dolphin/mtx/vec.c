@@ -16,24 +16,27 @@ unsigned dusk_native_math_mismatches;
 static inline int dusk_positive_normal(float x) {
   union c32 in;
   in.f = x;
-  return (int32_t)in.u > 0 && (in.u >> 23) != 0 && (in.u >> 23) != 0xffu;
+  return in.u - 0x00800000u < 0x7f800000u - 0x00800000u;
+}
+
+static __attribute__((noinline)) double dusk_frsqrte_f32_compared(float x) {
+  double original = frsqrte((double)x);
+  if (dusk_native_frsqrte_mode == 2 && dusk_positive_normal(x)) {
+    double fast = dusk_frsqrte_f32_fast(x);
+    dusk_native_math_checks++;
+    if (memcmp(&fast, &original, sizeof(double)) != 0) {
+      dusk_native_math_mismatches++;
+    }
+  }
+  return original;
 }
 
 // JMAFastSqrt when frsqrte != 0: the double it multiplies by its input.
 double dusk_frsqrte_f32(float x) {
-  if (dusk_native_frsqrte_mode == 0 || !dusk_positive_normal(x)) {
-    return frsqrte((double)x);
+  if (dusk_native_frsqrte_mode == 1 && dusk_positive_normal(x)) {
+    return dusk_frsqrte_f32_fast(x);
   }
-  double fast = dusk_frsqrte_f32_fast(x);
-  if (dusk_native_frsqrte_mode == 2) {
-    double original = frsqrte((double)x);
-    dusk_native_math_checks++;
-    if (memcmp(&fast, &original, sizeof(double)) != 0) {
-      dusk_native_math_mismatches++;
-      fast = original;
-    }
-  }
-  return fast;
+  return dusk_frsqrte_f32_compared(x);
 }
 
 // ppc_rsqrte when frsqrte != 0 or fmaf != 0: each part as switched; verify

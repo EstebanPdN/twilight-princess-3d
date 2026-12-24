@@ -1,4 +1,4 @@
-# Native fragment material pack versions 1 and 2
+# Native fragment material pack versions 1 to 5
 
 `DUSKMT01` stores native fragment programs and render states. It contains no
 source material records, original enums, source register bank or draw commands.
@@ -6,11 +6,14 @@ The renderer prepares Citro3D environments from these native descriptors once
 at material creation. It does not run the Mac compiler on the console.
 
 All integers are unsigned little-endian. File size is at most 81,952 bytes.
-There are 1..64 records. IDs are nonzero, strictly increasing and may be sparse.
+There are 1..256 records. IDs are nonzero, strictly increasing and may be sparse.
 Empty source banks do not need a material file.
 
 The 32-byte header contains magic[8], version=1 or2, file size, record count,
-directory offset=32, directory bytes=count*32 and CRC32. CRC is IEEE reflected
+directory offset=32, directory bytes=count*32 and CRC32. Version 3 is
+version 2 plus the fog-after flag below; version 4 is version 3 plus the route
+byte below; version 5 is version 4 plus the direct pass byte below. Older
+runtimes refuse a newer version at the header. CRC is IEEE reflected
 `0xedb88320`, initial/final XOR `0xffffffff`, covering the first 28 header bytes
 followed by the directory. It is an integrity check, not authentication.
 
@@ -31,12 +34,66 @@ The 32-byte prefix contains these fields:
 | Offset | Field |
 | --- | --- |
 | 0..5 | stage count1..6, texture mask, blend, cull, depth compare, alpha compare |
-| 6 | flags: depth test, depth write, color write, alpha write, fog, fog-depth-flip in bits0..5 |
+| 6 | flags: depth test, depth write, color write, alpha write, fog, fog-depth-flip in bits0..5; bit6 fog-after (version 3 and later) |
 | 7..9 | alpha reference, RGB buffer-update mask, alpha buffer-update mask |
-| 10..11 | zero |
+| 10 | route (version 4 and later, else zero): 0 main, 1 intermediate first, 2 intermediate, 3 composite |
+| 11 | direct pass flags (version 5, else zero): bit0 black fog, bit1 later pass, bit2 alpha test only in depth-only draws |
 | 12..19 | packed native buffer RGBA8, packed native fog RGBA8 |
 | 20..25 | custom blend RGB/alpha equations, RGB source/destination factors, alpha source/destination factors |
 | 26..31 | zero |
+
+Routes (version 4). A translucent or non-depth-writing material that needs
+more than one native pass draws its passes into the renderer's intermediate
+RGBA8 colour buffer (240x400), which borrows the main target's depth buffer
+read-only. Intermediate records (routes 1 and 2) have no depth write, alpha
+compare `always` and no fog. Route 1 starts a chain; route 2 continues it.
+The composite (route 3, record ID `material | 7<<16`) draws the same mesh into
+the main target with the authored blend, alpha compare, depth state and fog;
+its unit 0 samples the copy of the intermediate at the fragment's own screen
+position. The composite's texture mask has bit 0 set and its unit 0 image ID
+is 0: the renderer supplies that texture. When the passes cannot carry the
+whole expression (a signed add/scale over their sum, or more than three
+texture bindings), the passes compute an inner sub-expression and the
+composite's stages finish the outer one: units 1 and 2 may then sample the
+material's own images (mask bits 1-2, non-projected coordinates), and its
+stage count may exceed 1. Exact except where the mesh overlaps itself on
+screen (the intermediate keeps the last layer only).
+
+Direct passes (version 5). Most translucent materials over the one-pass
+limits need no intermediate: a blend by the draw's alpha distributes over a
+sum of passes, `(A+B)*a + D*(1-a) = [A*a + D*(1-a)] + B*a`. All their records
+have route 0. The first one is the authored draw (depth, alpha compare, cull,
+blend); the later ones (`material | k<<16`) repeat the mesh with bit1 set, no
+depth write, and the depth compare `equal` where the first pass writes depth,
+else the authored one. Three forms (`j3d_native_materials.direct_multipass`
+takes the one with the fewest passes):
+
+- the later pass computes the alpha again and adds its colour by source alpha;
+- the first pass writes its alpha to the target (alpha blend one/zero) and the
+  later ones add by destination alpha;
+- an alpha that needs passes of its own is multiplied together in the target
+  first (colour write off), then every colour pass blends by destination alpha.
+
+In the last two forms a pixel that fails the alpha compare must not leave an
+older alpha behind for the later passes. Where the first pass writes depth the
+`equal` compare keeps them out. Where it does not, the failing alpha is 0 and
+bit2 tells the renderer to test it only in depth-only draws: the colour draw
+then writes that 0. Bit0 fogs a pass towards black, because the first colour
+pass already mixes in the fog colour; it needs the fog requirement. A
+depth-only draw and the shadow silhouettes take the first pass only.
+
+The result equals one GX draw within two bytes wherever the passes' colour sum
+stays within 1. GX clamps a larger sum before it fogs and blends; the passes
+clamp after, so such a pixel is brighter while the draw is also translucent or
+fogged. Layers of one part that overlap on screen blend pass by pass.
+
+Paired images need nothing in this format. Before it settles for several passes
+the converter looks for two images that one pixel reads at the same coordinates,
+one of them for a single number (a mask, the side of a threshold), and stores
+that number in the alpha of the other (`native_image_pairs.py`). A pair is an
+ordinary image after the model's own. With it the light spirits' bodies are one
+pass of five stages and fog instead of two passes and a fog overlay; the
+threshold's ramp keeps 32 of its 256 steps there.
 
 Enum domains match `contracts.hpp` in declaration order. Native packed RGBA8
 has red in its low byte. The three original authored blend presets retain their
@@ -47,12 +104,18 @@ been converted.
 Exactly `stage count` records follow, each32 bytes: three RGB sources, three
 alpha sources, three RGB operands, three alpha operands, RGB/alpha function,
 RGB/alpha scale, constant RGBA8 word and12 extension bytes. Version1 requires
-all12 to be zero. Version2 uses the first4 for RGBA constant component bindings
+all12 to be zero. Versions2 and3 use the first4 for RGBA constant component bindings
 and requires the remaining8 to be zero. Binding0 retains that literal component;
 binding1..32 selects component `(binding-1)%4` of native color parameter
 `(binding-1)/4`. Future versions/unknown selectors reject. Functions/operands/scales
 use the native descriptor domains. Missing consumed textures, undefined
 first-stage PREVIOUS and unsupported enum combinations reject.
+
+Fog-after marks the last pass of a multipass material (the converter splits an
+opaque, depth-writing material over the one-pass limits into passes drawn at
+equal depth; `j3d_native_materials.multipass`). It requires the per-draw fog
+requirement bit and excludes the fog LUT: the equal-depth fog overlay fogs the
+composed passes after this draw, never the pass itself.
 
 If fog is enabled,256 little-endian float32 LUT entries follow. They must be
 finite values in[0,1] within the native scalar domain. No source fog conversion

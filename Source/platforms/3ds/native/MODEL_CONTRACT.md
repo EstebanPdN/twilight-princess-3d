@@ -20,7 +20,10 @@ Different parts can share an image with different native sampler settings.
 Descriptor/parameter metadata is owned; file spans and input bindings are
 borrowed only through synchronous load and may be released afterwards.
 
-At most64 ordered parts and64 distinct meshes/materials/images are admitted.
+Each model supports 1024 ordered parts and parameter slots (16-bit indices), one mesh
+per part, 256 materials and 64 images. One draw selects at most 128 parts (one source
+shape). The per-model tables are heap storage sized when the pack opens, so the
+ceilings cost nothing on the stack or in resident objects (contracts.hpp OwnedArray).
 Renderer resource-slot, command, resident-byte and allocation limits also apply.
 No scene-specific bypass, silent texture fallback or automatic quality reduction
 is used. Failed creation retires all already-created handles and preserves the
@@ -30,15 +33,14 @@ frame boundary; failure does not promise immediate budget recovery.
 One resident model can be drawn repeatedly with different external native
 parameter/pose blocks, allowing multiple instances to share its GPU resources.
 IDs are scoped to its input packs. This is not global cross-model content-hash
-deduplication or streaming. Animated texture selection, dynamic fog contexts,
-visibility/LOD selection and original animation producers remain unfinished.
+deduplication or streaming. Images that change (PATTERN_MAP_FORMAT.md),
+levels of detail (LEVEL_MAP_FORMAT.md), fog and animation come from the caller.
 
 `draw(parameters)` validates used uniform slots, palette coverage, required
 color producers, projective/UV conflicts, depth availability and whole-model
 frame-draw budget before submitting parts. Parts retain input order. Sampler
 settings belong to the model; an instance cannot also request conflicting
 sampler overrides. No source matrix/vertex processing occurs on the CPU.
-Submission still prepares native uniforms/state; there is no performance claim.
 
 `drawParts(indices, parameters)` selects native parts explicitly, preserving the
 provided index order and repeats. It validates the entire selection before
@@ -75,7 +77,7 @@ Without an override, previous image sampler presets retain their exact path.
 The installed Citro3D `C3D_TexBind` marks the unit dirty on every accepted call,
 even for the same view address. Updating a stable view between ordered draws
 therefore reaches native command preparation; the API does not rely on a
-pointer-change heuristic. Physical sampler precision/output remain unvalidated.
+pointer-change heuristic.
 
 ## Lifetime and ownership
 
@@ -88,12 +90,6 @@ are no implicit GPU/service calls from the model destructor.
 
 Then end/complete the renderer's frames, destroy the Citro3D context and call
 `Renderer::releaseAfterContextDestroyed()` as documented by the renderer. Models
-and other fixed metadata objects should have deliberately budgeted storage;
-ARM object sizes/stack receipts are recorded in the private technical evidence.
-
-Native source assembly still needs the original shape/material hierarchy,
-matrix palette/pose mapping, texgen matrices, native sampler conversion,
-lighting/environment and animation bindings. Compilation/host SDK substitutes
-prove neither real PICA pixels nor original-game or physical-console behavior.
+and other fixed metadata objects should have deliberately budgeted storage.
 
 A resident model increments its resource revision on every successful load. GameDraw captures that revision and rejects an unloaded/reloaded binding before invoking its producer. This does not replace the requirement to retain the actual C++ Model object until all bindings are forgotten.

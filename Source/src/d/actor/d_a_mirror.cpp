@@ -10,8 +10,18 @@
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
 #include "d/actor/d_a_player.h"
 #include "d/d_com_inf_game.h"
+#if !defined(DUSK_PICA_GAME_DRAW)
 #include <gf/GFGeometry.h>
 #include <gf/GFLight.h>
+#else
+#include "JSystem/J2DGraph/J2DNativeLook.h"
+#include "helpers/native_gx_free.h"
+#include "helpers/native_texobj.h"
+#include <cstring>
+#endif
+#if defined(DUSK_TARGET_3DS)
+#include "../../../platforms/3ds/runtime/mirror_room.hpp"
+#endif
 #include "m_Do/m_Do_lib.h"
 
 static BOOL daMirror_c_createHeap(fopAc_ac_c* i_this) {
@@ -23,7 +33,10 @@ static DUSK_CONSTEXPR char DUSK_CONST* l_arcName = "Mirror";
 static DUSK_CONSTEXPR char DUSK_CONST* l_arcName2 = "MR-Table";
 
 dMirror_packet_c::dMirror_packet_c() {
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+    // An empty descriptor until mDoLib_setResTimgObj sets the image.
+    dtexobj::init(&mTexObj, nullptr, 0, 0, GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE);
+#elif defined(DUSK_TARGET_3DS)
     // Known empty descriptor before the first capture. Keep width/height zero
     // without passing an out-of-range C++ enum through the native GX ABI.
     GXInitTexObj(&mTexObj, nullptr, 0, 0, GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE);
@@ -100,6 +113,89 @@ int dMirror_packet_c::entryModel(J3DModel* i_model) {
     return 1;
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// The GX passes below as native flat draws, each stating its whole look:
+// the mirror quad in black (C0) where it lies behind what is drawn (depth
+// GEQUAL, blended, alpha update off); then, for a floor mirror (view scale
+// y > 0), depth only: the screen rectangle reset to the far plane under its
+// own orthographic projection (the camera stays published), and the quad's
+// depth written where its image is not transparent (alpha GREATER 0).
+void dMirror_packet_c::mirrorZdraw(f32* param_0, f32* param_1, f32 param_2, f32 param_3,
+                                   f32 param_4, f32 param_5, f32 param_6, f32 param_7) {
+    (void)param_0;
+    MtxP view = j3dSys.getViewMtx();
+    j2dnative::Look look;
+    look.stages(1);
+    look.texgens(0);
+    look.channel(false, false);
+    look.order(0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+    const GXColor black = {0, 0, 0, 0xFF};
+    look.color(GX_TEVREG0, black);
+    look.colorIn(0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_C0);
+    look.colorOp(0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+    look.alphaIn(0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_A0);
+    look.alphaOp(0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+    look.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_OR);
+    look.alphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
+    look.cull(GX_CULL_BACK);
+    look.zmode(true, GX_GEQUAL, true);
+    look.colorUpdate(true);
+    look.alphaUpdate(false);
+    look.noFog();
+
+    j2dnative::Corner corners[4];
+    static const f32 l_quadST[4][2] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}};
+    for (int i = 0; i < 4; i++) {
+        corners[i].x = mQuad[i].x;
+        corners[i].y = mQuad[i].y;
+        corners[i].z = mQuad[i].z;
+        corners[i].color = 0xFFFFFFFF;
+        corners[i].s = l_quadST[i][0];
+        corners[i].t = l_quadST[i][1];
+    }
+    j2dnative::drawWorld(look.program, view, corners, 4, j2dnative::Primitive::quads);
+
+    if (mViewScale.y > 0.0f) {
+        // Depth only from here on.
+        look.zmode(true, GX_ALWAYS, true);
+        look.colorUpdate(false);
+        look.alphaUpdate(false);
+        Mtx44 ortho;
+        C_MTXOrtho(ortho, param_1[1], param_1[1] + param_1[3], param_1[0], param_1[0] + param_1[2], 0,
+                   100.0f);
+        param_3 -= 1.0f;
+        param_4 -= 1.0f;
+        param_5 += 1.0f;
+        param_6 += 1.0f;
+        const f32 rect[4][2] = {{param_3, param_4}, {param_5, param_4}, {param_5, param_6}, {param_3, param_6}};
+        j2dnative::Corner screen[4];
+        for (int i = 0; i < 4; i++) {
+            screen[i] = corners[i];
+            screen[i].x = rect[i][0];
+            screen[i].y = rect[i][1];
+            screen[i].z = -100.0f;
+        }
+        u32 scissor[4];
+        dnport::getScissor(&scissor[0], &scissor[1], &scissor[2], &scissor[3]);
+        const f32 clip[4] = {f32(scissor[0]), f32(scissor[1]), f32(scissor[2]), f32(scissor[3])};
+        j2dnative::drawProjected(look.program, ortho, param_1, clip, mDoMtx_getIdentity(), screen, 4,
+                                 j2dnative::Primitive::quads);
+
+        const ResTIMG* image = mDoLib_nativeTexObjImage(&mTexObj);
+        if (image != NULL) {
+            look.texgens(1);
+            look.map(0, image);
+            look.order(0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
+            look.alphaIn(0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_TEXA);
+            look.alphaOp(0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+            look.noChannel();
+        }
+        j2dnative::drawWorld(look.program, view, corners, 4, j2dnative::Primitive::quads);
+    }
+    (void)param_2;
+    (void)param_7;
+}
+#else
 void dMirror_packet_c::mirrorZdraw(f32* param_0, f32* param_1, f32 param_2, f32 param_3,
                                    f32 param_4, f32 param_5, f32 param_6, f32 param_7) {
 #if !defined(DUSK_TARGET_3DS)
@@ -205,6 +301,7 @@ void dMirror_packet_c::mirrorZdraw(f32* param_0, f32* param_1, f32 param_2, f32 
     GXSetColorUpdate(GX_ENABLE);
     GXSetAlphaUpdate(GX_DISABLE);
 }
+#endif
 
 void dMirror_packet_c::modelDraw(J3DModel* i_model, Mtx param_1) {
     Mtx& model_mtx = i_model->getBaseTRMtx();
@@ -229,6 +326,25 @@ void dMirror_packet_c::modelDraw(J3DModel* i_model, Mtx param_1) {
     color.b = kankyo->bg_amb_col[0].b;
     color.a = kankyo->bg_amb_col[0].a;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Each material's first shape through the model's own native draw, under
+    // the reflected base matrix: the channel 0 ambient GFSetChanAmbColor sets
+    // after the material and the cull GFSetGenMode2 forces (mainDraw).
+    const f32 ambient[3] = {color.r / 255.0f, color.g / 255.0f, color.b / 255.0f};
+    J3DNativeAmbientOverride(ambient);
+    J3DModelData* modelData = i_model->getModelData();
+    u16 materialNum = modelData->getMaterialNum();
+    for (u16 i = 0; i < materialNum; i++) {
+        J3DShapePacket* shapePacket = i_model->getMatPacket(i)->getShapePacket();
+        J3DShape* shape = shapePacket->getShape();
+        if (!shape->checkFlag(1)) {
+            shapePacket->setBaseMtxPtr((Mtx*)param_1);
+            J3DNativeShapePacketDraw(*shapePacket);
+            shapePacket->setBaseMtxPtr((Mtx*)j3dSys.getViewMtx());
+        }
+    }
+    J3DNativeAmbientOverride(NULL);
+#else
     J3DModelData* modelData = i_model->getModelData();
 #if TARGET_PC
     j3dSys.setTexture(modelData->getTexture());
@@ -262,6 +378,7 @@ void dMirror_packet_c::modelDraw(J3DModel* i_model, Mtx param_1) {
         }
         shape->resetVcdVatCache();
     }
+#endif
 }
 
 void dMirror_packet_c::mainDraw() {
@@ -275,13 +392,27 @@ void dMirror_packet_c::mainDraw() {
     Mtx sp16C;
 
     f32 sp150[7];
-    GXGetProjectionv(sp150);
-
     f32 sp138[6];
-    GXGetViewportv(sp138);
-
     u32 scissor[4];
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The projection is the published camera's and stays so (nothing to
+    // restore); the viewport it was published from; the port's scissor.
+    std::memset(sp150, 0, sizeof(sp150));
+    {
+        const view_port_class* port = dComIfGd_getViewport();
+        sp138[0] = port->x_orig;
+        sp138[1] = port->y_orig;
+        sp138[2] = port->width;
+        sp138[3] = port->height;
+        sp138[4] = port->near_z;
+        sp138[5] = port->far_z;
+    }
+    dnport::getScissor(&scissor[0], &scissor[1], &scissor[2], &scissor[3]);
+#else
+    GXGetProjectionv(sp150);
+    GXGetViewportv(sp138);
     GXGetScissor(&scissor[0], &scissor[1], &scissor[2], &scissor[3]);
+#endif
 
     f32 var_f31 = FLT_MAX;
     f32 var_f30 = FLT_MAX;
@@ -414,8 +545,17 @@ void dMirror_packet_c::mainDraw() {
             return;
         }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+        // The reflected models' scissor and forced cull (GX_CULL_FRONT is
+        // the native back cull: source_material.cpp); their own pass.
+        const dusk::pica::CameraRegion region{f32(FB_WIDTH), f32(FB_HEIGHT), f32(u32(var_f31)), f32(u32(var_f30)),
+                                              f32(u32(var_f29 - var_f31)), f32(u32(var_f28 - var_f30)), 0.0f, 1.0f};
+        dusk::pica::game::setShapeScissor(&region);
+        dusk::pica::game::setShapeCull(1u + unsigned(dusk::pica::Cull::back));
+#else
         GXSetScissor((u32)var_f31, (u32)var_f30, (u32)(var_f29 - var_f31),
                      (u32)(var_f28 - var_f30));
+#endif
 
         cXyz sp110 = mQuad[1] - mQuad[0];
         cXyz sp104 = mQuad[2] - mQuad[1];
@@ -453,8 +593,14 @@ void dMirror_packet_c::mainDraw() {
             modelDraw(mModels[i], mDoMtx_stack_c::get());
         }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+        J3DNativeLooseFinish();
+        dusk::pica::game::setShapeCull(0);
+        dusk::pica::game::setShapeScissor(NULL);
+#else
         j3dSys.reinitGX();
         GXSetScissor(scissor[0], scissor[1], scissor[2], scissor[3]);
+#endif
         mirrorZdraw(sp150, sp138, view->far_, var_f31, var_f30, var_f29, var_f28, var_f27);
     }
 }
@@ -470,7 +616,7 @@ void dMirror_packet_c::draw() {
     // room than the one Link stands in is behind that room's walls.
     const int mirrorRoom = daMirror_c::m_myObj != NULL ? fopAcM_GetRoomNo(daMirror_c::m_myObj) : -1;
     const int stayRoom = dComIfGp_roomControl_getStayNo();
-    const bool otherRoom = mirrorRoom >= 0 && stayRoom >= 0 && mirrorRoom != stayRoom;
+    const bool otherRoom = dusk::native::mirrorInOtherRoom(mirrorRoom, stayRoom);
 #else
     const bool otherRoom = false;
 #endif

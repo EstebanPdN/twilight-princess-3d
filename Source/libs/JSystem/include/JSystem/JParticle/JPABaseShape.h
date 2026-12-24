@@ -3,6 +3,8 @@
 
 #include <gx.h>
 
+class JPABaseParticle;
+
 #if TARGET_PC
 struct ParticleDrawCtx {
     bool batch;     // off = immediate mode
@@ -18,11 +20,17 @@ struct ParticleDrawCtx {
     Mtx texMtx;
     GXColor clr0;
     GXColor clr1;
+#if defined(DUSK_TARGET_3DS)
+    // Native batch: what its cull test found out about the particle at hand.
+    const JPABaseParticle* placed; // the one `centre` belongs to (null: not known)
+    Vec centre;                    // view space
+    bool inside;                   // wholly on screen: no corner needs a test
+    bool direct;                   // corners go straight into the open primitive (native_quad)
+#endif
 };
 #endif
 
 struct JPAEmitterWorkData;
-class JPABaseParticle;
 class JKRHeap;
 
 /**

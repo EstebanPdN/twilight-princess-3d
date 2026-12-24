@@ -51,6 +51,7 @@ static unsigned compactDraws,attributeChanges,bufferBlocks,bufferWords;
 static unsigned flushes,draws,completions;
 static std::size_t allocationLimit=SIZE_MAX;
 static bool refuseFlush;
+static unsigned transientRefusals;
 static void writeRegisters(u32 header,const u32* param,u32 count){
     const unsigned reg=header&0x3ff,mask=(header>>16)&0xf;const bool incremental=header>>31;
     u32 bits=0;for(unsigned b=0;b<4;++b)if(mask>>b&1)bits|=0xffu<<(8*b);
@@ -75,6 +76,7 @@ u32 osConvertVirtToPhys(const void* p){
 }
 Result GSPGPU_FlushDataCache(const void* p,u32 bytes){
     ++flushes;if(refuseFlush)return -1;
+    if(transientRefusals){--transientRefusals;return -1;}
     for(auto& [base,a]:allocations){const auto start=reinterpret_cast<std::uintptr_t>(base),at=reinterpret_cast<std::uintptr_t>(p);
         if(at>=start&&at-start<a.size){assert(bytes<=a.size-(at-start));std::memcpy(a.gpu.data()+at-start,p,bytes);return 0;}}
     assert(false);return -1;
@@ -169,7 +171,10 @@ namespace dusk::native {
 void dropPendingCapture(){}
 // As in gx_pica.cpp: a new frame sends the attribute and buffer blocks again.
 void invalidatePicaCommandState(){invalidateGxGeometryBindings();}
-namespace gx {StaticCompactCache* staticCompactCache(){return nullptr;}}
+namespace gx {
+StaticCompactCache* staticCompactCache(){return nullptr;}
+void setStaticCompactCache(StaticCompactCache* cache){assert(!cache);}
+}
 bool platformBeginGpuCommands(){assert(queued.empty());return true;}
 GpuCompletion platformReserveGpuEntries(unsigned n,std::uint64_t){assert(n==2);return GpuCompletion::complete;}
 GpuCompletion platformCompleteGpu(std::uint64_t){++completions;if(!flushGxGeometry())return GpuCompletion::exhausted;executeQueue();return GpuCompletion::complete;}
@@ -225,6 +230,20 @@ static void casterSnapshots(){
     const u16* copiedIndices=other.indices.data();
     assert(retainGxCasterGeometry(stable,0,copiedIndices,3));
     assert(stable==vertices&&copiedIndices!=other.indices.data());
+    // CPU projectors pack their shadow pose into the pending arena before
+    // the ordinary visible draw rewrites both vertex and index data.
+    auto pending=make(116,0);
+    const void* pose=pending.vertices.data();
+    const auto* originalIndices=pending.indices.data();
+    const auto originalSize=116*sizeof(Record);
+    std::memcpy(pending.vertices.data(),expected.data(),originalSize);
+    assert(retainGxCasterGeometry(pose,originalSize,originalIndices,3));
+    assert(pose!=pending.vertices.data()&&originalIndices!=pending.indices.data());
+    for(auto& v:pending.vertices)v={};
+    std::fill(pending.indices.begin(),pending.indices.end(),0);
+    assert(!std::memcmp(pose,expected.data(),originalSize));
+    assert(originalIndices[0]==0&&originalIndices[1]==1&&originalIndices[2]==115);
+    assert(cancelGxGeometry(pending));
 
     const auto generation=gxGeometryArenaGeneration();
     for(unsigned n=0;n<30;++n){
@@ -275,6 +294,19 @@ int main(){
     refuseFlush=false;assert(flushGxGeometry());executeQueue();assert(flushes==before+3);
     auto cancelled=make(3,53);assert(cancelGxGeometry(cancelled));assert(flushGxGeometry()&&flushes==before+3);
     auto invalid=make(3,61);invalid.indices[2]=3;assert(!submitGxGeometry(invalid)&&queued.empty());assert(cancelGxGeometry(invalid));
+    for(unsigned failures:{2u,3u,4u}){
+        auto data=make(4,65);assert(submitGxGeometry(data));
+        const auto prior=flushes,misses=unflushedGxLists();
+        transientRefusals=failures;
+        assert(flushGxGeometryForList()==(failures<4));
+        assert(flushes-prior==std::min(failures+1,4u));
+        assert(!transientRefusals&&unflushedGxLists()==misses+(failures==4));
+        // A persistent failure must not advance the watermark or be
+        // mistaken for success. Only execute the pending draw once clean.
+        assert(flushGxGeometry());
+        executeQueue();
+    }
+    assert(gxGeometryPressure().publicationRecoveries==2&&gxGeometryPressure().publicationFailures==1);
 
     // Execute the actual ordinary geometry backend with signed vertex bytes.
     auto signedBatch=make(3,1);signedBatch.qPolicy=gx::GeometryQPolicy::directTexture0Diagnostic;
@@ -497,6 +529,36 @@ int main(){
     const auto* colliding=allocateResidentIndices(residentList.data(),residentList.size());
     assert(colliding&&colliding!=firstIndices&&colliding[1]==7&&firstIndices[1]==1);
     assert(allocateResidentIndices(residentList.data(),residentList.size())==colliding&&flushes==published+2);
+    {
+        const auto pressure=gxGeometryPressure();
+        assert(!pressure.requestedExtra&&pressure.capacity==1024*1024&&pressure.frames);
+        assert(pressure.reclaims&&pressure.reclaimedFrames&&pressure.over80);
+        assert(pressure.peakDemand>pressure.capacity&&pressure.peakReservation<=pressure.capacity);
+        assert(pressure.peakUsed<=pressure.peakReservation);
+        assert(!requestExtraGxGeometry());
+    }
     destroyGxGeometry();assert(allocations.empty());
+    // No in-flight resize. A temporary reservation counts toward demand
+    // even when it is cancelled before submission. Neither failure nor
+    // fallback may leave a partial allocation.
+    assert(requestExtraGxGeometry()&&initializeGxGeometry());
+    assert(gxGeometryPressure().capacity==1536*1024&&beginGxGeometryFrame());
+    {
+        gx::GpuGeometryBatch large;
+        assert(reserveGxGeometry(25000,3,large));
+        assert(cancelGxGeometry(large));
+        assert(endGxGeometryFrame());
+        const auto pressure=gxGeometryPressure();
+        assert(pressure.frames==1&&pressure.over80==1&&!pressure.reclaims&&!pressure.peakUsed);
+        assert(pressure.peakDemand==1500006&&pressure.peakReservation==1500006);
+    }
+    destroyGxGeometry();assert(allocations.empty());
+    allocationLimit=1024*1024;
+    assert(requestExtraGxGeometry()&&initializeGxGeometry());
+    assert(gxGeometryPressure().requestedExtra&&gxGeometryPressure().capacity==1024*1024);
+    assert(beginGxGeometryFrame()&&endGxGeometryFrame());
+    assert(!gxGeometryPressure().over80&&!gxGeometryPressure().peakDemand);
+    destroyGxGeometry();assert(allocations.empty());
+    allocationLimit=SIZE_MAX;
     std::printf("PASS actual geometry queue publication: %u draws, %u flush calls, %u arena fences; failed-flush retry, pending/cancelled exclusion, immutable queued bytes and frame reset\n",draws,flushes,completions);
 }

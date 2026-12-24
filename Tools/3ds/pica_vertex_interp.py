@@ -105,7 +105,8 @@ class Result:
 NAMES = {0x00: 'add', 0x01: 'dp3', 0x02: 'dp4', 0x03: 'dph', 0x08: 'mul', 0x09: 'sge', 0x0a: 'slt', 0x0b: 'flr',
          0x0c: 'max', 0x0d: 'min', 0x0e: 'rcp', 0x0f: 'rsq', 0x12: 'mova', 0x13: 'mov', 0x05: 'ex2', 0x06: 'lg2',
          0x20: 'break', 0x21: 'nop', 0x22: 'end', 0x23: 'breakc', 0x24: 'call', 0x25: 'callc', 0x26: 'callu',
-         0x27: 'ifu', 0x28: 'ifc', 0x29: 'loop', 0x2e: 'cmp', 0x2f: 'cmp'}
+         0x27: 'ifu', 0x28: 'ifc', 0x29: 'loop', 0x2e: 'cmp', 0x2f: 'cmp',
+         **{0x30 + i: 'madi' for i in range(8)}, **{0x38 + i: 'mad' for i in range(8)}}
 
 
 def _mul(a, b):
@@ -236,7 +237,18 @@ def run(shbin, program, inputs, floats, ints=((0, 0, 0, 0),) * 4, bools=0, limit
             else:
                 pc = nxt
             continue
-        if op >= 0x30 or op in (0x18, 0x19, 0x1a, 0x1b, 0x20, 0x23, 0x2c, 0x2d):
+        if op >= 0x30:  # madi: the wide (uniform, relative) source is the third; mad: the second
+            desc = descs[word & 0x1f]
+            relative = (0, a0[0], a0[1], aL)[word >> 22 & 3]
+            s1 = source(word >> 17 & 0x1f, desc, 0, 0)
+            if op < 0x38:
+                s2, s3 = source(word >> 12 & 0x1f, desc, 1, 0), source(word >> 5 & 0x7f, desc, 2, relative)
+            else:
+                s2, s3 = source(word >> 10 & 0x7f, desc, 1, relative), source(word >> 5 & 0x1f, desc, 2, 0)
+            write(word >> 24 & 0x1f, desc, [f32(_mul(p, q) + s) for p, q, s in zip(s1, s2, s3)])
+            pc = nxt
+            continue
+        if op in (0x18, 0x19, 0x1a, 0x1b, 0x20, 0x23, 0x2c, 0x2d):
             raise NotImplementedError('opcode %02x at %d' % (op, pc))
         desc = descs[word & 0x7f]
         dest = word >> 21 & 0x1f

@@ -9,6 +9,7 @@
 #include "video_mode.hpp"
 #include "developer_script.hpp"
 #include "ctru_abi.hpp"
+#include "stereo.hpp"
 #include <3ds.h>
 #include <citro3d.h>
 #include <array>
@@ -23,7 +24,8 @@ bool alphaOwner(){return platformGpuOwner()&&platformGpuOwner()==OSGetCurrentThr
 bool storageSnapshot(FramebufferHandle handle,AlphaIntervalStorage& out){
     if(!handle)return false;
     const auto* t=static_cast<const C3D_RenderTarget*>(handle);const auto& fb=*abi::frameBuf(handle);
-    if(!abi::ownsColorBuffer(t)||!abi::ownsDepthBuffer(t)||!fb.colorBuf||!fb.depthBuf||abi::isBlock32(&fb)||
+    // The main target's buffers belong to the stereo pair (stereo.hpp).
+    if(((!abi::ownsColorBuffer(t)||!abi::ownsDepthBuffer(t))&&!stereo::mainView(t))||!fb.colorBuf||!fb.depthBuf||abi::isBlock32(&fb)||
        abi::colorFormat(&fb)!=GPU_RB_RGBA8||abi::depthFormat(&fb)!=GPU_RB_DEPTH24_STENCIL8||abi::colorWriteMask(&fb)!=15||abi::depthWriteMask(&fb)!=3)return false;
     out={{fb.colorBuf,fb.depthBuf,fb.width,fb.height},osConvertVirtToPhys(fb.colorBuf),osConvertVirtToPhys(fb.depthBuf)};
     return true;
@@ -98,7 +100,7 @@ void updateVideoPresentation(){
         // Not C3D_RenderTargetDetachOutput: that SDK inline reads target->screen
         // and ->side, whose offsets differ with -fno-short-enums (ctru_abi.hpp).
         // The main target is the only one linked, to the top screen's left eye.
-        C3D_RenderTargetSetOutput(nullptr,GFX_TOP,GFX_LEFT,0);
+        stereo::unlinkTop(); // also: the black picture is shown to both eyes
         u16 width,height;auto* top=gfxGetFramebuffer(GFX_TOP,GFX_LEFT,&width,&height);
         // Top LCD remains RGB8; diagnostic lower LCD is unaffected.
         std::memset(top,0,std::size_t(width)*height*3);
@@ -106,7 +108,7 @@ void updateVideoPresentation(){
     }else{
         constexpr u32 flags=GX_TRANSFER_FLIP_VERT(0)|GX_TRANSFER_OUT_TILED(0)|GX_TRANSFER_RAW_COPY(0)|
             GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8)|GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8)|GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO);
-        C3D_RenderTargetSetOutput(target,GFX_TOP,GFX_LEFT,flags);
+        stereo::linkTop(target,flags); // the stereo pair in a picture with two eyes
     }
     presentedBlack=requestedBlack;
 }
@@ -122,7 +124,7 @@ FramebufferHandle platformCreateFramebuffer(unsigned width,unsigned height){
 }
 bool platformBindFramebuffer(FramebufferHandle handle){
     if(!alphaIntervalCopySafe()||!handle||!trackedTarget(handle)||!C3D_FrameDrawOn(static_cast<C3D_RenderTarget*>(handle)))return false;
-    invalidatePicaCommandState();
+    invalidatePicaTargetState();
     if(alphaIntervalTargets.enabled){
         // Outside the synchronous interval backend this is the sole canonical
         // stencil state: disabled, no writes, KEEP for every outcome.
@@ -139,7 +141,8 @@ bool platformClearFramebuffer(FramebufferHandle handle,std::uint32_t color,std::
     if(!flushGxGeometry()||!alphaIntervalCopySafe()||!trackedTarget(handle))return false;
     if(platformReserveGpuEntries(2,500000000)!=GpuCompletion::complete)return false;
     C3D_FrameSplit(GX_CMDLIST_FLUSH);
-    C3D_RenderTargetClear(static_cast<C3D_RenderTarget*>(handle),C3D_CLEAR_ALL,color,depth);
+    // In a stereo picture the main target's clear fills both eyes (stereo.hpp).
+    C3D_RenderTargetClear(static_cast<C3D_RenderTarget*>(stereo::clearTarget(handle)),C3D_CLEAR_ALL,color,depth);
     if(alphaIntervalTargets.enabled)alphaIntervalTargets.didClear(handle,depth);
     return true;
 }
@@ -148,15 +151,15 @@ namespace {
 // (the process maps it read-only: RSF MemoryMapping 1f000000-1f5fffff:r).
 // On a New 3DS the first transfer-engine job after the minimap's 216x216
 // tiled-to-linear DisplayTransfer read-back never completed, in every session
-// that entered the game (Alpha 0 and Alpha 2); a read-back needs no transfer
+// that entered the game; a read-back needs no transfer
 // job at all. SD switches for A/B: readback-transfer.txt restores the transfer
 // engine, readback-check.txt runs both and logs whether they agree.
 int readbackMode=-1; // 0 CPU, 1 transfer engine, 2 both and compared
 int readbackModeNow(){
     if(readbackMode<0){
         readbackMode=0;
-        if(auto* f=std::fopen("sdmc:/3ds/DuskLight/readback-transfer.txt","rb")){std::fclose(f);readbackMode=1;}
-        if(auto* f=std::fopen("sdmc:/3ds/DuskLight/readback-check.txt","rb")){std::fclose(f);readbackMode=2;}
+        if(auto* f=std::fopen("sdmc:/3ds/zeldatp/readback-transfer.txt","rb")){std::fclose(f);readbackMode=1;}
+        if(auto* f=std::fopen("sdmc:/3ds/zeldatp/readback-check.txt","rb")){std::fclose(f);readbackMode=2;}
         OSReport("Native framebuffer read-back: %s\n",readbackMode==0?"CPU reads VRAM (no transfer job)":
             readbackMode==1?"transfer engine (SD switch)":"CPU and transfer engine, compared (SD switch)");
     }
@@ -376,13 +379,27 @@ bool captureMainFramebuffer(std::uint64_t frame){
     auto* target=static_cast<C3D_RenderTarget*>(mainFramebuffer());
     std::span<const std::byte> pixels;
     if(!target||!platformReadFramebufferColor(target,pixels))return false;
-    mkdir("sdmc:/3ds/dusklight/captures",0777);
-    char path[80];std::snprintf(path,sizeof(path),"sdmc:/3ds/dusklight/captures/frame-%06llu.rgba",static_cast<unsigned long long>(frame));
+    mkdir("sdmc:/3ds/zeldatp/captures",0777);
+    char path[80];std::snprintf(path,sizeof(path),"sdmc:/3ds/zeldatp/captures/frame-%06llu.rgba",static_cast<unsigned long long>(frame));
     auto* file=std::fopen(path,"wb");if(!file)return false;
     // Untiled GPU RGBA8 rows exactly as presented; the host rotates them to LCD orientation.
     const std::uint32_t header[4]={0x43534b44,0x31305041,target->frameBuf.width,target->frameBuf.height};
     bool okay=std::fwrite(header,1,sizeof(header),file)==sizeof(header)&&std::fwrite(pixels.data(),1,pixels.size(),file)==pixels.size();
     if(std::fclose(file)!=0)okay=false;
+    // Stereo pictures: the left eye too (stereo.hpp: the pair's first rows,
+    // the main target's size), into frame-NNNNNN-left.rgba. The read-back
+    // above completed the GPU and its buffer is free again.
+    const auto& fb=*abi::frameBuf(target);
+    const std::size_t eyeSize=std::size_t(fb.width)*fb.height*4;
+    if(void* left=stereo::pairColor();okay&&left&&readback&&readbackSize>=eyeSize&&inVram(left,eyeSize)){
+        invalidateVram(left,eyeSize);
+        detileColor(static_cast<const u32*>(left),static_cast<u32*>(readback),fb.width,fb.height);
+        std::snprintf(path,sizeof(path),"sdmc:/3ds/zeldatp/captures/frame-%06llu-left.rgba",static_cast<unsigned long long>(frame));
+        if(auto* second=std::fopen(path,"wb")){
+            okay=std::fwrite(header,1,sizeof(header),second)==sizeof(header)&&std::fwrite(readback,1,eyeSize,second)==eyeSize;
+            if(std::fclose(second)!=0)okay=false;
+        }else okay=false;
+    }
     return okay;
 }
 void releaseFramebufferReadback(){

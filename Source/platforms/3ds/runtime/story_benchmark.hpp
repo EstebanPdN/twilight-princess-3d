@@ -15,21 +15,55 @@ enum class Checkpoint : std::uint8_t {
     zoraIce, lanayruSpirit, escort, lakebed, lakebedClawshot, desperateHour, zeldaReunion, grove, desert,
     arbiter, arbiterSpinner, mirrorShard, snowpeak, snowpeakBall, timeTemple,
     timeRod, hiddenVillage, sky, skyClawshots, mirrorComplete, palace,
-    palaceLight, castle, ganonHorse, ganonDuel, lanayruWestOpened, bulblinCampKey, skyAeralfos
+    palaceLight, castle, ganonHorse, ganonDuel, lanayruWestOpened, bulblinCampKey, skyAeralfos,
+    // Where the story stands at a cutscene (sceneState in story_chapter_checkpoint.hpp).
+    firstEvening, childrenRescued, secondDayOver, iliaForgave, springAttacked, imprisoned, prisonEscape,
+    metZelda, leftCastle, ordonArmed, metOrdona, faronTears, eldinDark, eldinRestored, goronsMet, eponaTamed,
+    colinRescued, minesCleared, zoraThawed, iliaFound, escortAgreed, midnaDying, midnaRevived, midnaTold,
+    mirrorShattered, iliaRemembers, secondMorning, secondDay, childrenSeen, ralisSaved, palaceDiver
 };
-enum class Script : std::uint8_t { walk, cutscene, equipment, route, fight, portal, warp };
+// patrol: to via and back to x, z until the time is over, across the border of two rooms of the stage.
+// deeds: one thing after another that a player does, such as cutting grass (story_deeds.hpp).
+enum class Script : std::uint8_t { walk, cutscene, equipment, route, fight, portal, warp, patrol, deeds };
 enum class ChapterGoal : std::uint8_t { legacy, movement, exit, ability, event, bossIntro, hit, duel };
 enum class IntroInput : std::uint8_t { standard, dangoro, dekuToad, walkToTrigger, kingBulblin, argorok, phantomZant, aeralfos, deathSword };
 enum class Ability : std::uint8_t {
     none, horse, wolfSense, boomerang, ironBoots, bow, zoraSwim, clawshot, spinner,
     ironBall, dominionRod, doubleClawshots, lightSword
 };
+// Switches of a room, by the save table of its stage (dStage_SaveTbl: 0 Ordon, 1 the prison, 3 Eldin). The numbers
+// from 0x80 on are not saved, and from 0xC0 on the room clears them when it starts: story_step_ticks.hpp holds these on.
+struct RoomSwitch { int table{-1}, number{}, count{1}; };
+// A place inside a room, for a scene that begins as soon as Link stands there. He comes back to it as after a fall:
+// the step's start point is -1 (dStage_playerInit). Mode 2 puts him on Epona.
+struct Spot { float x{}, y{}, z{}; std::int16_t angle{}; int mode{}; };
+// What only the player does in a scene, such as the blow that fells a boss: a diagnostic build does it for him at a
+// fixed tick (story_acts.hpp). Some bosses direct their end themselves, in an event without a name: the subject is
+// then the boss's disc name, and the event after the act's last part is the scene.
+enum class Act : std::uint8_t {
+    none, sewersViewZero, sewersViewOne, windmill,
+    diababa, fyrus, morpheel, stallord, blizzeta, armogohma, argorok, zant,
+    ordonDeeds, ranchDeeds, kakarikoDeeds, woodsDeeds, fieldDeeds, lakeDeeds, dungeonDeeds, wolfDeeds
+};
+inline constexpr bool bossFalls(Act act) { return act >= Act::diababa && act <= Act::zant; }
+// What the step of deeds holds at the next tick: the bits of the game's own controller and the circle pad's range.
+inline constexpr std::uint16_t keyR = 0x20, keyL = 0x40, keyA = 0x100, keyB = 0x200, keyX = 0x400, keyY = 0x800;
+struct DeedPad { std::uint16_t buttons{}; std::int16_t x{}, y{}; };
+inline DeedPad deedPad;
+inline bool deedsDone;
 struct Chapter {
     ChapterGoal goal{};
-    const char* subject{}; // Disc actor name for combat or REVT name for a cinematic.
+    const char* subject{}; // Disc actor name for combat or REVT name for a cinematic. See Act for the third kind.
     Ability ability{};
     IntroInput introInput{};
     int introEndRoom{-1}; // An arena loaded by the same play scene during the intro.
+    float hour{-1}; // Clock the exit into this scene sets, or the one the scene before it left. -1 keeps the checkpoint's.
+    bool timeline{true}; // False for an event that the event manager cuts by itself: it has no .stb to watch.
+    // On before the scene: what starts it left it on, and while it is off the room plays the scene again. Or the
+    // room itself waits for it (AND_SW2) and starts the scene.
+    std::array<RoomSwitch, 2> starters{};
+    std::optional<Spot> spot{};
+    Act act{};
 };
 enum Phase : std::uint8_t { loading, play, arrival, evidence };
 inline constexpr const char* phaseNames[]{"loading", "play", "arrival", "evidence"};
@@ -110,6 +144,15 @@ inline bool sameArea(const Place& expected, const Place& actual) {
 inline bool inIntroEndRoom(const Step& step, const Place& actual) {
     return step.chapter.introEndRoom >= 0 && sameArea({step.start.stage,step.chapter.introEndRoom},actual);
 }
+// The chapterAction of a patrol: Link's room changed this often.
+inline constexpr unsigned patrolCrossings = 5;
+inline bool onPatrol(const Step& step, const Place& actual) {
+    return step.script == Script::patrol && sameArea({step.start.stage, actual.room}, actual);
+}
+// The things of the deeds stand in any room of the step's stage.
+inline bool amongDeeds(const Step& step, const Place& actual) {
+    return step.script == Script::deeds && sameArea({step.start.stage, actual.room}, actual);
+}
 inline bool matches(const Place& expected, const Place& actual) {
     return sameArea(expected, actual) && (expected.point == -1 || expected.point == actual.point)
         && (expected.layer < 0 || expected.layer == actual.layer);
@@ -128,14 +171,27 @@ inline bool matchesExit(const Step& step, const Change& change) {
             change.point == playerWarpPoint && change.warpPortal == step.warpPortal
             && change.warpSpawn == step.warpSpawn && change.exit == -1
             && !sameArea(from, to) && sameArea(step.start, from) && matches(step.destination, to);
+    // demo01_04 comes back to its own spawn point on another layer.
     const bool scriptedReload = step.chapter.goal == ChapterGoal::event && step.start.point >= 0
-        && step.destination.point >= 0 && step.destination.point != step.start.point;
+        && step.destination.point >= 0 && (step.destination.point != step.start.point
+            || (step.destination.layer >= 0 && step.destination.layer != step.start.layer));
     return change.point >= 0 && (!sameArea(from, to) || scriptedReload) && sameArea(step.start, from)
         && matches(step.destination, to) && change.exit == step.exit;
 }
 
 inline bool matchesArrival(const Step& step, const Place& place, std::uint32_t originScene, std::uint32_t scene) {
     return originScene && scene && originScene != scene && matches(step.destination, place);
+}
+
+// A cutscene leads Link through the rooms of its stage: demo11 is asked for in room 1 of Faron Woods and begins
+// in room 2. The evidence of such a step names the room of its scene, not the one Link stands in.
+inline constexpr bool leadsLink(const Step& step) {
+    return step.script == Script::cutscene && step.chapter.goal == ChapterGoal::event && step.chapter.introEndRoom < 0;
+}
+
+// The last scene of the game asks for "OPENING", which resets the game (dStage_nextStage_c::set): nothing arrives there.
+inline constexpr bool endsInReset(const Step& step) {
+    return step.destination.stage && std::string_view(step.destination.stage) == "OPENING";
 }
 
 enum Fact : unsigned {
@@ -151,7 +207,7 @@ inline constexpr unsigned requirements(const Step& step) {
     case ChapterGoal::movement: return base | moved;
     case ChapterGoal::exit: return base | moved | requested | arrived;
     case ChapterGoal::duel: return base | chapterAction | requested | arrived;
-    default: return base | chapterAction | (step.destination.stage ? requested | arrived : 0u);
+    default: return base | chapterAction | (step.destination.stage ? requested | (endsInReset(step) ? 0u : arrived) : 0u);
     }
     switch (step.script) {
     case Script::walk: return base | moved;
@@ -161,6 +217,8 @@ inline constexpr unsigned requirements(const Step& step) {
     case Script::fight: return base | midna | enemies | attacked | damage;
     case Script::portal: return base | midna | enemies | attacked | damage | cutscene | portal;
     case Script::warp: return base | midna | playerWarp | requested | arrived;
+    case Script::patrol:
+    case Script::deeds: return base | moved | chapterAction;
     }
     return base;
 }

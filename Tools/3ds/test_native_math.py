@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Numerically test pinned Aurora C math with native compile policy on the host."""
+import argparse
 import json
 import os
 from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / 'Diagnostics/implementation-02'
-BUILD = ROOT / 'Build/3ds-host-contracts/math'
+
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, default=ROOT / 'Build/native-math')
+    OUT = BUILD = parser.parse_args().output.resolve()
     BUILD.mkdir(parents=True, exist_ok=True)
     receipt = OUT / 'native-math-tests.json'
     receipt.write_text(json.dumps({'status': 'in progress; prior result superseded'}) + '\n')
@@ -46,6 +49,7 @@ def main():
                               'ARM numerical execution', 'performance']}
     receipt.write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report, indent=2))
+
 
 if __name__ == '__main__':
     main()

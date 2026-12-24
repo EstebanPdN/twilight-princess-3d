@@ -5,6 +5,9 @@
 #include "JSystem/J2DGraph/J2DMatBlock.h"
 
 #include "helpers/endian.h"
+#if defined(__3DS__)
+#include "../../../../../platforms/3ds/runtime/layout_lookup.hpp"
+#endif
 
 /**
  * @ingroup jsystem-j2d
@@ -166,6 +169,10 @@ private:
     /* 0x50 */ J2DAlphaCompInfo* mpAlphaCompInfo;
     /* 0x54 */ J2DBlendInfo* mpBlendInfo;
     /* 0x58 */ u8* mpDither;
+#if defined(__3DS__)
+    // Scoped to the factory that constructs one screen's material block.
+    mutable dusk::native::layout_lookup::Window mLayoutLookups;
+#endif
 };
 
 #endif /* J2DMATERIALFACTORY_H */

@@ -735,6 +735,10 @@ int daNpc_Fairy_c::Delete() {
 int daNpc_Fairy_c::Execute() {
     int rv = execute();
     mFairyFeather.playAnm();
+#if defined(DUSK_TARGET_3DS)
+    // The wings get their pose in the draw (_Fairy_Feather_c::connect).
+    mFairyFeather.mpMorf->nativePoseSkipped(J3DModel::sNativeTickNoDraw);
+#endif
     mFairyFeather.output_anmframe();
     return rv;
 }

@@ -48,7 +48,7 @@ def main():
              '-fno-omit-frame-pointer', '-ffunction-sections', '-fdata-sections', '-pthread']
     dead = '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections'
     cases = [
-        ('disc-bounds', [native / 'tests/disc_test.cpp', native / 'runtime/disc.cpp'], [], [work]),
+        ('disc-bounds', [native / 'tests/disc_test.cpp', Path(__file__).with_name('disc_image.cpp')], [], [work]),
         ('texture-i4', [native / 'tests/texture_i4_test.cpp', native / 'runtime/texture_i4.cpp'], [], []),
         ('texture-ia8', [native / 'tests/texture_ia8_test.cpp', native / 'runtime/texture_ia8.cpp'], [], []),
         ('pica-math', [native / 'tests/gx_pica_math_test.cpp', native / 'runtime/gx_pica_math.cpp'], [], []),
@@ -70,7 +70,8 @@ def main():
              '-include', str(source / 'include/global.h'), '-Wno-multichar', '-Wno-deprecated-declarations']
     cases.append(('bootstrap', [native / 'tests/bootstrap_test.cpp', *[source / x for x in kernel]], game, []))
     pad = ['platforms/3ds/runtime/' + x + '.cpp' for x in ['pad_mapping', 'pad_clamp', 'pad_bootstrap']]
-    pad += ['libs/JSystem/src/JUtility/JUTGamePad.cpp', 'src/m_Do/m_Do_controller_pad.cpp']
+    pad += ['libs/JSystem/src/JUtility/JUTGamePad.cpp', 'src/m_Do/m_Do_controller_pad.cpp',
+            'platforms/3ds/runtime/companion_bridge.cpp']
     cases.append(('native-pad', [native / 'tests/native_pad_test.cpp', *[source / x for x in kernel + pad]], game, []))
     try:
         for name, sources, extra, arguments in cases:

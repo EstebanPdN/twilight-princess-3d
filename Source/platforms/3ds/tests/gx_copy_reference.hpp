@@ -1,6 +1,5 @@
 // Candidate30 per-pixel reference, with the color LCD contract corrected.
 // Depth follows the independently derived native raw contract; see depth-copy-x replay.
-// Independent color evidence: test_color_copy_orientation.py.
 #pragma once
 #include "../runtime/gx_copy_pixels.hpp"
 

@@ -330,7 +330,7 @@ void dSelect_cursor_c::update() {
     if (mUpdateFlag) {
         if (field_0x30) {
             if (chkPlayAnime(0)) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
                 dusk::vdt::advance_looping_frame(
                     field_0x44, mNameIdx == 1 ? mpCursorHIO->field_0x8 * fVar1 : fVar1,
                     field_0x30->getFrameMax());
@@ -360,7 +360,7 @@ void dSelect_cursor_c::update() {
         for (int i = 0; i < 2; i++) {
             if (field_0x34[i]) {
                 if ((i == 0 && chkPlayAnime(2)) || (i == 1 && chkPlayAnime(3))) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
                     dusk::vdt::advance_looping_frame(
                         field_0x48[i], mNameIdx == 1 ? mpCursorHIO->field_0x8 * fVar1 : fVar1,
                         field_0x34[i]->getFrameMax());
@@ -382,7 +382,7 @@ void dSelect_cursor_c::update() {
         }
 
         if (field_0x2C && chkPlayAnime(1)) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
             dusk::vdt::advance_looping_frame(
                 field_0x40, mNameIdx == 1 ? mpCursorHIO->field_0x8 * fVar1 : fVar1,
                 field_0x2C->getFrameMax());
@@ -591,7 +591,7 @@ void dSelect_cursor_c::setCursorAnimation() {
         fVar1 = 0.5f;
     }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
     dusk::vdt::advance_looping_frame(field_0x40, fVar1, 20.0f);
 #else
     field_0x40 += fVar1;

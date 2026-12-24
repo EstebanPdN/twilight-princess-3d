@@ -11,7 +11,7 @@
 #include <mutex>
 
 namespace {
-constexpr unsigned capacity = 256;
+constexpr unsigned capacity = 4096;
 std::array<std::mutex, capacity> locks;
 std::array<std::condition_variable, capacity> conditions;
 std::atomic<unsigned> nextLock{}, nextCondition{};
@@ -33,10 +33,11 @@ void conditionWait(std::int32_t* condition, std::int32_t* lock) {
     held.release();
 }
 void conditionBroadcast(std::int32_t* value) { conditions.at(*value).notify_all(); }
-void conditionWaitTimeout(std::int32_t* condition, std::int32_t* lock, std::int64_t nanoseconds) {
+bool conditionWaitTimeout(std::int32_t* condition, std::int32_t* lock, std::int64_t nanoseconds) {
     std::unique_lock held(locks.at(*lock), std::adopt_lock);
-    conditions.at(*condition).wait_for(held, std::chrono::nanoseconds(nanoseconds));
+    const auto ended = conditions.at(*condition).wait_for(held, std::chrono::nanoseconds(nanoseconds));
     held.release();
+    return ended == std::cv_status::timeout;
 }
 }
 // The integration test uses bootstrap.cpp's production TLS identity and panic

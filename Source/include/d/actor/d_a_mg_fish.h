@@ -127,5 +127,9 @@ public:
     /* 0x1B */ u8 field_0x1b;
 };
 
+#if defined(DUSK_TARGET_3DS)
+// A fish came on a hook: its mCurAction is ACTION_MG_FISH_MF_HIT now (d_a_mg_fish.cpp).
+void mg_fish_hooked();
+#endif
 
 #endif /* D_A_MG_FISH_H */

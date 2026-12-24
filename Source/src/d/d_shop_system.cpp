@@ -21,6 +21,7 @@
 #include <cstring>
 
 #if TARGET_PC
+#include "dusk/game_clock.h"
 #include "dusk/interp/lerp.h"
 #endif
 
@@ -672,6 +673,7 @@ int dShopSystem_c::moveCursor1(int control_status, u8 param_1) {
 }
 
 int dShopSystem_c::drawCursor() {
+    DUSK_EACH_TICK
     if ((mSeq == 4 || mSeq == 5 ||
          ((mSeq == 6 || mSeq == SEQ_SELECT_WAIT) && isFlag(mCursorPos - 1))) &&
         mCursorPos != 0 && mItemCtrl.isHomePos(mCursorPos - 1))

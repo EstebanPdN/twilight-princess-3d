@@ -1,8 +1,13 @@
 #include "gx_resident_cull.hpp"
+#include "ordon_render.hpp"
+#include "gx_fog_visibility.hpp"
 #include "gx_spring_visibility.hpp"
+#include "gx_ordered_strip.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <limits>
+#include <random>
 #include <vector>
 
 namespace rc = dusk::native::gx::resident_cull;
@@ -49,6 +54,28 @@ static void checkClipping() {
     assert(!bounds.add(invalid));
 }
 
+static void checkCoarsePlanes() {
+    std::mt19937 generator(0x3d5);
+    std::uniform_real_distribution<float> value(-10000.f, 10000.f);
+    for (unsigned sample = 0; sample < 50000; ++sample) {
+        float plane[]{value(generator), value(generator), value(generator), value(generator)};
+        rc::Box bounds{};
+        for (unsigned i = 0; i < 3; ++i) {
+            bounds.center[i] = value(generator);
+            bounds.extent[i] = std::fabs(value(generator)) * .25f;
+        }
+        // Compare to the full plane test, including near-boundary inputs.
+        const auto& c = bounds.center;
+        const auto& e = bounds.extent;
+        const float dot = plane[0]*c[0] + plane[1]*c[1] + plane[2]*c[2];
+        const float reach = std::fabs(plane[0])*e[0] + std::fabs(plane[1])*e[1] + std::fabs(plane[2])*e[2];
+        if (sample % 2) plane[3] = reach - dot + value(generator);
+        const float scale = std::fabs(plane[0]*c[0]) + std::fabs(plane[1]*c[1]) +
+                            std::fabs(plane[2]*c[2]) + std::fabs(plane[3]) + reach;
+        assert(rc::coarseOutside(plane, bounds) == (dot + plane[3] - reach > scale / 1024.f));
+    }
+}
+
 static void checkPalette() {
     auto uniforms = projection();
     // Vertices from two bones can form one triangle across the screen.
@@ -73,6 +100,40 @@ static void checkPalette() {
     assert(runs[1].bound.row == rc::mixedRows && runs[1].end == 6);
     assert(runs[2].bound.row == 31 && runs[2].end == 9);
     assert(rc::buildPaletteRuns(indices, vertex, std::span(runs).first(2)) == 0);
+
+    rc::PaletteClipInputs input;
+    input.save(runs,uniforms);
+    assert(input.count==10&&input.matches(uniforms));
+    auto changed=uniforms;
+    changed[19][2]=3.f;
+    assert(input.matches(changed));
+    changed[33][1]=1.f;
+    assert(!input.matches(changed));
+    changed=uniforms;
+    changed[6][0]=2.f;
+    assert(!input.matches(changed));
+    input.save(runs,changed);
+    assert(input.matches(changed)&&!input.matches(uniforms));
+
+    rc::DrawPlaneCache<94, 2> cache;
+    for (const auto row : {0u, 31u, rc::mixedRows, 0u, 31u, 0u}) {
+        const auto* cached = cache.find(uniforms, row, rc::allPlanes);
+        if (row == rc::mixedRows) {
+            assert(cached == nullptr);
+            continue;
+        }
+        rc::Planes live;
+        assert(cached && rc::makePlanes(uniforms, row, rc::allPlanes, live));
+        for (unsigned q = 0; q < live.size(); ++q) {
+            assert((*cached)[q].coeff == live[q].coeff);
+            assert((*cached)[q].magnitude == live[q].magnitude);
+        }
+    }
+    assert(cache.count == 2 && cache.reused == 3);
+    rc::DrawPlaneCache<94, 1> invalid;
+    assert(invalid.find(uniforms, 92, rc::allPlanes) == nullptr);
+    assert(invalid.find(uniforms, 0, rc::allPlanes));
+    assert(invalid.find(uniforms, 31, rc::allPlanes) == nullptr);
 }
 
 static void checkRuns() {
@@ -249,26 +310,170 @@ static void checkSpringDensity() {
     namespace spring = dusk::native::gx::spring_visibility;
     struct Vertex { spring::Point position; std::uint8_t attributes[20]{}; };
     static_assert(sizeof(Vertex)==32);
-    const Vertex vertices[]{
-        {{0,0,0}},{{0,1,0}},{{1,0,0}},{{1,0,0}},{{1,1,0}}, // one patch even across a seam
-        {{2,0,0}},{{2,1,0}},{{3,0,0}},
-        {{4,0,0}},{{4,1,0}},{{5,0,0}},
-        {{6,0,0}},{{6,1,0}},{{7,0,0}}
-    };
-    const std::uint16_t source[]{0,1,2, 5,6,7, 3,4,1, 8,9,10, 11,12,13};
-    const std::uint16_t kept[]{0,1,2, 3,4,1, 11,12,13};
-    spring::FoliageScratch scratch;
-    assert(spring::thinFoliage(source,vertices,std::size(vertices),scratch)==std::size(kept));
-    assert(std::equal(std::begin(kept),std::end(kept),scratch.indices.begin()));
-    const std::uint16_t bad[]{0,1,65535};
-    assert(spring::thinFoliage(bad,vertices,std::size(vertices),scratch)==0);
+    auto u=projection();
+    u[9]={0,0,-1,0};
+    u[8]={0,0,0,-1};
+    const spring::Point extent{2000,4500,1500};
+    spring::View mono,stereo;
+    spring::Envelope e;
+    assert(spring::view(u,0,extent,mono));
+    assert(spring::pairView(u,0,extent,0,200,stereo)&&mono.clip==stereo.clip&&mono.error==stereo.error);
+    assert(!spring::pairView(u,0,extent,-.1f,200,stereo));
+    assert(!spring::pairView(u,0,extent,.1f,std::numeric_limits<float>::infinity(),stereo));
+    assert(!spring::pairView(u,92,extent,.1f,200,stereo));
+    // The first four triangles project onto the screen. The fifth is
+    // visible only in the shifted eye. The sixth is above both views.
+    Vertex vertices[18]{};
+    std::uint16_t source[18],selected[18]{};
+    for(unsigned i=0;i<18;++i){
+        source[i]=i;
+        vertices[i].position={float(i*5),float(i%3==1?2:0)+(i<12?0.f:i<15?-1100.f:4000.f),-1000.f};
+    }
+    spring::Scratch scratch;
+    auto keep=[&]{return spring::select(source,reinterpret_cast<const std::uint8_t*>(vertices),18,scratch,selected,e,false);};
+    e.reset(mono);
+    assert(keep()==12&&std::equal(source,source+12,selected));
+    assert(spring::pairView(u,0,extent,.16f,200,stereo)&&!e.contains(stereo,extent));
+    e.reset(stereo);
+    assert(keep()==15&&std::equal(source,source+15,selected));
+    for(unsigned i=12;i<15;++i)vertices[i].position[1]=1200.f+i;
+    assert(spring::pairView(u,0,extent,.16f,3000,stereo));
+    e.reset(stereo);
+    assert(keep()==15&&std::equal(source,source+15,selected));
+    // A rejected vertex must be outside the same clip half-space in
+    // both projections, including near the eye, under camera moves and
+    // on reuse after a change in the slider.
+    std::mt19937 random(0x6badcafe);
+    std::uniform_real_distribution<float> scalar(-1.f,1.f);
+    unsigned rejected=0,reused=0;
+    for(unsigned n=0;n<2000;++n){
+        u[0][3]=scalar(random)*300;u[1][3]=scalar(random)*300;
+        u[2][3]=scalar(random)*200;
+        u[7]={scalar(random)*1.5f,scalar(random)*1.5f,scalar(random)*.3f,scalar(random)*10.f};
+        const float t=std::fabs(scalar(random))*.2f,d=std::fabs(scalar(random))*3500;
+        assert(spring::pairView(u,0,extent,t,d,stereo));
+        e.reset(stereo);
+        u[1][3]+=scalar(random)*15;
+        const float changed=t*.9f;
+        assert(spring::pairView(u,0,extent,changed,d,stereo));
+        if(!e.contains(stereo,extent))continue;
+        ++reused;
+        for(unsigned trial=0;trial<100;++trial){
+            const spring::Point v{scalar(random)*extent[0],scalar(random)*extent[1],scalar(random)*extent[2]};
+            const auto out=spring::project(e,v,false).outside;
+            if(!out)continue;
+            ++rejected;
+            const spring::Point position{v[0]+u[0][3],v[1]+u[1][3],v[2]+u[2][3]};
+            const float x=position[0],w=-position[2],right=spring::dot(u[7],position);
+            for(float y:{right,right+changed*(w-d)}){
+                if(out&1)assert(x>w);
+                if(out&2)assert(-x>w);
+                if(out&4)assert(y>w);
+                if(out&8)assert(-y>w);
+            }
+        }
+    }
+    assert(reused>1700&&rejected>10000);
 }
 
+static void checkOrderedStrips() {
+    using dusk::native::gx::buildOrderedStrip;
+    using Index=std::uint16_t;
+    using Triangle=std::array<Index,3>;
+    const auto normalize=[](Triangle t){return std::min({t,Triangle{t[1],t[2],t[0]},Triangle{t[2],t[0],t[1]}});};
+    const auto expand=[&](std::span<const Index> strip){
+        std::vector<Triangle> triangles;
+        for(std::size_t i=2;i<strip.size();++i){
+            Triangle t{strip[i-2],strip[i-1],strip[i]};
+            if(i&1)std::swap(t[0],t[1]);
+            if(t[0]!=t[1]&&t[1]!=t[2]&&t[2]!=t[0])triangles.push_back(normalize(t));
+        }
+        return triangles;
+    };
+    const Index originalStrip[]{0,1,2,3,4,5,5,9,9,10,11,12,13};
+    auto expected=expand(originalStrip);
+    std::vector<Index> originalTriangles;
+    for(const auto& tri:expected)originalTriangles.insert(originalTriangles.end(),tri.begin(),tri.end());
+    std::array<Index,64> out{};
+    const auto n=buildOrderedStrip(originalTriangles,out);
+    assert(n<originalTriangles.size()&&expand(std::span(out).first(n))==expected);
+    assert(buildOrderedStrip(originalTriangles,std::span(out).first(n-1))==0);
+    assert(buildOrderedStrip(std::span(originalTriangles).first(2),out)==0);
+    const Index shortOdd[]{10,11,12, 13,14,15, 16,16,16, 16,17,18};
+    const auto odd=buildOrderedStrip(shortOdd,out);
+    const std::vector<Triangle> oddExpected{{10,11,12},{13,14,15},{16,17,18}};
+    assert(expand(std::span(out).first(odd))==oddExpected);
+}
+
+static void checkStereoVisibility(){
+    auto u=projection();
+    u[9]={0,0,-1,0};
+    rc::Planes mono,pair;
+    assert(rc::makePlanes(u,0,rc::sidePlanes,mono));
+    for(float t:{0.f,.015f,.05f,.2f})for(float d:{40.f,300.f,1200.f}){
+        const rc::EyePadding padding{t*d,t};
+        assert(rc::makePlanes(u,0,rc::sidePlanes,pair,padding));
+        rc::DrawPlaneCache<94,4> cache;
+        cache.padding=padding;
+        const auto* cached=cache.find(u,0,rc::sidePlanes);
+        assert(cached);
+        for(float w:{5.f,40.f,300.f,1200.f,8000.f})for(int i=-240;i<=240;++i){
+            const float y=w*i/200.f;
+            const rc::Box b{{0,y,-w},{0,0,0}};
+            const auto out=rc::classify(pair,b,rc::sidePlanes).outside;
+            assert(rc::classify(*cached,b,rc::sidePlanes).outside==out);
+            if(std::fabs(y)<=w||std::fabs(y+t*(w-d))<=w)assert(!out);
+            if(!t)assert(out==rc::classify(mono,b,rc::sidePlanes).outside);
+        }
+    }
+}
+static void checkBothFogPasses(){
+    namespace gx=dusk::native::gx;
+    auto u=projection();
+    assert(rc::projectionPadding(u[9],{.12f,400})==rc::EyePadding{});
+    u[9]={0,0,-1,0};
+    std::array<gx::CompactRigidVertexMT,12> vertices{};
+    constexpr float y[]{-1050,0,2500,1050};
+    for(unsigned n=0;n<12;++n)
+        vertices[n].position={float(n%3),y[n/3]+float(n%2),-1000.f};
+    std::array<std::uint16_t,rc::minFineIndices> ids{};
+    for(unsigned n=0;n<ids.size();++n)
+        ids[n]=3*(n/rc::fineIndices%4)+n%3;
+    gx::FogVisibility fog;
+    auto check=[&](float t,float d,unsigned mask){
+        auto copy=ids;
+        const auto count=fog.select(reinterpret_cast<const std::byte*>(vertices.data()),copy,u,
+                                    rc::projectionPadding(u[9],{t,d}));
+        unsigned at=0;
+        for(auto i:ids)if(mask&(1u<<(i/3)))assert(at<count&&copy[at++]==i);
+        assert(at==count);
+    };
+    check(0,200,2);           // only the centre group
+    check(.12f,200,3);        // left eye brings the negative side in
+    check(.12f,2000,11);      // conservative union includes the positive edge
+    check(0,2000,2);          // hot topology, slider at zero
+    fog.reset(1);
+    check(.12f,2000,11);
+}
+static void checkOrdonSubmission(){
+    using namespace dusk::native::ordon;
+    static_assert(candidate(2049*3) && candidate(3814*3) && candidate(4129*3));
+    static_assert(!candidate(398*3) && !candidate(2752*3) && !candidate(80*3));
+    static_assert(!worthPacking(768,1,387,2) && worthPacking(768,1,384,2));
+    static_assert(worthPacking(768,3,765,3) && !worthPacking(768,3,768,1));
+    static_assert(!worthPacking(768,4,0,0) && !worthPacking(768,4,240,65));
+    static_assert(skyOwner(731) && skyOwner(732) && skyOwner(801) && !skyOwner(733));
+}
 int main() {
+    checkOrdonSubmission();
+    checkBothFogPasses();
+    checkStereoVisibility();
     checkSpringDensity();
     checkSpringEnvelope();
     checkClipping();
+    checkCoarsePlanes();
     checkPalette();
     checkRuns();
     checkOrderedBoundsAndRuns();
+    checkOrderedStrips();
 }

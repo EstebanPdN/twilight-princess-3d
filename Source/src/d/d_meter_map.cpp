@@ -8,6 +8,9 @@
 #include "d/d_meter_map.h"
 #include "helpers/platform_features.h"
 #if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/companion_bridge.hpp"
+#include "../../platforms/3ds/runtime/minimap_visibility.hpp"
+
 // The PC resource/class ABI keeps this offset as f32. Apply the original
 // s16 stepping to a checked local value; never reinterpret a float as s16.
 static s16 advanceOriginalMapSlide(f32* offset, s16 target, s16 scale, s16 maxStep, s16 minStep) {
@@ -415,6 +418,11 @@ bool dMeterMap_c::isMapOpenCheck() {
 }
 
 dMeterMap_c::dMeterMap_c(J2DScreen* i_scrn) {
+#if defined(DUSK_TARGET_3DS) && defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
+    // A later scene can receive the same heap address.
+    dusk::native::minimapVisibility.hiddenOwner = nullptr;
+    dusk::native::minimapVisibility.pendingOwner = nullptr;
+#endif
 #if DEBUG
     i_scrn = i_scrn;
     field_0x4_debug = 0;
@@ -434,6 +442,10 @@ dMeterMap_c::~dMeterMap_c() {
 }
 
 void dMeterMap_c::_create(J2DScreen* unused) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Preserve the draw until the first alpha update from dMeter2_c.
+    mMapAlpha = 255;
+#endif
     s32 sizeX;
     s32 sizeY;
     s32 dispSizeW;
@@ -638,6 +650,25 @@ void dMeterMap_c::_move(u32 param_0) {
 }
 
 void dMeterMap_c::_draw() {
+#if defined(DUSK_TARGET_3DS)
+    // The map is on the companion's lower screen while it owns it: the top
+    // screen neither renders nor draws the minimap.
+    if (dusk::companion::hudOnLowerScreen()) {
+        return;
+    }
+#if defined(DUSK_PICA_GAME_DRAW) && !DEBUG
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    if (mMap && !dusk::native::minimapVisibility.needsImage(mMapAlpha, mMap->mIsDraw)) {
+        return;
+    }
+#else
+    if (dusk::native::MinimapVisibility::defaultEnabled && mMap &&
+        !dusk::native::MinimapVisibility::visible(mMapAlpha, mMap->mIsDraw)) {
+        return;
+    }
+#endif
+#endif
+#endif
     #if DEBUG
     if (!g_meter_mapHIO.mMapRenderingProhibited) {
         mMap->_draw();
@@ -650,6 +681,9 @@ void dMeterMap_c::_draw() {
 }
 
 void dMeterMap_c::draw() {
+#if defined(DUSK_TARGET_3DS) && defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS) && !DEBUG
+    if(mMap && mMapAlpha)dusk::native::minimapVisibility.atDisplay(mMap->mIsDraw);
+#endif
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
     if (dusk::game_clock::is_presentation_frame()) {
         if (dMeter2_c* meter = dMeter2Info_getMeterClass()) {
@@ -995,7 +1029,13 @@ void dMeterMap_c::keyCheck() {
                 Z2GetAudioMgr()->seStart(Z2SE_SY_MAP_OPEN_S, NULL, 0, 0, 1.0f, 1.0f, -1.0f, -1.0f,
                                          0);
                 dMeter2Info_set2DVibration();
-            } else {
+            } else
+#if defined(DUSK_TARGET_3DS)
+                // The minimap lives on the companion while it owns the lower
+                // screen: this top-screen toggle (and its sound) means nothing.
+                if (!dusk::companion::hudOnLowerScreen())
+#endif
+            {
                 setDispPosInsideFlg_SE_On();
                 Z2GetAudioMgr()->seStart(Z2SE_SY_MAP_OPEN_S, NULL, 0, 0, 1.0f, 1.0f, -1.0f, -1.0f,
                                          0);
@@ -1007,7 +1047,16 @@ void dMeterMap_c::keyCheck() {
                (dMeter2Info_getMapStatus() == 0 || dMeter2Info_getMapStatus() == 1))
     {
         if (dMeter2Info_getMapStatus() == 0) {
-            if (isEnableDispMapAndMapDispSizeTypeNo()) {
+#if defined(DUSK_TARGET_3DS)
+            // Normally none -> minimap -> full map. With the minimap on the
+            // companion the middle state shows nothing on the top screen, so
+            // skip it and open the full map directly.
+            const bool minimapStep =
+                isEnableDispMapAndMapDispSizeTypeNo() && !dusk::companion::hudOnLowerScreen();
+#else
+            const bool minimapStep = isEnableDispMapAndMapDispSizeTypeNo();
+#endif
+            if (minimapStep) {
                 if (!isDispPosInsideFlg()) {
                     setDispPosInsideFlg_SE_On();
                     Z2GetAudioMgr()->seStart(Z2SE_SY_MAP_OPEN_S, NULL, 0, 0, 1.0f, 1.0f, -1.0f,

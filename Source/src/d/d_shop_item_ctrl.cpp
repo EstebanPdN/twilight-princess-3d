@@ -7,6 +7,9 @@
 #include "d/d_shop_item_ctrl.h"
 #include "SSystem/SComponent/c_lib.h"
 #include "d/d_a_shop_item_static.h"
+#if TARGET_PC
+#include "dusk/game_clock.h"
+#endif
 
 dShopItemCtrl_c::dShopItemCtrl_c() {
     for (int i = 0; i < 7; i++) {
@@ -49,6 +52,7 @@ bool dShopItemCtrl_c::isHomePos(int i_itemIdx) {
 }
 
 void dShopItemCtrl_c::setRotateAnime(int i_itemIdx) {
+    DUSK_EACH_TICK
     for (int i = 0; i < 7; i++) {
         if (mItemIndex[i] != -1) {
             daShopItem_c* item = (daShopItem_c*)fopAcM_SearchByID(mItemIndex[i]);
@@ -66,6 +70,7 @@ void dShopItemCtrl_c::setRotateAnime(int i_itemIdx) {
 }
 
 void dShopItemCtrl_c::setZoomAnime(int param_1, cXyz* param_2, s16 param_3, bool param_4) {
+    DUSK_EACH_TICK
     for (int i = 0; i < 7; i++) {
         if (mItemIndex[i] == -1) {
             continue;

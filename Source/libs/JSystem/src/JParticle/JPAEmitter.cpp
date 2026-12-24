@@ -54,6 +54,9 @@ void JPABaseEmitter::init(JPAEmitterManager* param_0, JPAResource* param_1) {
     mWaitTime = 0;
     mRateStepTimer = 0;
     mTexAnmIdx = 0;
+#if defined(DUSK_TARGET_3DS)
+    mTwins = 0;
+#endif
 }
 
 JPABaseParticle* JPABaseEmitter::createParticle() {

@@ -17,6 +17,16 @@ struct kh_chain_s {
     /* 0x278 */ dCcD_Sph ccSph[3];
 };
 
+#if defined(DUSK_TARGET_3DS)
+// What the six chains are calculated from, but for their own places and sway.
+struct kh_given_s {
+    cXyz home;
+    cXyz lock;
+    f32 floor;
+    s32 angle;
+};
+#endif
+
 /**
  * @ingroup actors-objects
  * @class obj_keyhole_class
@@ -66,9 +76,15 @@ public:
     /* 0x2CA7 */ s8 hide_lock;
     /* 0x2CA8 */ cXyz field_0x2ca8;
     /* 0x2CB4 */ u8 field_0x2cb4;
+#if defined(DUSK_TARGET_3DS)
+    u8 mChainsAtRest;  // bit i: from mChainsGiven, chain i came out as it was (chain_move)
+    kh_given_s mChainsGiven;
+#endif
 };
 
+#if !defined(DUSK_TARGET_3DS)
 STATIC_ASSERT(sizeof(obj_keyhole_class) == 0x2CB8);
+#endif
 
 class daObj_Keyhole_HIO_c : public JORReflexible {
 public:

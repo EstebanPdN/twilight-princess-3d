@@ -25,7 +25,7 @@ function openPort(id) {
   el('note').textContent = port.support
   el('choose').textContent = 'Choose ' + port.input
   el('choose').hidden = false
-  el('status').textContent = 'Saved beside your input file'
+  el('status').textContent = port.hint || 'Saved beside your input file'
   el('value').textContent = port.output
   el('bar').hidden = true
   el('choose').focus()
@@ -47,7 +47,7 @@ api.ports().then(data => {
     tile.onclick = () => openPort(id)
     el('games').append(tile)
   }
-  preview('dusklight')
+  preview(Object.keys(ports)[0])
 })
 
 el('back').onclick = () => {

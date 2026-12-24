@@ -14,6 +14,10 @@
 #include "d/d_error_msg.h"
 #include "m_Do/m_Do_Reset.h"
 #include "m_Do/m_Do_graphic.h"
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/beta_screen.hpp"
+#include "helpers/disc_read.h"
+#endif
 
 #if !TARGET_PC
 #include "assets/black_tex.h"
@@ -184,7 +188,11 @@ static void messageSet(u32 status, bool i_drawBg) {
 }
 
 void dDvdErrorMsg_c::draw(s32 status) {
-    #if !TARGET_PC
+    #if defined(DUSK_TARGET_3DS)
+    // The original's text and font are in its executable, not on the disc. The
+    // last picture stays on the upper screen; the lower one has the message.
+    dusk::native::showDiscError(true);
+    #elif !TARGET_PC
     JUtility::TColor backColor = g_clearColor;
     JFWDisplay::getManager()->setClearColor(backColor);
     mDoGph_gInf_c::beginRender();
@@ -218,16 +226,25 @@ void dDvdErrorMsg_c::draw(s32 status) {
 bool dDvdErrorMsg_c::execute() {
     static bool l_dvdError;
 
+#if defined(DUSK_TARGET_3DS)
+    s32 drive_status = dusk::native::discStatus();
+#else
     s32 drive_status = DVDGetDriveStatus();
+#endif
     if (drive_status != DVD_STATE_END && drive_status != DVD_STATE_BUSY && !l_dvdError) {
         l_dvdError = true;
     }
 
     if (l_dvdError) {
+#if !defined(DUSK_TARGET_3DS) // the read that waits says so once (disc_wait.cpp)
         OSReport_Error("DVD Error !! <%d>\n", drive_status);
+#endif
 
         if (drive_status == DVD_STATE_END) {
             l_dvdError = false;
+#if defined(DUSK_TARGET_3DS)
+            dusk::native::showDiscError(false);
+#endif
         } else if (mDoRst::isReset() &&
                   (drive_status == DVD_STATE_NO_DISK || drive_status == DVD_STATE_COVER_OPEN || drive_status == DVD_STATE_WRONG_DISK || drive_status == DVD_STATE_RETRY))
         {

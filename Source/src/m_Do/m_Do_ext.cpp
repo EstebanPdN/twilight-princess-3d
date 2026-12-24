@@ -19,22 +19,69 @@
 #include "JSystem/JUtility/JUTResFont.h"
 #include "Z2AudioLib/Z2Creature.h"
 #include "d/d_com_inf_game.h"
+#include "helpers/native_gx_free.h"
+#include "helpers/native_texobj.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../../platforms/3ds/native/stage_key.hpp"
+#include "../../platforms/3ds/native/game_draw_api.hpp"
+#include "../../platforms/3ds/native/lines.hpp"
+#include "../../platforms/3ds/native/cloth_list.hpp"
+#include "../../platforms/3ds/native/solid_shapes.hpp"
+#include "../../platforms/3ds/native/model_requests.hpp"
+#include "JSystem/J2DGraph/J2DNative.h"
+#include "JSystem/J2DGraph/J2DNativeLook.h"
+#include "m_Do/m_Do_graphic.h"
+#include "f_op/f_op_view.h"
+#include <cmath>
+#include "JSystem/JKernel/JKRArchive.h"
+#endif
 #include "global.h"
 #include "m_Do/m_Do_ext.h"
 #include "m_Do/m_Do_main.h"
 #include "m_Do/m_Do_mtx.h"
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #if defined(DUSK_TARGET_3DS)
 #include "../../platforms/3ds/runtime/texture_resources.hpp"
+#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+#include "../../platforms/3ds/runtime/logic_trial.hpp"
+#endif
 #include "../../platforms/3ds/runtime/gx_leaf_wire.hpp"
 #include "../../platforms/3ds/runtime/gx_stream.hpp"
 #include "JSystem/J3DGraphBase/J3DShapeMtx.h"
+#include "d/actor/d_a_alink.h"
+#include "d/actor/d_a_b_gg.h"
+#include "d/actor/d_a_e_bs.h"
+#include "d/actor/d_a_e_bu.h"
+#include "d/actor/d_a_e_cr.h"
+#include "d/actor/d_a_e_dd.h"
+#include "d/actor/d_a_e_dn.h"
+#include "d/actor/d_a_e_gi.h"
+#include "d/actor/d_a_e_hm.h"
+#include "d/actor/d_a_e_kk.h"
+#include "d/actor/d_a_e_kr.h"
+#include "d/actor/d_a_e_mf.h"
+#include "d/actor/d_a_e_oc.h"
+#include "d/actor/d_a_e_ph.h"
+#include "d/actor/d_a_e_rd.h"
+#include "d/actor/d_a_e_sf.h"
+#include "d/actor/d_a_e_sh.h"
+#include "d/actor/d_a_e_st.h"
+#include "d/actor/d_a_e_tt.h"
+#include "d/actor/d_a_e_wb.h"
+#include "d/actor/d_a_e_ww.h"
+#include "d/actor/d_a_e_yr.h"
 #include "d/d_native_lod.h"
+#include "d/d_native_logic.h"
+#include "f_pc/f_pc_base.h"
 #include "helpers/native_paint_label.h"
+#if !defined(DUSK_PICA_GAME_DRAW)
 #include "../../platforms/3ds/runtime/model_lod.hpp"
+#endif
 #include "../../platforms/3ds/runtime/perf_features.hpp"
 #include "JSystem/J3DGraphBase/J3DNativeInstances.h"
+#include "JSystem/J3DGraphBase/J3DNativeValues.h"
 #include "d/d_kankyo.h"
 #include "m_Do/m_Do_lib.h"
 #endif
@@ -310,12 +357,16 @@ static void mDoExt_changeMaterial(J3DModel* i_model) {
 void mDoExt_modelTexturePatch(J3DModelData* i_modelData) {
     j3dSys.setTexture(i_modelData->getTexture());
 
+#if !defined(DUSK_PICA_GAME_DRAW)
     for (u16 i = 0; i < i_modelData->getMaterialNum(); i++) {
         J3DMaterial* mat = i_modelData->getMaterialNodePointer(i);
         J3DTevBlock* tev = mat->getTevBlock();
         J3DDisplayListObj* dlObj = mat->getSharedDisplayListObj();
 
         BOOL ret = OSDisableInterrupts();
+#if defined(DUSK_TARGET_3DS)
+        dlObj->mNativeMaterialRevision = 0;
+#endif
         GDInitGDLObj(&J3DDisplayListObj::sGDLObj, dlObj->getDisplayList(0),
                      dlObj->getDisplayListSize());
         GDSetCurrent(&J3DDisplayListObj::sGDLObj);
@@ -323,6 +374,7 @@ void mDoExt_modelTexturePatch(J3DModelData* i_modelData) {
         OSRestoreInterrupts(ret);
         GDSetCurrent(NULL);
     }
+#endif
 }
 
 static void dummy1(J3DModel* model, J3DMaterial* material) {
@@ -362,6 +414,35 @@ struct LodPicture {
     bool ownerEligible = false;
 };
 LodPicture l_lodPicture;
+#if !defined(DUSK_PICA_GAME_DRAW)
+unsigned mirrorMeshCandidates{}, mirrorMeshSelected{};
+unsigned linkBodyCandidates{}, linkBodySelected{};
+
+float linkBodyPixelLimit(J3DShape* shape) {
+    const auto* material = shape->getMaterial();
+    const char* name = material != NULL ? material->mMaterialName : NULL;
+    if (name == NULL)
+        return 0.0f;
+    if (std::strcmp(name, "wl_body_m") == 0)
+        return 1.75f;  // The wolf's head contour is part of its body mesh.
+    // The six body resources also carry some hands, ears and equipment.
+    // Keep their original lists, together with the Zora face mask.
+    static constexpr const char* bodyMaterials[] = {
+        "al_upbody_m", "al_lowbody_m", "al_pants_m", "al_skirt_m", "al_inner_m",
+        "al_boots_m", "al_armL_m", "al_armR_m", "al_arm_m", "al_eri_m",
+        "bl_upbody_m", "bl_lowbody_m", "bl_skin_m",
+        "zl_body_m", "zl_up_armor_m", "zl_low_armor_m", "zl_bootsA_m",
+        "zl_bootsB_m", "zl_uroko_m", "zl_arm_m",
+        "ml_body_m", "ml_armor_m", "ml_arm_m", "ml_leg_m", "ml_boots_m",
+        "blS_upbody_m", "blS_lowbody_m",
+    };
+    for (const char* body : bodyMaterials) {
+        if (std::strcmp(name, body) == 0)
+            return 2.25f;
+    }
+    return 0.0f;
+}
+#endif
 
 bool lodOwnerEligible() {
     LodPicture& p = l_lodPicture;
@@ -409,7 +490,7 @@ void lodModelPlace(J3DModel* i_model, LodModelPlace& o_place) {
     o_place.rootOffset = std::sqrt(rx * rx + ry * ry + rz * rz);
 }
 bool lodShapeBound(J3DModel* i_model, J3DModelData* data, J3DShape* shape, LodModelPlace& place, MtxP view,
-                   f32& o_radius, f32& o_depth, f32& o_scale, bool radial = false) {
+                   f32& o_radius, f32& o_depth, f32& o_scale, bool radial = false, f32* boxDepth = nullptr) {
     const Vec& mn = *shape->getMin();
     const Vec& mx = *shape->getMax();
     const f32 dx = mx.x - mn.x, dy = mx.y - mn.y, dz = mx.z - mn.z;
@@ -455,6 +536,17 @@ bool lodShapeBound(J3DModel* i_model, J3DModelData* data, J3DShape* shape, LodMo
         o_depth = std::sqrt(x*x + y*y + z*z) - o_radius - slack;
     } else {
         o_depth = -z - o_radius - slack;
+    }
+    if (boxDepth != nullptr) {
+        // Project the authored box along the direction the camera actually
+        // looks. Preserve the animated shape's expansion and root slack.
+        const f32 halfExtents[] = {dx * 0.5f, dy * 0.5f, dz * 0.5f};
+        f32 reach = 0.0f;
+        for (unsigned k = 0; k < 3; ++k) {
+            const f32 alongView = view[2][0] * at[0][k] + view[2][1] * at[1][k] + view[2][2] * at[2][k];
+            reach += std::fabs(alongView) * halfExtents[k];
+        }
+        *boxDepth = -z - (slack > 0.0f || at == place.base ? 1.5f : 1.0f) * reach - slack;
     }
     return true;
 }
@@ -511,6 +603,7 @@ int lodHideParts(J3DModel* i_model, u16* o_hidden, int i_capacity) {
     return hidden;
 }
 
+#if !defined(DUSK_PICA_GAME_DRAW)
 // Census of rule "levels": the indices of a shape with levels as entered,
 // and what its coarsest level within 0.75, 1.5 and 3 pixels would save (the
 // limit's own choice, no hysteresis), for the log's "levels" line.
@@ -563,6 +656,14 @@ void lodChooseLevels(J3DModel* i_model) {
     const bool demo = owner != NULL && p.event && dNativeLod::drawOwnerName == fpcNm_DEMO00_e;
     const bool mirrorLink = features::mirrorChamber && !p.event && owner != NULL && owner == p.player;
     const bool mirrorChain = features::mirrorChamber && !p.event && dNativeLod::drawOwnerName == fpcNm_Obj_MirrorChain_e;
+    const bool mirrorMesh = mirrorChain && features::on(features::More::mirrorLod);
+    const auto* link = owner != NULL && owner == p.player && dNativeLod::drawOwnerName == fpcNm_ALINK_e
+                           ? static_cast<const daAlink_c*>(owner) : NULL;
+    const bool linkBody = features::on(features::More::linkBodyLod) && link != NULL &&
+                          (!p.event || link->isPlayingSumou()) && link->isShadowProfileBody(i_model);
+    const bool beastBody = features::mirrorChamber && features::on(features::More::beastBodyLod) &&
+                          dNativeLod::drawOwnerName == fpcNm_E_S1_e && owner != NULL && owner != p.lockon &&
+                          !p.event && levels->shapes == 2;
     const float limit = demo ? cfg.demoLevelPixels : cfg.levelPixels * (mirrorChain ? 2.0f : 1.0f);
     const bool eligible = scene && limit > 0.0f && i_model->getMtxCalcMode() == 0 && (owner != p.player || mirrorLink) &&
                           (dNativeLod::drawOwnerName == fpcNm_BG_e ||
@@ -583,22 +684,64 @@ void lodChooseLevels(J3DModel* i_model) {
         packet->mNativeLodShape = &lod;
         packet->mNativeLodPhase = dNativeLod::drawPhase;
         unsigned level = 0;
-        f32 radius, depth, scale;
-        const bool bound = (eligible || cfg.census) && lodShapeBound(i_model, data, shape, place, view, radius, depth, scale) &&
-                           depth > 1.0f;
+        const bool mirrorPart = mirrorMesh && i == 0 && !lod.protectedRim && lod.error[0] > 0.0f && lod.error[0] <= 18.0f;
+        const unsigned previous = packet->mNativeLod;
+        const unsigned previousOriginal = previous & (model_lod::mirrorSceneOnly | model_lod::linkBodySelection)
+                                              ? (previous >> 4) & 3u : previous;
+        f32 radius, depth, scale, boxDepth = 0.0f;
+        const float bodyLimit = linkBody && scene && i_model->getMtxCalcMode() == 0 && !lod.foliage && !lod.protectedRim
+                                    ? linkBodyPixelLimit(shape) : 0.0f;
+        const bool measured = (eligible || cfg.census || bodyLimit > 0.0f) &&
+            lodShapeBound(i_model, data, shape, place, view, radius, depth, scale, false,
+                          mirrorPart ? &boxDepth : nullptr);
+        const bool bound = measured && depth > 1.0f;
         if (eligible && bound) {
             level = dNativeLod::chooseLevel(lod.error.data(), lod.levels, scale * p.unitPixels / depth,
-                                            limit, packet->mNativeLod);
+                                            limit, previousOriginal);
+            // s2.bmd shape 0 is the alpha-tested marks. Leave it, the locked
+            // target and enemies near the camera on the ordinary detail rules.
+            if (beastBody && i == 1 && depth > 650.0f && level == 0 &&
+                dNativeLod::chooseLevel(lod.error.data(), 1, scale * p.unitPixels / depth, 3.0f, previousOriginal))
+                level = 1;
+        }
+        unsigned selection = level;
+        if (eligible && measured && mirrorPart) {
+            ++mirrorMeshCandidates;
+            // The first reduction keeps the joints and material seams. Use
+            // the original when its projected error becomes visible close up.
+            if (level == 0 && boxDepth > 1.0f &&
+                dNativeLod::chooseLevel(lod.error.data(), 1, scale * p.unitPixels / boxDepth,
+                                       3.5f, (previous & model_lod::mirrorSceneOnly) != 0)) {
+                selection = model_lod::mirrorSceneOnly | (level << 4) | 1;
+                level = 1;
+                ++mirrorMeshSelected;
+            }
+        }
+        if (bodyLimit > 0.0f && bound) {
+            ++linkBodyCandidates;
+            // Close to the camera a whole model unit spans more than a
+            // pixel. Keep the normal body there, and on invalid bounds.
+            if (depth > scale * p.unitPixels) {
+                const unsigned previousBody = previous & model_lod::linkBodySelection ? previous & 15u : level;
+                const unsigned bodyLevel = dNativeLod::chooseLevel(lod.error.data(), lod.levels,
+                    scale * p.unitPixels / depth, bodyLimit, u8(previousBody));
+                if (bodyLevel > level) {
+                    selection = model_lod::linkBodySelection | (level << 4) | bodyLevel;
+                    level = bodyLevel;
+                    ++linkBodySelected;
+                }
+            }
         }
         if (cfg.census && bound) {
             lodCountLevels(lod, scale * p.unitPixels / depth, censusOwner);
         }
-        packet->mNativeLod = u8(level);
+        packet->mNativeLod = u8(selection);
         counted.shapesSeen++;
         counted.shapesReduced += level != 0;
         counted.levelChoices[level]++;
     }
 }
+#endif
 void lodCountEntered(J3DModel* i_model, bool i_tiny) {
     J3DModelData* data = i_model->getModelData();
     unsigned shapes = 0, groups = 0;
@@ -623,6 +766,9 @@ void lodCountEntered(J3DModel* i_model, bool i_tiny) {
 }  // namespace
 
 static bool mDoExt_entry(J3DModel* i_model) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    i_model->mNativeShadowSlot &= ~dusk::pica::shadowOnly;
+#endif
     if (dNativeLod::drawOwnerTiny) {
         // Rule "actor": the draw method of a tiny actor runs, its models
         // are not entered.
@@ -633,7 +779,9 @@ static bool mDoExt_entry(J3DModel* i_model) {
     }
     u16 hidden[128];
     const int count = lodHideParts(i_model, hidden, 128);
+#if !defined(DUSK_PICA_GAME_DRAW)
     lodChooseLevels(i_model);
+#endif
     if (dNativeLod::config().census) {
         lodCountEntered(i_model, false);
     }
@@ -678,19 +826,31 @@ static bool mDoExt_entry(J3DModel* i_model) {
     return true;
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+void mDoExt_nativeLinesReport();
+#if defined(DUSK_GAME_DIAGNOSTICS)
+// A/B "perpiece" (dev_console.cpp), set between pictures: the actors' own
+// code for every piece, a light setup and an entry each.
+bool mDoExt_nativePerPiece;
+#endif
+#endif
 // Instance batches (m_Do_ext.h mDoExt_nativeInstancesUpdateDL and the 3D line
 // runs of mDoExt_3DlineMat1_c::nativeDrawRun; the J3D side is
 // JSystem/J3DGraphBase/J3DNativeInstances.h). Game thread only.
 namespace {
-// sdmc:/3ds/DuskLight/batch-instances.txt, read once: "0" off (the original
+// sdmc:/3ds/zeldatp/batch-instances.txt, read once: "0" off (the original
 // per-model code and one strip per line material), "v" verify (every model of
 // a batch also gets its light and differed list as the original code gives
-// them, and those lists are compared with the carrier's), anything else or
-// no file: on.
+// them, and those lists are compared with the carrier's; the native build has
+// no lists and compares what each light setup leaves in the materials),
+// anything else or no file: on. Native play builds: on, without the switch.
+#if defined(DUSK_PICA_GAME_DRAW) && !defined(DUSK_GAME_DIAGNOSTICS)
+constexpr int nativeInstancesMode() { return 1; }
+#else
 int nativeInstancesMode() {
     static const int mode = [] {
         int value = 1;
-        if (FILE* file = std::fopen("sdmc:/3ds/DuskLight/batch-instances.txt", "rb")) {
+        if (FILE* file = std::fopen("sdmc:/3ds/zeldatp/batch-instances.txt", "rb")) {
             char text[8] = {};
             (void)std::fread(text, 1, sizeof(text) - 1, file);
             std::fclose(file);
@@ -700,8 +860,14 @@ int nativeInstancesMode() {
                  value == 0 ? "off" : value == 2 ? "verify" : "on");
         return value;
     }();
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (mDoExt_nativePerPiece) {
+        return 0;
+    }
+#endif
     return mode;
 }
+#endif
 
 struct NativeInstanceCounts {
     unsigned pictures, batches, models, refused, verified, differed, lineRuns, lineMaterials;
@@ -736,6 +902,11 @@ const char* nativeInstancesRefusal(J3DModel* const* models, int count, dKy_tevst
     // The parts rule decides model by model.
     if (dNativeLod::config().partPixels > 0.0f) {
         return "lod parts";
+    }
+    // The models of a fading owner go to the translucent list, sorted each at
+    // its own depth (mDoExt_entry).
+    if (dNativeLod::drawOwnerFade != 255) {
+        return "fade";
     }
     if (models[0] == NULL) {
         return "model";
@@ -789,6 +960,33 @@ const char* nativeInstancesRefusal(J3DModel* const* models, int count, dKy_tevst
     return NULL;
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// Verify: all that setLightTevColorType_MAJI leaves in the materials of
+// `data`. The painter shows the whole set with the values of the carrier's
+// entry (J3DNativeValues.h), so one call draws as one per model when no later
+// call of the set changes this.
+u32 nativeLightState(J3DModelData* data) {
+    u32 hash = 2166136261u;
+    const auto add = [&hash](const void* p, size_t size) {
+        for (const u8* at = static_cast<const u8*>(p); at != NULL && size != 0; at++, size--) {
+            hash = (hash ^ *at) * 16777619u;
+        }
+    };
+    for (u16 i = 0; i < data->getMaterialNum(); i++) {
+        J3DMaterial* material = data->getMaterialNodePointer(i);
+        add(material->getColorBlock()->getAmbColor(0), sizeof(J3DGXColor));
+        add(material->getTevColor(0), sizeof(J3DGXColorS10));
+        add(material->getTevKColor(0), sizeof(J3DGXColor));
+        add(material->getTevKColor(1), sizeof(J3DGXColor));
+        for (u32 n = 0; n < 8; n++) {
+            J3DLightObj* light = material->getColorBlock()->getLight(n);
+            add(light != NULL ? light->getLightInfo() : NULL, sizeof(J3DLightInfo));
+        }
+        add(material->getFog() != NULL ? material->getFog()->getFogInfo() : NULL, sizeof(J3DFogInfo));
+    }
+    return hash;
+}
+#else
 // Verify: the differed lists of `model` (made as the original code makes
 // them) are the bytes the carrier's give every model of the batch.
 bool nativeSameDifferedLists(J3DModel* model, J3DModel* carrier) {
@@ -806,19 +1004,55 @@ bool nativeSameDifferedLists(J3DModel* model, J3DModel* carrier) {
     }
     return true;
 }
+#endif
 
-// Every draw phase: a new picture for the J3D side; every 300 a report.
+// Every draw phase: a new picture for the J3D side, and its report when due.
 void nativeInstancesPicture() {
     J3DNativeInstancesBeginPicture();
+#if defined(DUSK_PICA_GAME_DRAW)
+    j3dNativeValues.begin();
+#endif
     NativeInstanceCounts& c = l_nativeInstances;
-    if (++c.pictures < 300) {
+    if (!dNativeLod::reportDue(c.pictures)) {
         return;
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    mDoExt_nativeLinesReport();
+    // J3DNativeValues.h. Without room a model shows the values of another.
+    static u32 valuesKept, valuesFull;
+    if (const J3DNativeValueStore& v = j3dNativeValues; v.kept != valuesKept || v.full != valuesFull) {
+        OSReport("Native material values, last %u pictures, per picture: kept %.1f, without room %.1f; fullest picture "
+                 "%u of %u bytes\n",
+                 c.pictures, f32(v.kept - valuesKept) / c.pictures, f32(v.full - valuesFull) / c.pictures, v.most,
+                 u32(J3DNativeValueStore::capacity));
+        valuesKept = v.kept;
+        valuesFull = v.full;
+    }
+#else
+    if (mirrorMeshCandidates != 0) {
+        OSReport("Native Mirror scene mesh: %u eligible, %u lower meshes chosen\n",
+                 mirrorMeshCandidates, mirrorMeshSelected);
+        mirrorMeshCandidates = mirrorMeshSelected = 0;
+    }
+    if (linkBodyCandidates != 0) {
+        OSReport("Native Link body LOD: %u shapes eligible, %u lower meshes chosen\n",
+                 linkBodyCandidates, linkBodySelected);
+        linkBodyCandidates = linkBodySelected = 0;
+    }
+#endif
     if (nativeInstancesMode() != 0) {
         J3DNativeInstanceStats& s = J3DNativeInstancesStats();
+        const f32 n = 1.0f / c.pictures;
+#if defined(DUSK_PICA_GAME_DRAW)
+        OSReport("Native instance batches, last %u pictures, per picture: batches %.1f of %.1f models, drawn %.1f "
+                 "models in %.1f records, one by one %.1f (last: %s); refused %.1f (last: %s); verify light setups %u "
+                 "differed %u\n",
+                 c.pictures, c.batches * n, c.models * n, s.instances * n, s.draws * n, s.alone * n,
+                 s.why != NULL ? s.why : "-", c.refused * n, c.refusal != NULL ? c.refusal : "-", c.verified,
+                 c.differed);
+#else
         u32 lists = 0, bytes = 0, capacity = 0;
         J3DNativeInstancesStore(lists, bytes, capacity);
-        const f32 n = 1.0f / c.pictures;
         OSReport("Native instance batches, last %u pictures, per picture: batches %.1f of %.1f models, drawn %.1f "
                  "models in %.1f draws (%.1f draws saved), one by one %.1f (last: %s); refused %.1f (last: %s); "
                  "lists made %u kept %u, %u/%u bytes, store emptied %u\n",
@@ -830,12 +1064,41 @@ void nativeInstancesPicture() {
                  "verify models %u differed %u\n",
                  c.lineRuns * n, c.lineMaterials * n, (c.lineMaterials - c.lineRuns) * n, c.verified,
                  c.differed);
+#endif
     }
     J3DNativeInstanceStats& s = J3DNativeInstancesStats();
     s.draws = s.instances = s.alone = s.listsMade = s.recycled = 0;
     c = NativeInstanceCounts{};
 }
 }  // namespace
+
+#if defined(DUSK_PICA_GAME_DRAW)
+void mDoExt_prepareNativeInstances() {
+    // First use otherwise occurs during a batch or the first periodic
+    // report. Keep nativeInstancesMode as the sole owner of the SD option.
+    (void)nativeInstancesMode();
+}
+#if defined(DUSK_GAME_DIAGNOSTICS)
+// The painter's counts since the last call, for that A/B's blocks.
+void mDoExt_nativeInstancesTake(unsigned& records, unsigned& pieces, unsigned& alone) {
+    u32(&block)[3] = J3DNativeInstancesStats().block;
+    records = block[0];
+    pieces = block[1];
+    alone = block[2];
+    block[0] = block[1] = block[2] = 0;
+}
+// A/B "sharedvalues", from the next draw phase on: B paints every model with
+// the values the last one of its data left (J3DNativeValues.h).
+void mDoExt_nativeSharedValues(bool shared) {
+    j3dNativeValues.off = shared;
+}
+void mDoExt_nativeValuesCount(unsigned& kept, unsigned& full, unsigned& most) {
+    kept = j3dNativeValues.kept;
+    full = j3dNativeValues.full;
+    most = j3dNativeValues.most;
+}
+#endif
+#endif
 
 bool mDoExt_nativeInstancesUpdateDL(J3DModel* const* models, int count, dKy_tevstr_c* tevStr,
                                     J3DNativeInstances* batch) {
@@ -857,6 +1120,31 @@ bool mDoExt_nativeInstancesUpdateDL(J3DModel* const* models, int count, dKy_tevs
     }
     J3DModel* carrier = models[count - 1];
     J3DModelData* data = carrier->getModelData();
+#if defined(DUSK_PICA_GAME_DRAW)
+    u32 lit = 0;
+    for (int i = 0; i < count; i++) {
+        if (mode == 2) {
+            // As the original code, a light setup for every model.
+            g_env_light.setLightTevColorType_MAJI(models[i], tevStr);
+            const u32 state = nativeLightState(data);
+            if (i == 0) {
+                lit = state;
+            } else {
+                l_nativeInstances.verified++;
+                l_nativeInstances.differed += state != lit;
+            }
+        }
+        if (i != count - 1) {
+            models[i]->calc();
+            // Entered opaque, as far as the fade's hysteresis goes (mDoExt_entry).
+            models[i]->mNativeFade = 255;
+        }
+    }
+    if (mode != 2) {
+        g_env_light.setLightTevColorType_MAJI(carrier, tevStr);
+    }
+    mDoExt_modelUpdateDL(carrier);
+#else
     // mDoExt_modelUpdateDL's branch: diff() writes the differed lists.
     const bool differed = data->getMaterialNodePointer(0)->getSharedDisplayListObj() != NULL && !data->isLocked();
     for (int i = 0; i < count - 1; i++) {
@@ -884,6 +1172,7 @@ bool mDoExt_nativeInstancesUpdateDL(J3DModel* const* models, int count, dKy_tevs
             }
         }
     }
+#endif
     l_nativeInstances.batches++;
     l_nativeInstances.models += count;
     return true;
@@ -902,6 +1191,7 @@ void dNativeLod::beginDrawPhase() {
     p.ownerEligible = false;
     dNativeLod::drawPhase++;
     dNativeLod::unitPixels = p.unitPixels;
+    dNativeLod::nearer = 1.0f / dNativeLod::viewZoom(dNativeLod::config(), p.unitPixels);
 
     const dNativeLod::Config& cfg = dNativeLod::config();
     if (!cfg.census) {
@@ -909,7 +1199,7 @@ void dNativeLod::beginDrawPhase() {
     }
     dNativeLod::Census& c = dNativeLod::census;
     c.eventPictures += p.event;
-    if (++c.pictures < 300) {
+    if (!dNativeLod::reportDue(c.pictures)) {
         return;
     }
     const f32 n = 1.0f / c.pictures;
@@ -927,11 +1217,13 @@ void dNativeLod::beginDrawPhase() {
     OSReport("Native LOD bg rule, per picture: room shapes tested %.1f, left out by size %.1f (%.1f of them not by the "
              "other measure, depth or distance); far plane: actors faded %.2f, left out %.2f\n",
              c.bgTested * n, c.bgHidden * n, c.bgOtherMeasure * n, c.farFaded * n, c.farHidden * n);
+#if !defined(DUSK_PICA_GAME_DRAW)
     OSReport("Native LOD levels, per picture: indices of shapes with levels room %.0f actors %.0f Link/event %.0f; "
              "saved at 0.75/1.5/3 px: room %.0f/%.0f/%.0f actors %.0f/%.0f/%.0f Link/event %.0f/%.0f/%.0f\n",
              c.levelIndices[0] * n, c.levelIndices[1] * n, c.levelIndices[2] * n, c.levelSaved[0][0] * n,
              c.levelSaved[0][1] * n, c.levelSaved[0][2] * n, c.levelSaved[1][0] * n, c.levelSaved[1][1] * n,
              c.levelSaved[1][2] * n, c.levelSaved[2][0] * n, c.levelSaved[2][1] * n, c.levelSaved[2][2] * n);
+#endif
     // A line of its own: OSReport cuts a line past its buffer.
     if (c.fadingActors != 0 || c.fadedModels != 0 || c.fadedShadows != 0) {
         OSReport("Native LOD fade, per picture: fading actors %.1f, models %.1f, shadows made faded blobs %.1f\n",
@@ -954,7 +1246,9 @@ void dNativeLod::beginDrawPhase() {
     }
     OSReport("%s\n", line);
     c = dNativeLod::Census{};
+#if !defined(DUSK_PICA_GAME_DRAW)
     dusk::native::model_lod::report();
+#endif
     J3DModel::sNativeEnvelopeCount[0] = J3DModel::sNativeEnvelopeCount[1] =
         J3DModel::sNativeEnvelopeCount[2] = 0;
 }
@@ -1017,6 +1311,13 @@ void mDoExt_modelUpdateDL(J3DModel* i_model) {
 
     i_model->viewCalc();
 }
+
+#if defined(DUSK_PICA_GAME_DRAW)
+void mDoExt_modelShadowDL(J3DModel* i_model) {
+    mDoExt_modelUpdateDL(i_model);
+    i_model->mNativeShadowSlot |= dusk::pica::shadowOnly;
+}
+#endif
 
 static bool enterModelDisplayList(J3DModel* i_model) {
 #if TARGET_PC
@@ -1237,6 +1538,9 @@ void mDoExt_invisibleModel::entryDL(cXyz* param_0) {
     // An omitted model has no matching color pass and may have an empty list.
     if (enterModelDisplayList(mModel)) {
         entryJoint(param_0);
+#if defined(DUSK_PICA_GAME_DRAW)
+        dusk::pica::solidShapes.enter(mModel);
+#endif
     }
 #else
     mDoExt_modelEntryDL(mModel);
@@ -1258,21 +1562,38 @@ void mDoExt_setupShareTexture(J3DModelData* i_modelData, J3DModelData* i_shareMo
     JUT_ASSERT(1555, shareTextureName != NULL)
 
     bool bvar = false;
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The native bank for this model was converted with the shared model's
+    // images (Tools/3ds/compile_native_assets.py): its identity names each
+    // (slot, shared slot) pair in this loop's order and the shared source.
+    auto nativeSource = i_modelData->getNativeSource();
+    const auto& nativeShare = i_shareModelData->getNativeSource();
+#endif
     for (u16 i = 0; i < texture->getNum(); i++) {
         if (texture->getResTIMG(i)->imageOffset == 0) {
             for (u16 j = 0; j < shareTexture->getNum(); j++) {
                 if (!strcmp(textureName->getName(i), shareTextureName->getName(j))) {
                     JUT_ASSERT(1564, shareTexture->getResTIMG(j)->imageOffset != 0);
+#if defined(DUSK_PICA_GAME_DRAW)
+                    (void)dusk::pica::includeShareImage(nativeSource, i, j, nativeShare);
+#endif
                     texture->setResTIMG(i, *shareTexture->getResTIMG(j));
                     bvar = true;
                 }
             }
         }
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (bvar) {
+        dusk::pica::models::holdToo(i_modelData->getNativeSource(), nativeSource);
+        i_modelData->setNativeSource(nativeSource);
+    }
+#endif
 
     if (bvar) {
         j3dSys.setTexture(texture);
 
+#if !defined(DUSK_PICA_GAME_DRAW)
         for (u16 i = 0; i < i_modelData->getMaterialNum(); i++) {
             J3DMaterial* mat = i_modelData->getMaterialNodePointer(i);
             J3DTevBlock* tevBlock = mat->getTevBlock();
@@ -1280,6 +1601,9 @@ void mDoExt_setupShareTexture(J3DModelData* i_modelData, J3DModelData* i_shareMo
             J3DDisplayListObj* dlObj = mat->getSharedDisplayListObj();
 
             BOOL ret = OSDisableInterrupts();
+#if defined(DUSK_TARGET_3DS)
+            dlObj->mNativeMaterialRevision = 0;
+#endif
             GDInitGDLObj(&J3DDisplayListObj::sGDLObj, dlObj->getDisplayList(0),
                          dlObj->getDisplayListSize());
             GDSetCurrent(&J3DDisplayListObj::sGDLObj);
@@ -1287,6 +1611,7 @@ void mDoExt_setupShareTexture(J3DModelData* i_modelData, J3DModelData* i_shareMo
             OSRestoreInterrupts(ret);
             GDSetCurrent(NULL);
         }
+#endif
     }
 }
 
@@ -1307,6 +1632,15 @@ void mDoExt_setupStageTexture(J3DModelData* i_modelData) {
         JUTNameTab* tex_name_p = i_modelData->getTextureName();
         if (tex_name_p != NULL) {
             bool set_timg = false;
+#if defined(DUSK_PICA_GAME_DRAW)
+            // data.twilight names what this model is with the stage's images;
+            // one it does not name takes a hash of them, image by image.
+            auto* info = dComIfG_getStageResInfo("Stg_00");
+            auto* archive = info ? info->getArchive() : nullptr;
+            auto source = i_modelData->getNativeSource();
+            const bool named = archive && dusk::pica::knownSources.staged &&
+                               dusk::pica::knownSources.staged(source, archive->mEntryNum);
+#endif
 
             for (u16 i = 0; i < texture_p->getNum(); i++) {
                 if (texture_p->getResTIMG(i)->imageOffset == 0) {
@@ -1316,6 +1650,14 @@ void mDoExt_setupStageTexture(J3DModelData* i_modelData) {
 
                     ResTIMG* timg = (ResTIMG*)dComIfG_getStageRes(res_name);
                     JUT_ASSERT(1623, timg != NULL);
+#if defined(DUSK_PICA_GAME_DRAW)
+                    const unsigned bytes = (archive && timg) ? archive->getExpandedResSize(timg) : 0;
+                    if (bytes < 32 || bytes > (16u << 20) || (!named &&
+                        !dusk::pica::includeStageImage(source, i, {reinterpret_cast<const std::byte*>(timg), bytes}))) {
+                        i_modelData->setNativeSource({});
+                        return;
+                    }
+#endif
                     texture_p->setResTIMG(i, *timg);
                     set_timg = true;
                 }
@@ -1324,6 +1666,11 @@ void mDoExt_setupStageTexture(J3DModelData* i_modelData) {
             if (set_timg) {
                 j3dSys.setTexture(texture_p);
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                dusk::pica::models::holdToo(i_modelData->getNativeSource(), source);
+                i_modelData->setNativeSource(source);
+                ++(named ? dusk::pica::knownSources.variants : dusk::pica::knownSources.variantHashes);
+#else
                 for (u16 i = 0; i < i_modelData->getMaterialNum(); i++) {
                     J3DMaterial* mat_p = i_modelData->getMaterialNodePointer(i);
                     J3DTevBlock* block_p = mat_p->getTevBlock();
@@ -1334,6 +1681,9 @@ void mDoExt_setupStageTexture(J3DModelData* i_modelData) {
                         if (dlObj_p != NULL) {
                             BOOL state = OSDisableInterrupts();
 
+#if defined(DUSK_TARGET_3DS)
+                            dlObj_p->mNativeMaterialRevision = 0;
+#endif
                             GDInitGDLObj(&J3DDisplayListObj::sGDLObj, dlObj_p->getDisplayList(0),
                                          dlObj_p->getDisplayListSize());
                             GDSetCurrent(&J3DDisplayListObj::sGDLObj);
@@ -1344,6 +1694,7 @@ void mDoExt_setupStageTexture(J3DModelData* i_modelData) {
                         }
                     }
                 }
+#endif
             }
         }
     }
@@ -1810,6 +2161,13 @@ void mDoExt_MtxCalcAnmBlendTbl::calc() {
     quat3 = quat1;
     for (int i = 1; i < mNum; i++) {
         if (mAnmRatio[i].getAnmTransform() != NULL) {
+#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+            auto& layer=dusk::native::logic_trial::layers;
+            const bool empty=layer.test(mAnmRatio[i].getRatio()==0.f);
+            if(empty&&layer.mode==1)continue;
+            dusk::native::logic_trial::Pose before;
+            if(empty)before=decltype(before)::get(info2,quat1);
+#endif
             J3DTransformInfo info3;
             mAnmRatio[i].getAnmTransform()->getTransform(jntNo, &info3);
             f32 ratio = mAnmRatio[i].getRatio();
@@ -1823,6 +2181,9 @@ void mDoExt_MtxCalcAnmBlendTbl::calc() {
             info2.mScale.x = info2.mScale.x * f30 + info3.mScale.x * ratio;
             info2.mScale.y = info2.mScale.y * f30 + info3.mScale.y * ratio;
             info2.mScale.z = info2.mScale.z * f30 + info3.mScale.z * ratio;
+#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+            if(empty)layer.check(before.values==decltype(before)::get(info2,quat3).values);
+#endif
         }
     }
     Mtx mtx;
@@ -1863,6 +2224,13 @@ void mDoExt_MtxCalcAnmBlendTblOld::calc() {
     quat3 = quat1;
     for (int i = 1; i < mNum; i++) {
         if (mAnmRatio[i].getAnmTransform()) {
+#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+            auto& layer=dusk::native::logic_trial::layers;
+            const bool empty=layer.test(mAnmRatio[i].getRatio()==0.f);
+            if(empty&&layer.mode==1)continue;
+            dusk::native::logic_trial::Pose before;
+            if(empty)before=decltype(before)::get(info1,quat1);
+#endif
             J3DTransformInfo info2;
 #if defined(DUSK_TARGET_3DS)
             sample(mAnmRatio[i].getAnmTransform(), info2);
@@ -1880,6 +2248,9 @@ void mDoExt_MtxCalcAnmBlendTblOld::calc() {
             info1.mScale.x = info1.mScale.x * var_f30 + info2.mScale.x * var_f31;
             info1.mScale.y = info1.mScale.y * var_f30 + info2.mScale.y * var_f31;
             info1.mScale.z = info1.mScale.z * var_f30 + info2.mScale.z * var_f31;
+#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+            if(empty)layer.check(before.values==decltype(before)::get(info1,quat3).values);
+#endif
         }
     }
 
@@ -1989,6 +2360,59 @@ void mDoExt_morf_c::frameUpdate() {
     mFrameCtrl.update();
 }
 
+#if defined(DUSK_TARGET_3DS)
+// logic.txt posework (I-LOGIC-41), the quaternions of the pose a morph keeps.
+// Only a blend reads them, so a calc outside one owes them: a mark behind the
+// kept rotation, in one of the two bytes that hold nothing, says that the
+// quaternion is the one of that rotation and not made yet.
+enum { QuatMade, QuatOwed, QuatToCheck };
+static u8& quatMark(J3DTransformInfo* info) {
+    return reinterpret_cast<u8*>(&info->mRotation + 1)[0];
+}
+
+static __attribute__((noinline)) void makeOwedQuat(J3DTransformInfo* info, Quaternion* quat) {
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    dNativeLogic::census.poseQuats++;
+    const Quaternion made = *quat;
+#endif
+    JMAEulerToQuat(info->mRotation.x, info->mRotation.y, info->mRotation.z, quat);
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    if (quatMark(info) == QuatToCheck) {  // posework=2 made it at the calc too
+        dNativeLogic::census.poseChecks++;
+        dNativeLogic::census.poseMismatches += std::memcmp(&made, quat, sizeof(made)) != 0;
+    }
+#endif
+    quatMark(info) = QuatMade;
+}
+
+// ratio >= 1.0f by its bits: from 1.0f to infinity.
+static inline bool morfDone(const f32& ratio) {
+    return *reinterpret_cast<const u32*>(&ratio) - 0x3F800000 <= 0x7F800000 - 0x3F800000;
+}
+#endif
+
+// The quaternion of a joint's pose, kept for a blend to start from.
+static inline void keepQuat(J3DTransformInfo* info, Quaternion* quat) {
+#if defined(DUSK_TARGET_3DS)
+    if (DUSK_POSE_WORK && !DUSK_POSE_VERIFY) {
+        quatMark(info) = QuatOwed;
+        return;
+    }
+    quatMark(info) = DUSK_POSE_VERIFY ? QuatToCheck : QuatMade;
+#endif
+    JMAEulerToQuat(info->mRotation.x, info->mRotation.y, info->mRotation.z, quat);
+}
+
+// The blend that starts from it.
+static inline void blendQuat(J3DTransformInfo* info, const Quaternion* to, f32 ratio, Quaternion* quat) {
+#if defined(DUSK_TARGET_3DS)
+    if (quatMark(info) != QuatMade) {
+        makeOwedQuat(info, quat);
+    }
+#endif
+    JMAQuatLerp(quat, to, ratio, quat);
+}
+
 mDoExt_McaMorf::mDoExt_McaMorf(J3DModelData* modelData, mDoExt_McaMorfCallBack1_c* callback1,
                                    mDoExt_McaMorfCallBack2_c* callback2, J3DAnmTransform* anmTransform,
                                    int param_4, f32 param_5, int param_6, int param_7, int param_8,
@@ -2058,7 +2482,7 @@ int mDoExt_McaMorf::create(J3DModelData* modelData, mDoExt_McaMorfCallBack1_c* c
             J3DJoint* joint = r23->getJointNodePointer(i);
             J3DTransformInfo& transInfo = joint->getTransformInfo();
             *info = transInfo;
-            JMAEulerToQuat(info->mRotation.x, info->mRotation.y, info->mRotation.z, quat);
+            keepQuat(info, quat);
             info++;
             quat++;
         }
@@ -2083,7 +2507,36 @@ int mDoExt_McaMorf::create(J3DModelData* modelData, mDoExt_McaMorfCallBack1_c* c
     return 0;
 }
 
+#if defined(DUSK_TARGET_3DS)
+// The branch of the original (below) for a pose outside a blend, without the
+// registers and the stack a blend needs.
 void mDoExt_McaMorf::calc() {
+    if (!DUSK_POSE_WORK || mpAnm == NULL || !morfDone(mCurMorf) || mpTransformInfo == NULL || mpModel == NULL) {
+        calcOriginal();
+        return;
+    }
+    const u16 jntNo = getJoint()->getJntNo();
+    J3DTransformInfo* const pose = &mpTransformInfo[jntNo];
+    j3dSys.setCurrentMtxCalc(this);
+    if (field_0x51) {
+        getTransform(jntNo, pose);
+    } else {
+        mpAnm->getTransform(jntNo, pose);
+    }
+    if (mpCallback1 != NULL) {
+        mpCallback1->execute(jntNo, pose);
+    }
+    keepQuat(pose, &mpQuat[jntNo]);
+    J3DMtxCalcCalcTransformMaya::calcTransform(*pose);
+    if (mpCallback2 != NULL) {
+        mpCallback2->execute(jntNo);
+    }
+}
+
+void mDoExt_McaMorf::calcOriginal() {
+#else
+void mDoExt_McaMorf::calc() {
+#endif
     if (mpModel == NULL) {
         return;
     }
@@ -2114,14 +2567,14 @@ void mDoExt_McaMorf::calc() {
             mpCallback1->execute(jntNo, var_r29);
         }
 
-        JMAEulerToQuat(var_r29->mRotation.x, var_r29->mRotation.y, var_r29->mRotation.z, var_r27);
+        keepQuat(var_r29, var_r27);
         J3DMtxCalcCalcTransformMaya::calcTransform(*var_r29);
     } else if (mCurMorf >= 1.0f || mpTransformInfo == NULL || mpQuat == NULL) {
         getTransform(jntNo, var_r29);
         if (mpCallback1 != NULL) {
             mpCallback1->execute(jntNo, var_r29);
         }
-        JMAEulerToQuat(var_r29->mRotation.x, var_r29->mRotation.y, var_r29->mRotation.z, var_r27);
+        keepQuat(var_r29, var_r27);
         J3DMtxCalcCalcTransformMaya::calcTransform(*var_r29);
     } else {
         f32 var_f31;
@@ -2140,7 +2593,7 @@ void mDoExt_McaMorf::calc() {
         }
 
         JMAEulerToQuat(sp28.mRotation.x, sp28.mRotation.y, sp28.mRotation.z, &sp8);
-        JMAQuatLerp(var_r27, &sp8, var_f31, var_r27);
+        blendQuat(var_r29, &sp8, var_f31, var_r27);
 
         Mtx sp68;
         mDoMtx_quat(sp68, var_r27);
@@ -2309,8 +2762,7 @@ int mDoExt_McaMorfSO::create(J3DModelData* i_modelData, mDoExt_McaMorfCallBack1_
                 J3DJoint* joint = modelData->getJointNodePointer(i);
                 J3DTransformInfo& transInfo = joint->getTransformInfo();;
                 *transInfo_p = transInfo;
-                JMAEulerToQuat(transInfo_p->mRotation.x, transInfo_p->mRotation.y,
-                               transInfo_p->mRotation.z, quat);
+                keepQuat(transInfo_p, quat);
 
                 transInfo_p++;
                 quat++;
@@ -2337,7 +2789,35 @@ int mDoExt_McaMorfSO::create(J3DModelData* i_modelData, mDoExt_McaMorfCallBack1_
     return 0;
 }
 
+#if defined(DUSK_TARGET_3DS)
+// As mDoExt_McaMorf::calc.
 void mDoExt_McaMorfSO::calc() {
+    if (!DUSK_POSE_WORK || mpAnm == NULL || !morfDone(mCurMorf) || mpTransformInfo == NULL || mpModel == NULL) {
+        calcOriginal();
+        return;
+    }
+    const u16 jnt_no = getJoint()->getJntNo();
+    J3DTransformInfo* const pose = &mpTransformInfo[jnt_no];
+    j3dSys.setCurrentMtxCalc(this);
+    if (mTranslate) {
+        getTransform(jnt_no, pose);
+    } else {
+        mpAnm->getTransform(jnt_no, pose);
+    }
+    if (mpCallback1 != NULL) {
+        mpCallback1->execute(jnt_no, pose);
+    }
+    keepQuat(pose, &mpQuat[jnt_no]);
+    J3DMtxCalcCalcTransformMaya::calcTransform(*pose);
+    if (mpCallback2 != NULL) {
+        mpCallback2->execute(jnt_no);
+    }
+}
+
+void mDoExt_McaMorfSO::calcOriginal() {
+#else
+void mDoExt_McaMorfSO::calc() {
+#endif
     if (mpModel != NULL) {
         u16 jnt_no = getJoint()->getJntNo();
         j3dSys.setCurrentMtxCalc(this);
@@ -2365,8 +2845,7 @@ void mDoExt_McaMorfSO::calc() {
                 mpCallback1->execute(jnt_no, trans_p);
             }
 
-            JMAEulerToQuat(trans_p->mRotation.x, trans_p->mRotation.y, trans_p->mRotation.z,
-                           quat_p);
+            keepQuat(trans_p, quat_p);
             J3DMtxCalcCalcTransformMaya::calcTransform(*trans_p);
         } else if (mCurMorf >= 1.0f || mpTransformInfo == NULL || mpQuat == NULL) {
             getTransform(jnt_no, trans_p);
@@ -2375,8 +2854,7 @@ void mDoExt_McaMorfSO::calc() {
                 mpCallback1->execute(jnt_no, trans_p);
             }
 
-            JMAEulerToQuat(trans_p->mRotation.x, trans_p->mRotation.y, trans_p->mRotation.z,
-                           quat_p);
+            keepQuat(trans_p, quat_p);
             J3DMtxCalcCalcTransformMaya::calcTransform(*trans_p);
         } else {
             f32 lerp_factor;
@@ -2396,7 +2874,7 @@ void mDoExt_McaMorfSO::calc() {
 
             Quaternion quat2;
             JMAEulerToQuat(trans2.mRotation.x, trans2.mRotation.y, trans2.mRotation.z, &quat2);
-            JMAQuatLerp(quat_p, &quat2, lerp_factor, quat_p);
+            blendQuat(trans_p, &quat2, lerp_factor, quat_p);
 
             Mtx mtx;
             mDoMtx_quat(mtx, quat_p);
@@ -2468,7 +2946,17 @@ void mDoExt_McaMorfSO::setAnm(J3DAnmTransform* i_anm, int i_attr, f32 i_morf, f3
 }
 
 int mDoExt_McaMorfSO::play(u32 param_0, s8 param_1) {
+#if defined(DUSK_TARGET_3DS)
+    // The last tick made no pose: a blend goes on from the last pose made, or
+    // it falls behind and jumps at its end.
+    const f32 last_pose = mPrevMorf;
     frameUpdate();
+    if (mNativePoseSkipped) {
+        mPrevMorf = last_pose;
+    }
+#else
+    frameUpdate();
+#endif
 
     if (mpSound != NULL) {
         mpSound->framework(param_0, param_1);
@@ -2501,6 +2989,13 @@ void mDoExt_McaMorfSO::entryDL() {
 
 void mDoExt_McaMorfSO::modelCalc() {
     if (mpModel != NULL) {
+#if defined(DUSK_TARGET_3DS)
+        // logic.txt jointmask (below): the rule made, verified or learned the
+        // calc of this tick.
+        if (nativeJointRule()) {
+            return;
+        }
+#endif
         if (mpAnm != NULL) {
             mpAnm->setFrame(mFrameCtrl.getFrame());
         }
@@ -2511,6 +3006,18 @@ void mDoExt_McaMorfSO::modelCalc() {
 }
 
 #if defined(DUSK_TARGET_3DS)
+Quaternion* mDoExt_McaMorfSO::getOldQuaternion() {
+    if (mpModel != NULL && mpTransformInfo != NULL && mpQuat != NULL) {
+        const u16 joints = mpModel->getModelData()->getJointNum();
+        for (u16 jnt = 0; jnt < joints; jnt++) {
+            if (quatMark(&mpTransformInfo[jnt]) != QuatMade) {
+                makeOwedQuat(&mpTransformInfo[jnt], &mpQuat[jnt]);
+            }
+        }
+    }
+    return mpQuat;
+}
+
 // The pose calc() keeps outside a blend (its second branch; the first, without
 // an animation, keeps the joint's own transform), joint by joint.
 bool mDoExt_McaMorfSO::nativePose(J3DTransformInfo* o_info, Quaternion* o_quat, u16 i_capacity) {
@@ -2537,7 +3044,7 @@ bool mDoExt_McaMorfSO::nativePose(J3DTransformInfo* o_info, Quaternion* o_quat, 
 }
 
 bool mDoExt_McaMorfSO::nativeModelCalcPartial(unsigned long long visit) {
-    if (mpModel == NULL || mpAnm == NULL || nativeHasCallbacks() || mCurMorf < 1.0f) {
+    if (mpModel == NULL || mpAnm == NULL || mCurMorf < 1.0f) {
         return false;
     }
     mpAnm->setFrame(mFrameCtrl.getFrame());
@@ -2550,6 +3057,7 @@ void mDoExt_McaMorfSO::nativeCalcAs(J3DAnmTransform* anm, f32 frame) {
     const f32 frameNow = mFrameCtrl.getFrame();
     const f32 curNow = mCurMorf;
     const f32 prevNow = mPrevMorf;
+    const bool noneNow = mMorfNone;  // (a villager's joint callback turns it on and off)
     mpAnm = anm;
     mFrameCtrl.setFrame(frame);
     mCurMorf = 1.0f;
@@ -2558,6 +3066,7 @@ void mDoExt_McaMorfSO::nativeCalcAs(J3DAnmTransform* anm, f32 frame) {
     mFrameCtrl.setFrame(frameNow);
     mCurMorf = curNow;
     mPrevMorf = prevNow;
+    mMorfNone = noneNow;
 }
 
 void mDoExt_McaMorfSO::nativeKeepPose(J3DAnmTransform* anm, f32 frame, unsigned long long mask) {
@@ -2565,6 +3074,7 @@ void mDoExt_McaMorfSO::nativeKeepPose(J3DAnmTransform* anm, f32 frame, unsigned 
         return;
     }
     J3DAnmTransform* const anmNow = mpAnm;
+    const f32 frameNow = anm->getFrame();  // (a villager sets its second animation before this)
     mpAnm = anm;
     anm->setFrame(frame);
     const u16 joints = mpModel->getModelData()->getJointNum();
@@ -2576,7 +3086,908 @@ void mDoExt_McaMorfSO::nativeKeepPose(J3DAnmTransform* anm, f32 frame, unsigned 
             JMAEulerToQuat(info->mRotation.x, info->mRotation.y, info->mRotation.z, &mpQuat[jnt]);
         }
     }
+    anm->setFrame(frameNow);
     mpAnm = anmNow;
+}
+
+// ---- logic.txt jointmask (include/d/d_native_logic.h), package logic 2026-12-03 ----
+// J3DModel::mNativeJointState: 0 none, 1 watched (reads after a learning or
+// verify calc are checked), 2 a partial calc pending (record), 3 watched after
+// a culljoints calc (as 1 until the draw phase), 4 watched after a verify calc
+// whose record is still to be checked (record).
+extern "C" {
+extern unsigned duskNativeLogicTick __attribute__((weak));
+}
+//
+// On a logic tick whose picture is not drawn, a morph's model makes only the
+// joints the game reads before the model's next calc (and their parents, and
+// the root, whose matrix moving collision may hold by pointer). Learned per
+// slot (model data and the profile whose execute calcs it); every read goes
+// through J3DModel::getAnmMtx/setAnmMtx, which ask dNativeJoints_Access while
+// the model is watched (state 1) or a partial calc is pending (state 2).
+namespace {
+// A sampled verify calc costs three whole ones: one in 64.
+enum { kJointSlots = 64, kJointRecords = 96, kJointLearn = 8, kJointWarm = 8, kJointSample = 64 };
+struct JointSlot {
+    // Key: model data, executing profile and joint count. A model data freed
+    // with its archive and another loaded at the same address with another
+    // joint count takes the slot again; the report never reads the data.
+    J3DModelData* data;
+    s16 prof;
+    u16 jointNum;
+    bool banned, noGain, ready;
+    bool callbacks;          // a joint has a callback: taken only where the fields it reads are named
+    u8 learned;              // whole calcs whose reads were recorded
+    u32 served, verified;    // partial calcs served, verify calcs
+    unsigned long long read; // joints read (learning), then the set made
+    unsigned long long visit;
+    u32 checks, mismatches;  // since start (report)
+    u8 banReason;            // 1 joints differ, 4 draw calc differs, 5 pose differs
+};
+JointSlot l_jointSlots[kJointSlots];
+// The fields of the actor its joint callbacks read, as they were at the calc of a record, side by
+// side in chunks of one store. E_KR and E_YR turn their angles again after the calc, in the same
+// execute: a whole calc owed to that tick's draw would show the joints one tick ahead of the
+// original.
+enum { kJointChunk = 32, kJointChunks = 128, kJointFieldChunks = 7 };
+u8 l_jointChunks[kJointChunks][kJointChunk];
+u32 l_jointChunksUsed[kJointChunks / 32];
+struct JointRecord {
+    J3DModel* model;
+    mDoExt_McaMorfSO* morf;
+    J3DAnmTransform* anm;
+    f32 frame;
+    Vec scale;
+    Mtx base;
+    unsigned long long visit;
+    u32 tick;
+    u8 slot;
+    bool deferEnvelope;
+    bool cull;          // culljoints: the actor was not drawn in the last picture
+    u8 chunks;          // those of `chunk` in use: the callbacks' fields, 0 none
+    u8 chunk[kJointFieldChunks];
+    s16 prof;
+    NativeJointFields fields;  // what names them; NULL: cullFields
+    void* actor;
+    fpc_ProcID owner;   // the process whose execute made the calc
+};
+JointRecord l_jointRecords[kJointRecords];
+#if defined(DUSK_GAME_DIAGNOSTICS)
+// ab=logic:culljoints (dev_console.cpp DLJOINTS): calcs of unseen actors made
+// in part, the joints they left out, whole calcs owed after all.
+struct {
+    unsigned calcs, left, owed;
+} l_cullBlock;
+#endif
+unsigned l_jointRecordNext;
+bool l_jointInRule;  // the rule's own whole calcs go the original way
+NativeJointFields l_jointFields;  // given for the calc under way (nativeModelCalc)
+u32 jointTick() { return &duskNativeLogicTick ? duskNativeLogicTick : 0; }
+
+unsigned long long allJoints(J3DModelData* data) {
+    const u16 joints = data->getJointNum();
+    return joints >= 64 ? ~0ull : (1ull << joints) - 1;
+}
+int popCount(unsigned long long v) {
+    int n = 0;
+    for (; v != 0; v &= v - 1) n++;
+    return n;
+}
+
+unsigned l_jointSlotResets;
+
+JointSlot* jointSlot(J3DModelData* data, s16 prof, int* index) {
+    const u16 jointNum = data->getJointNum();
+    for (int pass = 0; pass < 2; pass++) {
+    for (int i = 0; i < kJointSlots; i++) {
+        JointSlot& e = l_jointSlots[i];
+        const bool same = e.data == data && e.prof == prof;
+        if (same && e.jointNum == jointNum) {
+            *index = i;
+            return &e;
+        }
+        if (e.data == NULL || same) {
+            e = JointSlot();
+            e.data = data;
+            e.prof = prof;
+            e.jointNum = jointNum;
+            // Joint callbacks run inside the calc and may keep what they read:
+            // such a model data is never taken (its calc stays whole), but
+            // where culljoints knows what they read (cullFields).
+            for (u16 j = 0; j < data->getJointNum(); j++) {
+                if (data->getJointNodePointer(j)->getCallBack() != NULL) e.callbacks = true;
+            }
+            *index = i;
+            return &e;
+        }
+    }
+    // Full: first take back the slots that never learned (banned for their
+    // joint callbacks; a crowd of NPCs has one model data each),
+    // else start the table again. A pending partial calc keeps its inputs in
+    // its record, so it is still made whole exactly.
+    if (pass == 0) {
+        bool freed = false;
+        for (int i = 0; i < kJointSlots; i++) {
+            JointSlot& e = l_jointSlots[i];
+            // (Such a slot never set a model's state: nothing points to it.)
+            if (e.served == 0 && e.verified == 0 && e.learned == 0 && e.banReason == 0) {
+                e = JointSlot();
+                freed = true;
+            }
+        }
+        if (!freed) {
+            for (int i = 0; i < kJointSlots; i++) l_jointSlots[i] = JointSlot();
+            l_jointSlotResets++;
+        }
+    }
+    }
+    return NULL;
+}
+
+void banSlot(int slot, u8 reason) {
+    JointSlot& e = l_jointSlots[slot];
+    if (!e.banned) {
+        e.banned = true;
+        e.banReason = reason;
+        if (dNativeLogic::census.jmMismatches < 8) {
+            OSReport("Native logic jointmask: profile %d model data %p banned (reason %u)\n", int(e.prof),
+                     (void*)e.data, unsigned(reason));
+        }
+    }
+}
+
+// The morph's original modelCalc, past the rule.
+void wholeCalc(mDoExt_McaMorfSO* morf) {
+    const bool outer = l_jointInRule;
+    l_jointInRule = true;
+    morf->modelCalc();
+    l_jointInRule = outer;
+}
+
+void dropRecord(JointRecord& r) {
+    for (; r.chunks != 0; r.chunks--) {
+        const unsigned chunk = r.chunk[r.chunks - 1];
+        l_jointChunksUsed[chunk / 32] &= ~(1u << chunk % 32);
+    }
+    r.model = NULL;
+}
+
+int cullFields(s16 prof, void* actor, NativeJointSpan* o_spans);
+
+// A record's fields between the actor and `bytes`, one after another; their size.
+unsigned moveFields(const NativeJointSpan* spans, int count, u8* bytes, bool toActor) {
+    unsigned size = 0;
+    for (int i = 0; i < count; i++) {
+        if (toActor) std::memcpy(spans[i].at, bytes + size, spans[i].size);
+        else std::memcpy(bytes + size, spans[i].at, spans[i].size);
+        size += spans[i].size;
+    }
+    return size;
+}
+
+// The fields a new record's callbacks read, kept; false when the store has no room for them.
+bool keepFields(JointRecord& r, const NativeJointSpan* spans, int count) {
+    unsigned size = 0;
+    for (int i = 0; i < count; i++) size += spans[i].size;
+    u8 bytes[kJointFieldChunks * kJointChunk];
+    if (size > sizeof(bytes)) return false;
+    moveFields(spans, count, bytes, false);
+    for (unsigned at = 0; at < size; at += kJointChunk) {
+        unsigned word = 0;
+        while (word < kJointChunks / 32 && l_jointChunksUsed[word] == ~0u) word++;
+        if (word == kJointChunks / 32) {
+            dropRecord(r);
+            return false;
+        }
+        const unsigned bit = __builtin_ctz(~l_jointChunksUsed[word]);
+        l_jointChunksUsed[word] |= 1u << bit;
+        r.chunk[r.chunks++] = u8(word * 32 + bit);
+        std::memcpy(l_jointChunks[word * 32 + bit], bytes + at, kJointChunk);
+    }
+    return true;
+}
+
+// Whether a record is of culljoints, for its own counts (Midna's are in the jointmask line alone).
+bool ofCullJoints(const JointRecord& r) {
+    return r.cull && r.prof != fpcNm_MIDNA_e;
+}
+
+// The whole calc of a recorded partial tick: its animation, frame, base matrix,
+// scale and joint callback inputs; the joints the partial calc made keep what
+// they hold now (the game may have written them), the others get the recorded
+// tick's values.
+void catchUp(J3DModel* model, JointRecord& r) {
+    model->mNativeJointState = 0;
+    model->mNativeJointIndex = 0;
+    J3DModelData* data = model->getModelData();
+    const u16 joints = data->getJointNum();
+    Mtx kept[64];
+    u8 flagsKept[64];
+    J3DMtxBuffer* buffer = model->getMtxBuffer();
+    for (u16 j = 0; j < joints; j++) {
+        if ((r.visit >> j) & 1) {
+            MTXCopy(buffer->getAnmMtx(j), kept[j]);
+            flagsKept[j] = buffer->getScaleFlag(j);
+        }
+    }
+    Mtx baseNow;
+    MTXCopy(model->getBaseTRMtx(), baseNow);
+    const Vec scaleNow = *model->getBaseScale();
+    const f32 anmFrameNow = r.anm->getFrame();
+    J3DAnmTransform* const morfAnm = r.morf->getAnm();
+    const f32 morfAnmFrameNow = morfAnm != NULL ? morfAnm->getFrame() : 0.0f;
+    // The joint callbacks' scratch, which whoever reads the joint may be using.
+    Mtx stackNow, scratchNow;
+    MTXCopy(mDoMtx_stack_c::get(), stackNow);
+    MTXCopy(*calc_mtx, scratchNow);
+    model->setBaseTRMtx(r.base);
+    model->setBaseScale(r.scale);
+    NativeJointSpan spans[kNativeJointSpans];
+    u8 fieldsNow[kJointFieldChunks * kJointChunk];
+    int fields = 0;
+    if (r.chunks != 0) {
+        fields = r.fields != NULL ? r.fields(r.actor, spans) : cullFields(r.prof, r.actor, spans);
+        moveFields(spans, fields, fieldsNow, false);
+        u8 bytes[kJointFieldChunks * kJointChunk];
+        for (unsigned i = 0; i < r.chunks; i++) std::memcpy(bytes + i * kJointChunk, l_jointChunks[r.chunk[i]], kJointChunk);
+        moveFields(spans, fields, bytes, true);
+    }
+    // Skin matrices: made by that calc from the joints as it left them, or by
+    // viewCalc from the final joints when the recorded tick deferred them (rule
+    // "skin"), whatever this tick does.
+    const bool deferNow = J3DModel::sNativeDeferEnvelope;
+    J3DModel::sNativeDeferEnvelope = r.deferEnvelope;
+    const bool outer = l_jointInRule;
+    l_jointInRule = true;
+    r.morf->nativeCalcAs(r.anm, r.frame);
+    l_jointInRule = outer;
+    J3DModel::sNativeDeferEnvelope = deferNow;
+    moveFields(spans, fields, fieldsNow, true);
+    MTXCopy(stackNow, mDoMtx_stack_c::get());
+    MTXCopy(scratchNow, *calc_mtx);
+    model->setBaseTRMtx(baseNow);
+    model->setBaseScale(scaleNow);
+    r.anm->setFrame(anmFrameNow);
+    if (morfAnm != NULL) morfAnm->setFrame(morfAnmFrameNow);
+    for (u16 j = 0; j < joints; j++) {
+        if ((r.visit >> j) & 1) {
+            MTXCopy(kept[j], buffer->getAnmMtx(j));
+            buffer->setScaleFlag(j, flagsKept[j]);
+        }
+    }
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    l_cullBlock.owed += ofCullJoints(r);
+#endif
+    dropRecord(r);
+}
+
+JointRecord* recordOf(J3DModel* model) {
+    const unsigned index = model->mNativeJointIndex;
+    if (index == 0 || index > kJointRecords) return NULL;
+    JointRecord& r = l_jointRecords[index - 1];
+    return r.model == model ? &r : NULL;
+}
+
+// Verify: the whole calc a catch-up would make, against the matrices the
+// original's calc left. Made at the model's next calc or draw, the last moment
+// the rule could owe it, so what the game wrote after the calc shows.
+void checkCatchUp(J3DModel* model, JointRecord& r) {
+    JointSlot& slot = l_jointSlots[r.slot];
+    if (slot.data != model->getModelData() || slot.banned) {
+        dropRecord(r);
+        return;
+    }
+    const int slotIndex = r.slot;
+    const unsigned long long visit = r.visit;
+    J3DMtxBuffer* const buffer = model->getMtxBuffer();
+    mDoExt_McaMorfSO* const morf = r.morf;
+    J3DTransformInfo* const info = morf->getOldTransInfo();
+    Quaternion* const quat = morf->getOldQuaternion();
+    const u16 joints = model->getModelData()->getJointNum();
+    Mtx all[64];
+    J3DTransformInfo infoKept[64];
+    Quaternion quatKept[64];
+    for (u16 j = 0; j < joints; j++) MTXCopy(buffer->getAnmMtx(j), all[j]);
+    if (info != NULL && quat != NULL) {
+        std::memcpy(infoKept, info, joints * sizeof(J3DTransformInfo));
+        std::memcpy(quatKept, quat, joints * sizeof(Quaternion));
+    }
+    // Joints the game would not have written yet: start from stale matrices so
+    // a catch-up that does not make them shows.
+    for (u16 j = 0; j < joints; j++) {
+        if (!((visit >> j) & 1)) std::memset(buffer->getAnmMtx(j), 0, sizeof(Mtx));
+    }
+    const bool pose = info != NULL && quat != NULL && morf->nativeHasCallbacks();  // (settle: it is that calc's)
+    if (pose) {
+        std::memset(static_cast<void*>(info), 0, joints * sizeof(J3DTransformInfo));
+        std::memset(static_cast<void*>(quat), 0, joints * sizeof(Quaternion));
+    }
+    const u8 envelopeBefore = model->mNativeEnvelopePending;
+    catchUp(model, r);
+    model->mNativeEnvelopePending = envelopeBefore;
+    bool same = true;
+    if (pose) {
+        morf->getOldQuaternion();
+        same = std::memcmp(info, infoKept, joints * sizeof(J3DTransformInfo)) == 0 &&
+               std::memcmp(quat, quatKept, joints * sizeof(Quaternion)) == 0;
+    }
+    if (info != NULL && quat != NULL) {
+        std::memcpy(info, infoKept, joints * sizeof(J3DTransformInfo));
+        std::memcpy(quat, quatKept, joints * sizeof(Quaternion));
+    }
+    dNativeLogic::census.jmCatchChecks++;
+    for (u16 j = 0; j < joints; j++) {
+        if (std::memcmp(all[j], buffer->getAnmMtx(j), sizeof(Mtx)) != 0) same = false;
+        MTXCopy(all[j], buffer->getAnmMtx(j));
+    }
+    if (!same) {
+        dNativeLogic::census.jmCatchMismatches++;
+        slot.mismatches++;
+        banSlot(slotIndex, 4);
+    }
+}
+
+// The end of a watch (states 1, 3 and 4).
+void endWatch(J3DModel* model) {
+    if (model->mNativeJointState == 4) {
+        if (JointRecord* r = recordOf(model)) checkCatchUp(model, *r);
+    }
+    model->mNativeJointState = 0;
+    model->mNativeJointIndex = 0;
+}
+
+// A pending partial calc is settled before the model's next calc: a blend that
+// starts reads the pose the last calc kept, which the partial calc did not
+// keep for the joints it left out.
+void settle(J3DModel* model) {
+    if (model->mNativeJointState == 2) {
+        JointRecord* r = recordOf(model);
+        if (r == NULL) {
+            dNativeLogic::census.jmLost++;
+        } else {
+            if (r->morf->getMorfRatio() < 1.0f) {
+                dNativeLogic::census.jmPoseKept++;
+                if (r->morf->nativeHasCallbacks()) {
+                    catchUp(model, *r);  // Midna's joints are of two animations, her hair scaled
+                } else {
+                    r->morf->nativeKeepPose(r->anm, r->frame, allJoints(model->getModelData()) & ~r->visit);
+                }
+            }
+            dropRecord(*r);
+        }
+    }
+    endWatch(model);
+}
+
+JointRecord* newRecord() {
+    // A record still pending after 64 ticks belongs to a model that was not
+    // calculated or drawn again (E_TT far away). It is given up when the
+    // process that made the calc is gone, and its model with it. While that
+    // process lives the model may come into view without another calc: the whole
+    // calc is made first when the model and morph are surely the actor's own
+    // (the model its culling box follows), else the record is kept.
+    for (unsigned n = 0; n < kJointRecords; n++) {
+        const unsigned i = (l_jointRecordNext + n) % kJointRecords;
+        JointRecord& r = l_jointRecords[i];
+        if (r.model != NULL) {
+            if (jointTick() - r.tick <= 64) continue;
+            if (base_process_class* owner = fpcM_SearchByID(r.owner)) {
+                if (!fopAcM_IsActor(owner) || r.morf->getModel() != r.model ||
+                    fopAcM_GetMtx((fopAc_ac_c*)owner) != r.model->getBaseTRMtx() ||
+                    r.model->mNativeJointState != 2 || recordOf(r.model) != &r)
+                {
+                    r.tick = jointTick();  // asked again 64 ticks later
+                    continue;
+                }
+                catchUp(r.model, r);
+                dNativeLogic::census.cjOld++;
+            }
+            dropRecord(r);
+        }
+        l_jointRecordNext = (i + 1) % kJointRecords;
+        return &r;
+    }
+    return NULL;
+}
+
+// culljoints (include/d/d_native_logic.h): the profiles reviewed for it, and the fields of the
+// actor their joint callbacks read; -1 for any other profile, 0 for one without a callback.
+// - Every read of a joint matrix outside the calc goes through getAnmMtx (it
+//   is learned or caught up). Their emitters copy the matrix they are given
+//   (setGlobalSRTMatrix, setGlobalRTMatrix); nothing keeps its address.
+// - The joint callbacks (nodeCallBack, ctrlJoint) only rotate their own joint
+//   by these fields (the debug registers are the constant 0), and write that
+//   joint's matrix and J3DSys::mCurrentMtx; their scratch (mDoMtx_stack_c,
+//   calc_mtx) is written again before any read after the calc, but by E_BU
+//   (jointsAlways). So a joint left out loses nothing but its own matrix.
+int cullFields(s16 prof, void* actor, NativeJointSpan* o_spans) {
+    int count = 0;
+    const auto take = [&](auto& first, auto& last) { o_spans[count++] = nativeJointSpan(first, last); };
+    switch (prof) {
+    case fpcNm_E_BA_e:
+    case fpcNm_E_DB_e:
+    case fpcNm_E_DK_e:
+    case fpcNm_E_GE_e:
+    case fpcNm_E_GM_e:
+    case fpcNm_E_GS_e:
+    case fpcNm_E_HB_e:
+    case fpcNm_E_MM_e:
+    case fpcNm_E_MS_e:
+    case fpcNm_E_OT_e:
+    case fpcNm_E_RB_e:
+    case fpcNm_E_S1_e:
+    case fpcNm_E_SM_e:
+    case fpcNm_E_WS_e:
+        return 0;
+    case fpcNm_B_GG_e: {
+        daB_GG_c* a = (daB_GG_c*)actor;
+        take(a->field_0x6be, a->mArmL2Rot);
+        return count;
+    }
+    case fpcNm_E_BS_e: {
+        e_bs_class* a = (e_bs_class*)actor;
+        take(a->field_0x6aa, a->field_0x6b2);
+        return count;
+    }
+    case fpcNm_E_BU_e: {
+        e_bu_class* a = (e_bu_class*)actor;
+        take(a->jaw_rot, a->jaw_rot);
+        return count;
+    }
+    case fpcNm_E_CR_e: {
+        e_cr_class* a = (e_cr_class*)actor;
+        take(a->head_rot, a->head_rot);
+        return count;
+    }
+    case fpcNm_E_DD_e: {
+        e_dd_class* a = (e_dd_class*)actor;
+        take(a->field_0x6b8, a->field_0x6bc);
+        return count;
+    }
+    case fpcNm_E_DN_e: {
+        e_dn_class* a = (e_dn_class*)actor;
+        take(a->field_0x6f6, a->field_0x6fa);
+        take(a->field_0x762, a->field_0x830);
+        return count;
+    }
+    case fpcNm_E_GI_e: {
+        daE_GI_c* a = (daE_GI_c*)actor;
+        take(a->field_0x67e, a->field_0x67e);
+        return count;
+    }
+    case fpcNm_E_HM_e: {
+        daE_HM_c* a = (daE_HM_c*)actor;
+        take(a->field_0x5c0, a->field_0x5d2);
+        return count;
+    }
+    case fpcNm_E_KK_e: {
+        daE_KK_c* a = (daE_KK_c*)actor;
+        take(a->field_0x758, a->field_0x758);
+        return count;
+    }
+    case fpcNm_E_KR_e: {
+        e_kr_class* a = (e_kr_class*)actor;
+        take(a->field_0xe7c, a->field_0xebc);
+        return count;
+    }
+    case fpcNm_E_MF_e: {
+        // (Its tail joints index field_0x742 past its end, into the fields up to field_0x806.)
+        e_mf_class* a = (e_mf_class*)actor;
+        take(a->field_0x6d6, a->field_0x6da);
+        take(a->field_0x742, a->field_0x812);
+        return count;
+    }
+    case fpcNm_E_OC_e: {
+        daE_OC_c* a = (daE_OC_c*)actor;
+        take(a->field_0x6d0, a->field_0x6d2);
+        return count;
+    }
+    case fpcNm_E_PH_e: {
+        daE_PH_c* a = (daE_PH_c*)actor;
+        take(a->mHeadRotX, a->mHeadRotY);
+        return count;
+    }
+    case fpcNm_E_RD_e: {
+        // (Without this rule d_a_e_rd.cpp has its own for the ordinary ones, `rdjoints`.)
+        e_rd_class* a = (e_rd_class*)actor;
+        take(a->aim_type, a->head_angle_y);
+        take(a->field_0xa32, a->field_0xa32);
+        take(a->field_0xabc, a->field_0xade);
+        return count;
+    }
+    case fpcNm_E_SF_e: {
+        e_sf_class* a = (e_sf_class*)actor;
+        take(a->mHeadAngleY, a->mHeadBobAngleY);
+        return count;
+    }
+    case fpcNm_E_SH_e: {
+        e_sh_class* a = (e_sh_class*)actor;
+        take(a->field_0x6ac, a->field_0x6ae);
+        return count;
+    }
+    case fpcNm_E_ST_e: {
+        e_st_class* a = (e_st_class*)actor;
+        take(a->mStFeet, a->mStFeet);
+        return count;
+    }
+    case fpcNm_E_TT_e: {
+        daE_TT_c* a = (daE_TT_c*)actor;
+        take(a->mFootJoints, a->mFootJoints);
+        return count;
+    }
+    case fpcNm_E_WB_e: {
+        e_wb_class* a = (e_wb_class*)actor;
+        take(a->field_0x688, a->field_0x688);
+        take(a->field_0x6d8, a->field_0x6de);
+        take(a->body_angle, a->leader);
+        return count;
+    }
+    case fpcNm_E_WW_e: {
+        daE_WW_c* a = (daE_WW_c*)actor;
+        take(a->field_0x67c, a->field_0x67e);
+        return count;
+    }
+    case fpcNm_E_YR_e: {
+        e_yr_class* a = (e_yr_class*)actor;
+        take(a->field_0xe84, a->field_0xec4);
+        return count;
+    }
+    default:
+        return -1;
+    }
+}
+// Joints made whoever reads them: E_BU's execute goes on with the calc_mtx its jaw's callback leaves,
+// and the callback of Midna's right hand (19) puts back the animation her waist and legs (20 on) move by.
+unsigned long long jointsAlways(const JointSlot& slot) {
+    return 1ull | (slot.prof == fpcNm_E_BU_e ? 1ull << 17 : 0) |
+           (slot.prof == fpcNm_MIDNA_e && slot.read >> 20 != 0 ? 1ull << 19 : 0);
+}
+
+// The joints of the slot's calcs from now on: those read, their parents and the root.
+void setVisit(JointSlot& slot) {
+    J3DJoint* root = slot.data->getJointTree().getRootNode();
+    const unsigned long long all = allJoints(slot.data);
+    slot.visit = root != NULL ? root->nativeRequiredJoints(slot.read | jointsAlways(slot)) : all;
+    slot.ready = true;
+    // Fewer than a quarter of the joints left out: not worth it.
+    slot.noGain = popCount(all & ~slot.visit) * 4 < int(slot.jointNum);
+}
+
+// The record of a calc made now with the joints of `visit`; false (nothing
+// kept) when the fields its callbacks read find no room.
+bool fillRecord(JointRecord& r, mDoExt_McaMorfSO* morf, unsigned long long visit, int slot, bool cull,
+                NativeJointFields named, const NativeJointSpan* spans, int fields)
+{
+    J3DModel* model = morf->getModel();
+    if (!keepFields(r, spans, l_jointSlots[slot].callbacks ? fields : 0)) return false;
+    r.model = model;
+    r.morf = morf;
+    r.anm = morf->getAnm();
+    r.frame = morf->nativeFrame();
+    r.scale = *model->getBaseScale();
+    MTXCopy(model->getBaseTRMtx(), r.base);
+    r.visit = visit;
+    r.tick = jointTick();
+    r.slot = u8(slot);
+    r.deferEnvelope = J3DModel::sNativeDeferEnvelope;
+    r.cull = cull;
+    r.prof = l_jointSlots[slot].prof;
+    r.fields = named;
+    r.actor = dNativeLogic::g_execProcess;
+    r.owner = fpcM_GetID(dNativeLogic::g_execProcess);
+    return true;
+}
+}  // namespace
+
+bool mDoExt_McaMorfSO::nativeJointRule() {
+    J3DModel* model = mpModel;
+    if (l_jointInRule) {
+        return false;
+    }
+    if (model->mNativeJointState != 0) {
+        settle(model);
+    }
+    if (dNativeLogic::g_execProcess == NULL) {
+        return false;
+    }
+    const s16 prof = ((base_process_class*)dNativeLogic::g_execProcess)->profname;
+    // culljoints: the executing actor's own model, reviewed. On a drawing tick
+    // its joints are left out while the last picture did not show it; on any
+    // other tick this is what lets jointmask take a model with callbacks.
+    fopAc_ac_c* const actor = (fopAc_ac_c*)dNativeLogic::g_execProcess;
+    // Midna names her fields only while nothing shows her (d_a_midna.cpp).
+    const bool midna = prof == fpcNm_MIDNA_e;
+    const unsigned cullMode = midna ? dNativeLogic::config().hiddenMidna : dNativeLogic::config().cullJoints;
+    const NativeJointFields named = l_jointFields;
+    NativeJointSpan spans[kNativeJointSpans];
+    int fields = -1;
+    if (cullMode != dNativeLogic::Off) {
+        fields = named != NULL ? named(actor, spans) : cullFields(prof, actor, spans);
+        if (fields >= 0 && fopAcM_GetMtx(actor) != model->getBaseTRMtx()) {
+            fields = -1;
+        }
+    }
+    const bool cull = !J3DModel::sNativeTickNoDraw;
+    if (cull && (fields < 0 || !(midna || fopAcM_CheckCondition(actor, fopAcCnd_NODRAW_e)))) {
+        return false;
+    }
+    unsigned mode = cull ? cullMode : dNativeLogic::config().jointMask;
+    if (mode == dNativeLogic::Off) {
+        return false;
+    }
+    if (fields > 0) {
+        mode = cullMode;
+    }
+    dNativeLogic::Census& census = dNativeLogic::census;
+    const bool unseen = cull && !midna;  // (culljoints' own counts)
+    census.jmAsked++;
+    census.cjAsked += unseen;
+    if ((prof == fpcNm_E_RD_e && fields < 0 && dNativeLogic::config().rdJoints != dNativeLogic::Off) ||
+        (midna && fields < 0) || prof == fpcNm_ALINK_e)
+    {
+        census.jmOff++;
+        return false;
+    }
+    if (mpAnm == NULL || mCurMorf < 1.0f || (nativeHasCallbacks() && named == NULL)) {
+        census.jmBlend++;
+        return false;
+    }
+    J3DModelData* data = model->getModelData();
+    if (model->mDeformData || model->mSkinDeform || model->mVtxColorCalc || model->mUnkCalc1 || model->mUnkCalc2 ||
+        model->mCalcCallBack != NULL || model->checkFlag(J3DMdlFlag_SkinPosCpu | J3DMdlFlag_SkinNrmCpu))
+    {
+        census.jmShape++;
+        return false;
+    }
+    int slotIndex = -1;
+    JointSlot* slot = data->getJointNum() <= 64 ? jointSlot(data, prof, &slotIndex) : NULL;
+    if (slot == NULL) {
+        census.jmSize++;
+        return false;
+    }
+    if (dComIfGp_event_runCheck()) {
+        census.jmEvent++;
+        return false;
+    }
+    if (slot->banned || slot->noGain || (slot->callbacks && fields <= 0)) {
+        census.jmBanned++;
+        return false;
+    }
+    if (slot->learned < kJointLearn) {
+        // Learning: the whole calc, then its reads are recorded.
+        wholeCalc(this);
+        slot->learned++;
+        model->mNativeJointState = cull ? 3 : 1;
+        model->mNativeJointIndex = u8(slotIndex + 1);
+        census.jmLearn++;
+        census.cjLearn += unseen;
+        return true;
+    }
+    if (!slot->ready) {
+        setVisit(*slot);
+        if (slot->noGain) {
+            census.jmBanned++;
+            return false;
+        }
+    }
+    const unsigned long long visit = slot->visit;
+    const bool verify = mode == dNativeLogic::Verify || slot->verified < kJointWarm ||
+                        (slot->served + slot->verified) % kJointSample == 0;
+    JointRecord* record = newRecord();
+    if (record != NULL && !fillRecord(*record, this, visit, slotIndex, cull, named, spans, fields)) {
+        record = NULL;
+    }
+    if (!verify && record == NULL) {
+        census.jmSize++;
+        wholeCalc(this);
+        return true;
+    }
+    if (verify) {
+        // The partial calc, then the original's whole calc, which stays:
+        // the joints made must be the same bit for bit, and the pose a blend
+        // start would keep; the whole calc a catch-up would make from the
+        // record is compared later (checkCatchUp).
+        slot->verified++;
+        census.jmVerify++;
+        census.cjVerify += unseen;
+        const u16 joints = data->getJointNum();
+        Mtx made[64];
+        if (!nativeModelCalcPartial(visit)) {
+            if (record != NULL) dropRecord(*record);
+            wholeCalc(this);
+            return true;
+        }
+        for (u16 j = 0; j < joints; j++) {
+            if ((visit >> j) & 1) MTXCopy(model->getMtxBuffer()->getAnmMtx(j), made[j]);
+        }
+        wholeCalc(this);
+        census.jmChecks++;
+        slot->checks++;
+        bool same = true;
+        for (u16 j = 0; j < joints; j++) {
+            if (((visit >> j) & 1) && std::memcmp(made[j], model->getMtxBuffer()->getAnmMtx(j), sizeof(Mtx)) != 0) {
+                same = false;
+            }
+        }
+        if (!same) {
+            census.jmMismatches++;
+            slot->mismatches++;
+            banSlot(slotIndex, 1);
+        }
+        // The pose kept for the joints left out (checkCatchUp looks at Midna's).
+        if (mpTransformInfo != NULL && getOldQuaternion() != NULL && !nativeHasCallbacks()) {
+            J3DTransformInfo infoNow[64];
+            Quaternion quatNow[64];
+            std::memcpy(infoNow, mpTransformInfo, joints * sizeof(J3DTransformInfo));
+            std::memcpy(quatNow, mpQuat, joints * sizeof(Quaternion));
+            nativeKeepPose(mpAnm, mFrameCtrl.getFrame(), allJoints(data) & ~visit);
+            mpAnm->setFrame(mFrameCtrl.getFrame());
+            if (std::memcmp(infoNow, mpTransformInfo, joints * sizeof(J3DTransformInfo)) != 0 ||
+                std::memcmp(quatNow, mpQuat, joints * sizeof(Quaternion)) != 0)
+            {
+                census.jmMismatches++;
+                slot->mismatches++;
+                banSlot(slotIndex, 5);
+            }
+            std::memcpy(mpTransformInfo, infoNow, joints * sizeof(J3DTransformInfo));
+            std::memcpy(mpQuat, quatNow, joints * sizeof(Quaternion));
+        }
+        // Reads after this calc of a joint the partial calc leaves out.
+        model->mNativeJointState = record != NULL ? 4 : cull ? 3 : 1;
+        model->mNativeJointIndex = u8((record != NULL ? record - l_jointRecords : slotIndex) + 1);
+        return true;
+    }
+    if (!nativeModelCalcPartial(visit)) {
+        dropRecord(*record);
+        wholeCalc(this);
+        return true;
+    }
+    slot->served++;
+    census.jmServed++;
+    census.cjServed += unseen;
+    const int made = popCount(visit & allJoints(data));
+    census.jmJointsMade += made;
+    census.jmJointsLeft += data->getJointNum() - made;
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    l_cullBlock.calcs += unseen;
+    l_cullBlock.left += unseen ? data->getJointNum() - made : 0;
+#endif
+    model->mNativeJointState = 2;
+    model->mNativeJointIndex = u8(record - l_jointRecords + 1);
+    return true;
+}
+
+void mDoExt_McaMorfSO::nativeModelCalc(NativeJointFields fields) {
+    l_jointFields = fields;
+    modelCalc();
+    l_jointFields = NULL;
+}
+
+// A joint read after a calc of the slot: its next partial calcs make it too. True: they did not.
+static bool learnRead(J3DModel* model, JointSlot& slot, unsigned long long bit) {
+    if (slot.data != model->getModelData()) return false;
+    slot.read |= bit;
+    if (!slot.ready || (slot.visit & bit)) return false;
+    setVisit(slot);
+    return true;
+}
+
+// J3DModel::getAnmMtx / setAnmMtx of a watched or pending model.
+void dNativeJoints_Access(J3DModel* model, int joint, bool write) {
+    const unsigned long long bit = joint >= 0 && joint < 64 ? 1ull << joint : ~0ull;
+    (void)write;
+    if (model->mNativeJointState != 0 && model->mNativeJointState != 2) {
+        JointRecord* const checked = model->mNativeJointState == 4 ? recordOf(model) : NULL;
+        const bool cull = model->mNativeJointState == 3 || (checked != NULL && checked->cull);
+        if ((cull && dNativeLogic::g_execProcess == NULL) || (model->mNativeJointState == 4 && checked == NULL)) {
+            // culljoints: the watch after a learning or verify calc ends at the
+            // draw phase (a draw's reads are not learned, as at its hooks).
+            endWatch(model);
+            return;
+        }
+        const unsigned index = checked != NULL ? checked->slot + 1u : model->mNativeJointIndex;
+        if (index == 0 || index > kJointSlots) return;
+        dNativeLogic::census.jmReadMismatches += learnRead(model, l_jointSlots[index - 1], bit);
+        // The rule would have made the whole calc now: what the game writes there from here on stays.
+        if (checked != NULL) checked->visit |= bit;
+        return;
+    }
+    if (model->mNativeJointState == 2) {
+        JointRecord* r = recordOf(model);
+        if (r == NULL) {
+            dNativeLogic::census.jmLost++;
+            model->mNativeJointState = 0;
+            model->mNativeJointIndex = 0;
+            return;
+        }
+        if (!(r->visit & bit)) {
+            if (r->cull && dNativeLogic::g_execProcess == NULL) {
+                // culljoints: a read in the draw phase (the level-of-detail
+                // choice reads joints before the entry) is a draw of the
+                // model, as for jointmask's draw hooks: the whole calc first,
+                // and no ban (draw reads are not learned).
+                dNativeLogic::census.cjCatchDraw += ofCullJoints(*r);
+                dNativeLogic::census.jmCatchDraw++;
+                catchUp(model, *r);
+                return;
+            }
+            // A joint the partial calc left out: the whole calc first.
+            dNativeLogic::census.jmLateRead++;
+            dNativeLogic::census.cjCatchRead += ofCullJoints(*r);
+            learnRead(model, l_jointSlots[r->slot], bit);
+            catchUp(model, *r);
+        }
+    }
+}
+
+void dNativeJoints_BeforeCalc(J3DModel* model) {
+    settle(model);
+}
+
+#if defined(DUSK_GAME_DIAGNOSTICS)
+void dNativeJoints_takeBlock(unsigned& calcs, unsigned& left, unsigned& owed) {
+    calcs = l_cullBlock.calcs;
+    left = l_cullBlock.left;
+    owed = l_cullBlock.owed;
+    l_cullBlock = {};
+}
+#endif
+
+// A partial calc the rule does not make itself (E_BA on an undrawn tick): the
+// joints it makes are newer than a pending calc, which still owes the others;
+// the skin matrices wait for the draw (nativeCalcPartial).
+void dNativeJoints_BeforePartial(J3DModel* model, unsigned long long visit) {
+    if (model->mNativeJointState == 2) {
+        if (JointRecord* r = recordOf(model)) {
+            r->visit |= visit;
+            r->deferEnvelope = true;
+            return;
+        }
+        dNativeLogic::census.jmLost++;
+    }
+    endWatch(model);
+}
+
+// A draw (calcMaterial, entry, viewCalc) of a model whose last calc was
+// partial gets the whole calc of that tick; reads in the draw are not learned.
+void dNativeJoints_BeforeDraw(J3DModel* model) {
+    if (model->mNativeJointState == 2) {
+        JointRecord* r = recordOf(model);
+        if (r != NULL) {
+            dNativeLogic::census.cjCatchDraw += ofCullJoints(*r);
+            catchUp(model, *r);
+            dNativeLogic::census.jmCatchDraw++;
+            return;
+        }
+        dNativeLogic::census.jmLost++;
+    }
+    endWatch(model);
+}
+
+// The animation the model's last calc read is about to be overwritten in its buffer (Midna's animation
+// heaps): what that calc still owes, or a verify calc still compares, is made from it first.
+void dNativeJoints_BeforeLoad(J3DModel* model) {
+    if (model->mNativeJointState == 2 || model->mNativeJointState == 4) {
+        dNativeJoints_BeforeDraw(model);
+    }
+}
+
+// Census: the slots, banned ones first.
+void dNativeJoints_Report() {
+    char line[480];
+    int at = std::snprintf(line, sizeof(line),
+                           "Native logic jointmask slots (table restarts %u; profile:joints made/all served verified checks/mismatches flags):",
+                           l_jointSlotResets);
+    for (int i = 0; i < kJointSlots && at < int(sizeof(line)) - 48; i++) {
+        const JointSlot& e = l_jointSlots[i];
+        if (e.data == NULL || (e.served == 0 && e.verified == 0 && !e.banned && !e.callbacks)) continue;
+        at += std::snprintf(line + at, sizeof(line) - at, " %d:%d/%d %u %u %u/%u%s%s", int(e.prof),
+                            popCount(e.visit & (e.jointNum >= 64 ? ~0ull : (1ull << e.jointNum) - 1)), int(e.jointNum), unsigned(e.served),
+                            unsigned(e.verified), unsigned(e.checks), unsigned(e.mismatches),
+                            e.banned ? "B" : (e.callbacks && e.served == 0 && e.verified == 0 ? "c" : ""), e.noGain ? "n" : "");
+        if (e.banReason) at += std::snprintf(line + at, sizeof(line) - at, "%u", unsigned(e.banReason));
+    }
+    dNativeLogic::reportLine(line);
 }
 #endif
 
@@ -2671,7 +4082,7 @@ mDoExt_McaMorf2::~mDoExt_McaMorf2() {
         J3DTransformInfo* sp2C = &sp30->getTransformInfo();
 
         *var_r29 = *sp2C;
-        JMAEulerToQuat(var_r29->mRotation.x, var_r29->mRotation.y, var_r29->mRotation.z, var_r26);
+        keepQuat(var_r29, var_r26);
 
         var_r29++;
         var_r26++;
@@ -2737,8 +4148,7 @@ void mDoExt_McaMorf2::calc() {
                 mpCallback1->execute(jnt_no, var_r30);
             }
 
-            JMAEulerToQuat(var_r30->mRotation.x, var_r30->mRotation.y, var_r30->mRotation.z,
-                           var_r27);
+            keepQuat(var_r30, var_r27);
             J3DMtxCalcCalcTransformMaya::calcTransform(*var_r30);
         } else if (mCurMorf >= 1.0f || mpTransformInfo == NULL || mpQuat == NULL) {
             mpAnm->getTransform(jnt_no, &spF0[0]);
@@ -2747,10 +4157,9 @@ void mDoExt_McaMorf2::calc() {
                     mpCallback1->execute(jnt_no, &spF0[0]);
                 }
 
-                JMAEulerToQuat(spF0[0].mRotation.x, spF0[0].mRotation.y, spF0[0].mRotation.z,
-                               var_r27);
                 J3DMtxCalcCalcTransformMaya::calcTransform(spF0[0]);
                 *var_r30 = spF0[0];
+                keepQuat(var_r30, var_r27);
             } else {
                 field_0x40->getTransform(jnt_no, &spF0[1]);
 
@@ -2776,6 +4185,9 @@ void mDoExt_McaMorf2::calc() {
 
                 var_f29 = sp18[1] / (sp18[0] + sp18[1]);
                 JMAQuatLerp(&sp60[0], &sp60[1], var_f29, var_r27);
+#if defined(DUSK_TARGET_3DS)
+                quatMark(var_r30) = QuatMade;
+#endif
 
                 mDoMtx_quat(spC0, var_r27);
                 mDoExt_setJ3DData(spC0, var_r30, jnt_no);
@@ -2790,7 +4202,7 @@ void mDoExt_McaMorf2::calc() {
             }
 
             JMAEulerToQuat(sp80.mRotation.x, sp80.mRotation.y, sp80.mRotation.z, &sp20);
-            JMAQuatLerp(var_r27, &sp20, var_f31, var_r27);
+            blendQuat(var_r30, &sp20, var_f31, var_r27);
             mDoMtx_quat(spC0, var_r27);
 
             var_r30->mTranslate.x = var_r30->mTranslate.x * var_f30
@@ -2836,7 +4248,7 @@ void mDoExt_McaMorf2::calc() {
 
             var_f31 = (mCurMorf - mPrevMorf) / (1.0f - mPrevMorf);
             var_f30 = 1.0f - var_f31;
-            JMAQuatLerp(var_r27, &sp20, var_f31, var_r27);
+            blendQuat(var_r30, &sp20, var_f31, var_r27);
 
             var_r30->mTranslate.x = var_r30->mTranslate.x * var_f30
                                     + sp80.mTranslate.x * var_f31;
@@ -2972,13 +4384,57 @@ void mDoExt_McaMorf2::stopZelAnime() {
 }
 
 void mDoExt_offCupOnAupPacket::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Colour/alpha update switches for the GX passes around invisible models:
+    // native draws state their own pixel operations.
+#else
     GFSetBlendModeEtc(GX_BM_NONE, GX_BL_ZERO, GX_BL_ZERO, GX_LO_CLEAR, 0, 1, 1);
+#endif
 }
 
 void mDoExt_onCupOffAupPacket::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // See mDoExt_offCupOnAupPacket::draw.
+#else
     GFSetBlendModeEtc(GX_BM_NONE, GX_BL_ZERO, GX_BL_ZERO, GX_LO_CLEAR, 1, 0, 1);
+#endif
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// The joint's shapes depth only, so the model's translucent pass shows its
+// front surfaces (Midna's shadow form, d_a_demo00): game::setShapePixel.
+// field_0x16 set: each material's own state (its alpha compare and cull),
+// then GFSetZMode(1, GX_LEQUAL, 1) and no colour or alpha update; last the
+// shape's differed list, whose Z mode, where an actor wrote it, may leave the
+// depth alone (Twilit Bloat as it fades). Clear: l_invisibleMat (alpha compare
+// ALWAYS, GX_CULL_BACK, the same updates).
+void mDoExt_invJntPacket::draw() {
+    J3DModelData* modelData = field_0x10->getModelData();
+    J3DJoint* joint = modelData->getJointNodePointer(field_0x14);
+    j3dSys.setTexture(modelData->getTexture());
+    dusk::pica::game::setShapePixel(field_0x16 ? 1 : 2);
+    for (J3DMaterial* mesh = joint->getMesh(); mesh != NULL; mesh = mesh->getNext()) {
+        if (field_0x16) {
+            J3DShapePacket* shapePkt = field_0x10->getMatPacket(mesh->getIndex())->getShapePacket();
+            for (; shapePkt != NULL; shapePkt = (J3DShapePacket*)shapePkt->getNextPacket()) {
+                const u32 written = shapePkt->getNativePixels();
+                if (written != dusk::pica::ownPixels && !dusk::pica::writtenDepth(written)) continue;
+                if (!shapePkt->getShape()->checkFlag(1) && !J3DNativeDepthWithColour(*shapePkt)) {
+                    J3DNativeShapePacketDraw(*shapePkt);
+                }
+            }
+        } else {
+            J3DShape* shape = mesh->getShape();
+            if (!shape->checkFlag(1)) {
+                J3DNativeShapePacketDraw(*field_0x10->getShapePacket(shape->getIndex()));
+            }
+        }
+    }
+    // The run ends with the override still set: queued records took it.
+    J3DNativeLooseFinish();
+    dusk::pica::game::setShapePixel(0);
+}
+#else
 void mDoExt_invJntPacket::draw() {
     J3DShape::resetVcdVatCache();
 
@@ -2993,8 +4449,8 @@ void mDoExt_invJntPacket::draw() {
             mesh->load();
             J3DMatPacket* sp18 = field_0x10->getMatPacket(mesh->getIndex());
             sp18->callDL();
-            GFSetZMode(1, GX_LEQUAL, 1);
-            GFSetBlendModeEtc(GX_BM_NONE, GX_BL_ZERO, GX_BL_ZERO, GX_LO_CLEAR, 0, 0, 1);
+            DUSK_GX_ONLY(GFSetZMode(1, GX_LEQUAL, 1));
+            DUSK_GX_ONLY(GFSetBlendModeEtc(GX_BM_NONE, GX_BL_ZERO, GX_BL_ZERO, GX_LO_CLEAR, 0, 0, 1));
 
             J3DShapePacket* shapePkt = sp18->getShapePacket();
             JUT_ASSERT(5011, shapePkt != NULL);
@@ -3025,7 +4481,7 @@ void mDoExt_invJntPacket::draw() {
             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
         };
 
-        GXCallDisplayList(l_invisibleMat, 0x80);
+        DUSK_GX_ONLY(GXCallDisplayList(l_invisibleMat, 0x80));
 
         J3DModelData* sp14 = field_0x10->getModelData();
         J3DJoint* sp10 = sp14->getJointNodePointer(field_0x14);
@@ -3043,8 +4499,9 @@ void mDoExt_invJntPacket::draw() {
     }
 
     J3DShape::resetVcdVatCache();
-    GFSetBlendModeEtc(GX_BM_NONE, GX_BL_ZERO, GX_BL_ZERO, GX_LO_CLEAR, 1, 0, 1);
+    DUSK_GX_ONLY(GFSetBlendModeEtc(GX_BM_NONE, GX_BL_ZERO, GX_BL_ZERO, GX_LO_CLEAR, 1, 0, 1));
 }
+#endif
 
 int mDoExt_3Dline_c::init(u16 param_0, int param_1, BOOL param_2) {
     field_0x0 = JKR_NEW_ARRAY(cXyz, param_0);
@@ -3185,6 +4642,9 @@ static int nativeLinesPerStrip(int vertices) {
 #endif
 
 void mDoExt_3DlineMat0_c::setMaterial() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native: mDoExt_3DlineMatSortPacket::draw draws the lines (nativeLines).
+#else
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
@@ -3200,9 +4660,16 @@ void mDoExt_3DlineMat0_c::setMaterial() {
     GXCallDisplayList(l_matDL, 0x80);
     GXLoadPosMtxImm(j3dSys.getViewMtx(), GX_PNMTX0);
     GXLoadNrmMtxImm(cMtx_getIdentity(), GX_PNMTX0);
+#endif
 }
 
 void mDoExt_3DlineMat0_c::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native lines are drawn only by mDoExt_3DlineMatSortPacket::draw
+    // (nativePicaDraw after nativeLines::begin); a draw outside it flips the
+    // double buffer as the original does.
+    field_0x16 ^= (u8)1;
+#else
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
@@ -3256,10 +4723,61 @@ void mDoExt_3DlineMat0_c::draw() {
     {
         field_0x16 ^= (u8)1;
     }
+#endif
 }
+
+#if defined(DUSK_PICA_GAME_DRAW)
+// logic.txt lines (I-LOGIC-39). The strips of a material and the light of their vertices are made by the
+// thread that draws (native/lines.hpp): update() notes the eye and the width's scale, and the packet's draw
+// sends the points as they are then. Nothing moves a point in between: its actor writes it while it executes,
+// or in its draw before update(), and the painter follows the draw phase at once (f_pc_manager.cpp). Verify
+// makes the strips as well, and flush() compares each corner it sends with what the points give.
+namespace nativeLines {
+enum Form : u8 { Strips, Points, Both };
+#if defined(DUSK_GAME_DIAGNOSTICS)
+// A/B logic:lines: what the updates and the packet's draw take of the game thread, either way (DLLINES).
+bool timed = false;
+unsigned long long ticks = 0;
+unsigned sentMaterials = 0, sentPoints = 0;
+struct Clock {
+    const unsigned long long start = timed ? dNativeLogic::hotClock() : 0;
+    ~Clock() {
+        if (timed) ticks += dNativeLogic::hotClock() - start;
+    }
+};
+#else
+struct Clock {
+    ~Clock() {}
+};
+#endif
+}  // namespace nativeLines
+
+bool mDoExt_3DlineMat_c::nativeNote(int lines, int points, f32 scale) {
+    const int mode = dNativeLogic::config().lines;
+    if (mode == dNativeLogic::Off || !dusk::pica::linestrips::fits(lines, points, mInterpKind == LINE_PER_POINT_WIDTH)) {
+        mNativeForm = nativeLines::Strips;
+        return false;
+    }
+    mNativeForm = mode == dNativeLogic::On ? nativeLines::Points : nativeLines::Both;
+    mNativeEye = dComIfGd_getView()->lookat.eye;
+    mNativeScale = scale;
+    return mode == dNativeLogic::On;
+}
+#define NATIVE_LINES_CLOCK nativeLines::Clock linesClock
+#else
+#define NATIVE_LINES_CLOCK (void)0
+#endif
 
 void mDoExt_3DlineMat0_c::update(int param_0, f32 param_1, GXColor& param_2, u16 param_3,
                                      dKy_tevstr_c* param_4) {
+    NATIVE_LINES_CLOCK;
+#if defined(DUSK_TARGET_3DS)
+    // Rule "fade": the strand narrows with its actor's opacity, as material 1 does (Skulltula
+    // threads, hair, fishing line): it no longer stays whole while the body fades.
+    const float widthScale = dNativeLod::drawOwnerFade / 255.f;
+#else
+    constexpr float widthScale = 1.f;
+#endif
     field_0x8 = param_2;
     field_0xc = param_4;
 
@@ -3275,6 +4793,12 @@ void mDoExt_3DlineMat0_c::update(int param_0, f32 param_1, GXColor& param_2, u16
     mInterpWidth = param_1;
     mInterpTaper = param_3;
     mInterpKind = LINE_UNIFORM_WIDTH;
+#endif
+
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (nativeNote(field_0x10, field_0x14, widthScale)) {
+        return;
+    }
 #endif
 
     view_class* sp_2c = dComIfGd_getView();
@@ -3323,7 +4847,7 @@ void mDoExt_3DlineMat0_c::update(int param_0, f32 param_1, GXColor& param_2, u16
         local_r29->y = -local_r30->y;
         local_r29->z = -local_r30->z;
 
-        sp_120 *= local_f31;
+        sp_120 *= local_f31 * widthScale;
         *local_r26++ = *local_r27 + sp_120;
         *local_r26++ = *local_r27 - sp_120;
         local_r27++;
@@ -3350,7 +4874,7 @@ void mDoExt_3DlineMat0_c::update(int param_0, f32 param_1, GXColor& param_2, u16
             local_r29->y = -local_r30->y;
             local_r29->z = -local_r30->z;
 
-            sp_120 *= local_f31;
+            sp_120 *= local_f31 * widthScale;
             sp_114 += *local_r27 + sp_120;
             sp_108 += *local_r27 - sp_120;
             *local_r26++ = sp_114 * 0.5f;
@@ -3384,6 +4908,14 @@ void mDoExt_3DlineMat0_c::update(int param_0, f32 param_1, GXColor& param_2, u16
 }
 
 void mDoExt_3DlineMat0_c::update(int param_0, GXColor& param_2, dKy_tevstr_c* param_4) {
+    NATIVE_LINES_CLOCK;
+#if defined(DUSK_TARGET_3DS)
+    // Rule "fade": the strand narrows with its actor's opacity, as material 1 does (Skulltula
+    // threads, hair, fishing line): it no longer stays whole while the body fades.
+    const float widthScale = dNativeLod::drawOwnerFade / 255.f;
+#else
+    constexpr float widthScale = 1.f;
+#endif
     field_0x8 = param_2;
     field_0xc = param_4;
 
@@ -3396,6 +4928,12 @@ void mDoExt_3DlineMat0_c::update(int param_0, GXColor& param_2, dKy_tevstr_c* pa
     }
 
     IF_DUSK(mInterpKind = LINE_PER_POINT_WIDTH);
+
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (nativeNote(field_0x10, field_0x14, widthScale)) {
+        return;
+    }
+#endif
 
     view_class* sp_34 = dComIfGd_getView();
 
@@ -3444,7 +4982,7 @@ void mDoExt_3DlineMat0_c::update(int param_0, GXColor& param_2, dKy_tevstr_c* pa
         local_r29->y = -local_r30->y;
         local_r29->z = -local_r30->z;
 
-        sp_120 *= *size_p;
+        sp_120 *= *size_p * widthScale;
         *sp_24++ = *local_r27 + sp_120;
         *sp_24++ = *local_r27 - sp_120;
         local_r27++;
@@ -3468,7 +5006,7 @@ void mDoExt_3DlineMat0_c::update(int param_0, GXColor& param_2, dKy_tevstr_c* pa
             local_r29->y = -local_r30->y;
             local_r29->z = -local_r30->z;
 
-            sp_120 *= *size_p;
+            sp_120 *= *size_p * widthScale;
             sp_114 += *local_r27 + sp_120;
             sp_108 += *local_r27 - sp_120;
             *sp_24++ = sp_114 * 0.5f;
@@ -3523,10 +5061,10 @@ int mDoExt_3DlineMat1_c::init(u16 param_0, u16 param_1, ResTIMG* param_2, int pa
     dusk::interp::line::reset(this);
 #endif
 
-    GXInitTexObj(&mTextureObject, (void*)((intptr_t)param_2 + param_2->imageOffset), param_2->width,
+    dtexobj::init(&mTextureObject, (void*)((intptr_t)param_2 + param_2->imageOffset), param_2->width,
                  param_2->height, (GXTexFmt)param_2->format, (GXTexWrapMode)param_2->wrapS,
                  (GXTexWrapMode)param_2->wrapT, param_2->mipmapCount > 1 ? GX_TRUE : GX_FALSE);
-    GXInitTexObjLOD(&mTextureObject, (GXTexFilter)param_2->minFilter,
+    dtexobj::initLOD(&mTextureObject, (GXTexFilter)param_2->minFilter,
                     (GXTexFilter)param_2->magFilter, param_2->minLOD * 0.125f,
                     param_2->maxLOD * 0.125f, param_2->LODBias * 0.01f, (u8)param_2->biasClamp,
                     (u8)param_2->doEdgeLOD, (GXAnisotropy)param_2->maxAnisotropy);
@@ -3547,6 +5085,9 @@ ATTRIBUTE_ALIGN(32) static u8 l_mat1DL[141] = {
 };
 
 void mDoExt_3DlineMat1_c::setMaterial() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native: mDoExt_3DlineMatSortPacket::draw draws the lines (nativeLines).
+#else
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
@@ -3564,9 +5105,14 @@ void mDoExt_3DlineMat1_c::setMaterial() {
     GXCallDisplayList(l_mat1DL, 0x80);
     GXLoadPosMtxImm(j3dSys.getViewMtx(), GX_PNMTX0);
     GXLoadNrmMtxImm(cMtx_getIdentity(), GX_PNMTX0);
+#endif
 }
 
 void mDoExt_3DlineMat1_c::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // See mDoExt_3DlineMat0_c::draw.
+    mIsDrawn ^= (u8)1;
+#else
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
@@ -3636,6 +5182,7 @@ void mDoExt_3DlineMat1_c::draw() {
     {
         mIsDrawn ^= (u8)1;
     }
+#endif
 }
 
 #if defined(DUSK_TARGET_3DS)
@@ -3656,6 +5203,12 @@ bool mDoExt_3DlineMat1_c::nativeSameDraw(const mDoExt_3DlineMat1_c& other) const
 // plank and the side ropes) were one draw each. Lines in the original order;
 // each material's double-buffer index flips as its draw() flips it.
 mDoExt_3DlineMat_c* mDoExt_3DlineMat1_c::nativeDrawRun() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native: the sort packet draws every material (nativeLines); runs are
+    // a GX-path batching only.
+    draw();
+    return field_0x4;
+#else
     struct LineRef {
         const cXyz* pos;
         const mDoExt_3Dline_field_0x10_c* nrm;
@@ -3734,10 +5287,12 @@ mDoExt_3DlineMat_c* mDoExt_3DlineMat1_c::nativeDrawRun() {
         static_cast<mDoExt_3DlineMat1_c*>(mat)->mIsDrawn ^= (u8)1;
     }
     return end;
+#endif
 }
 #endif
 
 void mDoExt_3DlineMat1_c::update(int param_0, f32 param_1, GXColor& param_2, u16 param_3, dKy_tevstr_c* param_4) {
+    NATIVE_LINES_CLOCK;
 #if defined(DUSK_TARGET_3DS)
     // Scale the generated ribbon only. Keep source widths, UVs and physics intact.
     const float widthScale = dNativeLod::drawOwnerFade / 255.f;
@@ -3758,6 +5313,12 @@ void mDoExt_3DlineMat1_c::update(int param_0, f32 param_1, GXColor& param_2, u16
     mInterpWidth = param_1;
     mInterpTaper = param_3;
     mInterpKind = LINE_UNIFORM_WIDTH;
+#endif
+
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (nativeNote(mNumLines, field_0x34, widthScale)) {
+        return;
+    }
 #endif
 
     view_class* sp_3c = dComIfGd_getView();
@@ -3905,6 +5466,10 @@ void mDoExt_3DlineMat1_c::update(int param_0, f32 param_1, GXColor& param_2, u16
 #endif
 
 void mDoExt_3DlineMat2_c::setMaterial() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // No material 2 is ever made (its display list is not even present in
+    // this port); the sort packet leaves it out natively.
+#else
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
@@ -3921,9 +5486,11 @@ void mDoExt_3DlineMat2_c::setMaterial() {
     GXCallDisplayList(NULL, 0x80); // DEBUG NONMATCHING - this is supposed to reference l_mat2DL
     GXLoadPosMtxImm(j3dSys.getViewMtx(), 0);
     GXLoadNrmMtxImm(cMtx_getIdentity(), 0);
+#endif
 }
 
 void mDoExt_3DlineMat1_c::update(int param_0, GXColor& param_2, dKy_tevstr_c* param_4) {
+    NATIVE_LINES_CLOCK;
 #if defined(DUSK_TARGET_3DS)
     // Scale the generated ribbon only. Keep source widths, UVs and physics intact.
     const float widthScale = dNativeLod::drawOwnerFade / 255.f;
@@ -3941,6 +5508,12 @@ void mDoExt_3DlineMat1_c::update(int param_0, GXColor& param_2, dKy_tevstr_c* pa
     }
 
     IF_DUSK(mInterpKind = LINE_PER_POINT_WIDTH);
+
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (nativeNote(mNumLines, field_0x34, widthScale)) {
+        return;
+    }
+#endif
 
     view_class* stack_3c = dComIfGd_getView();
     mDoExt_3Dline_c* sp_38 = mpLines;
@@ -4094,8 +5667,792 @@ void mDoExt_3DlineMatSortPacket::setMat(mDoExt_3DlineMat_c* i_3DlineMat) {
     DUSK_DESKTOP_ONLY(i_3DlineMat->captureInterpPoints());
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// Native PICA 3D lines. The line materials (l_matDL, l_mat1DL) light channel 0
+// with lights 2..7 (GX_DF_CLAMP, spot and distance attenuation, material
+// colour white, ambient from dKy_Global_amb_set or black after reinitGX), the
+// normal matrix is the identity while positions go through the view matrix,
+// and one stage makes clamp(4 * colour register 2 * light) (material 0) or
+// clamp(4 * light * texture 0) (material 1); opaque, depth LEQUAL with
+// update, no culling, the world fog of dKy_GxFog_set. The light is GX vertex
+// lighting, so it is computed here per vertex with the same equations and
+// carried as the vertex colour; the stage is one native combiner with scale 4.
+// The world fog of dKy_GxFog_set (GxFogSet_Sub and GxXFog_set) as a native
+// per-draw fog, for flat draws in the scene camera's view space.
+void mDoExt_nativeWorldFog(dusk::pica::LinearFog& fog) {
+    namespace pica = dusk::pica;
+    dKyd_xfog_table_set(g_env_light.mFogAdjTableType);
+    fog.supplied = true;
+    fog.enabled = true;
+    fog.start = g_env_light.mFogNear;
+    fog.end = g_env_light.mFogFar;
+    if (!(fog.end - fog.start >= 0.01f)) {
+        fog.enabled = false;
+    }
+    const auto clamp = [](s16 v) { return u32(v < 0 ? 0 : v > 255 ? 255 : v); };
+    fog.color = clamp(g_env_light.fog_col.r) | (clamp(g_env_light.fog_col.g) << 8) |
+                (clamp(g_env_light.fog_col.b) << 16) | 0xff000000u;
+    fog.radial = fog.enabled && g_env_light.mFogAdjEnable != 0;
+    fog.curve = pica::FogCurve::linear;
+    fog.center = f32(g_env_light.mFogAdjCenter);
+    for (int i = 0; i < 10; i++) {
+        fog.radius[i] = f32(g_env_light.mXFogTbl.r[i]) / 64.0f;
+    }
+}
+
+namespace nativeLines {
+namespace pica = dusk::pica;
+struct Statistics {
+    unsigned draws, vertices, materials, fallbacks, refusedImage, refusedDraw;
+};
+Statistics stats{};
+Statistics shown{};
+dKy_nativeLight lights[6];
+int lightCount = 0;
+f32 ambient[3] = {0.0f, 0.0f, 0.0f};
+Mtx view;
+pica::game::FlatDraw pass{};
+pica::CompiledSource programs[2]{};
+int materialId = 0;
+constexpr unsigned maxVertices = 252;
+pica::Vertex vertices[maxVertices];
+u16 indices[maxVertices * 3];
+unsigned used = 0, usedIndices = 0;
+// The vertices of the open strip in the buffer (its triangles need two).
+unsigned stripLength = 0;
+pica::game::FlatDraw draw{};
+// A refused draw of the open material (counted).
+bool failed = false;
+// The record of a material's points (native/lines.hpp): begin() writes the view and the lights.
+pica::LineFrame frame{};
+// Verify: the corners the open material's points give.
+struct Check {
+    pica::Vertex* vertices;
+    u16* indices;
+    unsigned next, count;
+    bool same;
+} check{};
+
+bool compile(int id) {
+    pica::NativeProgram program;
+    pica::Stage& s = program.stages[0];
+    s = pica::Stage{};
+    s.rgbFunction = pica::Combine::modulate;
+    if (id == 0) {
+        s.rgb = {pica::Source::primary, pica::Source::constant, pica::Source::primary};
+        s.constantBindings = {1, 2, 3, 0};
+        program.textureMask = 0;
+    } else {
+        s.rgb = {pica::Source::primary, pica::Source::texture0, pica::Source::primary};
+        program.textureMask = 1;
+    }
+    s.rgbScale = 2;
+    s.alphaFunction = pica::Combine::replace;
+    s.alpha = {pica::Source::primary, pica::Source::primary, pica::Source::primary};
+    program.stageCount = 1;
+    program.perDrawFog = true;
+    pica::SourcePixel pixel{};
+    pixel.depthTest = true;
+    pixel.depthCompare = 3;
+    pixel.depthWrite = true;
+    pixel.cull = 0;
+    pixel.colorWrite = true;
+    pixel.alphaWrite = false;
+    pica::SourceError error;
+    return pica::game::compileFlatNative(program, pixel, programs[id], &error) && !programs[id].nothing;
+}
+
+// setMaterial of material `id` (0 or 1): false leaves the packet out (counted).
+bool begin(int id) {
+    if (id != 0 && id != 1) {
+        ++stats.fallbacks;
+        return false;
+    }
+    if (!pica::game::frameActive() || !pica::game::prepareFlatCamera(pass) || !compile(id)) {
+        ++stats.fallbacks;
+        return false;
+    }
+    materialId = id;
+    MTXCopy(j3dSys.getViewMtx(), view);
+    // GX_LIGHT2..7 (the channel's light mask in both display lists).
+    lightCount = dKy_nativeGlobalLights(lights, 6, 0xfc);
+    static_assert(sizeof(pica::LineLight) == offsetof(dKy_nativeLight, mask) && std::size(lights) == pica::maxLineLights);
+    std::memcpy(static_cast<void*>(&frame.view), view, sizeof(frame.view));
+    for (int i = 0; i < lightCount; i++) {
+        std::memcpy(static_cast<void*>(&frame.lights[i]), &lights[i], sizeof(pica::LineLight));
+    }
+    frame.lightCount = u8(lightCount);
+    ambient[0] = ambient[1] = ambient[2] = 0.0f;
+    mDoExt_nativeWorldFog(pass.fog);
+    pass.material = programs[id].material;
+    return true;
+}
+
+void setAmbient(dKy_tevstr_c* tevStr) {
+    if (tevStr != NULL) {
+        const GXColor c = dKy_Global_amb_color(tevStr);
+        ambient[0] = c.r / 255.0f;
+        ambient[1] = c.g / 255.0f;
+        ambient[2] = c.b / 255.0f;
+    }
+}
+
+// Verify: the corners about to be sent against the next ones the points give.
+void compare() {
+    for (unsigned i = 0; i < usedIndices; i++, check.next++) {
+        pica::Vertex old = vertices[indices[i]];
+        for (f32& value : old.position) value = pica::game::settleFlat(value);
+        for (f32& value : old.uv[0]) value = pica::game::settleFlat(value);
+        check.same = check.same && check.next < check.count &&
+                     std::memcmp(&old, &check.vertices[check.indices[check.next]], sizeof(old)) == 0;
+    }
+}
+
+void flush() {
+    if (check.vertices != NULL) {
+        compare();
+    }
+    if (usedIndices != 0 && !failed) {
+        if (pica::game::drawFlat(draw, {vertices, used}, {indices, usedIndices})) {
+            ++stats.draws;
+            stats.vertices += used;
+        } else {
+            ++stats.refusedDraw;
+        }
+    }
+    used = 0;
+    usedIndices = 0;
+}
+
+inline u8 unit(f32 v) {
+    return u8(v <= 0.0f ? 0 : v >= 1.0f ? 255 : int(v * 255.0f + 0.5f));
+}
+
+void addVertex(const cXyz& p, const mDoExt_3Dline_field_0x10_c& n, const cXy* uv, const pica::images::View* image) {
+    if (used == maxVertices) {
+        // The strip goes on in the next draw from its last two vertices.
+        const pica::Vertex a = vertices[used - 2], b = vertices[used - 1];
+        const unsigned open = stripLength;
+        flush();
+        if (open >= 2) {
+            vertices[0] = a;
+            vertices[1] = b;
+            used = 2;
+            stripLength = 2;
+        } else {
+            stripLength = 0;
+        }
+    }
+    pica::Vertex& v = vertices[used];
+    const f32 x = view[0][0] * p.x + view[0][1] * p.y + view[0][2] * p.z + view[0][3];
+    const f32 y = view[1][0] * p.x + view[1][1] * p.y + view[1][2] * p.z + view[1][3];
+    const f32 z = view[2][0] * p.x + view[2][1] * p.y + view[2][2] * p.z + view[2][3];
+    v.position = {x, y, z};
+    v.normal = {0.0f, 0.0f, 0.0f};
+    // GX lighting: the normal (RGB8, 6 fraction bits) through the identity
+    // normal matrix, light positions in view space.
+    const f32 nx = n.x * (1.0f / 64.0f), ny = n.y * (1.0f / 64.0f), nz = n.z * (1.0f / 64.0f);
+    f32 r = ambient[0], g = ambient[1], b = ambient[2];
+    for (int i = 0; i < lightCount; i++) {
+        const dKy_nativeLight& l = lights[i];
+        f32 lx = l.position[0] - x, ly = l.position[1] - y, lz = l.position[2] - z;
+        const f32 d2 = lx * lx + ly * ly + lz * lz;
+        const f32 d = std::sqrt(d2);
+        if (d > 0.0f) {
+            const f32 inv = 1.0f / d;
+            lx *= inv;
+            ly *= inv;
+            lz *= inv;
+        }
+        f32 diffuse = nx * lx + ny * ly + nz * lz;
+        if (diffuse <= 0.0f) {
+            continue;
+        }
+        f32 cosine = lx * l.direction[0] + ly * l.direction[1] + lz * l.direction[2];
+        cosine = cosine < 0.0f ? 0.0f : cosine;
+        f32 angle = l.angle[0] + l.angle[1] * cosine + l.angle[2] * cosine * cosine;
+        angle = angle < 0.0f ? 0.0f : angle;
+        const f32 falloff = l.distance[0] + l.distance[1] * d + l.distance[2] * d2;
+        const f32 attenuation = falloff != 0.0f ? angle / falloff : 0.0f;
+        diffuse *= attenuation;
+        r += diffuse * l.color[0];
+        g += diffuse * l.color[1];
+        b += diffuse * l.color[2];
+    }
+    v.color = {unit(r), unit(g), unit(b), 255};
+    if (uv != NULL && image != NULL) {
+        v.uv[0] = {uv->x * image->scaleU, 1.0f - uv->y * image->scaleV};
+    } else {
+        v.uv[0] = {0.0f, 0.0f};
+    }
+    if (++stripLength >= 3) {
+        indices[usedIndices++] = u16(used - 2);
+        indices[usedIndices++] = u16(used - 1);
+        indices[usedIndices++] = u16(used);
+    }
+    used++;
+}
+
+void addLine(const cXyz* pos, const mDoExt_3Dline_field_0x10_c* nrm, const cXy* tex, int count,
+             const pica::images::View* image) {
+    stripLength = 0;
+    for (int j = 0; j < count; j++) {
+        addVertex(pos[j], nrm[j], tex != NULL ? &tex[j] : NULL, image);
+    }
+}
+
+// Verify: the open material's strips are sent.
+void endCheck() {
+    if (check.vertices != NULL) {
+        ++dNativeLogic::census.lineChecks;
+        if (!check.same || check.next != check.count) {
+            ++dNativeLogic::census.lineMismatches;
+        }
+        std::free(check.vertices);
+        std::free(check.indices);
+        check = {};
+    }
+}
+
+void report() {
+    if (stats.draws != shown.draws || stats.fallbacks != shown.fallbacks || stats.refusedImage != shown.refusedImage ||
+        stats.refusedDraw != shown.refusedDraw) {
+        OSReport("Native PICA 3D lines (total): draws=%u vertices=%u materials=%u left out=%u refused image=%u "
+                 "draw=%u\n",
+                 stats.draws, stats.vertices, stats.materials, stats.fallbacks, stats.refusedImage, stats.refusedDraw);
+        shown = stats;
+    }
+}
+}  // namespace nativeLines
+
+bool mDoExt_3DlineMat_c::nativeDrawPoints(const mDoExt_3Dline_c* lines, int count, int points, const f32* uvScale) {
+    using namespace nativeLines;
+    if (mNativeForm == Strips) {
+        return false;
+    }
+    pica::LineFrame& f = frame;
+    f.eye = {mNativeEye.x, mNativeEye.y, mNativeEye.z};
+    f.ambient = {ambient[0], ambient[1], ambient[2]};
+    f.sized = mInterpKind == LINE_PER_POINT_WIDTH;
+    f.width = f.sized ? 0.0f : mInterpWidth;
+    f.taper = f.sized ? 0 : mInterpTaper;
+    f.step = f.taper != 0 ? f.width / f.taper : 0.0f;
+    f.scale = mNativeScale;
+    f.textured = uvScale != NULL;
+    if (f.textured) {
+        f.uvScale = {uvScale[0], uvScale[1]};
+        // The coordinate's run along a line, as update() has it for each kind.
+        f.run = {0.1f, 1.0f};
+        if (!f.sized && !(f.width < 8.0f)) {
+            f.run = {0.02f, 8.0f / f.width};
+        }
+    }
+    f.lines = u16(count);
+    f.points = u16(points);
+    const auto fill = [](void* context, std::byte* out) {
+        const auto* line = static_cast<const mDoExt_3Dline_c*>(context);
+        const size_t places = sizeof(cXyz) * frame.points, sizes = frame.sized ? sizeof(f32) * frame.points : 0;
+        for (int i = 0; i < frame.lines; i++, line++, out += places + sizes) {
+            std::memcpy(out, line->field_0x0, places);
+            if (sizes != 0) {
+                std::memcpy(out + places, line->field_0x4, sizes);
+            }
+        }
+    };
+    void* const context = const_cast<mDoExt_3Dline_c*>(lines);
+    ++dNativeLogic::census.lineMaterials;
+    dNativeLogic::census.linePoints += count * points;
+    if (mNativeForm == Points) {
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        ++sentMaterials;
+        sentPoints += count * points;
+#endif
+        if (pica::game::drawLines(nativeLines::draw, f, fill, context)) {
+            ++stats.draws;
+            stats.vertices += pica::linestrips::vertexCount(f);
+        } else {
+            ++stats.refusedDraw;
+        }
+        return true;
+    }
+    const unsigned corners = pica::linestrips::indexCount(f);
+    auto* kept = static_cast<std::byte*>(std::malloc(pica::linestrips::pointBytes(f)));
+    check = {static_cast<pica::Vertex*>(std::malloc(sizeof(pica::Vertex) * pica::linestrips::vertexCount(f))),
+             static_cast<u16*>(std::malloc(sizeof(u16) * corners)), 0, corners, true};
+    if (kept != NULL && check.vertices != NULL && check.indices != NULL) {
+        fill(context, kept);
+        pica::linestrips::expand(f, kept, check.vertices, check.indices);
+    } else {
+        // No memory for the check: not counted as one.
+        std::free(check.vertices);
+        std::free(check.indices);
+        check = {};
+    }
+    std::free(kept);
+    return false;
+}
+
+bool mDoExt_3DlineMat0_c::nativePicaDraw() {
+    nativeLines::setAmbient(field_0xc);
+    nativeLines::draw = nativeLines::pass;
+    nativeLines::draw.parameters.colors[0] =
+        u32(field_0x8.r) | (u32(field_0x8.g) << 8) | (u32(field_0x8.b) << 16) | (u32(field_0x8.a) << 24);
+    nativeLines::draw.parameters.suppliedMask = 1;
+    nativeLines::failed = false;
+    const int vertices = (field_0x14 << 1) & 0xFFFF;
+    if (field_0x10 > 0 && vertices >= 3 && !nativeDrawPoints(field_0x18, field_0x10, field_0x14, NULL)) {
+        for (int i = 0; i < field_0x10; i++) {
+            nativeLines::addLine(field_0x18[i].field_0x8[field_0x16], field_0x18[i].field_0x10[field_0x16], NULL,
+                                 vertices, NULL);
+        }
+        nativeLines::flush();
+        nativeLines::endCheck();
+    }
+    ++nativeLines::stats.materials;
+    field_0x16 ^= (u8)1;
+    return true;
+}
+
+bool mDoExt_3DlineMat1_c::nativePicaDraw() {
+    if (!dusk::native::retainArchiveTextureForLifetime(mNativeTextureResource))
+        OSPanic(__FILE__, __LINE__, "Native 3D-line texture: %s", dusk::native::textureResourceFailure());
+    // Asked for at every draw: the image cache gives the place of an image
+    // nobody has asked for in three pictures to a new one.
+    dusk::pica::images::View view;
+    dusk::pica::Sampler sampler;
+    j2dnative::Map map{};
+    map.image = mNativeTextureResource;
+    map.wrapS = mNativeTextureResource->wrapS;
+    map.wrapT = mNativeTextureResource->wrapT;
+    map.minFilter = mNativeTextureResource->minFilter;
+    map.magFilter = mNativeTextureResource->magFilter;
+    if (!j2dnative::bindMap(map, view, sampler)) {
+        ++nativeLines::stats.refusedImage;
+        mIsDrawn ^= (u8)1;
+        return false;
+    }
+    nativeLines::setAmbient(mpTevStr);
+    nativeLines::draw = nativeLines::pass;
+    nativeLines::draw.textures[0] = view.texture;
+    nativeLines::draw.samplers[0] = sampler;
+    nativeLines::draw.samplerMask = 1;
+    nativeLines::failed = false;
+    const int vertices = field_0x34 << 1;
+    const f32 uvScale[2] = {view.scaleU, view.scaleV};
+    if (mNumLines > 0 && vertices >= 3 && !nativeDrawPoints(mpLines, mNumLines, field_0x34, uvScale)) {
+        for (int i = 0; i < mNumLines; i++) {
+            nativeLines::addLine(mpLines[i].field_0x8[mIsDrawn], mpLines[i].field_0x10[mIsDrawn],
+                                 mpLines[i].field_0x18[mIsDrawn], vertices, &view);
+        }
+        nativeLines::flush();
+        nativeLines::endCheck();
+    }
+    ++nativeLines::stats.materials;
+    mIsDrawn ^= (u8)1;
+    return true;
+}
+
+void mDoExt_nativeLine0(const GXColor& color, dKy_tevstr_c* tevstr) {
+    nativeLines::setAmbient(tevstr);
+    nativeLines::draw = nativeLines::pass;
+    nativeLines::draw.parameters.colors[0] =
+        u32(color.r) | (u32(color.g) << 8) | (u32(color.b) << 16) | (u32(color.a) << 24);
+    nativeLines::draw.parameters.suppliedMask = 1;
+    nativeLines::failed = false;
+}
+
+void mDoExt_nativeLineStrip(const cXyz* pos, const mDoExt_3Dline_field_0x10_c* nrm, int count) {
+    nativeLines::addLine(pos, nrm, NULL, count, NULL);
+}
+
+void mDoExt_nativeLineFlush() {
+    nativeLines::flush();
+    ++nativeLines::stats.materials;
+}
+
+void mDoExt_nativeLinesReport() {
+    nativeLines::report();
+}
+#if defined(DUSK_GAME_DIAGNOSTICS)
+void mDoExt_nativeLinesTime(bool on) {
+    nativeLines::timed = on;
+    nativeLines::ticks = 0;
+    nativeLines::sentMaterials = nativeLines::sentPoints = 0;
+}
+void mDoExt_nativeLinesTake(unsigned& materials, unsigned& points, unsigned long long& ticks) {
+    materials = nativeLines::sentMaterials;
+    points = nativeLines::sentPoints;
+    ticks = nativeLines::ticks;
+}
+#endif
+
+// The fog dKy_GxFog_tevstr_set loads: the tevstr's start, end and colour
+// (GX_FOG_PERSP_LIN, the colour truncated to 8 bits as GXColor takes it)
+// with the world's range adjustment (GxXFog_set).
+static void nativeTevstrFog(dusk::pica::LinearFog& fog, f32 start, f32 end, const GXColorS10& color) {
+    mDoExt_nativeWorldFog(fog);
+    fog.start = start;
+    fog.end = end;
+    fog.enabled = fog.end - fog.start >= 0.01f;
+    fog.radial = fog.enabled && g_env_light.mFogAdjEnable != 0;
+    fog.color = u32(u8(color.r)) | (u32(u8(color.g)) << 8) | (u32(u8(color.b)) << 16) | 0xff000000u;
+}
+
+void mDoExt_nativeClothState(mDoExt_nativeCloth& cloth, dKy_tevstr_c* tevstr, bool tevstrLight0) {
+    cloth.tevstr = tevstr;
+    cloth.tevstrLight0 = tevstrLight0;
+    if (tevstrLight0) {
+        cloth.light0 = *tevstr->mLightObj.getLightInfo();
+    }
+    cloth.fogStart = tevstr->mFogStartZ;
+    cloth.fogEnd = tevstr->mFogEndZ;
+    cloth.fogColor = tevstr->FogCol;
+}
+
+namespace nativeCloth {
+// GX vertex lighting of channel 0 (GX_DF_CLAMP, GX_AF_SPOT, material and
+// ambient from registers): light positions in view space, the normal through
+// the normal matrix without renormalizing, as the hardware does.
+struct Lights {
+    dKy_nativeLight light[8];
+    int count;
+    f32 ambient[3];
+};
+
+void collect(Lights& out, const mDoExt_nativeCloth& cloth) {
+    out.count = 0;
+    const bool tevstrLight0 = cloth.tevstrLight0;
+    if (tevstrLight0) {
+        // dKy_setLight_mine: the tevstr light in GX_LIGHT0 (view space).
+        const J3DLightInfo& info = cloth.light0;
+        if (info.mColor.r != 0 || info.mColor.g != 0 || info.mColor.b != 0) {
+            dKy_nativeLight& l = out.light[out.count++];
+            l.mask = GX_LIGHT0;
+            l.position[0] = info.mLightPosition.x;
+            l.position[1] = info.mLightPosition.y;
+            l.position[2] = info.mLightPosition.z;
+            // GXInitLightDir keeps the negated direction.
+            l.direction[0] = -info.mLightDirection.x;
+            l.direction[1] = -info.mLightDirection.y;
+            l.direction[2] = -info.mLightDirection.z;
+            l.color[0] = info.mColor.r / 255.0f;
+            l.color[1] = info.mColor.g / 255.0f;
+            l.color[2] = info.mColor.b / 255.0f;
+            l.angle[0] = info.mCosAtten.x;
+            l.angle[1] = info.mCosAtten.y;
+            l.angle[2] = info.mCosAtten.z;
+            l.distance[0] = info.mDistAtten.x;
+            l.distance[1] = info.mDistAtten.y;
+            l.distance[2] = info.mDistAtten.z;
+        }
+    }
+    // dKy_setLight_again: the global lights (GX_LIGHT0 only when the tevstr
+    // light does not replace it).
+    out.count += dKy_nativeGlobalLights(out.light + out.count, 8 - out.count, tevstrLight0 ? 0xfe : 0xff);
+    // dKy_Global_amb_set (after settingTevStruct).
+    const GXColor amb = dKy_Global_amb_color(cloth.tevstr);
+    out.ambient[0] = amb.r / 255.0f;
+    out.ambient[1] = amb.g / 255.0f;
+    out.ambient[2] = amb.b / 255.0f;
+}
+
+inline u8 unit(f32 v) {
+    return u8(v <= 0.0f ? 0 : v >= 1.0f ? 255 : int(v * 255.0f + 0.5f));
+}
+
+// The lit colour (material white) of a vertex: position and normal in model
+// space, `m` the position and normal matrix (GXLoadPosMtxImm and
+// GXLoadNrmMtxImm of the same matrix, or `n` for the normals).
+u32 light(const Lights& set, const f32 (*m)[4], const f32 (*n)[4], const cXyz& p, const cXyz& q) {
+    const f32 x = m[0][0] * p.x + m[0][1] * p.y + m[0][2] * p.z + m[0][3];
+    const f32 y = m[1][0] * p.x + m[1][1] * p.y + m[1][2] * p.z + m[1][3];
+    const f32 z = m[2][0] * p.x + m[2][1] * p.y + m[2][2] * p.z + m[2][3];
+    const f32 nx = n[0][0] * q.x + n[0][1] * q.y + n[0][2] * q.z;
+    const f32 ny = n[1][0] * q.x + n[1][1] * q.y + n[1][2] * q.z;
+    const f32 nz = n[2][0] * q.x + n[2][1] * q.y + n[2][2] * q.z;
+    f32 r = set.ambient[0], g = set.ambient[1], b = set.ambient[2];
+    for (int i = 0; i < set.count; i++) {
+        const dKy_nativeLight& l = set.light[i];
+        f32 lx = l.position[0] - x, ly = l.position[1] - y, lz = l.position[2] - z;
+        const f32 d2 = lx * lx + ly * ly + lz * lz;
+        const f32 d = std::sqrt(d2);
+        if (d > 0.0f) {
+            const f32 inv = 1.0f / d;
+            lx *= inv;
+            ly *= inv;
+            lz *= inv;
+        }
+        f32 diffuse = nx * lx + ny * ly + nz * lz;
+        if (diffuse <= 0.0f) {
+            continue;
+        }
+        f32 cosine = lx * l.direction[0] + ly * l.direction[1] + lz * l.direction[2];
+        cosine = cosine < 0.0f ? 0.0f : cosine;
+        f32 angle = l.angle[0] + l.angle[1] * cosine + l.angle[2] * cosine * cosine;
+        angle = angle < 0.0f ? 0.0f : angle;
+        const f32 falloff = l.distance[0] + l.distance[1] * d + l.distance[2] * d2;
+        diffuse *= falloff != 0.0f ? angle / falloff : 0.0f;
+        r += diffuse * l.color[0];
+        g += diffuse * l.color[1];
+        b += diffuse * l.color[2];
+    }
+    return (u32(unit(r)) << 24) | (u32(unit(g)) << 16) | (u32(unit(b)) << 8) | 0xffu;
+}
+
+// The indexed draw's list and corners (allocated at the first indexed draw).
+struct Scratch {
+    dusk::pica::cloth::Indexed list;
+    j2dnative::Corner corners[dusk::pica::cloth::Indexed::maxUnique];
+    // The list the corners were built from (mDoExt_nativeCloth::sameCorners).
+    const u8* displayList;
+    u32 displayListSize;
+    bool built;
+};
+Scratch* scratch;
+u32 statDraws, statLit, statDrains;
+u64 statTicks, statDrawTicks, statDrainTicks;
+
+#if defined(DUSK_GAME_DIAGNOSTICS)
+extern "C" unsigned long long svcGetSystemTick(void);
+// The flat draws of a cloth draw, timed, with the queue drains inside them.
+template <class Draw>
+bool timedFlat(Draw&& draw) {
+    unsigned drains;
+    unsigned long long drainTicks;
+    dusk::pica::game::flatDrainCounts(drains, drainTicks);
+    const unsigned long long start = svcGetSystemTick();
+    const bool ok = draw();
+    statDrawTicks += svcGetSystemTick() - start;
+    unsigned drainsAfter;
+    unsigned long long drainTicksAfter;
+    dusk::pica::game::flatDrainCounts(drainsAfter, drainTicksAfter);
+    statDrains += drainsAfter - drains;
+    statDrainTicks += drainTicksAfter - drainTicks;
+    return ok;
+}
+#else
+template <class Draw>
+bool timedFlat(Draw&& draw) {
+    return draw();
+}
+#endif
+
+// 0: a list the indexed form does not hold (draw corner by corner);
+// 1: drawn; 2: refused (counted by the 2D statistics).
+int drawIndexed(const mDoExt_nativeCloth& cloth, const Lights& lights, const j2dnative::Look& look) {
+    if (scratch == NULL) {
+        scratch = static_cast<Scratch*>(std::malloc(sizeof(Scratch)));
+        if (scratch == NULL) {
+            return 0;
+        }
+        scratch->built = false;
+    }
+    Scratch& s = *scratch;
+    const bool reuse = cloth.sameCorners && s.built && s.displayList == cloth.displayList &&
+                       s.displayListSize == cloth.displayListSize;
+    if (!reuse) {
+        s.built = false;
+        if (!dusk::pica::cloth::index(s.list, cloth.displayList, cloth.displayListSize)) {
+            return 0;
+        }
+        const f32 (*n)[4] = cloth.normalMatrix != NULL ? cloth.normalMatrix : cloth.matrix;
+        for (u32 u = 0; u < s.list.unique; u++) {
+            const u8* k = s.list.key[u];
+            j2dnative::Corner& c = s.corners[u];
+            const cXyz& p = cloth.pos[k[0]];
+            c.x = p.x;
+            c.y = p.y;
+            c.z = p.z;
+            c.color = light(lights, cloth.matrix, n, p, cloth.nrm[k[1]]);
+            c.s = cloth.uv[k[2] * 2];
+            c.t = cloth.uv[k[2] * 2 + 1];
+        }
+        statLit += s.list.unique;
+        s.displayList = cloth.displayList;
+        s.displayListSize = cloth.displayListSize;
+        s.built = true;
+    }
+    if (s.list.indices == 0) {
+        return 1;
+    }
+    return timedFlat([&] {
+               return j2dnative::drawWorldIndexed(look.program, cloth.matrix, s.corners, s.list.unique, s.list.index,
+                                                  s.list.indices, look.fog);
+           })
+               ? 1
+               : 2;
+}
+}  // namespace nativeCloth
+
+bool mDoExt_nativeClothIndexed = true;
+
+#if defined(DUSK_GAME_DIAGNOSTICS)
+extern "C" unsigned long long svcGetSystemTick(void);
+void mDoExt_nativeClothTake(u32& draws, u32& lit, u64& ticks, u64& drawTicks, u32& drains, u64& drainTicks) {
+    draws = nativeCloth::statDraws;
+    lit = nativeCloth::statLit;
+    ticks = nativeCloth::statTicks;
+    drawTicks = nativeCloth::statDrawTicks;
+    drains = nativeCloth::statDrains;
+    drainTicks = nativeCloth::statDrainTicks;
+    nativeCloth::statDraws = nativeCloth::statLit = nativeCloth::statDrains = 0;
+    nativeCloth::statTicks = nativeCloth::statDrawTicks = nativeCloth::statDrainTicks = 0;
+}
+#endif
+
+static bool nativeClothDraw(const mDoExt_nativeCloth& cloth);
+
+bool mDoExt_nativeClothDraw(const mDoExt_nativeCloth& cloth) {
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    const u64 start = svcGetSystemTick();
+    const bool ok = nativeClothDraw(cloth);
+    nativeCloth::statTicks += svcGetSystemTick() - start;
+    ++nativeCloth::statDraws;
+    return ok;
+#else
+    return nativeClothDraw(cloth);
+#endif
+}
+
+static bool nativeClothDraw(const mDoExt_nativeCloth& cloth) {
+    namespace pica = dusk::pica;
+    nativeCloth::Lights lights;
+    nativeCloth::collect(lights, cloth);
+    pica::LinearFog fog{};
+    nativeTevstrFog(fog, cloth.fogStart, cloth.fogEnd, cloth.fogColor);
+
+    j2dnative::Look look;
+    const GXColor white = {0xff, 0xff, 0xff, 0xff};
+    look.stages(1);
+    look.texgens(1);  // GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY
+    look.channel(true, true);
+    look.order(0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
+    // reinitGX: registers and konstants white; the draw's own after.
+    look.color(GX_TEVREG1, white);
+    look.color(GX_TEVREG2, white);
+    look.konst(1, white);
+    look.konst(2, white);
+    look.konst(3, white);
+    look.color(GX_TEVREG0, cloth.reg0);
+    look.konst(0, cloth.konst0);
+    look.konstColorSel(0, GX_TEV_KCSEL_K0);
+    look.konstAlphaSel(0, GX_TEV_KASEL_K3_A);
+    look.colorIn(0, GX_CC_KONST, GX_CC_TEXC, GX_CC_RASC, GX_CC_C0);
+    look.colorOp(0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_4, true, GX_TEVPREV);
+    look.alphaIn(0, GX_CA_ZERO, GX_CA_KONST, GX_CA_TEXA, GX_CA_ZERO);
+    look.alphaOp(0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, true, GX_TEVPREV);
+    look.map(0, cloth.image);
+    if (cloth.palette != NULL) {
+        look.palette(0, cloth.palette);
+    }
+    // reinitPixelProc: no blend, colour update only; the draw's alpha test,
+    // depth LEQUAL with update and cull.
+    look.blend(GX_BM_NONE, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+    look.alphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
+    look.zmode(true, GX_LEQUAL, true);
+    look.cull(cloth.cull);
+    look.withFog(&fog);
+
+    if (mDoExt_nativeClothIndexed) {
+        const int drawn = nativeCloth::drawIndexed(cloth, lights, look);
+        if (drawn != 0) {
+            return drawn == 1;
+        }
+    } else if (nativeCloth::scratch != NULL) {
+        nativeCloth::scratch->built = false;
+    }
+
+    // The display list: GX_TRIANGLESTRIP / GX_TRIANGLES / GX_TRIANGLEFAN of
+    // 8-bit position, normal and texture indices, as triangles in the same
+    // winding (a strip's odd triangles swap their first two corners).
+    constexpr u32 capacity = 120;
+    j2dnative::Corner corners[capacity];
+    u32 count = 0;
+    bool ok = true;
+    const f32 (*n)[4] = cloth.normalMatrix != NULL ? cloth.normalMatrix : cloth.matrix;
+    const auto corner = [&](const u8* v) {
+        j2dnative::Corner& c = corners[count++];
+        const cXyz& p = cloth.pos[v[0]];
+        c.x = p.x;
+        c.y = p.y;
+        c.z = p.z;
+        c.color = nativeCloth::light(lights, cloth.matrix, n, p, cloth.nrm[v[1]]);
+        ++nativeCloth::statLit;
+        c.s = cloth.uv[v[2] * 2];
+        c.t = cloth.uv[v[2] * 2 + 1];
+    };
+    const u8* dl = cloth.displayList;
+    const u8* end = dl + cloth.displayListSize;
+    while (dl + 3 <= end) {
+        const u8 op = dl[0] & 0xf8;
+        if (op != GX_TRIANGLESTRIP && op != GX_TRIANGLES && op != GX_TRIANGLEFAN) {
+            break;  // GX_NOP padding
+        }
+        const u32 vertices = (u32(dl[1]) << 8) | dl[2];
+        const u8* v = dl + 3;
+        dl = v + vertices * 3;
+        if (dl > end) {
+            return false;
+        }
+        const u32 triangles = op == GX_TRIANGLES ? vertices / 3 : vertices >= 3 ? vertices - 2 : 0;
+        for (u32 t = 0; t < triangles; t++) {
+            if (count + 3 > capacity) {
+                ok &= nativeCloth::timedFlat([&] {
+                    return j2dnative::drawWorld(look.program, cloth.matrix, corners, count,
+                                                j2dnative::Primitive::triangles, look.fog);
+                });
+                count = 0;
+            }
+            if (op == GX_TRIANGLES) {
+                corner(v + (t * 3) * 3);
+                corner(v + (t * 3 + 1) * 3);
+                corner(v + (t * 3 + 2) * 3);
+            } else if (op == GX_TRIANGLEFAN) {
+                corner(v);
+                corner(v + (t + 1) * 3);
+                corner(v + (t + 2) * 3);
+            } else if ((t & 1) == 0) {
+                corner(v + t * 3);
+                corner(v + (t + 1) * 3);
+                corner(v + (t + 2) * 3);
+            } else {
+                corner(v + (t + 1) * 3);
+                corner(v + t * 3);
+                corner(v + (t + 2) * 3);
+            }
+        }
+    }
+    if (count != 0) {
+        ok &= nativeCloth::timedFlat([&] {
+            return j2dnative::drawWorld(look.program, cloth.matrix, corners, count, j2dnative::Primitive::triangles,
+                                        look.fog);
+        });
+    }
+    return ok;
+}
+#endif
+
 void mDoExt_3DlineMatSortPacket::draw() {
     DUSK_PAINT_LABEL(duskPaintLabelLines);
+#if defined(DUSK_PICA_GAME_DRAW)
+    {
+        NATIVE_LINES_CLOCK;
+        const int id = mp3DlineMat->getMaterialID();
+        if (!nativeLines::begin(id)) {
+            // Counted (nativeLines::report): no frame, no camera, a program
+            // the compiler refused, or material 2 (never made). The double
+            // buffers flip as the original's draws flip them.
+            for (mDoExt_3DlineMat_c* lineMat = mp3DlineMat; lineMat != NULL; lineMat = lineMat->field_0x4) {
+                lineMat->draw();
+            }
+            return;
+        }
+        for (mDoExt_3DlineMat_c* lineMat = mp3DlineMat; lineMat != NULL; lineMat = lineMat->field_0x4) {
+            // False: refused (counted, e.g. an image that did not convert).
+            lineMat->nativePicaDraw();
+        }
+    }
+#else
     mp3DlineMat->setMaterial();
     mDoExt_3DlineMat_c* lineMat = mp3DlineMat;
 #if defined(DUSK_TARGET_3DS)
@@ -4115,7 +6472,223 @@ void mDoExt_3DlineMatSortPacket::draw() {
         lineMat = lineMat->field_0x4;
     } while (lineMat != NULL);
     J3DShape::resetVcdVatCache();
+#endif
 }
+
+#if defined(DUSK_PICA_GAME_DRAW)
+// Native PICA debug shapes (d_debug_viewer). The packets below set their look
+// with GX calls before a few vertices; here it is written down: one stage
+// that outputs colour register 0 (or register 0 times the lit channel),
+// blending SRCALPHA/INVSRCALPHA, alpha always, depth LEQUAL with update when
+// clipZ (none otherwise), no fog. GX draws lines and points with a width in
+// sixths of an EFB pixel; the PICA has neither, so they become quads of the
+// same width in screen space (the scene camera's projection).
+namespace nativeDebug {
+void look(j2dnative::Look& l, const GXColor& color, bool clipZ, u8 cull, bool lit) {
+    l.clear();
+    l.channel(lit, lit);
+    l.stages(1);
+    l.order(0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+    l.color(GX_TEVREG0, color);
+    if (lit) {
+        l.colorIn(0, GX_CC_ZERO, GX_CC_RASC, GX_CC_C0, GX_CC_ZERO);
+    } else {
+        l.colorIn(0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_C0);
+    }
+    l.alphaIn(0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_A0);
+    l.add(0);
+    l.program.pixel = dusk::pica::blendedPixel();
+    l.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+    l.alphaCompare(GX_ALWAYS, 0, GX_AOP_OR, GX_ALWAYS, 0);
+    l.zmode(clipZ, GX_LEQUAL, clipZ);
+    l.cull(cull);
+    l.noFog();
+}
+
+inline void mul(const f32 (*m)[4], f32 x, f32 y, f32 z, f32 out[3]) {
+    out[0] = m[0][0] * x + m[0][1] * y + m[0][2] * z + m[0][3];
+    out[1] = m[1][0] * x + m[1][1] * y + m[1][2] * z + m[1][3];
+    out[2] = m[2][0] * x + m[2][1] * y + m[2][2] * z + m[2][3];
+}
+
+// A view-space point moved by (px, py) EFB pixels on the screen, at its depth.
+bool shift(const f32 v[3], f32 px, f32 py, j2dnative::Corner& out) {
+    view_class* view = dComIfGd_getView();
+    if (view == NULL) {
+        return false;
+    }
+    const Mtx44& p = view->projMtx;
+    const f32 w = p[3][0] * v[0] + p[3][1] * v[1] + p[3][2] * v[2] + p[3][3];
+    if (!(w > 0.0f) || p[0][0] == 0.0f || p[1][1] == 0.0f) {
+        return false;
+    }
+    out.x = v[0] + px * 2.0f / mDoGph_gInf_c::getWidth() * w / p[0][0];
+    out.y = v[1] - py * 2.0f / mDoGph_gInf_c::getHeight() * w / p[1][1];
+    out.z = v[2];
+    return true;
+}
+
+// The screen position (EFB pixels, y down) of a view-space point.
+bool screen(const f32 v[3], f32& sx, f32& sy) {
+    view_class* view = dComIfGd_getView();
+    if (view == NULL) {
+        return false;
+    }
+    const Mtx44& p = view->projMtx;
+    const f32 w = p[3][0] * v[0] + p[3][1] * v[1] + p[3][2] * v[2] + p[3][3];
+    if (!(w > 0.0f)) {
+        return false;
+    }
+    const f32 x = (p[0][0] * v[0] + p[0][1] * v[1] + p[0][2] * v[2] + p[0][3]) / w;
+    const f32 y = (p[1][0] * v[0] + p[1][1] * v[1] + p[1][2] * v[2] + p[1][3]) / w;
+    sx = (x * 0.5f + 0.5f) * mDoGph_gInf_c::getWidth();
+    sy = (0.5f - y * 0.5f) * mDoGph_gInf_c::getHeight();
+    return true;
+}
+
+// GX_LINES of `count` points through `mtx` (positions to view space), each
+// segment a quad `width` sixths of a pixel wide.
+template <u32 N>
+void lines(const j2dnative::Look& l, const f32 (*mtx)[4], const cXyz* points, int count, u8 width) {
+    j2dnative::Mesh<N> mesh;
+    const f32 half = width / 6.0f * 0.5f;
+    for (int i = 0; i + 1 < count; i += 2) {
+        f32 a[3], b[3], ax, ay, bx, by;
+        mul(mtx, points[i].x, points[i].y, points[i].z, a);
+        mul(mtx, points[i + 1].x, points[i + 1].y, points[i + 1].z, b);
+        if (!screen(a, ax, ay) || !screen(b, bx, by)) {
+            continue;
+        }
+        f32 dx = bx - ax, dy = by - ay;
+        const f32 len = std::sqrt(dx * dx + dy * dy);
+        if (len > 0.0f) {
+            dx /= len;
+            dy /= len;
+        } else {
+            dx = 1.0f;
+            dy = 0.0f;
+        }
+        const f32 nx = -dy * half, ny = dx * half;
+        j2dnative::Corner c[4];
+        if (!shift(a, nx, ny, c[0]) || !shift(b, nx, ny, c[1]) || !shift(b, -nx, -ny, c[2]) ||
+            !shift(a, -nx, -ny, c[3])) {
+            continue;
+        }
+        for (int k = 0; k < 4; k++) {
+            mesh.pos(c[k].x, c[k].y, c[k].z);
+        }
+    }
+    mesh.drawWorld(l, cMtx_getIdentity(), j2dnative::Primitive::quads);
+}
+
+// A GX point of `size` sixths of a pixel: a square on the screen.
+void point(const j2dnative::Look& l, const f32 (*mtx)[4], const cXyz& p, u8 size) {
+    f32 v[3];
+    mul(mtx, p.x, p.y, p.z, v);
+    const f32 half = size / 6.0f * 0.5f;
+    j2dnative::Corner c[4];
+    if (!shift(v, -half, -half, c[0]) || !shift(v, half, -half, c[1]) || !shift(v, half, half, c[2]) ||
+        !shift(v, -half, half, c[3])) {
+        return;
+    }
+    j2dnative::Mesh<4> mesh;
+    for (int k = 0; k < 4; k++) {
+        mesh.pos(c[k].x, c[k].y, c[k].z);
+    }
+    mesh.drawWorld(l, cMtx_getIdentity(), j2dnative::Primitive::quads);
+}
+
+// GX_COLOR0 lit by GX_LIGHT0 (GX_DF_CLAMP, GX_AF_NONE), material and
+// ambient registers as the packets leave them unset: white and black here.
+// Positions and normals through the packet's matrices, the normal not
+// renormalized (GX does not).
+struct Light {
+    dKy_nativeLight light;
+    int count;
+    Light() { count = dKy_nativeGlobalLights(&light, 1, GX_LIGHT0); }
+    u32 color(const f32 v[3], const f32 n[3]) const {
+        f32 r = 0.0f, g = 0.0f, b = 0.0f;
+        if (count > 0) {
+            f32 lx = light.position[0] - v[0], ly = light.position[1] - v[1], lz = light.position[2] - v[2];
+            const f32 d = std::sqrt(lx * lx + ly * ly + lz * lz);
+            if (d > 0.0f) {
+                lx /= d;
+                ly /= d;
+                lz /= d;
+            }
+            f32 diffuse = n[0] * lx + n[1] * ly + n[2] * lz;
+            diffuse = diffuse < 0.0f ? 0.0f : diffuse;
+            r = diffuse * light.color[0];
+            g = diffuse * light.color[1];
+            b = diffuse * light.color[2];
+        }
+        const auto unit = [](f32 x) { return u32(x <= 0.0f ? 0 : x >= 1.0f ? 255 : int(x * 255.0f + 0.5f)); };
+        return (unit(r) << 24) | (unit(g) << 16) | (unit(b) << 8) | 0xff;
+    }
+};
+
+// One lit corner: position and normal (object space) through `pos`/`nrm`.
+template <u32 N>
+void litCorner(j2dnative::Mesh<N>& mesh, const Light& light, const f32 (*pos)[4], const f32 (*nrm)[4], f32 x, f32 y,
+               f32 z, f32 nx, f32 ny, f32 nz) {
+    f32 v[3], n[3];
+    mul(pos, x, y, z, v);
+    n[0] = nrm[0][0] * nx + nrm[0][1] * ny + nrm[0][2] * nz;
+    n[1] = nrm[1][0] * nx + nrm[1][1] * ny + nrm[1][2] * nz;
+    n[2] = nrm[2][0] * nx + nrm[2][1] * ny + nrm[2][2] * nz;
+    mesh.pos(v[0], v[1], v[2]);
+    mesh.color(light.color(v, n));
+}
+
+// GXDrawSphere(numMajor, numMinor) (GXDraw.cpp): one strip per band.
+void sphere(const j2dnative::Look& l, const f32 (*pos)[4], const f32 (*nrm)[4], u8 numMajor, u8 numMinor) {
+    const Light light;
+    const f32 majorStep = 3.1415927f / numMajor;
+    const f32 minorStep = 6.2831855f / numMinor;
+    for (int i = 0; i < numMajor; i++) {
+        const f32 a = i * majorStep, b = a + majorStep;
+        const f32 r0 = sinf(a), r1 = sinf(b), z0 = cosf(a), z1 = cosf(b);
+        j2dnative::Mesh<2 * (32 + 1)> mesh;
+        for (int j = 0; j <= numMinor; j++) {
+            const f32 c = j * minorStep;
+            const f32 x = cosf(c), y = sinf(c);
+            litCorner(mesh, light, pos, nrm, x * r1, y * r1, z1, x * r1, y * r1, z1);
+            litCorner(mesh, light, pos, nrm, x * r0, y * r0, z0, x * r0, y * r0, z0);
+        }
+        mesh.drawWorld(l, cMtx_getIdentity(), j2dnative::Primitive::triangleStrip);
+    }
+}
+
+// GXDrawCylinder(numEdges) (GXDraw.cpp): side strip and two caps.
+void cylinder(const j2dnative::Look& l, const f32 (*pos)[4], const f32 (*nrm)[4], u8 numEdges) {
+    const Light light;
+    f32 x[33], y[33];
+    for (int i = 0; i <= numEdges; i++) {
+        const f32 angle = (3.1415927f * (2.0f * i)) / numEdges;
+        x[i] = cosf(angle);
+        y[i] = sinf(angle);
+    }
+    j2dnative::Mesh<2 * 33> side;
+    for (int i = 0; i <= numEdges; i++) {
+        litCorner(side, light, pos, nrm, x[i], y[i], -1.0f, x[i], y[i], 0.0f);
+        litCorner(side, light, pos, nrm, x[i], y[i], 1.0f, x[i], y[i], 0.0f);
+    }
+    side.drawWorld(l, cMtx_getIdentity(), j2dnative::Primitive::triangleStrip);
+    j2dnative::Mesh<34> top;
+    litCorner(top, light, pos, nrm, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f);
+    for (int i = 0; i <= numEdges; i++) {
+        litCorner(top, light, pos, nrm, x[i], -y[i], 1.0f, 0.0f, 0.0f, 1.0f);
+    }
+    top.drawWorld(l, cMtx_getIdentity(), j2dnative::Primitive::triangleFan);
+    j2dnative::Mesh<34> bottom;
+    litCorner(bottom, light, pos, nrm, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f, -1.0f);
+    for (int i = 0; i <= numEdges; i++) {
+        litCorner(bottom, light, pos, nrm, x[i], y[i], -1.0f, 0.0f, 0.0f, -1.0f);
+    }
+    bottom.drawWorld(l, cMtx_getIdentity(), j2dnative::Primitive::triangleFan);
+}
+}  // namespace nativeDebug
+#endif
 
 #if DEBUG || !__MWERKS__
 mDoExt_cube8pPacket::mDoExt_cube8pPacket(cXyz* i_points, const GXColor& i_color) {
@@ -4130,6 +6703,16 @@ mDoExt_cube8pPacket::mDoExt_cube8pPacket(cXyz* i_points, const GXColor& i_color)
 }
 
 void drawCube(MtxP mtx, cXyz* pos, const GXColor& color) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    static const u8 order[14] = {4, 6, 5, 7, 3, 6, 2, 4, 0, 5, 1, 3, 0, 2};
+    j2dnative::Look look;
+    nativeDebug::look(look, color, true, GX_CULL_BACK, false);
+    j2dnative::Mesh<14> mesh;
+    for (int i = 0; i < 14; i++) {
+        mesh.pos(pos[order[i]].x, pos[order[i]].y, pos[order[i]].z);
+    }
+    mesh.drawWorld(look, mtx, j2dnative::Primitive::triangleStrip);
+#else
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
@@ -4172,6 +6755,7 @@ void drawCube(MtxP mtx, cXyz* pos, const GXColor& color) {
     GXPosition1x8(0);
     GXPosition1x8(2);
     GXEnd();
+#endif
 }
 
 void mDoExt_cube8pPacket::draw() {
@@ -4212,6 +6796,15 @@ mDoExt_quadPacket::mDoExt_quadPacket(cXyz* i_points, const GXColor& i_color, u8 
 }
 
 void mDoExt_quadPacket::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    j2dnative::Look look;
+    nativeDebug::look(look, mColor, mClipZ, GX_CULL_BACK, false);
+    j2dnative::Mesh<4> mesh;
+    for (int i = 0; i < 4; i++) {
+        mesh.pos(mPoints[i].x, mPoints[i].y, mPoints[i].z);
+    }
+    mesh.drawWorld(look, j3dSys.getViewMtx(), j2dnative::Primitive::quads);
+#else
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
@@ -4250,6 +6843,7 @@ void mDoExt_quadPacket::draw() {
     GXPosition1x8(2);
     GXPosition1x8(3);
     GXEnd();
+#endif
 }
 
 mDoExt_trianglePacket::mDoExt_trianglePacket(cXyz* i_points, const GXColor& i_color, u8 i_clipZ) {
@@ -4265,6 +6859,15 @@ mDoExt_trianglePacket::mDoExt_trianglePacket(cXyz* i_points, const GXColor& i_co
 }
 
 void mDoExt_trianglePacket::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    j2dnative::Look look;
+    nativeDebug::look(look, mColor, mClipZ, GX_CULL_NONE, false);
+    j2dnative::Mesh<3> mesh;
+    for (int i = 0; i < 3; i++) {
+        mesh.pos(mPoints[i].x, mPoints[i].y, mPoints[i].z);
+    }
+    mesh.drawWorld(look, j3dSys.getViewMtx(), j2dnative::Primitive::triangles);
+#else
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
@@ -4310,6 +6913,7 @@ void mDoExt_trianglePacket::draw() {
     GXEnd();
 
     J3DShape::resetVcdVatCache();
+#endif
 }
 
 mDoExt_linePacket::mDoExt_linePacket(cXyz& i_start, cXyz& i_end, const GXColor& i_color, u8 i_clipZ, u8 i_width) {
@@ -4321,6 +6925,12 @@ mDoExt_linePacket::mDoExt_linePacket(cXyz& i_start, cXyz& i_end, const GXColor& 
 }
 
 void mDoExt_linePacket::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    j2dnative::Look look;
+    nativeDebug::look(look, mColor, mClipZ, GX_CULL_NONE, false);
+    const cXyz points[2] = {mStart, mEnd};
+    nativeDebug::lines<4>(look, j3dSys.getViewMtx(), points, 2, mWidth);
+#else
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
@@ -4365,6 +6975,7 @@ void mDoExt_linePacket::draw() {
     GXEnd();
 
     J3DShape::resetVcdVatCache();
+#endif
 }
 
 mDoExt_ArrowPacket::mDoExt_ArrowPacket(cXyz& i_position, cXyz& param_1, const GXColor& i_color, u8 i_clipZ, u8 i_lineWidth) {
@@ -4376,6 +6987,29 @@ mDoExt_ArrowPacket::mDoExt_ArrowPacket(cXyz& i_position, cXyz& param_1, const GX
 }
 
 void mDoExt_ArrowPacket::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    Mtx sp28;
+    cXyz sp18 = mEnd - mStart;
+    MtxTrans(mStart.x, mStart.y, mStart.z, 0);
+    cMtx_YrotM(*calc_mtx, sp18.atan2sX_Z());
+    cMtx_XrotM(*calc_mtx, cM_atan2s(JMAFastSqrt(SQUARE(sp18.x) + SQUARE(sp18.z)), sp18.y));
+    cMtx_concat(j3dSys.getViewMtx(), *calc_mtx, sp28);
+    j2dnative::Look look;
+    nativeDebug::look(look, mColor, mClipZ, GX_CULL_NONE, false);
+    const f32 var_f29 = sp18.abs();
+    const cXyz shaft[2] = {cXyz(0.0f, 0.0f, 0.0f), cXyz(0.0f, var_f29, 0.0f)};
+    nativeDebug::lines<4>(look, sp28, shaft, 2, mLineWidth);
+    const f32 var_f31 = var_f29 * 0.1f;
+    const f32 var_f30 = var_f29 * 0.8f;
+    j2dnative::Mesh<6> head;
+    head.pos(0.0f, var_f29, 0.0f);
+    head.pos(0.0f, var_f30, var_f31);
+    head.pos(var_f31, var_f30, 0.0f);
+    head.pos(0.0f, var_f30, -var_f31);
+    head.pos(-var_f31, var_f30, 0.0f);
+    head.pos(0.0f, var_f30, var_f31);
+    head.drawWorld(look, sp28, j2dnative::Primitive::triangleFan);
+#else
     Mtx sp28;
     cXyz sp18;
 
@@ -4431,6 +7065,7 @@ void mDoExt_ArrowPacket::draw() {
     GXPosition3f32(-var_f31, var_f30, 0.0f);
     GXPosition3f32(0.0f, var_f30, var_f31);
     GXEnd();
+#endif
 }
 
 mDoExt_pointPacket::mDoExt_pointPacket(cXyz& i_position, const GXColor& i_color, u8 i_clipZ, u8 i_lineWidth) {
@@ -4441,6 +7076,11 @@ mDoExt_pointPacket::mDoExt_pointPacket(cXyz& i_position, const GXColor& i_color,
 }
 
 void mDoExt_pointPacket::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    j2dnative::Look look;
+    nativeDebug::look(look, mColor, mClipZ, GX_CULL_NONE, false);
+    nativeDebug::point(look, j3dSys.getViewMtx(), mPosition, mLineWidth);
+#else
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
@@ -4481,6 +7121,7 @@ void mDoExt_pointPacket::draw() {
 
     j3dSys.reinitGX();
     J3DShape::resetVcdVatCache();
+#endif
 }
 
 mDoExt_circlePacket::mDoExt_circlePacket(cXyz& i_position, f32 i_radius, const GXColor& i_color, u8 i_clipZ, u8 i_lineWidth) {
@@ -4492,6 +7133,22 @@ mDoExt_circlePacket::mDoExt_circlePacket(cXyz& i_position, f32 i_radius, const G
 }
 
 void mDoExt_circlePacket::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    j2dnative::Look look;
+    nativeDebug::look(look, mColor, mClipZ, GX_CULL_NONE, false);
+    const int numEdges = 36;
+    cXyz points[numEdges * 2];
+    for (int i = 0; i < numEdges; i++) {
+        cXyz& sp38 = points[i * 2];
+        cXyz& sp44 = points[i * 2 + 1];
+        sp38.y = sp44.y = mPosition.y;
+        sp38.x = cM_fcos((i * 6.2831855f) / numEdges) * mRadius + mPosition.x;
+        sp38.z = cM_fsin((i * 6.2831855f) / numEdges) * mRadius + mPosition.z;
+        sp44.x = cM_fcos(((i + 1) * 6.2831855f) / numEdges) * mRadius + mPosition.x;
+        sp44.z = cM_fsin(((i + 1) * 6.2831855f) / numEdges) * mRadius + mPosition.z;
+    }
+    nativeDebug::lines<numEdges * 4>(look, j3dSys.getViewMtx(), points, numEdges * 2, mLineWidth);
+#else
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
     GXClearVtxDesc();
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
@@ -4541,6 +7198,7 @@ void mDoExt_circlePacket::draw() {
         GXPosition3f32(sp44.x, sp44.y, sp44.z);
     }
     GXEnd();
+#endif
 }
 
 mDoExt_spherePacket::mDoExt_spherePacket(cXyz& i_position, f32 i_size, const GXColor& i_color, u8 i_clipZ) {
@@ -4551,6 +7209,18 @@ mDoExt_spherePacket::mDoExt_spherePacket(cXyz& i_position, f32 i_size, const GXC
 }
 
 void mDoExt_spherePacket::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    j2dnative::Look look;
+    nativeDebug::look(look, mColor, mClipZ, GX_CULL_BACK, true);
+    mDoMtx_stack_c::copy(j3dSys.getViewMtx());
+    mDoMtx_stack_c::transM(mPosition.x, mPosition.y, mPosition.z);
+    mDoMtx_stack_c::scaleM(mSize, mSize, mSize);
+    Mtx pos, nrm;
+    cMtx_copy(mDoMtx_stack_c::get(), pos);
+    mDoMtx_stack_c::inverseTranspose();
+    cMtx_copy(mDoMtx_stack_c::get(), nrm);
+    nativeDebug::sphere(look, pos, nrm, 8, 8);
+#else
     GXSetNumChans(1);
     GXSetChanCtrl(GX_COLOR0, GX_ENABLE, GX_SRC_REG, GX_SRC_REG, GX_LIGHT0, GX_DF_CLAMP, GX_AF_NONE);
     GXSetNumTexGens(0);
@@ -4584,6 +7254,7 @@ void mDoExt_spherePacket::draw() {
     GXSetCurrentMtx(0);
 
     GXDrawSphere(8, 8);
+#endif
 }
 
 mDoExt_cylinderPacket::mDoExt_cylinderPacket(cXyz& i_position, f32 i_radius, f32 i_height, const GXColor& i_color, u8 i_clipZ) {
@@ -4595,6 +7266,20 @@ mDoExt_cylinderPacket::mDoExt_cylinderPacket(cXyz& i_position, f32 i_radius, f32
 }
 
 void mDoExt_cylinderPacket::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    j2dnative::Look look;
+    nativeDebug::look(look, mColor, mClipZ, GX_CULL_BACK, true);
+    f32 var_f31 = mHeight * 0.5f;
+    mDoMtx_stack_c::copy(j3dSys.getViewMtx());
+    mDoMtx_stack_c::transM(mPosition.x, mPosition.y + var_f31, mPosition.z);
+    mDoMtx_stack_c::scaleM(mRadius, var_f31, mRadius);
+    mDoMtx_stack_c::XrotM(0x4000);
+    Mtx pos, nrm;
+    cMtx_copy(mDoMtx_stack_c::get(), pos);
+    mDoMtx_stack_c::inverseTranspose();
+    cMtx_copy(mDoMtx_stack_c::get(), nrm);
+    nativeDebug::cylinder(look, pos, nrm, 8);
+#else
     GXSetNumChans(1);
     GXSetChanCtrl(GX_COLOR0, GX_ENABLE, GX_SRC_REG, GX_SRC_REG, 1, GX_DF_CLAMP, GX_AF_NONE);
     GXSetNumTexGens(0);
@@ -4630,6 +7315,7 @@ void mDoExt_cylinderPacket::draw() {
     GXLoadNrmMtxImm(mDoMtx_stack_c::get(), 0);
     GXSetCurrentMtx(0);
     GXDrawCylinder(8);
+#endif
 }
 
 mDoExt_cylinderMPacket::mDoExt_cylinderMPacket(Mtx i_mtx, const GXColor& i_color, u8 i_clipZ) {
@@ -4639,6 +7325,16 @@ mDoExt_cylinderMPacket::mDoExt_cylinderMPacket(Mtx i_mtx, const GXColor& i_color
 }
 
 void mDoExt_cylinderMPacket::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    j2dnative::Look look;
+    nativeDebug::look(look, mColor, mClipZ, GX_CULL_BACK, true);
+    // The original concatenates into mMatrix itself (GC) or a copy (PC):
+    // drawn once a frame either way; the copy keeps the packet unchanged.
+    Mtx pos, nrm;
+    cMtx_concat(j3dSys.getViewMtx(), mMatrix, pos);
+    cMtx_inverseTranspose(pos, nrm);
+    nativeDebug::cylinder(look, pos, nrm, 8);
+#else
     GXSetNumChans(1);
     GXSetChanCtrl(GX_COLOR0, GX_ENABLE, GX_SRC_REG, GX_SRC_REG, GX_LIGHT0, GX_DF_CLAMP, GX_AF_NONE);
     GXSetNumTexGens(0);
@@ -4680,6 +7376,7 @@ void mDoExt_cylinderMPacket::draw() {
     GXSetCurrentMtx(0);
 
     GXDrawCylinder(8);
+#endif
 }
 #endif
 

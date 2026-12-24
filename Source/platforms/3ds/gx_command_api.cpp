@@ -4,6 +4,7 @@
 #include "runtime/gx_state.hpp"
 #include "runtime/perf_features.hpp"
 #include "runtime/gx_front.hpp"
+#include "runtime/hud_tape.hpp"
 #include <dolphin/gx.h>
 #include <dolphin/os.h>
 #if defined(DUSK_PICA_GAME_DRAW)
@@ -102,8 +103,9 @@ void GXNativeLoadIndx(u8 cmd,u16 indx,u16 addr){
     if(!current||!current->loadIndexed(cmd,indx,addr))fail("GXNativeLoadIndx");
 }
 void GXCallDisplayList(const void* data,u32 size){
+    dusk::native::hudchange::noteGxDraw();
 #if defined(DUSK_PICA_GAME_DRAW)
-    dusk::pica::game::invalidateCamera(); // An unconverted list cannot inherit a native camera proof.
+    dusk::pica::game::notifyCameraChange(); // An unconverted list cannot inherit a native camera proof.
 #endif
     if(!current||(!data&&size)||!current->flushAutomaticSu()||!current->call({static_cast<const u8*>(data),size}))fail("GXCallDisplayList");
 }

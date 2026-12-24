@@ -98,8 +98,8 @@ struct Config {
 
 int main(int argc, char** argv) {
     if (argc != 2) { std::fprintf(stderr, "usage: model_prep_batch_test zelda.twilight\n"); return 2; }
-    dusk::native::Disc disc;
-    if (disc.open(argv[1]) != dusk::native::DiscStatus::ready) { std::fprintf(stderr, "disc not readable\n"); return 1; }
+    dusk::native::DiscImage disc;
+    if (disc.open(argv[1]) != dusk::native::DiscImageStatus::ready) { std::fprintf(stderr, "disc not readable\n"); return 1; }
     Config runtime("runtime", {4096, 64 * 1024, 16 * 1024}, 8192);
     Config wide("wide", {16384, 256 * 1024, 64 * 1024}, 32768);
     unsigned archives = 0, shapes = 0, lists = 0, skipped = 0, failures = 0;

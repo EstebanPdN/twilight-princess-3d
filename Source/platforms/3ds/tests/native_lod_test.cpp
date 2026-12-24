@@ -2,7 +2,9 @@
 // (include/d/d_native_lod.h, the part shared by every target).
 //   clang++ -std=c++20 -Wall -Wextra -fsanitize=address,undefined -I Source/include \
 //       Source/platforms/3ds/tests/native_lod_test.cpp -o native_lod_test && ./native_lod_test
+// (test_native_fade.py builds it with -DDUSK_GAME_DIAGNOSTICS=1 as well.)
 #include "d/d_native_actor_fade.h"
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -64,8 +66,74 @@ static void actorTransitions() {
     assert(tuftVisualOpacity(cfg, 1165.5f, 200, 1.e9f) == 200);
 }
 
+// Rule "fade" in time (timedOpacity): random actors, pictures and rule values. Invariants:
+//   1. the opacity shown never moves more than fadeStepPerPicture per picture elapsed;
+//   2. a target the rules hold for long enough is reached (within 255 / step + 1 pictures);
+//   3. a target that moves no faster than the step is followed exactly (walking, turning);
+//   4. a jump (event start or end, lock-on) is never shown in one picture;
+//   5. a new actor, or one unseen for more than staleFadePictures, shows the rules' value at once.
+// Negative control: the plain value (the step before 2026-12-05) breaks 4.
+static void timedFadeProperty() {
+    static TimedFade table[fadeSlots];
+    unsigned rng = 12345;
+    const auto next = [&rng] { rng = rng * 1103515245u + 12345u; return rng >> 8; };
+    bool jumps = false;
+    for (unsigned round = 0; round < 200; ++round) {
+        for (auto& slot : table) slot = TimedFade{};
+        const unsigned id = next();
+        unsigned phase = 1000 + next() % 1000, target = next() % 256;
+        unsigned shown = timedOpacity(id, target, phase, table);
+        assert(shown == target);                                     // 5: new actor
+        unsigned held = 0;
+        for (unsigned picture = 0; picture < 400; ++picture) {
+            const unsigned gap = next() % 50 == 0 ? 1 + next() % 40 : 1;  // pictures not drawn
+            phase += gap;
+            const unsigned roll = next() % 100;
+            const unsigned old = target;
+            if (roll < 4) { target = next() % 2 ? 255 : 0; jumps = true; }  // event or lock-on
+            else if (roll < 60) { const int d = int(next() % 25) - 12; target = unsigned(std::max(0, std::min(255, int(target) + d))); }
+            held = target == old ? held + 1 : 0;
+            const unsigned now = timedOpacity(id, target, phase, table);
+            const unsigned moved = now > shown ? now - shown : shown - now;
+            if (gap > staleFadePictures) assert(now == target);          // 5: unseen for long
+            else {
+                assert(moved <= fadeStepPerPicture * gap);                // 1
+                if (roll < 4 && gap == 1 && (old > target ? old - target : target - old) > fadeStepPerPicture &&
+                    shown == old) assert(now != target);                  // 4
+                if (shown == old && (old > target ? old - target : target - old) <= fadeStepPerPicture)
+                    assert(now == target);                                // 3
+            }
+            if (held > 255 / fadeStepPerPicture + 1) assert(now == target); // 2
+            shown = now;
+        }
+    }
+    assert(jumps);
+    // The same picture twice (two draws of one actor) does not step twice.
+    for (auto& slot : table) slot = TimedFade{};
+    assert(timedOpacity(7, 0, 50, table) == 0);
+    assert(timedOpacity(7, 255, 51, table) == fadeStepPerPicture);
+    assert(timedOpacity(7, 255, 51, table) == fadeStepPerPicture);
+    // Eight actors on one home slot: a ninth gets the rules' value (no slot), never a stale one.
+    for (auto& slot : table) slot = TimedFade{};
+    unsigned crowd[9], found = 0;
+    for (unsigned id = 1; found < 9; ++id)
+        if (((id * 2654435761u) >> 23) == 3) crowd[found++] = id;
+    for (unsigned i = 0; i < 8; ++i) timedOpacity(crowd[i], 0, 10, table);
+    assert(timedOpacity(crowd[8], 200, 10, table) == 200);
+    // Negative control: the plain value jumps in one picture.
+    const auto plain = [](unsigned, unsigned target, unsigned, TimedFade*) { return target; };
+    assert(plain(1, 255, 2, table) - plain(1, 0, 1, table) > fadeStepPerPicture);
+    // The far-only rules during an event: size and hard distance off, the far band kept.
+    const Config c;
+    const Config only = farOnlyConfig(c);
+    assert(actorOpacity(50.0f, 4000.0f, c) == 0 && actorOpacity(50.0f, 4000.0f, only) == 255);
+    assert(actorOpacity(50.0f, 5900.0f, only, 6000.0f) < 255 && actorOpacity(50.0f, 6000.0f, only, 6000.0f) == 0);
+    std::printf("timed fade: 200 random actors x 400 pictures, 0 counterexamples\n");
+}
+
 int main() {
     actorTransitions();
+    timedFadeProperty();
     // Defaults and presets.
     Config c;
     // Rule "reach" (behind `fade`): an actor's size limit ends at 1.15 of
@@ -85,7 +153,37 @@ int main() {
     // The rest of this test is written at the distances of Alpha 23.
     c.reach = 1.0f;
     assert(c.drawFar == 6000.0f && c.bgPixels == 6.0f && c.actorPixels == 8.0f);
-    assert(c.partPixels == 0.0f && c.shadowDepth == 1400.0f && c.skin && c.census);
+    assert(c.partPixels == 0.0f && c.shadowDepth == 1400.0f && c.skin);
+    // A play build counts and reports nothing until lod.txt or
+    // report-every.txt asks; the diagnostics build does unasked.
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    assert(c.census && reportPeriod == 300);
+#else
+    assert(!c.census && reportPeriod == 0);
+#endif
+    {
+        Config asked = c;
+        assert(parseConfig("census=1", asked) == 0 && asked.census);
+        const unsigned started = reportPeriod;
+        unsigned pictures = 0, reports = 0;
+        for (unsigned i = 0; i < 900; ++i) {
+            if (reportDue(pictures)) {
+                ++reports;
+                pictures = 0;
+            }
+        }
+        assert(reports == (started ? 900 / started : 0));
+        reportPeriod = 140;  // report-every.txt
+        pictures = reports = 0;
+        for (unsigned i = 0; i < 1400; ++i) {
+            if (reportDue(pictures)) {
+                ++reports;
+                pictures = 0;
+            }
+        }
+        assert(reports == 10);
+        reportPeriod = started;
+    }
     assert(c.grass[0] == 600.0f && c.grass[1] == 1400.0f && c.grass[2] == 2800.0f);
     Config none = c;
     assert(parseConfig("none", none) == 0);
@@ -204,8 +302,13 @@ int main() {
         assert(actorOpacity(50.0f, 1500.0f, c) == 0);
         const unsigned mid = actorOpacity(50.0f, 1275.0f, c);
         assert(mid > 120 && mid < 136);
-        // A villager (cull box 400 units a side: radius 346) is limited by
-        // the hard distance: whole to 2450, half at 2975, gone at 3500.
+        // Ordinary props keep the hard distance. NPCs use the far plane only.
+        const auto npc = farOnlyConfig(c);
+        for (float radius : {284.f, 346.f}) {
+            assert(actorOpacity(radius, 5100.f, npc, 6000.f) == 255);
+            assert(actorOpacity(radius, 5550.f, npc, 6000.f) == 128);
+            assert(actorOpacity(radius, 6000.f, npc, 6000.f) == 0);
+        }
         assert(actorOpacity(346.0f, 2450.0f, c) == 255);
         assert(actorOpacity(346.0f, 2975.0f, c) == 128);
         assert(actorOpacity(346.0f, 3500.0f, c) == 0);
@@ -257,7 +360,7 @@ int main() {
         assert(changes == 2 && enter > leave + 10.0f);
     }
 
-    // Rule "farfade" (Alpha 25): an actor fades over the last 15 % before the
+    // Rule "farfade": an actor fades over the last 15 % before the
     // distance where the clipper's far plane cuts it; anything the clipper
     // cuts (near edge's depth along the view past the far plane) is already
     // at opacity 0, whatever the direction it is seen in.
@@ -293,7 +396,7 @@ int main() {
         }
     }
 
-    // Rule "bg" by distance (switch bgdist, Alpha 25): a room shape of radius
+    // Rule "bg" by distance (switch bgdist): a room shape of radius
     // 50 is hidden past 2000 units (6 px by 240 x radius / distance) and,
     // once hidden, comes back only nearer than 1600 (1.25 x 6 px).
     {
@@ -359,6 +462,36 @@ int main() {
             assert(previous == 0 && intermediate > 20);
             assert(grassOpacity(none, 1.0e6f, i) == 255);
         }
+    }
+
+    // Rule "zoom": the views of normal play (44 degrees and wider) change nothing, a narrower one brings
+    // every distance nearer by exactly what it magnifies, and no view is refused (a broken angle counts as 1).
+    {
+        const Config c;
+        const auto byRate = [](float fovy) { return pixelsPerUnit(1.0f / std::tan(fovy * 3.14159265f / 180.0f)); };
+        for (float fovy = 44.0f; fovy < 89.0f; fovy += 0.5f) assert(viewZoom(c, pixelsPerUnitAt(fovy)) == 1.0f);
+        float last = 1.0f;
+        for (float fovy = 43.5f; fovy >= 5.0f; fovy -= 0.5f) {
+            assert(near(byRate(fovy), pixelsPerUnitAt(fovy)));
+            const float zoom = viewZoom(c, byRate(fovy));
+            assert(zoom > last && near(zoom * playUnitPixels, byRate(fovy)));
+            last = zoom;
+        }
+        // The shot of demo20_01 that showed the fault: 18.9 degrees, grass 1300 to 2800 units away.
+        const float shot = viewZoom(c, pixelsPerUnitAt(18.8747f));
+        assert(shot > 2.4f && shot < 2.5f);
+        int before = 0, now = 0;
+        for (int i = 0; i < 1500; ++i) {
+            before += grassOpacity(c, 2000.0f, i) != 0;
+            now += grassOpacity(c, 2000.0f / shot, i) != 0;
+        }
+        assert(before < 0.25f * 1500 && now > 0.7f * 1500);
+        assert(viewZoom(c, std::nanf("")) == 1.0f && viewZoom(c, 1.0e6f) == 1.0f && viewZoom(c, -5.0f) == 1.0f &&
+               viewZoom(c, pixelsPerUnitAt(0.0f)) == 1.0f);
+        Config off;
+        assert(parseConfig("zoom=0", off) == 0 && !off.zoom && viewZoom(off, pixelsPerUnitAt(17.0f)) == 1.0f);
+        assert(parseConfig("zoom=1", off) == 0 && off.zoom && parseConfig("zoom=2", off) == 1 && off.zoom);
+        assert(parseConfig("none", off) == 0 && !off.zoom);
     }
 
     // Rule "fade" for shadows: the blob share reaches 1 exactly where the

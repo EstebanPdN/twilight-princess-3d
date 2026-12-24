@@ -1,8 +1,16 @@
 #include "font_pages.hpp"
-#include "gx_state.hpp"
 #include "gpu_sync.hpp"
+#if !defined(DUSK_PICA_GAME_DRAW)
+#include "gx_state.hpp"
 #include "../gx_texture_pica.hpp"
 #include "texture_gx.hpp"
+#else
+// Native build (DUSK_PICA_GAME_DRAW): no translator texture registry. The
+// native text (J2DNative.cpp) reads the texels by address; what stays here is
+// the bookkeeping of who borrows which page and the atlas copies' lifetime,
+// and the native image cache is told when an image it may hold goes away.
+#include "font_batch.hpp"
+#endif
 #include <dolphin/os.h>
 #include <array>
 #include <algorithm>
@@ -10,7 +18,12 @@
 #include <cstring>
 namespace dusk::native {
 namespace {
-struct Page {const void* image{};std::uint8_t* bti{};std::size_t bytes{};gx::TextureHandle handle{};unsigned references{};const void* atlasSource{};};
+#if !defined(DUSK_PICA_GAME_DRAW)
+using PageHandle=gx::TextureHandle;
+#else
+using PageHandle=std::uint64_t; // always 0: nothing is registered
+#endif
+struct Page {const void* image{};std::uint8_t* bti{};std::size_t bytes{};PageHandle handle{};unsigned references{};const void* atlasSource{};};
 struct Borrower {const void* font{};Page* page{};};
 std::array<Page,64> pages{};
 std::array<Borrower,128> borrowers{};
@@ -21,7 +34,7 @@ std::uint32_t word(const std::uint8_t* p){return (std::uint32_t(p[0])<<24)|(std:
 bool owner(){return platformGpuOwner()&&platformGpuOwner()==OSGetCurrentThread();}
 }
 bool registerFontPage(const void* font,std::span<const std::uint8_t> gly1,unsigned page){
-    // Alpha 15: the borrower table (this thread's own) is read before the
+    // The borrower table (this thread's own) is read before the
     // render owner is asked. JUTResFont asks at every page change of a text,
     // about ten times a picture in the village; with the second-core worker
     // on, asking meant drawing everything queued first (gx-overlap o1 run).
@@ -39,11 +52,21 @@ bool registerFontPage(const void* font,std::span<const std::uint8_t> gly1,unsign
     Page* slot=nullptr;
     for(auto& entry:pages){
         if(entry.image==image){
+#if !defined(DUSK_PICA_GAME_DRAW)
             if(entry.bytes!=size+32||half(entry.bti+2)!=width||half(entry.bti+4)!=height||entry.bti[0]!=format||std::memcmp(entry.bti+32,image,size))return false;
+#else
+            if(entry.bti)return false; // an atlas copy's texels, never a font page
+#endif
             *borrower={font,&entry};++entry.references;return true;
         }
         if(!entry.image&&!slot)slot=&entry;
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The native text draws the original image: no copy is made, the page
+    // only records its borrowers (releaseFontPages).
+    if(!slot)return false;
+    *slot={image,nullptr,0,0,1};*borrower={font,slot};return true;
+#else
     if(!slot||size+32>budget-used)return false;
     auto* bti=static_cast<std::uint8_t*>(std::calloc(1,size+32));if(!bti)return false;
     bti[0]=format;bti[2]=width>>8;bti[3]=width;bti[4]=height>>8;bti[5]=height;
@@ -57,6 +80,7 @@ bool registerFontPage(const void* font,std::span<const std::uint8_t> gly1,unsign
     }
     if(!gx::aliasTextureImage(handle,image)){gx::unregisterTexture(handle);std::free(bti);return false;}
     *slot={image,bti,size+32,handle,1};*borrower={font,slot};used+=size+32;return true;
+#endif
 }
 namespace {
 unsigned i4Offset(unsigned width, unsigned x, unsigned y) {
@@ -120,7 +144,8 @@ void* registerFontAtlas(const void* font, std::span<const std::uint8_t> gly1) {
     bti[31] = 32;
     for (unsigned i = 0; i < 9; ++i)
         packFontPage(bti + 32, header + 32 + i * pageBytes, i);
-    gx::TextureHandle handle{};
+    PageHandle handle{};
+#if !defined(DUSK_PICA_GAME_DRAW)
     if (!gx::registerTexture({bti, bytes}, handle, true)) {
         std::free(bti);
         return nullptr;
@@ -130,6 +155,7 @@ void* registerFontAtlas(const void* font, std::span<const std::uint8_t> gly1) {
         std::free(bti);
         return nullptr;
     }
+#endif
     *slot = {bti + 32, bti, bytes, handle, 1, header};
     *available = {font, slot};
     used += bytes;
@@ -142,8 +168,12 @@ bool releaseFontPages(const void* font){
     for(auto& borrower:borrowers)if(borrower.font==font){
         auto& page=*borrower.page;borrower={};
         if(--page.references)continue;
+#if !defined(DUSK_PICA_GAME_DRAW)
         if(!releaseGxTexture(page.handle))return false;
         if(!gx::unregisterTexture(page.handle))return false;
+#else
+        if(fontImageChanged)fontImageChanged(page.image);
+#endif
         used-=page.bytes;std::free(page.bti);page={};
     }
     return true;

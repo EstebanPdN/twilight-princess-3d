@@ -68,12 +68,12 @@ static void JPAVolumeSphere(JPAEmitterWorkData* work) {
         phi = u16(work->mVolumeX * 0x8000 / (work->mDivNumber - 1) + 0x4000);
 
         #if TARGET_PC
-        // Fix div by 0 error here
-        // TODO: maybe review a better way of handling div by 0 UB
+        // The first and last rings are a single point: no division by 0 there. The angle does not
+        // matter at a pole, and 0x8000 is what the original's formula gives for the first point.
         r28 = 0x8000;
-        if (work->mVolumeAngleNum > 1) {
+        if (work->mVolumeAngleMax > 1) {
             u16 r26 = u16(work->mVolumeAngleNum * 0x10000 / (work->mVolumeAngleMax - 1));
-            r28 += f32(r26) * work->mVolumeSweep + 0x8000;
+            r28 = f32(r26) * work->mVolumeSweep + 0x8000;
         }
         #else
         u16 r26 = u16(work->mVolumeAngleNum * 0x10000 / (work->mVolumeAngleMax - 1));

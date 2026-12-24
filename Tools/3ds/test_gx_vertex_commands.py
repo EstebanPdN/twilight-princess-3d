@@ -14,7 +14,7 @@ def devkit_arm():
     candidates += [Path(os.environ['DEVKITPRO'])/'devkitARM/bin/arm-none-eabi-g++'] if os.environ.get('DEVKITPRO') else []
     candidates += [Path('/opt/devkitpro/devkitARM/bin/arm-none-eabi-g++'), Path.home()/'devkitpro/devkitARM/bin/arm-none-eabi-g++']
     return str(next((c for c in candidates if c.exists()), candidates[0]))
-DEFAULT_OUT = ROOT / 'Diagnostics/implementation-12/vertex-state'
+DEFAULT_OUT = ROOT / 'Diagnostics/host/vertex-state'
 
 
 def main():

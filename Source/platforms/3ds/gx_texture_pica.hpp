@@ -17,6 +17,9 @@ namespace dusk::native {
 // Before configureGxTextureCache: false keeps RGBA8 for every converted
 // format (SD switch texture-compact-off.txt; Alpha 12 default on).
 void setGxTextureCompact(bool on);
+// The upload callback must finish reading the staging allocation before returning.
+using WorldTextureUpload = bool (*)(void* destination,void* source,std::size_t bytes);
+void setWorldTextureVram(std::uint32_t (*spaceFree)(),WorldTextureUpload upload);
 bool configureGxTextureCache(std::size_t bytes,unsigned images,bool rgb565Rgba8Reference=false,
                              std::span<const NativeTextureFingerprint> halfResolutionAllowlist={},
                              bool enableFusedColorCopy=false);
@@ -61,7 +64,12 @@ void gpuCaptureCommit(gx::TextureHandle,void* attachment=nullptr);
 bool gpuCaptureRead(gx::TextureHandle,std::span<std::uint8_t> out,unsigned paddedWidth,unsigned paddedHeight);
 // Forget cached unit bindings (frame begin, or any foreign C3D_TexBind).
 void invalidateGxTextureBindings();
-void pruneUnusedGxTextureUnits(unsigned used);
+// Detaches this file's samplers from the units from `used` on (never through
+// C3D_TexBind(unit, nullptr), which reads through the null pointer for units
+// 1 and 2 in Citro3D 1.7.1). True when those units are all empty afterwards;
+// false when one holds another renderer's image or the context layout is not
+// the one checked (tape_context.hpp).
+bool pruneUnusedGxTextureUnits(unsigned used);
 // Profiled report: recent decodes, then two lines since the previous report,
 // re-decode GPU waits and re-decode paths/spares (each under the 255-character
 // console OSReport limit).
@@ -91,6 +99,8 @@ bool bindGxTexture(const gx::Texture& texture, float& scaleU, float& scaleV,unsi
 // chain the game authored and this code only continued). Once, at startup,
 // before any image is bound; -2..2 levels.
 void setGxWorldMipBias(float levels);
+// The bias set last (Native Link PICA keeps the sampler words bound under it).
+float gxWorldMipBias();
 // worldMips memory and decisions since start (tour report, measured dump).
 struct GxWorldMipStatistics {
     unsigned images{};        // resident images with generated levels
@@ -99,7 +109,7 @@ struct GxWorldMipStatistics {
     std::uint64_t worldBinds{},sampledBinds{}; // world-use binds; of them sampling generated levels
     // Binds of images that carry generated levels at their base level while
     // the improvement is on: other uses of a world image (rare), or a world
-    // draw path that does not pass its use (Alpha 21: the worker's record
+    // draw path that does not pass its use (the worker's record
     // replays). Compare with sampledBinds.
     std::uint64_t levelBaseBinds{};
     std::uint64_t refusedShape{},refusedAlpha{},refusedCap{},refusedLinear{},refusedAllocation{};
@@ -111,17 +121,20 @@ struct GxWorldMipStatistics {
     // after the last one the bind reads (gxLastLevelRead): sampled exactly as
     // the game samples it.
     std::uint64_t gameLimited{};
+    // Sampled binds read at the game's own level of detail by `mipeven`
+    // (perf_features.hpp More::mipEven) instead of the sharper world bias.
+    std::uint64_t evenBinds{};
 };
 GxWorldMipStatistics gxWorldMipStatistics();
 // The checksum the cache keeps of an image the game can rewrite (header,
 // palette and texels), taken now. False when the image cannot be inspected.
 bool gxTextureSourceSum(const gx::Texture& texture,std::uint64_t& sum);
-// Alpha 25, retained screens (runtime/screen_tape_scan.hpp): every storage
+// Retained screens (runtime/screen_tape_scan.hpp): every storage
 // given up by a step of gxTextureStorageSerial after `serial` (a retired
 // image and its spare, a released spare, the linear copy of an image moved to
 // VRAM). False when the log no longer holds all of them. Thread that draws.
 bool gxTextureStorageRetiredSince(std::uint32_t serial,void (*visit)(const void* data,void* context),void* context);
-// Alpha 26, retained screens and the HUD tape: a replay sends the words of a
+// Retained screens and the HUD tape: a replay sends the words of a
 // recording, never bindGxTexture, so the images it reads looked unused to the
 // eviction rule (oldest unused first) and went first under memory pressure;
 // the replay was then refused and the screen missing from that picture. The
@@ -131,7 +144,11 @@ bool gxTextureStorageRetiredSince(std::uint32_t serial,void (*visit)(const void*
 unsigned gxTextureSlotCount();
 const void* gxTextureSlotData(unsigned slot); // null: empty
 void gxTextureTouchSlot(int slot,const void* data);
-// Alpha 26, image pins: a storage read by a 2D recording the game thread may
+// Native Link PICA (runtime/link_pica.hpp): the slot of the cache that holds
+// `handle` now and its storage (`data`), for gxTextureTouchSlot; -1 and null
+// when no slot holds it. Thread that draws.
+int gxTextureSlotFor(gx::TextureHandle handle,const void*& data);
+// Image pins: a storage read by a 2D recording the game thread may
 // queue a replay of in this picture (runtime/screen_tape_ctru.cpp pinImages,
 // the HUD tape) is pinned. A pinned storage is not evicted while another one
 // can go (counted when one is: `forced`), not released as an idle spare and
@@ -152,6 +169,12 @@ GxTexturePinStatistics gxTexturePinStatistics();
 // game releases is freed while pinned: recordings that read it are dropped
 // before the game thread decides on their replay (screen_tape_ctru.cpp).
 inline void (*gxTexturePinnedReleaseHook)(const void* data)=nullptr;
+// runtime/hud_tape_ctru.cpp: told on the thread that draws whenever a
+// pinned storage is given up (evicted, released), with the entry's two
+// storages; and asked by the eviction choice whether a pinned storage is one
+// a queued HUD replay will read: such storage goes after every other one.
+inline void (*gxTexturePinGiveUpHook)(const void* texture,const void* spare)=nullptr;
+inline bool (*gxTexturePinHeldHook)(const void* data)=nullptr;
 // Unit 0 after bindGxTexture: PICA projection mode (per-pixel divide by the
 // third coordinate) or plain 2D. False when no texture is bound to unit 0.
 bool setGxTextureProjection(bool projective);
@@ -165,6 +188,13 @@ std::uint64_t gxTextureLinearEvictions();
 // nothing can go.
 bool releaseLeastNeededTexture(bool& fenced);
 std::size_t gxTextureIdleBytes(); // At most 256 bytes for retired, unused unit bindings.
+// Start-up, after configureGxTextureCache: allocates that 256-byte
+// service image now, so that no later release, eviction or move to VRAM that
+// must repoint a texture unit can fail because the linear heap refuses it
+// (a failed release makes collect() fail, which game_startup treats as
+// fatal). Kept until destroyGxTextures. False (gxTextureFailure) when the
+// heap refuses it here.
+bool reserveGxTextureServiceImage();
 struct GxTextureHalfStatus {
     std::size_t policyEntries{}, residentImages{}, residentBytes{}, sameImagesFullBytes{};
 };

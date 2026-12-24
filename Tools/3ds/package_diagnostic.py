@@ -10,7 +10,7 @@ import wave
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / 'Build/new3ds-native'
 OUT = ROOT / 'Build/new3ds-diagnostic-0.1'
-EVIDENCE = ROOT / 'Diagnostics/implementation-04'
+EVIDENCE = ROOT / 'Diagnostics/host/package'
 
 
 def digest(path):
@@ -57,7 +57,7 @@ def main():
     artwork = ROOT / 'assets/3ds'
     expected_art = {
         'banner.png': '3be856f11a1f467d23c5788c33b94c603743ed9b38dff6d0f3d3e25035e680d7',
-        'icon-48.png': '7cda6cd9f808bdc0c1f0aff5ae934e3b725f72ea8028ebe8f9451b38199d17d7',
+        'icon-48.png': '7a8e7782a15a9b3634690f41ca7538725b22fa10778401b67e1dd81c82773a4b',
     }
     for name, expected in expected_art.items():
         if digest(artwork / name) != expected:

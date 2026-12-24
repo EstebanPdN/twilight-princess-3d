@@ -1,89 +1,82 @@
-# Building the New3DS target
+# Building
 
-Run every command below from the repository root. No game data is needed to
-compile the native executable. Running original game code needs local data.
+Run every command from the root of the repository. Compiling needs no game data; playing
+does ([Game data](GAME_DATA.md)).
 
 ## Prerequisites
 
 | Tool | Purpose | Verification |
 | --- | --- | --- |
-| Python 3.10+ | Build helper and source checks | `python3 --version` |
+| Python 3.12+ (3.14 for every test) | Build helper and source checks | `python3 --version` |
 | CMake 3.25+ | Native build graph | `cmake --version` |
 | devkitARM | ARM11 cross compiler | `"$DEVKITARM/bin/arm-none-eabi-g++" --version` |
 | libctru | 3DS services and linker specs | `$DEVKITPRO/libctru/include/3ds.h` |
 | Citro3D | PICA200 submission | `$DEVKITPRO/libctru/lib/libcitro3d.a` |
 | picasso, smdhtool, 3dsxtool | Shader and homebrew packaging | `$DEVKITPRO/tools/bin/` |
-| zstd (3DS portlibs) | Packed application dumps and the Public Beta screen art (game startup builds) | `$DEVKITPRO/portlibs/3ds/include/zstd.h` |
-| Host C++20 compiler | Synthetic checks only | `c++ --version` |
+| zstd (3DS portlibs) | Dumps and the pictures of the lower screen | `$DEVKITPRO/portlibs/3ds/include/zstd.h` |
+| C++20 compiler | Tests on the computer | `c++ --version` |
 
-Use an existing devkitPro installation. The maintained source was developed with
-GCC 16.1.0, libctru 2.7.0 and Citro3D 1.7.1. Record the actual installed versions
-when reporting a build; these values are not a claim that every SDK version works.
-The vendored queue adapter identifies its libctru 2.7.0 source explicitly.
+The port is developed with devkitARM GCC 16.1.0, libctru 2.7.0 and Citro3D 1.7.1. Other
+versions may work; say which ones you have when you report a build.
 
 ## Clean checkout
 
 ```sh
-git clone https://github.com/EstebanPdN/dusklight-3ds.git
-cd dusklight-3ds
+git clone https://github.com/EstebanPdN/twilight-princess-3d.git
+cd twilight-princess-3d
 python3 Tools/3ds/check_publication.py
 python3 Tools/3ds/test_public_host.py
 ```
 
-Dependencies needed by the native target are included. Do not run upstream
-checkout-completion scripts against this public snapshot: they were historical
-workspace tools and are not the public dependency installation route.
+The other dependencies are in the repository: there are no submodules to fetch.
 
-## Native game integration
+## The game
 
 ```sh
 export DEVKITPRO=/opt/devkitpro
 export DEVKITARM="$DEVKITPRO/devkitARM"
-python3 Tools/3ds/build_public.py --profile game --jobs 4
+python3 Tools/3ds/build_public.py --profile game --jobs 4 \
+  --cmake-option=-DDUSK_PICA_GAME_DRAW=ON
 ```
 
-On installations outside `/opt/devkitpro`, set `DEVKITPRO` to the real directory.
-The helper passes both SDK locations explicitly to the existing CMake target.
-It enables the original scene, environment, complete actor link and game startup
-paths. It does not enable optional scene experiments.
+Set `DEVKITPRO` to your own directory if it is another one. The helper turns on everything
+the whole game needs.
 
-`DUSK_PICA_GAME_DRAW` defaults OFF (since Public Beta 02), so the game profile
-builds the playable retained renderer used by every public beta and console
-test. `-DDUSK_PICA_GAME_DRAW=ON` selects the **unfinished native model
-renderer**; it is not playable yet: missing native assets/parameters refuse
-at draw time. To compile only the new renderer, use
-[the native library instructions](NATIVE_RENDERER.md#build-and-test).
+`-DDUSK_PICA_GAME_DRAW=ON` selects the native renderer, the one of v1.0: the
+game draws only through it and the GX translator is not compiled. It reads
+`data.twilight` ([Game data](GAME_DATA.md)). The option defaults OFF, which
+builds the GX renderer of the public betas, kept for comparisons. The release
+also uses the counts of a profiled run (`DUSK_PGO=use`), which are not in the
+repository: a build without them draws the same and is slower. To compile only
+the renderer, use
+[the native library instructions](NATIVE_RENDERER.md#build-and-test-it-alone).
 
 Outputs are `Build/public-game/dusklight-native.elf`, `.3dsx`, `.smdh` and `.map`.
-With game startup the SMDH names the build flavour below; it does not identify
-a supported consumer release. ELF and map files are for local debugging.
-A successful link does not establish full-game or physical hardware behavior.
-The October 25 full-link result in the historical status predates the new
-renderer. See [current verification](STATUS.md) before attributing that result
-to this checkpoint.
+Copy the `.3dsx` to the SD card and start it from the Homebrew Launcher. The ELF and map
+files are for debugging.
 
 ## Two build flavours
 
-`DUSK_GAME_DIAGNOSTICS` (default `OFF`, used only with game startup) selects
-what the lower screen of the game build shows:
+`DUSK_GAME_DIAGNOSTICS` selects what the lower screen shows:
 
 | Option | Build | Lower screen |
 | --- | --- | --- |
-| `OFF` (default) | **Public Beta 01** | Frame rate, game speed, frame time and a touch bar that writes a full dump (`runtime/beta_screen.cpp`). No automatic test. |
-| `ON` | The test build (**Alpha 21** in this source) | The developer console with the automatic test (START+SELECT) and its pages (`runtime/dev_console.cpp`). |
+| `OFF` (default) | The public build (**v1.0** in this source) | Map, items and collection (`runtime/companion_view.cpp`), over the crest of the title (`runtime/beta_screen.cpp`). No automatic test. |
+| `ON` | The test build | The developer console with the automatic test (START+SELECT) and its pages (`runtime/dev_console.cpp`). |
 
 ```sh
 python3 Tools/3ds/build_public.py --profile game \
-  --build-dir Build/test-game --cmake-option=-DDUSK_GAME_DIAGNOSTICS=ON
+  --build-dir Build/test-game --cmake-option=-DDUSK_PICA_GAME_DRAW=ON \
+  --cmake-option=-DDUSK_GAME_DIAGNOSTICS=ON
 ```
 
 The release name comes from `runtime/release.hpp` and is written into every
 dump; [Diagnostics](DIAGNOSTICS.md#two-build-flavours) describes both screens.
 
-## Retained GX compatibility renderer
+## The GX renderer of the betas
 
-To exercise the regional data and dual-raster fixes without selecting the
-unfinished native-model route, use an explicit separate configuration:
+To compare a picture with the [renderer of the betas](GX_RENDERER.md), build it in a folder
+of its own:
 
 ```sh
 python3 Tools/3ds/build_public.py --profile game \
@@ -91,47 +84,37 @@ python3 Tools/3ds/build_public.py --profile game \
   --cmake-option=-DDUSK_PICA_GAME_DRAW=OFF
 ```
 
-The default is unchanged. Compatibility-route observations do not establish
-acceptance of the new native renderer, complete gameplay or physical performance.
+It reads the model levels of `zelda.lod` and is slower than v1.0.
 
-## Synthetic diagnostic profile
+## Without the game
 
 ```sh
 python3 Tools/3ds/build_public.py --profile diagnostic --jobs 4
 ```
 
-This leaves original game startup disabled and produces the native diagnostic
-bootstrap under `Build/public-diagnostic/`. It is not a playable game.
+A small program in `Build/public-diagnostic/` that starts the console's services and draws
+a test. It is quick to build and shows whether the toolchain works.
 
-## Direct CMake equivalent
+## With CMake directly
 
 ```sh
 cmake -S Source/platforms/3ds -B Build/manual-game \
   -DCMAKE_TOOLCHAIN_FILE="$PWD/Source/platforms/3ds/compile/devkitarm.cmake" \
   -DDEVKITPRO="$DEVKITPRO" -DDEVKITARM="$DEVKITARM" \
   -DDUSK_SCENE_STARTUP=ON -DDUSK_SCENE_ENVIRONMENT_STARTUP=ON \
-  -DDUSK_GAMEPLAY_LINK_GATE=ON -DDUSK_GAME_STARTUP=ON
+  -DDUSK_GAMEPLAY_LINK_GATE=ON -DDUSK_GAME_STARTUP=ON \
+  -DDUSK_PICA_GAME_DRAW=ON
 cmake --build Build/manual-game --parallel 4
 ```
 
-For a different build directory, use `--build-dir PATH`. For an explicit CMake
-option, repeat `--cmake-option=-DNAME=VALUE`. Keep experimental configurations
-separate and report their exact options; the [configuration guide](CONFIGURATION.md)
-explains the distinction.
+The helper takes `--build-dir PATH` for another folder and `--cmake-option=-DNAME=VALUE`, as
+often as needed, for any option of [Configuration](CONFIGURATION.md). Use one folder for
+each configuration.
 
-## Local runtime data
+## CIA
 
-Follow [Game data](GAME_DATA.md) to prepare your own compatible input. The
-compiler does not read or embed the disc, bundle or save. The open-source
-OpenDSP component is hash-checked and embedded for the full game startup path.
-It is separate from Nintendo console firmware.
-
-## CIA packaging and publication
-
-The current native CMake entry point generates a 3DSX. Historical local CIA
-packaging helpers and RSF templates are retained for source completeness. They
-need extra tools and local inputs and are not a supported release pipeline.
-There is no upload, tag or release step in `build_public.py` or the root CI.
+CMake makes a `.3dsx`. The CIA of a release is packed from the same ELF with `makerom` and
+`bannertool`, which this repository does not include; releases are published by hand.
 
 ## Troubleshooting
 
@@ -140,9 +123,8 @@ There is no upload, tag or release step in `build_public.py` or the root CI.
 | Compiler not found | Verify `DEVKITARM`, including its `bin/` directory. |
 | picasso or smdhtool missing | Verify the devkitPro `tools/bin` installation. |
 | `3dsx.specs` or libctru missing | Use the matching devkitARM and libctru SDK. |
-| Missing Aurora headers | Use the complete public source checkout, not a partial archive. |
+| Missing Aurora headers | Clone the whole repository instead of a part of it. |
 | Full link requires scene/environment | Use the game profile or all four direct CMake options. |
-| Missing runtime input | Prepare data locally; compiling does not create game data. |
+| The game says that a file is missing | Make `data.twilight` ([Game data](GAME_DATA.md)). |
 
-Do not delete working saves or replace SDK versions to hide a failure. Include
-the first actual compiler/linker error and exact configuration in a report.
+In a report, include the first error of the compiler or linker and the options of the build.

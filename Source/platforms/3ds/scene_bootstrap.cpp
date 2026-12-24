@@ -28,6 +28,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#if defined(DUSK_PICA_GAME_DRAW)
+// The native game build never starts this translated Ordon preview
+// (drawNativeScene returns at once): its textured path, the only user of the
+// GX material planner (runtime/gx_pica_material.cpp), stays out of that link.
+#undef DUSK_SCENE_TEXTURES
+#endif
 #include <cstring>
 #ifdef DUSK_SCENE_ENVIRONMENT_STARTUP
 #include "d/d_kankyo.h"
@@ -40,7 +46,7 @@ namespace dusk::native {
 namespace {
 ArchiveBootstrap room,stage;
 std::array<gx::TextureHandle,8> stageTextures{};
-J3DModelData* data;
+J3DModelData* modelData;
 J3DModel* model;
 gx::TextureBlockResources textureResources;
 gx::CommandMemory memory;
@@ -76,9 +82,9 @@ bool geometrySink(const gx::CommandDraw& draw,void*) {
     fogPolicy=gx::FogPolicy::diagnosticDisabled;
 #endif
     if(!gx::planRaster(draw.registers,raster,&rasterError,fogPolicy)) {
-        const char* witnessPath="sdmc:/3ds/dusklight/ordon-raster-failure.txt";
+        const char* witnessPath="sdmc:/3ds/zeldatp/ordon-raster-failure.txt";
 #ifdef DUSK_SCENE_MATERIAL_INSPECTION
-        char witness[112];std::snprintf(witness,sizeof(witness),"sdmc:/3ds/dusklight/ordon-raster-omitted-%04u.txt",attempted);
+        char witness[112];std::snprintf(witness,sizeof(witness),"sdmc:/3ds/zeldatp/ordon-raster-omitted-%04u.txt",attempted);
         witnessPath=witness;
 #endif
         if(auto* f=std::fopen(witnessPath,"w")) {
@@ -103,9 +109,9 @@ bool geometrySink(const gx::CommandDraw& draw,void*) {
     if(!gx::decodeMaterial(draw.registers,state,&materialError))return fail("Ordon material registers missing");
     gx::MaterialPlanError planError;
     if(!gx::planPicaMaterial(state,material,&planError)){
-        const char* witnessPath="sdmc:/3ds/dusklight/ordon-material-failure.txt";
+        const char* witnessPath="sdmc:/3ds/zeldatp/ordon-material-failure.txt";
 #ifdef DUSK_SCENE_MATERIAL_INSPECTION
-        char witness[112];std::snprintf(witness,sizeof(witness),"sdmc:/3ds/dusklight/ordon-material-omitted-%04u.txt",attempted);
+        char witness[112];std::snprintf(witness,sizeof(witness),"sdmc:/3ds/zeldatp/ordon-material-omitted-%04u.txt",attempted);
         witnessPath=witness;
 #endif
         if(auto* f=std::fopen(witnessPath,"w")){
@@ -129,7 +135,7 @@ bool geometrySink(const gx::CommandDraw& draw,void*) {
 #endif
     }
     if(!gx::planRasterColor(draw.registers,material,colorPlan,&colorError)){
-        if(auto* f=std::fopen("sdmc:/3ds/dusklight/ordon-lighting-failure.txt","w")){
+        if(auto* f=std::fopen("sdmc:/3ds/zeldatp/ordon-lighting-failure.txt","w")){
             std::fprintf(f,"mesh %u: %s\n",meshCount,gx::rasterColorErrorText(colorError));
             for(unsigned r=0x1009;r<=0x1011;++r)std::fprintf(f,"XF %04x valid %u word %08lx\n",r,unsigned(draw.registers.xfValid[r]),static_cast<unsigned long>(draw.registers.xf[r]));
             for(unsigned i=0;i<8;++i){std::fprintf(f,"light %u valid:",i);for(unsigned c=3;c<16;++c)std::fprintf(f," %u",unsigned(draw.registers.xfValid[0x600+i*16+c]));std::fprintf(f,"\n");}
@@ -181,7 +187,7 @@ bool geometrySink(const gx::CommandDraw& draw,void*) {
             out.texcoord[unit]={uv[0]*scales[unit][0],q-uv[1]*scales[unit][1]};}
 #endif
     }
-    if(auto* f=std::fopen("sdmc:/3ds/dusklight/ordon-admitted-plans.txt",meshCount?"a":"w")) {
+    if(auto* f=std::fopen("sdmc:/3ds/zeldatp/ordon-admitted-plans.txt",meshCount?"a":"w")) {
         std::array<float,3> low{1e30f,1e30f,1e30f},high{-1e30f,-1e30f,-1e30f};
         unsigned valid=0;
         for(const auto& v:batch.vertices) {
@@ -207,7 +213,7 @@ char status[96]="Ordon scene not loaded";
 }
 bool initializeNativeScene(){
     Disc disc;
-    if(disc.open(gameImagePath)!=DiscStatus::ready)return false;
+    if(disc.open()!=DiscStatus::ready)return false;
     {
         DvdProvider metadata(disc);
         if(!metadata.bound())fatal("Ordon metadata worker unavailable");
@@ -236,18 +242,18 @@ bool initializeNativeScene(){
     // original resource owner's light blocks, texture-matrix policy and setup.
     if(!room.archiveForLoading()->findTypeResource('BMDE',"model.bmd"))
         fatal("Ordon model resource type differs from BMDE");
-    data=dRes_info_c::loaderBasicBmd('BMDE',const_cast<u8*>(resource.data));
+    modelData=dRes_info_c::loaderBasicBmd('BMDE',const_cast<u8*>(resource.data));
 #else
-    data=J3DModelLoaderDataBase::load(resource.data,0);
+    modelData=J3DModelLoaderDataBase::load(resource.data,0);
 #endif
-    if(data&&(data->getJointNum()!=1||data->getDrawMtxNum()!=1||data->getDrawMtxFlag(0)!=0||data->getDrawMtxIndex(0)!=0))fatal("Ordon static path needs one rigid matrix");
-    if(!data){std::snprintf(status,sizeof(status),"Ordon original model loader failed");return false;}
+    if(modelData&&(modelData->getJointNum()!=1||modelData->getDrawMtxNum()!=1||modelData->getDrawMtxFlag(0)!=0||modelData->getDrawMtxIndex(0)!=0))fatal("Ordon static path needs one rigid matrix");
+    if(!modelData){std::snprintf(status,sizeof(status),"Ordon original model loader failed");return false;}
 #ifdef DUSK_SCENE_TEXTURES
     if(stage.load(disc,"/res/Stage/F_SP103/STG_00.arc",limits)!=ArchiveStatus::ready)fatal("Ordon stage archive failed");
-    auto* texture=data->getTexture();unsigned external=0;
+    auto* texture=modelData->getTexture();unsigned external=0;
     for(unsigned i=0;i<texture->getNum();++i)if(texture->getResTIMG(i)->imageOffset==0){
         if(external==stageTextures.size())fatal("Ordon external texture capacity");
-        char name[96];std::snprintf(name,sizeof(name),"%s.bti",data->getTextureName()->getName(i));
+        char name[96];std::snprintf(name,sizeof(name),"%s.bti",modelData->getTextureName()->getName(i));
         ResourceSpan bti;
         if(stage.findBasename(name,bti)!=ArchiveStatus::ready)fatal("Ordon shared texture absent");
         if(!gx::registerTexture({bti.data,bti.size},stageTextures[external++]))fatal("Ordon shared texture registration failed");
@@ -255,7 +261,7 @@ bool initializeNativeScene(){
     }
 #endif
     model=new J3DModel();
-    if(!model||model->entryModelData(data,0,1)){std::snprintf(status,sizeof(status),"Ordon model instance failed");return false;}
+    if(!model||model->entryModelData(modelData,0,1)){std::snprintf(status,sizeof(status),"Ordon model instance failed");return false;}
 #ifdef DUSK_SCENE_ENVIRONMENT_STARTUP
     ResourceSpan stageData,roomData;
     if(stage.findBasename("stage.dzs",stageData)!=ArchiveStatus::ready ||
@@ -274,7 +280,7 @@ bool initializeNativeScene(){
         fatal("Original Ordon environment startup failed");
     dKy_nativeInitializeSceneColor();
     dKy_tevstr_init(&roomLighting,0,0xff);
-    if(auto* evidence=std::fopen("sdmc:/3ds/dusklight/ordon-environment-startup.txt","w")) {
+    if(auto* evidence=std::fopen("sdmc:/3ds/zeldatp/ordon-environment-startup.txt","w")) {
         std::fprintf(evidence,"Original stage/room environment initialized\nroom %d layer %u\nstage bytes %zu room bytes %zu\npalettes %u selectors %u environments %u sky colors %u room lights %u\n",
             int(roomLighting.room_no),environmentLayout.layer,stageData.size,roomData.size,
             environmentLayout.palette.count,environmentLayout.pselect.count,environmentLayout.environment.count,
@@ -284,7 +290,7 @@ bool initializeNativeScene(){
     OSReport("Original Ordon room-light state initialized (room %d)\n",int(roomLighting.room_no));
 #endif
     if(!memory.add({resource.data,resource.size},modelMemory))return false;
-    auto& v=data->getVertexData();
+    auto& v=modelData->getVertexData();
     std::array<float,3> low{1e30f,1e30f,1e30f},high{-1e30f,-1e30f,-1e30f};
     const unsigned type=v.getVtxPosType(),stride=v.getVtxArrStride(GX_VA_POS);
     const unsigned scalarBytes=type==GX_F32?4:(type==GX_S16||type==GX_U16)?2:1;
@@ -303,17 +309,21 @@ bool initializeNativeScene(){
     radius=std::max({high[0]-low[0],high[1]-low[1],high[2]-low[2]});
     eye={center.x,center.y+radius*.45f,center.z+radius*.9f};
     processor.setSink(geometrySink);
-    std::snprintf(status,sizeof(status),"Ordon: %u shapes, %u materials",data->getShapeNum(),data->getMaterialNum());
+    std::snprintf(status,sizeof(status),"Ordon: %u shapes, %u materials",modelData->getShapeNum(),modelData->getMaterialNum());
     return true;
 }
 bool drawNativeScene(float horizontal,float vertical) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The game build draws natively; this translated Ordon preview is not part of it.
+    (void)horizontal;(void)vertical;return false;
+#else
     if(!model)return false;
     eye.x+=horizontal*radius*.003f;eye.z+=vertical*radius*.003f;
     Mtx view;C_MTXLookAt(view,&eye,&up,&center);j3dSys.setViewMtx(view);
     model->calc();model->viewCalc();
     Mtx44 projection;C_MTXPerspective(projection,55,400.f/240,10,200000);
     gx::DrawPacket transformPacket{};std::memcpy(transformPacket.projection,projection,sizeof(projection));
-    if(data->checkFlag(0x10)) {
+    if(modelData->checkFlag(0x10)) {
         // ConcatView models intentionally leave the draw-matrix buffer unused.
         // The original shape path concatenates view with the joint matrix on
         // load. The static rigid GPU cache must use that same matrix, not the
@@ -346,11 +356,11 @@ bool drawNativeScene(float horizontal,float vertical) {
     // Only the current matrices are borrowed; the prior frame has drained.
     for(auto& h:matrixMemory)if(h){memory.remove(h);h=0;}
     auto* matrices=model->getMtxBuffer();
-    if(!memory.add({reinterpret_cast<const u8*>(matrices->getDrawMtxPtr()),data->getDrawMtxNum()*sizeof(Mtx)},matrixMemory[0])||
-       !memory.add({reinterpret_cast<const u8*>(matrices->getNrmMtxPtr()),data->getDrawMtxNum()*sizeof(Mtx33)},matrixMemory[1]))return false;
+    if(!memory.add({reinterpret_cast<const u8*>(matrices->getDrawMtxPtr()),modelData->getDrawMtxNum()*sizeof(Mtx)},matrixMemory[0])||
+       !memory.add({reinterpret_cast<const u8*>(matrices->getNrmMtxPtr()),modelData->getDrawMtxNum()*sizeof(Mtx33)},matrixMemory[1]))return false;
 #ifdef DUSK_SCENE_ENVIRONMENT_STARTUP
-    if(!memory.add({reinterpret_cast<const u8*>(matrices->getUserAnmMtx(0)),data->getJointNum()*sizeof(Mtx)},matrixMemory[2]))return false;
-    if(data->getWEvlpMtxNum() && !memory.add({reinterpret_cast<const u8*>(matrices->getWeightAnmMtx(0)),data->getWEvlpMtxNum()*sizeof(Mtx)},matrixMemory[3]))return false;
+    if(!memory.add({reinterpret_cast<const u8*>(matrices->getUserAnmMtx(0)),modelData->getJointNum()*sizeof(Mtx)},matrixMemory[2]))return false;
+    if(modelData->getWEvlpMtxNum() && !memory.add({reinterpret_cast<const u8*>(matrices->getWeightAnmMtx(0)),modelData->getWEvlpMtxNum()*sizeof(Mtx)},matrixMemory[3]))return false;
 #endif
 #ifdef DUSK_SCENE_TEXTURES
 #ifdef DUSK_SCENE_ENVIRONMENT_STARTUP
@@ -389,9 +399,9 @@ bool drawNativeScene(float horizontal,float vertical) {
     attemptedMeshes=omittedMaterials=0;
 #endif
 #ifdef DUSK_SCENE_TEXTURES
-    for(unsigned i=0;i<data->getMaterialNum();++i)model->getMatPacket(i)->draw();
+    for(unsigned i=0;i<modelData->getMaterialNum();++i)model->getMatPacket(i)->draw();
 #else
-    for(unsigned i=0;i<data->getShapeNum();++i)model->getShapePacket(i)->draw();
+    for(unsigned i=0;i<modelData->getShapeNum();++i)model->getShapePacket(i)->draw();
 #endif
     const bool okay=stream.finish();gx::setCommandStream(nullptr);cached=okay;
     if(!okay)std::snprintf(status,sizeof(status),"Ordon: %.55s (cmd %u)",drawFailure,unsigned(processor.error()));
@@ -404,7 +414,7 @@ bool drawNativeScene(float horizontal,float vertical) {
         "Ordon original geometry: %u draws",draws
 #endif
     );
-    if(okay)if(auto* f=std::fopen("sdmc:/3ds/dusklight/ordon-render-inspection.txt","w")) {
+    if(okay)if(auto* f=std::fopen("sdmc:/3ds/zeldatp/ordon-render-inspection.txt","w")) {
         std::fprintf(f,"Original room static mesh draw\nmeshes %u geometry bytes %zu texture bytes %zu\n",meshCount,staticGxGeometryBytes(),gxTextureBytes());
 #ifdef DUSK_SCENE_MATERIAL_INSPECTION
         std::fprintf(f,"PARTIAL material inspection: attempted %u omitted %u\n",attemptedMeshes,omittedMaterials);
@@ -415,6 +425,7 @@ bool drawNativeScene(float horizontal,float vertical) {
         std::fprintf(f,"No player/actor simulation or physical New3DS acceptance\n");std::fclose(f);
     }
     return okay;
+#endif
 }
 const char* nativeSceneStatus(){return status;}
 }

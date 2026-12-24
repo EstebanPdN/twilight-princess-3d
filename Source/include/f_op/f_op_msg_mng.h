@@ -44,6 +44,10 @@ fpc_ProcID fopMsgM_create(s16 i_procName, fopAc_ac_c* i_talkActor, cXyz* i_pos, 
 void fopMsgM_Delete(void* i_this);
 fopMsg_prm_class* fopMsgM_GetAppend(void* i_msg);
 void fopMsgM_setMessageID(fpc_ProcID msg_id);
+#if defined(DUSK_TARGET_3DS)
+// True while the message object the HUD asked for is still being created.
+BOOL fopMsgM_nativeMessageObjectOnItsWay();
+#endif
 void fopMsgM_destroyExpHeap(JKRExpHeap* i_heap);
 f32 fopMsgM_valueIncrease(int param_0, int param_1, u8 i_type);
 s32 fopMsgM_setStageLayer(void* i_process);

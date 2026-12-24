@@ -203,8 +203,8 @@ void line(const char* name, const Sum& s) {
 int main(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: mip_inventory <zelda.twilight|game.iso> [--list N]\n"); return 2; }
     const unsigned list = argc > 3 && !std::strcmp(argv[2], "--list") ? unsigned(std::stoul(argv[3])) : 0;
-    Disc disc;
-    if (const auto s = disc.open(argv[1]); s != DiscStatus::ready) { std::fprintf(stderr, "disc: %s\n", discStatusText(s)); return 3; }
+    DiscImage disc;
+    if (const auto s = disc.open(argv[1]); s != DiscImageStatus::ready) { std::fprintf(stderr, "disc: %s\n", discImageStatusText(s)); return 3; }
     pretexture::Walker walker([&](const pretexture::Found& f) {
         const auto hash = f.path.rfind('#');
         if (hash != std::string::npos && hash + 1 < f.path.size() && f.path[hash + 1] >= '0' && f.path[hash + 1] <= '9') return; // TEX1: j3d()
@@ -248,7 +248,7 @@ int main(int argc, char** argv) {
         if (t.origins & layoutBti) { layouts.add(t); continue; }
         others.add(t);
     }
-    std::printf("Disc: %llu J3D files (%llu without a readable MAT3), %llu external TEX1 entries (their .bti is counted as a file)\n",
+    std::printf("DiscImage: %llu J3D files (%llu without a readable MAT3), %llu external TEX1 entries (their .bti is counted as a file)\n",
                 (unsigned long long)j3dFiles, (unsigned long long)j3dRefused, (unsigned long long)externalImages);
     std::printf("Unique textures, PICA storage as the runtime plans immutable images (compact); last column: a full chain\n");
     std::printf("  %-58s %6s  %13s  %12s\n", "", "count", "level 0", "chain adds");

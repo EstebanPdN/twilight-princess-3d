@@ -10,6 +10,10 @@
 #include "d/actor/d_a_player.h"
 #include "d/d_cc_d.h"
 
+#if TARGET_PC
+#include "dusk/game_clock.h"
+#endif
+
 enum Obj_lv6bm_RES_File_ID {
     /* BCK */
     /* 0x07 */ BCK_EF_BIMOBEAM = 0x07,
@@ -59,7 +63,7 @@ static int nodeCallBack(J3DJoint* i_joint, int param_2) {
             daPy_py_c* player = (daPy_py_c*)dComIfGp_getPlayer(0);
 
             if (i_this->field_0x891 != 0) {
-                cLib_addCalc0(&i_this->field_0x914, 0.1f, 20.0f);
+                DUSK_EACH_TICK cLib_addCalc0(&i_this->field_0x914, 0.1f, 20.0f);
             } else {
                 i_this->field_0x914 = 200.0f;
             }

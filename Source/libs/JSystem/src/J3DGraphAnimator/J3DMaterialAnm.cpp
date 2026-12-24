@@ -44,6 +44,10 @@ void J3DMaterialAnm::calc(J3DMaterial* pMaterial) const {
         if (mTexNoAnm[i].getAnmFlag()) {
             mTexNoAnm[i].calc(&tmp);
             pMaterial->mTevBlock->setTexNo(i, tmp);
+#if defined(DUSK_PICA_GAME_DRAW)
+            // The disc's 2,054 patterns animate map 0 and no other.
+            pMaterial->mNativePatterned |= i == 0;
+#endif
         }
     }
 

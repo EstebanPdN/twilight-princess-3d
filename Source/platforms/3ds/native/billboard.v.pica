@@ -1,0 +1,49 @@
+; The weather's quads built by the vertex unit (native/billboards.hpp).
+; The GameCube's CPU wrote each corner of the dark mist, the snow and the
+; spores to its write-gather FIFO and the transform unit took it through the
+; view matrix. Here every corner of a quad is the quad's own 28-byte record
+; (centre in view space, half size, lean, turn, colour); a static stream gives
+; the corner's number, and this program builds the corner the way
+; billboards::expand does:
+;   view = centre + size * offset[k] + skew * lean[k] + turn * turned[k]
+; with offset[k] = sx*axisX + sy*axisY, lean[k] = sk*axisY and turned[k] =
+; st*axisZ (the record's frame). Its outputs are the plain rigid program's for
+; a flat draw (identity palette, unlit): position, the vertex colour / 255,
+; texture coordinates per corner with texcoord0w = 1.
+; Per corner: u0..3 offset, u4..7 lean, u16..19 turned and the whole output of
+; each unit's coordinate, u8..11 (s, t, 1, 0), u12..15 and u20..23 (s, t, 0, 0).
+; u48..51 viewProjection (the renderer's stereo row is u48, as in every scene
+; program).
+.fvec u[52]
+.in boardCentre v0
+.in boardSkew v1
+.in boardColor v2
+.in boardCorner v3
+.constf k(0.0,1.0,0.00392156862745098,0.0)
+.out outpos position
+.out outcolor color
+.out outtex0 texcoord0.st
+.out - texcoord0w outtex0.p
+.out outtex1 texcoord1.st
+.out outtex2 texcoord2.st
+.proc main
+    mova a0.x, v3.x
+    mul r1.xyz, u[a0.x+0], v0.wwww
+    mul r2.xyz, u[a0.x+4], v1.xxxx
+    mul r3.xyz, u[a0.x+16], v1.yyyy
+    add r1.xyz, r1, r2
+    add r1.xyz, r1, r3
+    mov r0, k.xxxy
+    add r0.xyz, v0, r1
+    ; Outputs: each component of each output register exactly once
+    ; (Tools/3ds/check_pica_shader.py).
+    dp4 outpos.x, u[48], r0
+    dp4 outpos.y, u[49], r0
+    dp4 outpos.z, u[50], r0
+    dp4 outpos.w, u[51], r0
+    mul outcolor, k.zzzz, v2
+    mov outtex0, u[a0.x+8]
+    mov outtex1, u[a0.x+12]
+    mov outtex2, u[a0.x+20]
+    end
+.end

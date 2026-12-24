@@ -36,7 +36,7 @@ void setFatalUnattended(bool unattended);
 [[noreturn]] void restartAfterGpuHang(const char* text,bool restart);
 // Per-thread ARM11 exception report into the SD log (call at thread entry).
 void installExceptionLogger();
-// Write pending native log lines to sdmc:/3ds/DuskLight/log.txt now (any
+// Write pending native log lines to sdmc:/3ds/zeldatp/log.txt now (any
 // thread; one writer at a time, the SD writes run outside the ring's lock).
 void flushNativeLog();
 std::size_t nativeLogTail(char* out,std::size_t n);

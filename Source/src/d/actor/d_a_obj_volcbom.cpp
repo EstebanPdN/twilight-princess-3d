@@ -798,7 +798,12 @@ int daObjVolcBom_c::Draw() {
     if (!field_0x960) {
         mDoExt_modelUpdateDL(mModel1);
     } else {
+#if defined(DUSK_PICA_GAME_DRAW)
+        // Still to fall: only its shadow shows.
+        mDoExt_modelShadowDL(mModel1);
+#else
         mModel1->calc();
+#endif
     }
 
     #if DEBUG

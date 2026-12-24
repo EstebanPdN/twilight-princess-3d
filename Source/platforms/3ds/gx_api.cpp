@@ -3,6 +3,7 @@
 #include "runtime/gx_stream.hpp"
 #include "runtime/gx_profile.hpp"
 #include "runtime/perf_features.hpp"
+#include "runtime/hud_tape.hpp"
 #include <bit>
 #include <dolphin/os.h>
 #include "runtime/gx_lighting_commands.hpp"
@@ -19,7 +20,7 @@ namespace bridge = dusk::native::gx;
 namespace {
 void invalidateNativeCamera(){
 #if defined(DUSK_PICA_GAME_DRAW)
-    dusk::pica::game::invalidateCamera(); // Guard only; never derive native parameters here.
+    dusk::pica::game::notifyCameraChange(); // Guard only; never derive native parameters here.
 #endif
 }
 void scalar(float value){GXCmd1u32(std::bit_cast<u32>(value));}
@@ -54,11 +55,25 @@ void packed16(const char* call,u16 x){
     GXCmd1u16(x);
 }
 }
+// The native 2D port (J2DNative.cpp) follows the immediate port state, so a
+// native 2D draw uses what a translated one would, whoever set it.
+#if defined(DUSK_PICA_GAME_DRAW)
+namespace j2dnative {
+void setViewport(f32 x, f32 y, f32 width, f32 height);
+void setScissor(f32 x, f32 y, f32 width, f32 height);
+void setProjection(const f32 (*projection)[4]);
+void setPosition(const f32 (*position)[4]);
+void noteCull(u8 cull);
+}
+#define NATIVE_2D_PORT(call) do { call; } while (0)
+#else
+#define NATIVE_2D_PORT(call) do {} while (0)
+#endif
 extern "C" {
-void GXSetViewport(f32 x,f32 y,f32 w,f32 h,f32 n,f32 f) { invalidateNativeCamera(); if (bridge::commandViewport(x,y,w,h,n,f)) return; bridge::setViewport(x,y,w,h,n,f); }
-void GXSetScissor(u32 x,u32 y,u32 w,u32 h) { invalidateNativeCamera(); if (bridge::commandScissor(x,y,w,h)) return; bridge::setScissor(x,y,w,h); }
-void GXSetProjection(const void* matrix,GXProjectionType type) { invalidateNativeCamera(); if (bridge::commandProjection(static_cast<const float*>(matrix),type)) return; bridge::setProjection(static_cast<const float*>(matrix),type); }
-void GXLoadPosMtxImm(const void* matrix,u32 id) { if (bridge::commandPositionMatrix(static_cast<const float*>(matrix),id)) return; bridge::loadPositionMatrix(static_cast<const float*>(matrix),id); }
+void GXSetViewport(f32 x,f32 y,f32 w,f32 h,f32 n,f32 f) { invalidateNativeCamera(); NATIVE_2D_PORT(j2dnative::setViewport(x,y,w,h)); if (bridge::commandViewport(x,y,w,h,n,f)) return; bridge::setViewport(x,y,w,h,n,f); }
+void GXSetScissor(u32 x,u32 y,u32 w,u32 h) { invalidateNativeCamera(); NATIVE_2D_PORT(j2dnative::setScissor(f32(x),f32(y),f32(w),f32(h))); if (bridge::commandScissor(x,y,w,h)) return; bridge::setScissor(x,y,w,h); }
+void GXSetProjection(const void* matrix,GXProjectionType type) { invalidateNativeCamera(); NATIVE_2D_PORT(j2dnative::setProjection(static_cast<const float(*)[4]>(matrix))); if (bridge::commandProjection(static_cast<const float*>(matrix),type)) return; bridge::setProjection(static_cast<const float*>(matrix),type); }
+void GXLoadPosMtxImm(const void* matrix,u32 id) { NATIVE_2D_PORT(if(id==0)j2dnative::setPosition(static_cast<const float(*)[4]>(matrix))); if (bridge::commandPositionMatrix(static_cast<const float*>(matrix),id)) return; bridge::loadPositionMatrix(static_cast<const float*>(matrix),id); }
 void GXLoadTexMtxImm(const void* matrix,u32 id,GXTexMtxType type) { if (bridge::commandTextureMatrix(static_cast<const float*>(matrix),id,type)) return; bridge::loadTextureMatrix(static_cast<const float*>(matrix),id,type); }
 void GXLoadNrmMtxImm(const void* matrix,u32 id) {
     if (bridge::commandNormalMatrix(static_cast<const float*>(matrix),id)) return;
@@ -68,7 +83,7 @@ void GXSetCurrentMtx(u32 id) { if (bridge::commandCurrentMatrix(id)) return; bri
 void GXSetBlendMode(GXBlendMode mode,GXBlendFactor src,GXBlendFactor dst,GXLogicOp op) { if (bridge::commandBlend(mode,src,dst,op)) return; bridge::setBlend(mode,src,dst,op); }
 void GXSetZMode(GXBool enabled,GXCompare compare,GXBool write) { if (bridge::commandDepth(enabled,compare,write)) return; bridge::setDepth(enabled,compare,write); }
 void GXSetAlphaCompare(GXCompare c0,u8 r0,GXAlphaOp op,GXCompare c1,u8 r1) { if (bridge::commandAlpha(c0,r0,op,c1,r1)) return; bridge::setAlpha(c0,r0,op,c1,r1); }
-void GXSetCullMode(GXCullMode mode) { if (bridge::commandCull(mode)) return; bridge::setCull(mode); }
+void GXSetCullMode(GXCullMode mode) { NATIVE_2D_PORT(j2dnative::noteCull(u8(mode))); if (bridge::commandCull(mode)) return; bridge::setCull(mode); }
 void GXSetZCompLoc(GXBool before) { if (bridge::commandZLocation(before)) return; bridge::setZCompareLocation(before); }
 void GXSetLineWidth(u8 width,GXTexOffset offsets) { if (bridge::commandLineWidth(width,offsets)) return; bridge::setLineWidth(width,offsets); }
 void GXSetNumIndStages(u8 count) { if (bridge::commandTevCount(count,true)) return; bridge::setNumIndirect(count); }
@@ -128,6 +143,7 @@ void GXSetArray(GXAttr attribute,const void* data,u32 size,u8 stride,bool little
     bridge::unsupportedOperation("GXSetArray");
 }
 void GXBegin(GXPrimitive primitive,GXVtxFmt format,u16 count) {
+    dusk::native::hudchange::noteGxDraw();
     if(auto* stream=bridge::commandStream()){
         const unsigned kind=static_cast<unsigned>(primitive),vat=static_cast<unsigned>(format);
         // Merge scope: this primitive continues the one held by the stream
@@ -144,6 +160,7 @@ void GXBegin(GXPrimitive primitive,GXVtxFmt format,u16 count) {
     bridge::begin(primitive,format,count);
 }
 void GXBeginIndexed(GXVtxFmt format,u16 count,const u16* indices,u32 indexCount) {
+    dusk::native::hudchange::noteGxDraw();
     auto* stream=bridge::commandStream();
     if(!stream||unsigned(format)>7||!count||!indices||!indexCount||indexCount%3||!stream->finish())
         streamFailure("GXBeginIndexed/parameters or mode");

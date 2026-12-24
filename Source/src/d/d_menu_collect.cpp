@@ -4,6 +4,9 @@
  */
 
 #include "d/dolzel.h" // IWYU pragma: keep
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../../platforms/3ds/native/stage_key.hpp"
+#endif
 #include "helpers/platform_features.h"
 
 #include <cstring>
@@ -59,6 +62,7 @@
 #include "dusk/menu_pointer.h"
 #include "dusk/utilities.hpp"
 #endif
+#include "../../platforms/3ds/runtime/companion_bridge.hpp"
 
 typedef void (dMenu_Collect2D_c::*initFunc)();
 static DUSK_CONSTEXPR initFunc init[] = {
@@ -2933,8 +2937,16 @@ void dMenu_Collect3D_c::draw() {
 
 void dMenu_Collect3D_c::setJ3D(const char* param_0, const char* param_1, const char* param_2) {
     JKRArchive* resArchive = dComIfGp_getCollectResArchive();
+#if defined(DUSK_PICA_GAME_DRAW)
+    void* bmdRes = resArchive->getResource('BMD ', param_0);
+    dusk::pica::SourceIdentity nativeSource;
+    if (bmdRes != NULL) (void)dusk::pica::identifyDeclaredSource(bmdRes, resArchive->getResSize(bmdRes), nativeSource);
+    J3DModelData* modelData = J3DModelLoaderDataBase::load(bmdRes, 0x51020010);
+    if (modelData != NULL && nativeSource.bytes) modelData->setNativeSource(nativeSource);
+#else
     J3DModelData* modelData = J3DModelLoaderDataBase::load(
         resArchive->getResource('BMD ', param_0), 0x51020010);
+#endif
 
     for (u16 i = 0; i < modelData->getMaterialNum(); i++) {
         J3DMaterialAnm* matAnm = JKR_NEW J3DMaterialAnm();
@@ -3152,12 +3164,29 @@ u8 dMenu_Collect3D_c::getMaskMdlVisible() {
 
 DUSK_GAME_DATA f32 dMenu_Collect3D_c::mViewOffsetY = -100.0f;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../../platforms/3ds/native/game_draw_api.hpp"
+#include "../../platforms/3ds/runtime/gx_framebuffer.hpp"
+#endif
 void dMenu_Collect3D_c::setupItem3D(Mtx param_0) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    const float offsetY = mViewOffsetY;
+#else
     GXSetViewport(0.0f, mViewOffsetY, FB_WIDTH, FB_HEIGHT, 0.0f, 1.0f);
+#endif
     DUSK_ORIGINAL_ONLY(mViewOffsetY = -100.0f);
     Mtx44 projection;
     C_MTXPerspective(projection, 45.0f, mDoGph_gInf_c::getAspect(), 1.0f, 100000.0f);
+#if defined(DUSK_PICA_GAME_DRAW)
+    dusk::pica::Matrix clip{};
+    for (unsigned r=0;r<4;++r)
+        for (unsigned c=0;c<4;++c) clip[r][c]=projection[r][c];
+    const float width=FB_WIDTH,height=FB_HEIGHT;
+    dusk::pica::game::publishCamera(dusk::native::activeFramebuffer(),clip,
+                                    {width,height,0,offsetY,width,height,0,1});
+#else
     GXSetProjection(projection, GX_PERSPECTIVE);
+#endif
     calcViewMtx(param_0);
 }
 
@@ -3217,7 +3246,7 @@ void dMenu_Collect2DTop_c::draw() {
         mpCollect2D->getInsectScreen()->_draw();
     }
     if (mpCollect2D->getIconScreen() != NULL) {
-        mpCollect2D->getIconScreen()->draw(0.0f, 0.0f, graf_port);
+        DUSK_PAUSE_GUIDE(mpCollect2D->getIconScreen()->draw(0.0f, 0.0f, graf_port));
     }
 }
 

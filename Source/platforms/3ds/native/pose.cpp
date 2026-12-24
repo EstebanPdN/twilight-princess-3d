@@ -66,7 +66,7 @@ bool PosePack::evaluate(const Affine& root,std::span<const Affine> locals,std::s
     out.world=world;out.draws=result;return true;
 }
 bool PoseView::palette(std::span<const std::uint32_t> ids,Palette& out)const{
-    out={};out.count=0;if(ids.empty()||ids.size()>paletteSize||draws.empty())return false;
+    out={};out.count=0;if(ids.empty()||ids.size()>separateNormals||draws.empty())return false;
     for(auto id:ids)if(!id||id>draws.size())return false;
     auto value=Palette::identity();value.count=unsigned(ids.size());
     for(unsigned n=0;n<ids.size();++n)for(unsigned r=0;r<3;++r){value.position[3*n+r]=draws[ids[n]-1].position[r];value.normal[3*n+r]=draws[ids[n]-1].normal[r];}

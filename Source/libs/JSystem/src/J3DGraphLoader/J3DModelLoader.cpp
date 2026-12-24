@@ -764,6 +764,22 @@ void J3DModelLoader::readShape(J3DShapeBlock const* i_block, u32 i_flags) {
     }
 }
 
+#if defined(DUSK_TARGET_3DS)
+// Actor setup selects the iris at level zero. Apply that decision before
+// J3D records sampler state in both GX objects and shared material lists.
+static void clampEyeSamplers(const JUTNameTab* names, ResTIMG* textures, u16 count) {
+    if (!names) return;
+    for (u16 i = 0; i < count; ++i) {
+        const char* name = names->getName(i);
+        if (name && (!std::strcmp(name, "midona_eyeball") ||
+                     !std::strcmp(name, "wl_eyeball") ||
+                     !std::strcmp(name, "al_eyeball"))) {
+            textures[i].maxLOD = 0;
+        }
+    }
+}
+#endif
+
 void J3DModelLoader::readTexture(J3DTextureBlock const* i_block) {
     J3D_ASSERT_NULLPTR(1067, i_block);
     u16 texture_num = i_block->mTextureNum;
@@ -776,16 +792,7 @@ void J3DModelLoader::readTexture(J3DTextureBlock const* i_block) {
         mpMaterialTable->mTextureName = NULL;
     }
 #if defined(DUSK_TARGET_3DS)
-    // Mip 1 of Midna's eyeball is solid yellow. Clamp before J3D initializes
-    // the GX texture objects and records the sampler in shared material lists.
-    if (const auto* names = mpMaterialTable->mTextureName) {
-        for (u16 i = 0; i < texture_num; ++i) {
-            const char* name = names->getName(i);
-            if (name != nullptr && std::strcmp(name, "midona_eyeball") == 0) {
-                texture_res[i].maxLOD = 0;
-            }
-        }
-    }
+    clampEyeSamplers(mpMaterialTable->mTextureName, texture_res, texture_num);
 #endif
     mpMaterialTable->mTexture = JKR_NEW J3DTexture(texture_num, texture_res);
     J3D_ASSERT_ALLOCMEM(1084, mpMaterialTable->mTexture);

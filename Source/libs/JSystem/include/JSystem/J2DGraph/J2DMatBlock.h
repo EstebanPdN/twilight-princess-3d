@@ -931,6 +931,11 @@ public:
     void setAlphaComp(J2DAlphaComp comp) { mAlphaComp = comp; }
     void setBlend(J2DBlend blend) { mBlend = blend; }
     void setDither(u8 dither) { mDither = dither; }
+#if defined(DUSK_TARGET_3DS)
+    // Native PICA 2D (J2DNative.cpp): the pixel operations as data.
+    const J2DAlphaComp& nativeAlphaComp() const { return mAlphaComp; }
+    const J2DBlend& nativeBlend() const { return mBlend; }
+#endif
 
 private:
     /* 0x0 */ J2DAlphaComp mAlphaComp;
@@ -1095,6 +1100,10 @@ public:
     }
     void setCullMode(u8 mode) { mCullMode = mode; }
     void setColorChanNum(u8 num) { mColorChanNum = num; }
+#if defined(DUSK_TARGET_3DS)
+    u8 nativeColorChanNum() const { return mColorChanNum; }
+    u8 nativeCullMode() const { return mCullMode; }
+#endif
     void setMatColor(u32 i, JUtility::TColor color) {
         J3D_PANIC(48, i < 2, "Error : range over.");
         mMatColor[i] = color;

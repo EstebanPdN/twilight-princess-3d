@@ -19,6 +19,7 @@
 #include "d/actor/d_a_e_ym.h"
 #include "d/actor/d_a_e_ymb.h"
 #include "f_op/f_op_camera_mng.h"
+#include "f_pc/f_pc_named_search.h"
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "dusk/settings.h"
@@ -203,7 +204,7 @@ int daObjDrop_c::modeInit() {
 
     mModeAction = 0;
 
-    fopAc_ac_c* pparent = (fopAc_ac_c*)fpcM_Search(searchParentSub, this);
+    fopAc_ac_c* pparent = (fopAc_ac_c*)fpcM_SearchNamed(searchParentSub, this, fpcNm_E_YM_e, fpcNm_E_YMB_e);
     if (pparent != NULL) {
         parentActorID = fopAcM_GetID(pparent);
         setMode(MODE_PARENT_WAIT_e);
@@ -215,7 +216,7 @@ int daObjDrop_c::modeInit() {
 }
 
 int daObjDrop_c::modeNoParent() {
-    fopAc_ac_c* pparent = (fopAc_ac_c*)fpcM_Search(searchParentSub, this);
+    fopAc_ac_c* pparent = (fopAc_ac_c*)fpcM_SearchNamed(searchParentSub, this, fpcNm_E_YM_e, fpcNm_E_YMB_e);
     if (pparent != NULL) {
         parentActorID = fopAcM_GetID(pparent);
         setMode(MODE_PARENT_WAIT_e);

@@ -1,4 +1,7 @@
 #include "JSystem/JSystem.h" // IWYU pragma: keep
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/JParticle/JPANative.h"
+#endif
 
 #include "JSystem/JParticle/JPAEmitterManager.h"
 #include "JSystem/JKernel/JKRHeap.h"
@@ -7,6 +10,10 @@
 #include "JSystem/JParticle/JPAResourceManager.h"
 #include "JSystem/JUtility/JUTAssert.h"
 #include <gx.h>
+#if defined(DUSK_GAME_DIAGNOSTICS)
+#include "../../../../platforms/3ds/native/model_profile.hpp"
+extern "C" unsigned long long svcGetSystemTick(void);
+#endif
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "tracy/Tracy.hpp"
@@ -26,7 +33,18 @@ JPAEmitterManager::JPAEmitterManager(u32 i_ptclNum, u32 i_emtrNum, JKRHeap* pHea
     for (u32 i = 0; i < emtrNum; i++)
         mFreeEmtrList.prepend(&p_emtr_link[i].mLink);
 
+#if defined(DUSK_TARGET_3DS)
+    // Each particle fills five cache lines (JPAResource::nativeCalcParticles goes through them all;
+    // the drawing needs one of a particle off screen, JPAParticle.h).
+#if defined(__3DS__)
+    constexpr u32 links = sizeof(JPANode<JPABaseParticle>) - sizeof(JPABaseParticle);
+    static_assert(links + offsetof(JPABaseParticle, mVelocity) == 32 && links + offsetof(JPABaseParticle, mPrmClr) == 64 &&
+                  links + offsetof(JPABaseParticle, mLocalPosition) == 96 && sizeof(JPANode<JPABaseParticle>) == 160);
+#endif
+    JPANode<JPABaseParticle>* p_ptcl_node = JKR_NEW_ARRAY_ARGS(JPANode<JPABaseParticle>, ptclNum, pHeap, 32);
+#else
     JPANode<JPABaseParticle>* p_ptcl_node = JKR_NEW_ARRAY_ARGS(JPANode<JPABaseParticle>, ptclNum, pHeap, 0);
+#endif
     JUT_ASSERT(51, p_ptcl_node);
     for (u32 i = 0; i < ptclNum; i++)
         mPtclPool.push_back(&p_ptcl_node[i]);
@@ -41,6 +59,9 @@ JPAEmitterManager::JPAEmitterManager(u32 i_ptclNum, u32 i_emtrNum, JKRHeap* pHea
 
     pWd = JKR_NEW_ARGS (pHeap, 0) JPAEmitterWorkData;
     JUT_ASSERT(67, pWd);
+#if defined(DUSK_TARGET_3DS)
+    mNativeOwed = 0;
+#endif
 }
 
 JPABaseEmitter* JPAEmitterManager::createSimpleEmitterID(JGeometry::TVec3<f32> const& pos,
@@ -76,6 +97,10 @@ JPABaseEmitter* JPAEmitterManager::createSimpleEmitterID(JGeometry::TVec3<f32> c
 
 void JPAEmitterManager::calc(u8 group_id) {
     JUT_ASSERT(154, group_id < gidMax);
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    dusk::pica::profile::ParticleTicks& ticked = dusk::pica::profile::particleTicks;
+    const u64 start = ticked.on ? svcGetSystemTick() : 0;
+#endif
     JSULink<JPABaseEmitter>* pNext = NULL;
     for (JSULink<JPABaseEmitter>* pLink = pEmtrUseList[group_id].getFirst();
          pLink != pEmtrUseList[group_id].getEnd(); pLink = pNext) {
@@ -86,22 +111,37 @@ void JPAEmitterManager::calc(u8 group_id) {
         if (emtr->pRes->calc(pWd, emtr) && !emtr->checkStatus(0x200))
             forceDeleteEmitter(emtr);
     }
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    if (ticked.on) {
+        ticked.time += svcGetSystemTick() - start;
+        ticked.ticks += group_id == 0;
+    }
+#endif
 }
 
 #if defined(DUSK_TARGET_3DS)
+// Before a group is drawn: emitters whose last calculation was that of a tick
+// that draws nothing (the game paused since, or the emitter stopped).
+void JPAEmitterManager::nativeOwedSteps(u8 group_id) {
+    for (JSULink<JPABaseEmitter>* link = pEmtrUseList[group_id].getFirst();
+         link != pEmtrUseList[group_id].getEnd(); link = link->getNext()) {
+        JPABaseEmitter* emtr = link->getObject();
+        if (emtr->checkStatus(JPAEmtrStts_NativeStepsOwed)) {
+            emtr->clearStatus(JPAEmtrStts_NativeStepsOwed);
+            mNativeOwed--;
+            emtr->pRes->nativeOwedSteps(pWd, emtr);
+        }
+    }
+}
+
 void JPANativeBatchEnd(); // JPAResource.cpp
 bool JPANativeDrawGroup(JPAEmitterWorkData* work, JPAResourceManager* const* managers,
                         JSUList<JPABaseEmitter>& list); // JPAResource.cpp
 #endif
 
-void JPAEmitterManager::draw(JPADrawInfo const* drawInfo, u8 group_id) {
-#if !defined(DUSK_TARGET_3DS)
-    ZoneScoped;
-#endif
-    JUT_ASSERT(192, group_id < gidMax);
-    drawInfo->getCamMtx(pWd->mPosCamMtx);
-    drawInfo->getPrjMtx(pWd->mPrjMtx);
-    calcYBBCam();
+#if !defined(DUSK_PICA_GAME_DRAW)
+// The GX state every particle group starts from.
+static void jpa_manager_setup_gx(void*) {
     GXSetTevColorOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
     GXSetTevAlphaOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
     GXEnableTexOffsets(GX_TEXCOORD0, GX_TRUE, GX_TRUE);
@@ -122,13 +162,35 @@ void JPAEmitterManager::draw(JPADrawInfo const* drawInfo, u8 group_id) {
     GXSetChanCtrl(GX_COLOR1A1, GX_FALSE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHT_NULL, GX_DF_NONE,
                   GX_AF_NONE);
     GXSetNumChans(0);
+}
+#endif
+
+void JPAEmitterManager::draw(JPADrawInfo const* drawInfo, u8 group_id) {
+#if !defined(DUSK_TARGET_3DS)
+    ZoneScoped;
+#endif
+    JUT_ASSERT(192, group_id < gidMax);
+    drawInfo->getCamMtx(pWd->mPosCamMtx);
+    drawInfo->getPrjMtx(pWd->mPrjMtx);
+    calcYBBCam();
+#if !defined(DUSK_PICA_GAME_DRAW)
+    // Native particles (JPANative.h) state every draw themselves: no group setup.
+    jpa_manager_setup_gx(nullptr);
+#endif
 
 #if defined(DUSK_TARGET_3DS)
     // Native emitter loop (particle-runs.txt, on by default): emitters with
     // nothing on screen set no GX state at all, and emitters of one resource
     // share one draw where moving them together cannot change the picture.
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    dusk::pica::profile::ParticleDraws& drawn = dusk::pica::profile::particleDraws;
+    const u64 start = drawn.on ? svcGetSystemTick() : 0;
+#endif
     if (JPANativeDrawGroup(pWd, pResMgrAry, pEmtrUseList[group_id])) {
         JPANativeBatchEnd();
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        drawn.time += drawn.on ? svcGetSystemTick() - start : 0;
+#endif
         return;
     }
 #endif
@@ -141,6 +203,9 @@ void JPAEmitterManager::draw(JPADrawInfo const* drawInfo, u8 group_id) {
         // callbacks run (some manage the emitter's lifetime there).
         if (emtr->getParticleNumber() == 0) {
             if (!emtr->checkStatus(0x04) && emtr->mpEmtrCallBack != NULL) {
+#if defined(DUSK_PICA_GAME_DRAW)
+                jpanative::beforeEmitter(*emtr);
+#endif
                 emtr->mpEmtrCallBack->draw(emtr);
                 // draw() may detach the callback from the emitter.
                 if (emtr->mpEmtrCallBack != NULL) {
@@ -173,6 +238,12 @@ void JPAEmitterManager::forceDeleteGroupEmitter(u8 group_id) {
 
 void JPAEmitterManager::forceDeleteEmitter(JPABaseEmitter* emtr) {
     emtr->deleteAllParticle();
+#if defined(DUSK_TARGET_3DS)
+    if (emtr->checkStatus(JPAEmtrStts_NativeStepsOwed)) {
+        emtr->clearStatus(JPAEmtrStts_NativeStepsOwed);
+        mNativeOwed--;
+    }
+#endif
     emtr->setStatus(0x300);
     pEmtrUseList[emtr->getGroupID()].remove(&emtr->mLink);
     mFreeEmtrList.prepend(&emtr->mLink);

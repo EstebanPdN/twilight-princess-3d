@@ -21,6 +21,9 @@
 #include "d/d_lib.h"
 #include "d/d_debug_viewer.h"
 #include "f_op/f_op_kankyo_mng.h"
+#if defined(DUSK_TARGET_3DS)
+#include "d/d_native_logic.h"
+#endif
 
 static const cM3dGCylS l_cyl_info[] = {
     { 0.0f, 0.0f, 0.0f, 30.0f, 100.0f },
@@ -1668,7 +1671,152 @@ void daObjCarry_c::resetIconPosForLightBallB() {
     dTres_c::setIconPositionOfCarryLight(getTrboxBit(), &pos, 52);
 }
 
+#if defined(DUSK_TARGET_3DS)
+// Native New 3DS (logic.txt objrest, I-LOGIC-45): a pot, box, barrel or skull at
+// rest. Standing there it makes the same tick again and again: the slope under it
+// is asked, gravity pulls it down, the correction puts it back, its turn and its
+// matrix come out as they were. Once a whole tick has left every byte of it
+// alone, the next ones make only what others see of it (nativeTick), as long as
+// what that tick read is the same: its place, turn, speeds and size, no hit, push,
+// hand or roll beside it, and the collision world round it (checked by objrest=2).
+
+// Without the balls and the Deku nut, whose ticks light, sound or wilt.
+static const u32 l_restTypes = 1 << daObjCarry_c::TYPE_TSUBO | 1 << daObjCarry_c::TYPE_OOTSUBO |
+                               1 << daObjCarry_c::TYPE_KIBAKO | 1 << daObjCarry_c::TYPE_TARU |
+                               1 << daObjCarry_c::TYPE_DOKURO | 1 << daObjCarry_c::TYPE_TSUBO_2 |
+                               1 << daObjCarry_c::TYPE_AOTSUBO | 1 << daObjCarry_c::TYPE_TSUBO_S |
+                               1 << daObjCarry_c::TYPE_TSUBO_B;
+
+// Bit for bit, which a compare of floats is not (the sign of a zero).
+static bool same_vec(const cXyz& i_a, const cXyz& i_b) {
+    const u32* a = (const u32*)&i_a;
+    const u32* b = (const u32*)&i_b;
+    return ((a[0] ^ b[0]) | (a[1] ^ b[1]) | (a[2] ^ b[2])) == 0;
+}
+
+static bool same_angle(const csXyz& a, const csXyz& b) {
+    return a.x == b.x && a.y == b.y && a.z == b.z;
+}
+
+// Waiting, and nobody touches it.
+static bool carry_quiet(daObjCarry_c* i_this) {
+    if (i_this->mMode != daObjCarry_c::MODE_WAIT || i_this->field_0xcf2 != 0x11 || i_this->field_0xdae != 0 ||
+        i_this->field_0xd14 != 0 || fopAcM_checkCarryNow(i_this) || fopAcM_checkHookCarryNow(i_this) ||
+        i_this->mCyl.ChkAtHit() || i_this->mCyl.ChkTgHit() || i_this->mCyl.ChkCoHit() || i_this->mTgCyl.ChkTgHit() ||
+        i_this->mStts.mAtApid != 0 || i_this->mStts.mTgApid != 0 ||
+        !same_vec(*i_this->mStts.GetCCMoveP(), cXyz::Zero))
+    {
+        return false;
+    }
+    if (i_this->mCanCrashRoll) {  // as mode_proc_wait asks
+        daPy_py_c* player = dComIfGp_getLinkPlayer();
+        return !(player->checkFrontRollCrash() || player->checkWolfAttackReverse()) ||
+               !(player->current.pos.absXZ(i_this->current.pos) < (500.0f + KREG_F(9)));
+    }
+    return true;
+}
+
+// The speeds and the size of one that waits (mode_init_wait, Create).
+static bool carry_usual(daObjCarry_c* i_this) {
+    const daObjCarry_dt_t& data = i_this->data();
+    return *(const u32*)&i_this->speedF == 0 && i_this->gravity == data.m_gravity && i_this->maxFallSpeed == -100.0f &&
+           i_this->scale.x == data.scale && i_this->scale.y == data.scale && i_this->scale.z == data.scale;
+}
+
+// Where, as and with the speed the last tick left it, which keeps the place and
+// the speed in field_0xdec and field_0xd1c.
+static bool carry_same(daObjCarry_c* i_this) {
+    return same_vec(i_this->current.pos, i_this->field_0xdec) && same_vec(i_this->speed, i_this->field_0xd1c) &&
+           same_angle(i_this->current.angle, i_this->mNative.angle) &&
+           same_angle(i_this->shape_angle, i_this->mNative.shape) && carry_usual(i_this);
+}
+
+// A whole tick, and whether it left the object as it was. i_check (verify): it
+// had to, and so had its matrices, the matrix stack and the shared answer of
+// its ground query, which other actors read.
+static int carry_watched_tick(daObjCarry_c* i_this, bool i_check) {
+    auto& rest = i_this->mNative;
+    u8 before[sizeof(daObjCarry_c)];
+    const u8* const from = (const u8*)&i_this->home;
+    const size_t size = (const u8*)&rest - from;
+    std::memcpy(before, from, size);
+    Mtx base, node;
+    if (i_check) {
+        MTXCopy(i_this->mpModel->getBaseTRMtx(), base);
+        MTXCopy(i_this->mpModel->getAnmMtx(0), node);
+    }
+    const u32 clock = dBgS_NativeClock();
+    const int result = i_this->nativeTick(false);
+
+    // The count of its ticks always moves; only the Deku nut reads it.
+    std::memcpy(before + ((const u8*)&i_this->field_0xd04 - from), &i_this->field_0xd04, sizeof(i_this->field_0xd04));
+    const bool same = std::memcmp(before, from, size) == 0;
+    cBgS_PolyInfo ground;
+    ground.SetPolyInfo(fopAcM_gc_c::mGndCheck);
+    if (i_check) {
+        cXyz above(i_this->current.pos);
+        above.y += 50.0f;
+        dNativeLogic::census.objChecks++;
+        if (!same || std::memcmp(base, i_this->mpModel->getBaseTRMtx(), sizeof(Mtx)) != 0 ||
+            std::memcmp(node, i_this->mpModel->getAnmMtx(0), sizeof(Mtx)) != 0 ||
+            std::memcmp(base, mDoMtx_stack_c::get(), sizeof(Mtx)) != 0 ||
+            std::memcmp(&ground, &rest.ground, sizeof(ground)) != 0 || fopAcM_gc_c::mGroundY != rest.groundY ||
+            fopAcM_gc_c::mGndCheck.GetNowY() != rest.groundY ||
+            !same_vec(fopAcM_gc_c::mGndCheck.GetPointP(), above))
+        {
+            dNativeLogic::census.objMismatches++;
+        }
+    }
+
+    // One in shallow water makes ripples on every tick (bg_check).
+    const bool ripples = i_this->mAcch.ChkWaterHit() && i_this->mAcch.m_wtr.GetHeight() > i_this->current.pos.y;
+    rest.still = same && !ripples && i_this->mAcch.ChkGroundHit() && carry_usual(i_this) &&
+                 rest.world.note(dComIfG_Bgsp(), i_this->mAcch, clock);
+    if (rest.still) {
+        rest.angle = i_this->current.angle;
+        rest.shape = i_this->shape_angle;
+        rest.groundY = fopAcM_gc_c::mGroundY;
+        rest.ground = ground;
+    } else {
+        rest.pause = rest.triesApart;
+    }
+    return result;
+}
+
+static int carry_tick(daObjCarry_c* i_this, bool i_stood) {
+    const unsigned mode = dNativeLogic::config().objRest;
+    if (mode == dNativeLogic::Off || (l_restTypes >> i_this->mType & 1) == 0) {
+        return i_this->nativeTick(false);
+    }
+    dNativeLogic::census.objTicks++;
+    if (!carry_quiet(i_this)) {
+        return i_this->nativeTick(false);
+    }
+    auto& rest = i_this->mNative;
+    if (i_stood) {
+        if (carry_same(i_this) && rest.world.holds(dComIfG_Bgsp(), i_this->mAcch)) {
+            dNativeLogic::census.objRests++;
+            if (mode == dNativeLogic::Verify) {
+                return carry_watched_tick(i_this, true);
+            }
+            rest.still = true;
+            return i_this->nativeTick(true);
+        }
+        rest.pause = rest.triesApart;
+    }
+    if (rest.pause != 0) {
+        rest.pause--;
+        return i_this->nativeTick(false);
+    }
+    return carry_watched_tick(i_this, false);
+}
+#endif
+
 int daObjCarry_c::execute() {
+#if defined(DUSK_TARGET_3DS)
+    const bool stood = mNative.still && field_0xdb9 == 0 && !mReset;
+    mNative.still = false;
+#endif
     mRecover = 0;
 
     if (prm_chk_type_ironball()) {
@@ -1810,13 +1958,34 @@ int daObjCarry_c::execute() {
         }
     }
 
+#if defined(DUSK_TARGET_3DS)
+    return carry_tick(this, stood);
+}
+
+// The rest of execute(). An object that stands leaves out what would only give
+// it back as it is, and leaves the shared ground query answered for its place.
+int daObjCarry_c::nativeTick(bool i_stands) {
+#endif
     field_0xd1c = speed;
     field_0xd04++;
 
-    cc_damage_proc_call();
-    mode_proc_call();
-    bg_check();
-    calc_rot_call();
+#if defined(DUSK_TARGET_3DS)
+    if (i_stands) {
+        cXyz gnd_chk_pos(current.pos);
+        gnd_chk_pos.y += 50.0f;
+        fopAcM_gc_c::mGndCheck.SetPos(&gnd_chk_pos);
+        fopAcM_gc_c::mGndCheck.SetNowY(mNative.groundY);
+        fopAcM_gc_c::mGndCheck.SetPolyInfo(mNative.ground);
+        fopAcM_gc_c::mGndCheck.PreCheck();
+        fopAcM_gc_c::mGroundY = mNative.groundY;
+    } else
+#endif
+    {
+        cc_damage_proc_call();
+        mode_proc_call();
+        bg_check();
+        calc_rot_call();
+    }
     obj_execute_proc_call();
 
     mStts.Move();
@@ -1854,10 +2023,17 @@ int daObjCarry_c::execute() {
     }
 
     field_0xdb9 = mCtrl;
-    setBaseMtx();
+#if defined(DUSK_TARGET_3DS)
+    if (i_stands) {
+        mDoMtx_stack_c::copy(mpModel->getBaseTRMtx());  // where setBaseMtx leaves it
+    } else
+#endif
+    {
+        setBaseMtx();
 
-    if (mType == TYPE_KIBAKO || mType == TYPE_TARU) {
-        mpModel->calc();
+        if (mType == TYPE_KIBAKO || mType == TYPE_TARU) {
+            mpModel->calc();
+        }
     }
 
     field_0xdaf = 0;

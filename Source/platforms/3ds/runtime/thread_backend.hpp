@@ -15,7 +15,11 @@ bool platformJoinThread(NativeThreadHandle handle, std::uint64_t timeoutNanoseco
 void platformFreeThread(NativeThreadHandle handle);
 bool platformSetThreadPriority(NativeThreadHandle handle, int priority);
 int platformGetThreadPriority(NativeThreadHandle handle);
+// The calling main thread as a handle that other threads can use: the empty one
+// means the caller. Empty when the kernel refuses it; never freed.
+NativeThreadHandle platformShareMainThread();
 void platformThreadSleep(std::int64_t nanoseconds);
 std::uint64_t platformThreadTime(); // Monotonic nanoseconds, not wall time.
 bool platformIsMainThread(); // Public libctru identity; includes foreign-worker rejection.
+int platformCurrentCore();
 }

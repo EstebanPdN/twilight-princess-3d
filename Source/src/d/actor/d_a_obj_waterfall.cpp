@@ -15,6 +15,7 @@
 #include "SSystem/SComponent/c_math.h"
 #include "f_op/f_op_actor.h"
 #include "f_op/f_op_actor_mng.h"
+#include "f_pc/f_pc_named_search.h"
 #include "m_Do/m_Do_mtx.h"
 
 #define MAX_TARGET_INFO_COUNT 10
@@ -134,7 +135,7 @@ void daObjWaterFall_c::search_bomb() {
         }
 
         //  Find first 10 bomb processes to populate target_info
-        fpcM_Search(s_b_sub, this);
+        fpcM_SearchNamed(s_b_sub, this, fpcNm_NBOMB_e);
 
         //  Check whether the bomb processes are within bounds (and should therefore be deleted)
         if(target_info_count) {
@@ -186,7 +187,7 @@ void daObjWaterFall_c::search_arrow() {
     }
 
     //  Find first 10 arrow processes to populate target_info
-    fpcM_Search(s_a_sub, this);
+    fpcM_SearchNamed(s_a_sub, this, fpcNm_ARROW_e);
 
     //  Check whether the arrow processes are within bounds (and should therefore be deleted)
     if(target_info_count) {

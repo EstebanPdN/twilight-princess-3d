@@ -124,6 +124,10 @@ protected:
     /* 0x142 */ s16 field_0x142;
     /* 0x144 */ u8 field_0x144;
     /* 0x145 */ u8 field_0x145;
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The frame texture last loaded (GX_TEXMAP0): the edges reuse it.
+    JUTTexture* mNativeFrameMap = NULL;
+#endif
 };  // Size: 0x148
 
 #endif /* J2DWINDOW_H */

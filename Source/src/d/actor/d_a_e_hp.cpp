@@ -11,6 +11,9 @@
 #include "d/d_debug_viewer.h"
 #include "f_op/f_op_actor_enemy.h"
 #include <cstring>
+#if TARGET_PC
+#include "dusk/game_clock.h"
+#endif
 
 class daE_HP_HIO_c : public JORReflexible {
 public:
@@ -259,6 +262,7 @@ int daE_HP_c::draw() {
         cXyz local_50;
         cXyz cStack_5c;
         cMtx_YrotS(*calc_mtx, shape_angle.y);
+        DUSK_EACH_UNDRAWN_TICK cLib_addCalc2(&field_0x7a0, 40.0f + JREG_F(2), 0.7, JREG_F(7) + 4.0f);
         local_50.x = 0.0f;
         local_50.y = field_0x7a0;
         local_50.z = -20.0f + JREG_F(1);

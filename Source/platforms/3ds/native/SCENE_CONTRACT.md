@@ -27,10 +27,9 @@ opaque regrouping, triangle sorting, occlusion culling or alpha correctness is
 claimed. Sorting is a bounded comparison of indices, not vertex work.
 
 The original J3D queues have different material, animation, depth-bucket and
-head/tail traversal modes. Native `ModelPlan` enqueue order does not establish
-their final order. Connecting the native game producers, including safe
-visibility/LOD and order semantics, remains unfinished. Declaring the plan's
-ordering input does not prove this conversion or perform sorting itself.
+head/tail traversal modes. The game keeps that order itself: its packets are
+recorded in the order of the original (GAME_DRAW_CONTRACT.md). `Scene` serves
+callers that already know their final order.
 
 ## Validation and failures
 
@@ -68,7 +67,3 @@ The default64-draw budget remains unchanged. Reaching the API maximum requires
 an appropriately provisioned command buffer; maximum capacity is not a
 recommendation for a hardware frame or a proven feasible game workload.
 
-ARM local-stack reports, host SDK-substitute checks and dependency auditing
-establish code contracts only. Original scene fidelity, PICA precision,
-performance, real-console memory peaks and full-game compatibility remain
-unverified. No emulator is required or launched by this module.

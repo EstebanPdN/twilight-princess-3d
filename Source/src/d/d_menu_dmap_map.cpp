@@ -3,6 +3,7 @@
 //
 
 #include "d/dolzel.h" // IWYU pragma: keep
+#include "helpers/native_texobj.h"
 #include "helpers/platform_features.h"
 
 #include <cmath>
@@ -305,6 +306,9 @@ void dMenu_DmapMap_c::_delete() {
         if (mMapImage_p[i] != NULL) {
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
             GXDestroyCopyTex(mMapImage_p[i]);
+#elif defined(DUSK_PICA_GAME_DRAW)
+            // The native painted image of this plane (d_map_path.cpp dMapNative).
+            dMapNative::forgetImage(mMapImage_p[i]);
 #endif
             JKR_DELETE_ARRAY(mMapImage_p[i]);
         }
@@ -320,7 +324,7 @@ void dMenu_DmapMap_c::setTexture(u16 width, u16 height, u16 param_2, u16 param_3
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
         u32 sz = 0x20; // No need to allocate memory for texture
 #else
-        u32 sz = GXGetTexBufferSize(width, height, 9, 0, 0);
+        u32 sz = dtexobj::bufferSize(width, height, 9, 0, 0);
 #endif
         mMapImage_p[lp1] = JKR_NEW_ARRAY_ARGS(u8, sz, 0x20);
         JUT_ASSERT(1672, mMapImage_p[lp1] != NULL);

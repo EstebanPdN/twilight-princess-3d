@@ -21,6 +21,7 @@ const void* ignoredMemory{};std::uint32_t ignoredBytes{};
 void ignoreCacheInvalidation(const void* memory,std::uint32_t bytes){ignoredMemory=memory;ignoredBytes=bytes;}
 std::uint32_t ignoredCacheInvalidations(){return 0;}
 LockWaitTotals watchedLockWaits(){return {};}
+bool allowPriorityLoan(){return true;}
 }
 static void waitFilled(unsigned count){
     auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
@@ -30,7 +31,7 @@ static void waitFilled(unsigned count){
 // tried, the check threads made, and the APT limit left after Shutdown.
 static void placement(const std::string& mode){
     using namespace dusk::native;using namespace dusk::audio;
-    const auto write=[](const char* text){std::ofstream("sdmc:/3ds/DuskLight/audio-core.txt")<<text;};
+    const auto write=[](const char* text){std::ofstream("sdmc:/3ds/zeldatp/audio-core.txt")<<text;};
     int expected=3;std::vector<int> tried{3};unsigned checks=1;const char* line="Native audio worker created on core 3 (audio-core.txt auto: a thread there ran beside";
     if(mode=="place-auto"){}
     else if(mode=="place-word"){write("fast\n");}
@@ -72,11 +73,34 @@ static void placement(const std::string& mode){
 int main(int argc,char** argv){
     using namespace dusk::native;using namespace dusk::audio;
     assert(argc==3);fs::create_directories(argv[1]);fs::current_path(argv[1]);
-    fs::create_directories("sdmc:/3ds/dusklight");
+    fs::create_directories("sdmc:/3ds/zeldatp");
     const std::string mode=argv[2];
-    if(mode.rfind("place-",0)==0){fs::create_directories("sdmc:/3ds/DuskLight");placement(mode);return 0;}
+    if(mode.rfind("place-",0)==0){fs::create_directories("sdmc:/3ds/zeldatp");placement(mode);return 0;}
+    if(mode=="logging"){
+        Initialize();waitFilled(12);
+        // Block the logger long enough to overflow the report queue. The
+        // simulated device consumes all three buffers on every worker wake.
+        {
+            std::lock_guard guard(reportMutex);
+            reports.clear();
+            waitFilled(1800);
+            assert(reports.empty());
+        }
+        drainAudioReports();
+        waitFilled(2500);
+        drainAudioReports();
+        assert(reported("Native audio worker ")&&reported("blocks: JAS lock wait"));
+        assert(reported("Native audio underrun ")&&nativeAudioStatus().submitted>=2499);
+        Shutdown();
+        drainAudioReports();
+        const auto bytes=reports.size();
+        drainAudioReports();
+        assert(reports.size()==bytes);
+        std::puts("PASS: mixer kept submitting with logging blocked and resumed reporting after overflow");
+        return 0;
+    }
     if(mode=="stall"){
-        // One mix far longer than the queued audio (Alpha 6: hundreds of ms
+        // One mix far longer than the queued audio (hundreds of ms
         // after the SD log flush) is an underrun with its silence measured,
         // although the queue is full again at the top of the worker loop.
         realtimeDevice=true;Initialize();waitFilled(12);
@@ -84,7 +108,11 @@ int main(int argc,char** argv){
         {std::lock_guard guard(reportMutex);reports.clear();}
         stallMilliseconds=150;
         auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
-        while(!reported("silent for at least")){assert(std::chrono::steady_clock::now()<deadline);std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+        while(!reported("silent for at least")){
+            drainAudioReports();
+            assert(std::chrono::steady_clock::now()<deadline);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         Shutdown();
         const auto at=reports.find("silent for at least ");unsigned silent=0;
         assert(std::sscanf(reports.c_str()+at,"silent for at least %u ms",&silent)==1&&silent>=50&&silent<=200);
@@ -102,9 +130,9 @@ int main(int argc,char** argv){
     // ndsp48: SD switch mixer-48k.txt (Alpha 13 rate, fixed point); old:
     // mixer-old.txt (the Alpha 13 mixer: 48 kHz, float). Others: 32 kHz fixed point.
     const bool rate48=mode=="ndsp48"||mode=="old";
-    fs::create_directories("sdmc:/3ds/DuskLight");
-    if(mode=="ndsp48")std::ofstream("sdmc:/3ds/DuskLight/mixer-48k.txt")<<"\n";
-    if(mode=="old")std::ofstream("sdmc:/3ds/DuskLight/mixer-old.txt")<<"\n";
+    fs::create_directories("sdmc:/3ds/zeldatp");
+    if(mode=="ndsp48")std::ofstream("sdmc:/3ds/zeldatp/mixer-48k.txt")<<"\n";
+    if(mode=="old")std::ofstream("sdmc:/3ds/zeldatp/mixer-old.txt")<<"\n";
     if(enabled)std::ofstream(audioPcmConfigPath)<<"1 4\n";
     initResult=muted?static_cast<Result>(0xd880a7fa):0;
     Initialize();waitFilled(8);
@@ -127,9 +155,13 @@ int main(int argc,char** argv){
     assert(!fs::exists(audioPcmWavePath)&&!fs::exists(audioPcmJsonPath)&&spaceChecks==0);
     SetPaused(false);waitFilled(pausedBlocks+3);
     if(!muted){
-        // The worker's own cost line (fast fake device: 600 blocks in well under a second).
+        // Drain the mixer's counters as the SD writer does on the console.
         auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
-        while(!reported("Native audio JAS lock waits: main ")){assert(std::chrono::steady_clock::now()<deadline);std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+        while(!reported("Native audio JAS lock waits: main ")){
+            drainAudioReports();
+            assert(std::chrono::steady_clock::now()<deadline);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         assert(reported("Native audio worker 600 blocks: JAS lock wait"));
         assert(reported(rate48?" of a 16.7 ms block\n":" of a 17.5 ms block\n"));
         // The console's OSReport keeps 255 characters (bootstrap.cpp): every line must fit.

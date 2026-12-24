@@ -3,8 +3,11 @@
 #include <3ds.h>
 #include <citro3d.h>
 #include "gpu_sync.hpp"
+#include "tape_context.hpp"
+DuskC3DContextHead __C3D_Context{};
 #include "gpu_canary.hpp"
 #include "gpu_list_capture.hpp"
+#include "freeze_guard.hpp"
 #include <filesystem>
 #include "clock.hpp"
 #include <algorithm>
@@ -89,6 +92,30 @@ extern "C" void OSReport(const char* format, ...) {
     lastReport += text;
 }
 extern "C" void __real_GX_BindQueue(gxCmdQueue_s*) {}
+// The top screen: swaps asked for (with both eyes?), the one GSP takes at the
+// next refresh, and the refresh at which it came on show. No callback (every
+// older case): a refresh is only counted.
+unsigned topAsked{},topStereo{};bool topPending{},topStuck{},bottomAsked{};u32 topShownAt{};
+ThreadFunc refreshCallback{};
+extern "C" void __real_gfxScreenSwapBuffers(gfxScreen_t screen, bool stereo) {
+    assert(screen == GFX_TOP || screen == GFX_BOTTOM);
+    if(screen==GFX_BOTTOM){bottomAsked=true;return;}
+    assert(!topPending);topPending=true;++topAsked;topStereo+=stereo;
+}
+extern "C" bool gspIsPresentPending(unsigned screen) { assert(screen == GFX_TOP); return topPending; }
+extern "C" void __wrap_gfxScreenSwapBuffers(gfxScreen_t, bool);
+extern "C" void __real_gspSetEventCallback(GSPGPU_Event id, ThreadFunc callback, void*, bool oneShot) {
+    assert(id == GSPGPU_EVENT_VBlank0 && !oneShot); refreshCallback = callback;
+}
+extern "C" void __wrap_gspSetEventCallback(GSPGPU_Event, ThreadFunc, void*, bool);
+void countRefresh(void* data) { assert(data == &retraces); ++retraces; }
+void refreshNow() {
+    if (topPending && !topStuck) { topPending = false; topShownAt = retraces + 1; }
+    if (refreshCallback) refreshCallback(nullptr); else ++retraces;
+}
+bool pictureStereo{};
+// Citro3D's onQueueFinish.
+void finishPicture(gxCmdQueue_s*) { __wrap_gfxScreenSwapBuffers(GFX_TOP, pictureStereo); __wrap_gfxScreenSwapBuffers(GFX_BOTTOM, false); }
 extern "C" u64 svcGetSystemTick() { tick += 268; return tick; }
 extern "C" void svcSleepThread(s64 ns) {
     // GPU waits poll in 100 us steps for their first 2 ms, then in 1 ms steps.
@@ -96,12 +123,31 @@ extern "C" void svcSleepThread(s64 ns) {
     tick += u64(ns) * dusk::native::nativeTickFrequency / 1000000000;
     if(callbackWaitMode)std::this_thread::sleep_for(std::chrono::milliseconds(1));else event();
 }
+// The event the interrupt sets when the queue's last job is over: a wait on it
+// ends there, one that never sees it lasts its whole step.
+unsigned woken{};std::atomic<int> eventSet{};
+extern "C" void LightEvent_Init(LightEvent*, ResetType) { eventSet = 0; }
+extern "C" void LightEvent_Signal(LightEvent*) { eventSet = 1; }
+extern "C" int LightEvent_WaitTimeout(LightEvent*, s64 ns) {
+    if (eventSet.exchange(0)) { ++woken; return 0; }
+    const u64 end = tick + u64(ns) * dusk::native::nativeTickFrequency / 1000000000;
+    if (!callbackWaitMode && holdUntil > tick && holdUntil < end && !device.empty() && !stalled) {
+        assert(ns == 100000 || ns == 1000000); ++slept; sleeps.push_back(ns);
+        tick = holdUntil; event();
+        if (eventSet.exchange(0)) { ++woken; return 0; }
+        if (tick < end) tick = end;
+        return 1;
+    }
+    svcSleepThread(ns);
+    if (eventSet.exchange(0)) { ++woken; return 0; }
+    return 1;
+}
 extern "C" void svcBreak(int) { std::abort(); }
 extern "C" void LightLock_Lock(LightLock* p) {mutexFor(p).lock();}
 extern "C" int LightLock_TryLock(LightLock* p) {return mutexFor(p).try_lock()?0:1;}
 extern "C" void LightLock_Unlock(LightLock* p) {mutexFor(p).unlock();}
 extern "C" void gspWaitForAnyEvent() { event(); }
-extern "C" void gspWaitForVBlank0() { ++retraces; ++retraceWaits; }
+extern "C" void gspWaitForVBlank0() { refreshNow(); ++retraceWaits; }
 extern "C" u32 C3D_FrameCounter(int) { return retraces; }
 extern "C" Result gspSubmitGxCommand(const u32* data) {
     ++submitted;
@@ -144,7 +190,14 @@ extern "C" void GPUCMD_Add(u32 header,const u32* words,u32 count){
 }
 extern "C" void C3D_FrameSplit(u8 flags) {
     assert(flags == GX_CMDLIST_FLUSH);
-    if (offset) { add(1); offset = 0; }
+    // Model Citro3D 1.7.1 base.c C3Di_SplitFrame. In particular, a
+    // FrameEnd with zero pending words must not submit a second list.
+    if (!offset) return;
+    if (__C3D_Context.flags & BIT(1)) {
+        __C3D_Context.flags &= ~BIT(1);
+        GPUCMD_AddWrite(0x111,1);GPUCMD_AddWrite(0x110,1);GPUCMD_AddWrite(0x63,1);
+    }
+    add(1); offset = 0;
 }
 extern "C" void C3D_FrameSync() {assert(!callbackActive);}
 extern "C" bool C3D_FrameBegin(u8 flags) {
@@ -162,8 +215,14 @@ extern "C" void C3D_FrameEnd(u8) {
 extern "C" Result __real_GX_ProcessCommandList(u32*, u32, u8) { return 0; }
 namespace dusk::native {
 bool flushGxGeometry() { ++flushes; return flushOkay; }
+bool flushGxGeometryForList() { return flushGxGeometry(); }
+unsigned unflushedGxLists() { return flushOkay ? 0u : 1u; }
 // GPU guard hooks (gpu_canary_ctru.cpp); no case here reaches a hang.
 void gpuCanaryListSubmitted(const u32*, u32) {}
+// Where the words the guard may read later start: a picture that began (p),
+// or the arena reclaimed inside one (r), whose first word is free by then.
+std::string arenaStarts;
+void gpuCanaryArenaStarts(bool picture) { assert(inFrame && (picture || !offset)); arenaStarts += picture ? 'p' : 'r'; }
 bool kickNativeSdWriterAsync(){return true;} // This fixture drives the consumer explicitly.
 void waitForNativeCaptureProgress(){
     captureWaiting.store(true);captureWaiting.notify_one();
@@ -184,6 +243,36 @@ void gpuCanaryNote(const char* text) { notes += text; }
 struct GpuHangRecorded { unsigned type; };
 [[noreturn]] void gpuHang(const std::uint32_t* entry, unsigned, unsigned, unsigned) { throw GpuHangRecorded{entry[0] & 0xffu}; }
 void invalidateGxTextures() {}
+}
+// ---- The lid ----
+// Same order and values as libctru's apt.h.
+enum APT_HookType { APTHOOK_ONSUSPEND, APTHOOK_ONRESTORE, APTHOOK_ONSLEEP, APTHOOK_ONWAKEUP, APTHOOK_ONEXIT };
+void osSetSpeedupEnable(bool) {}
+bool clockPaused{}, soundPaused{};
+dusk::native::FreezeLoopStage loopStage{};
+namespace dusk::native {
+bool applicationDumpActive() { return false; }
+bool transitionWarming() { return false; }
+void setClockPaused(bool paused) { clockPaused = paused; }
+void freezeGuardStage(FreezeLoopStage stage) { loopStage = stage; }
+}
+namespace dusk::audio { void SetPaused(bool paused) { soundPaused = paused; } }
+namespace {
+using namespace dusk::native;
+#include "game_apt_hook.inc" // onGameApt of game_startup.cpp, copied by the runner
+// aptHandleSleep of libctru 2.7, which aptMainLoop runs at the top of the
+// game's loop: the hooks, the answer to the system, the wait for the lid.
+// With the answer the console sleeps: a job the GPU still had never reports.
+void closeLid(u64 asleep) {
+    loopStage = FreezeLoopStage::afterExecute;
+    onGameApt(APTHOOK_ONSLEEP, nullptr);
+    device.clear();
+    // The freeze guard counts nothing outside the loop, however long this takes.
+    assert(loopStage == FreezeLoopStage::outside && clockPaused && soundPaused);
+    tick += asleep;
+    onGameApt(APTHOOK_ONWAKEUP, nullptr);
+    assert(!clockPaused && !soundPaused && resetTiming && cpuModeCheck);
+}
 }
 int main(int argc, char** argv) {
     using namespace dusk::native;
@@ -313,7 +402,31 @@ int main(int argc, char** argv) {
     } else if (!std::strcmp(name,"begin")) {
         add(4);assert(!platformBeginGpuFrame(C3D_FRAME_NONBLOCK));
         assert(queue.numEntries==1&&submitted==0&&!platformGpuFailurePending());
-        assert(platformBeginGpuFrame(0)&&inFrame&&completed==1&&queue.numEntries==0);
+        assert(arenaStarts.empty()&&platformBeginGpuFrame(0)&&inFrame&&completed==1&&queue.numEntries==0&&arenaStarts=="p");
+    } else if (!std::strcmp(name,"lid")) {
+        // A picture without the paced end (title, file select, transitions) is
+        // still drawing at the top of the next loop. The lid closes there.
+        constexpr u64 ms = nativeTickFrequency / 1000;
+        for (const u64 drawing : {0ull, 1ull, 12ull, 40ull, 700ull, 5000ull}) // 700: past the wait's own 500 ms
+            for (const u64 asleep : {0ull, 1000ull, 3600000ull}) { // 0: a clock that stands still in sleep
+                assert(platformBeginGpuFrame(0)); offset = 8;
+                holdUntil = tick + drawing * ms;
+                assert(platformEndGpuFrame(0) && !device.empty());
+                closeLid(asleep * ms);
+                // The next picture begins at once: nothing from before the sleep is awaited.
+                const u64 woke = tick;
+                assert(platformBeginGpuFrame(0) && tick - woke < ms); offset = 8;
+                assert(platformEndGpuFrame(0) && platformCompleteGpu(500000000) == GpuCompletion::complete);
+            }
+        // After a paced picture the queue is empty already, and with no queue
+        // there is nothing to wait for: the hook takes no time.
+        u64 before = tick; closeLid(0); assert(tick - before < ms);
+        // A GPU that stopped is found before the console sleeps, not slept over.
+        assert(platformBeginGpuFrame(0)); offset = 8; assert(platformEndGpuFrame(0));
+        stalled = true; bool hang = false;
+        try { closeLid(0); } catch (const GpuHangRecorded&) { hang = true; }
+        assert(hang);
+        result = GpuCompletion::complete;
     } else if (!std::strcmp(name,"raw-present")) {
         assert(platformBeginGpuFrame(0));
         offset=8;platformMarkGpuRawDraws();
@@ -322,6 +435,30 @@ int main(int argc, char** argv) {
         assert(platformBeginGpuFrame(0));
         framebufferCommands.clear();offset=8;
         assert(platformEndGpuFrame(0)&&framebufferCommands.empty());
+        result=GpuCompletion::complete;
+    } else if (!std::strcmp(name,"raw-short")) {
+        assert(platformBeginGpuFrame(0)&&platformBeginGpuCommands());
+        offset=16384-8;platformMarkGpuRawDraws();
+        assert(!platformEndGpuFrame(0) && !tailAssembled && framebufferCommands.empty());
+        assert(platformGpuFailurePending());
+    } else if (!std::strcmp(name,"raw-split")) {
+        assert(platformBeginGpuFrame(0)&&platformBeginGpuCommands());
+        __C3D_Context.flags=BIT(0)|BIT(5);
+        offset=8;
+        platformMarkGpuRawDraws();
+        platformMarkGpuRawDraws();
+        assert(platformSubmitGpu() && offset==0);
+        assert((framebufferCommands==std::vector<u32>{0x111,0x110,0x63}));
+        assert(__C3D_Context.flags==(BIT(0)|BIT(5)));
+        assert(platformEndGpuFrame(0) && tailAssembled);
+        assert(queue.numEntries==3 && framebufferCommands.size()==3);
+        assert(platformBeginGpuFrame(0)&&platformBeginGpuCommands());
+        offset=8;platformMarkGpuRawDraws();
+        assert(platformCompleteGpu(500000000)==GpuCompletion::complete);
+        assert(framebufferCommands.size()==6);
+        offset=12;platformMarkGpuRawDraws();
+        assert(platformEndGpuFrame(0) && queue.numEntries==4);
+        assert(framebufferCommands.size()==9);
         result=GpuCompletion::complete;
     } else if (!std::strcmp(name,"frame-timeout")) {
         // A transfer still busy must never hand its render target to the
@@ -351,6 +488,32 @@ int main(int argc, char** argv) {
         offset=8;assert(platformSubmitGpu()&&queue.numEntries==2&&offset==8&&slept==0);
         stalled=false;
         assert(platformCompleteGpu(500000000)==GpuCompletion::complete&&completed==3);
+    } else if (!std::strcmp(name,"stopped-start")) {
+        // A list split and an image copy added before the first part of a
+        // picture (the water scene copy) sit in the queue C3D_FrameBegin left
+        // stopped. They are two jobs ahead, but no PICA backpressure.
+        assert(platformBeginGpuFrame(0)&&platformBeginGpuCommands());
+        add(1);add(4);
+        assert(submitted==0&&queue.numEntries==2);
+        bool mode=true;std::uint32_t held=9,started=9;
+        // Switch off: the part is held back and nothing starts until FrameEnd.
+        offset=8;assert(platformSubmitGpu()&&offset==8&&submitted==0&&queue.numEntries==2&&slept==0);
+        platformGpuStoppedStarts(mode,held,started);assert(!mode&&held==1&&started==0);
+        // Switch on: the queue starts; the open list stays open, no wait.
+        platformSetGpuStoppedStart(true);
+        assert(platformSubmitGpu()&&offset==8&&submitted==1&&queue.numEntries==2&&slept==0);
+        platformGpuStoppedStarts(mode,held,started);assert(mode&&held==2&&started==1);
+        // Executing now: two ahead is real backpressure and is not counted.
+        assert(platformSubmitGpu()&&offset==8&&submitted==1&&queue.numEntries==2);
+        platformGpuStoppedStarts(mode,held,started);assert(held==2&&started==1);
+        // The list completes and the copy is in flight: one ahead, so the
+        // part is split and queued in order behind the copy.
+        event();assert(completed==1&&submitted==2&&queue.lastEntry==1);
+        assert(platformSubmitGpu()&&offset==0&&queue.numEntries==3&&submitted==2);
+        assert(platformTakeGpuTelemetry().chunks==1);
+        assert(platformCompleteGpu(500000000)==GpuCompletion::complete&&submitted==3&&completed==3);
+        platformGpuStoppedStarts(mode,held,started);assert(held==2&&started==1);
+        platformSetGpuStoppedStart(false);
     } else if (!std::strcmp(name,"present-guard")) {
         // No retrace since the previous frame was seen complete: wait for one
         // before queueing another LCD transfer.
@@ -362,6 +525,87 @@ int main(int argc, char** argv) {
         assert(platformBeginGpuFrame(0)&&inFrame);offset=8;++retraces;
         assert(platformEndGpuFrame(GX_CMDLIST_FLUSH)&&retraceWaits==0&&tailAssembled);
         assert(platformTakeGpuTelemetry().presentWaitTicks==0);
+    } else if (!std::strncmp(name,"refresh-",8)) {
+        // refresh_lock.hpp in the real wrapper: Citro3D's completion callback
+        // asks for the swaps, its refresh callback counts.
+        __wrap_gspSetEventCallback(GSPGPU_EVENT_VBlank0,countRefresh,&retraces,false);
+        assert(refreshCallback&&refreshCallback!=countRefresh);
+        queue.callback=finishPicture;
+        const auto picture=[&](unsigned hold){
+            assert(platformBeginGpuFrame(0)&&inFrame);offset=8;
+            platformSettleTopScreen();platformHoldTopPictures(hold);
+            assert(!topPending); // the other buffer is free
+            assert(platformEndGpuFrame(GX_CMDLIST_FLUSH));
+            while(!device.empty())event();
+        };
+        const auto start=retraces;
+        picture(2);
+        assert(topAsked==1&&topPending&&bottomAsked&&!platformTopPictureKept()); // the first of all: at once
+        refreshNow();assert(topShownAt==start+1&&!topPending);
+        // Finished a refresh early: kept, with its own eyes; the lower screen is not.
+        bottomAsked=false;pictureStereo=true;picture(2);
+        assert(topAsked==1&&platformTopPictureKept()&&bottomAsked&&retraceWaits==0);
+        pictureStereo=false;
+        if(!std::strcmp(name,"refresh-lock")){
+            refreshNow();assert(topAsked==2&&topStereo==1&&topPending&&!platformTopPictureKept()&&retraces==start+2);
+            refreshNow();assert(topShownAt==start+3&&!topPending);
+            // Two more, back to back: the second waits for the first at its close.
+            picture(2);assert(platformTopPictureKept()&&retraceWaits==0);
+            picture(2);assert(retraceWaits==2&&topAsked==3&&topShownAt==start+5&&platformTopPictureKept());
+            auto telemetry=platformTakeGpuTelemetry();assert(telemetry.endWaitTicks<nativeTickFrequency);
+            // A late one is asked for at once.
+            refreshNow();refreshNow();refreshNow();refreshNow();assert(topAsked==4&&topShownAt==start+7&&retraces==start+9);
+            picture(2);assert(topAsked==5&&topPending&&!platformTopPictureKept());refreshNow();assert(topShownAt==start+10);
+            const auto first=platformTopScreenCounts();
+            assert(first.shown[0]==0&&first.shown[1]==3&&first.shown[2]==1&&first.shown[3]==0&&first.locked==5&&first.kept==3&&first.waits==1&&!first.late);
+            // Off: kept no longer, and the former rule guards the close.
+            // The switch holds for the picture that is being drawn too: its
+            // interval was set before the block began.
+            platformHoldTopPictures(2);platformSetRefreshLock(false);
+            assert(platformBeginGpuFrame(0));offset=8;assert(platformEndGpuFrame(GX_CMDLIST_FLUSH));
+            while(!device.empty())event();
+            assert(topAsked==6&&topPending&&!platformTopPictureKept());
+            const auto waited=retraceWaits;
+            assert(platformBeginGpuFrame(0));offset=8;platformSettleTopScreen();platformHoldTopPictures(2);
+            assert(retraceWaits==waited&&platformEndGpuFrame(GX_CMDLIST_FLUSH)&&retraceWaits==waited+1);
+            while(!device.empty())event();
+            refreshNow();
+            // Two readers, each with its own difference.
+            const auto second=platformTopScreenCounts(),counts=second.since(first);
+            assert(counts.shown[0]==1&&counts.shown[1]==1&&counts.locked==0&&counts.kept==0&&counts.waits==0&&topAsked==7); // the second came a refresh after the first
+            assert(second.shown[1]==4&&platformTopScreenCounts().since(second).shown[1]==0);
+            TopScreenCounts wrapped{};wrapped.kept=0xFFFFFFFEu;assert(second.since(wrapped).kept==second.kept+2);
+            platformSetRefreshLock(true);
+            // Citro3D takes its callback off for a suspension: nothing is kept
+            // while nobody would ask for it.
+            const auto suspend=[&]{__wrap_gspSetEventCallback(GSPGPU_EVENT_VBlank0,nullptr,nullptr,false);assert(!refreshCallback);};
+            suspend();picture(2);assert(topAsked==8&&topPending&&!platformTopPictureKept());
+            __wrap_gspSetEventCallback(GSPGPU_EVENT_VBlank0,countRefresh,&retraces,false);refreshNow();
+            // One that was kept at that moment is not lost.
+            picture(2);assert(platformTopPictureKept()&&topAsked==8);
+            suspend();lastReport.clear();platformSettleTopScreen();
+            assert(topAsked==9&&!platformTopPictureKept()&&lastReport.find("the picture was kept")!=std::string::npos);
+            topPending=false;
+        }else if(!std::strcmp(name,"refresh-black")){
+            // updateVideoPresentation: the CPU writes the buffer, after the
+            // kept picture has come on show.
+            platformSettleTopScreen();assert(retraceWaits==2&&topAsked==2&&topStereo==1&&topShownAt==start+3&&!topPending);
+            __wrap_gfxScreenSwapBuffers(GFX_TOP,false);assert(topAsked==3&&topPending);
+            platformSettleTopScreen();assert(retraceWaits==3&&!topPending&&topShownAt==start+4);
+        }else{
+            // The swap never takes effect: six refreshes, then the lock is
+            // off for good and the game goes on.
+            refreshNow();topStuck=true;lastReport.clear();
+            assert(platformBeginGpuFrame(0));offset=8;
+            platformSettleTopScreen();
+            assert(retraceWaits==6&&lastReport.find("the refresh lock is off")!=std::string::npos);
+            topPending=false; // what the next swap finds
+            platformHoldTopPictures(2);assert(platformEndGpuFrame(GX_CMDLIST_FLUSH));
+            while(!device.empty())event();
+            assert(!platformTopPictureKept()&&topAsked==3&&topPending);
+            assert(platformTopScreenCounts().late==6);
+        }
+        result=GpuCompletion::complete;
     } else if (!std::strcmp(name,"chunk-draws")) {
         // Every second prepared draw hands the assembled commands to the PICA.
         assert(platformBeginGpuFrame(0)&&platformBeginGpuCommands());
@@ -371,7 +615,59 @@ int main(int argc, char** argv) {
         platformSetGpuChunkDraws(0);
         offset=8;assert(platformPrepareGpuDraw()&&platformPrepareGpuDraw()&&submitted==1);
         assert(platformCompleteGpu(500000000)==GpuCompletion::complete);
+    } else if (!std::strcmp(name,"wake-on-idle")) {
+        // The wait ends with the queue's last job, not at the next step of
+        // its clock; a job that is not the last one does not end it.
+        const u64 ms = nativeTickFrequency / 1000;
+        add(1); holdUntil = tick + 5 * ms + ms / 3;
+        result = platformCompleteGpu(500000000);
+        assert(result == GpuCompletion::complete && completed == 1 && woken == 1 && tick - holdUntil < ms / 50);
+        // Two jobs: the event of the first leaves the wait asleep.
+        woken = 0; add(1); add(4); holdUntil = tick + 4 * ms;
+        assert(platformCompleteGpu(500000000) == GpuCompletion::complete && completed == 3 && woken <= 1);
+        // Nobody waits: no event is left behind for a later wait.
+        eventSet = 0; add(1); gxCmdQueueRun(&queue); holdUntil = 0; while (!device.empty()) event();
+        assert(!eventSet);
+        // The control goes by the clock alone.
+        platformSetGpuWakeOnIdle(false); woken = 0; add(1); holdUntil = tick + 5 * ms + ms / 3;
+        assert(platformCompleteGpu(500000000) == GpuCompletion::complete && !woken && tick - holdUntil > ms / 4);
+        platformSetGpuWakeOnIdle(true);
+    } else if (!std::strcmp(name,"last-part")) {
+        // The part that ends a picture goes to the queue behind two lists
+        // too; an ordinary one waits for a later draw to close it.
+        assert(platformBeginGpuFrame(0)&&platformBeginGpuCommands());
+        stalled=true;(void)platformTakeGpuLastParts();
+        for(unsigned n=0;n<2;++n){offset=8;assert(platformSubmitGpu());}
+        offset=8;assert(platformSubmitGpu()&&offset==8&&queue.numEntries==2);
+        platformSetGpuLastPart(false);
+        assert(platformSubmitGpuLastPart()&&offset==8&&queue.numEntries==2&&platformTakeGpuLastParts()==0);
+        platformSetGpuLastPart(true);
+        assert(platformSubmitGpuLastPart()&&offset==0&&queue.numEntries==3&&slept==0);
+        // Nothing left to send: no empty list, and it is not counted.
+        assert(platformSubmitGpuLastPart()&&queue.numEntries==3&&platformTakeGpuLastParts()==1);
+        stalled=false;
+        assert(platformEndGpuFrame(0)&&tailAssembled&&queue.numEntries==3);
+        result=GpuCompletion::complete;
+    } else if (!std::strcmp(name,"idle-kinds")) {
+        // The time without a job before a picture's first one and before its
+        // closing ones, apart from the rest.
+        const u64 ms=nativeTickFrequency/1000;
+        assert(platformBeginGpuFrame(0)&&platformBeginGpuCommands());
+        offset=8;assert(platformSubmitGpu());while(!device.empty())event();
+        (void)platformTakeGpuTelemetry();
+        tick+=2*ms;offset=8;assert(platformSubmitGpu());while(!device.empty())event();
+        ++retraces;tick+=3*ms;assert(platformEndGpuFrame(0));
+        while(!device.empty())event();
+        auto t=platformTakeGpuTelemetry();
+        assert(t.gpuIdleFirstTicks==0&&t.gpuIdleLastTicks>=3*ms&&t.gpuIdleLastTicks<3*ms+ms/10);
+        assert(t.gpuIdleTicks>=5*ms&&t.gpuIdleTicks<5*ms+ms/5);
+        assert(platformBeginGpuFrame(0)&&platformBeginGpuCommands());
+        tick+=4*ms;offset=8;assert(platformSubmitGpu());while(!device.empty())event();
+        t=platformTakeGpuTelemetry();
+        assert(t.gpuIdleFirstTicks>=4*ms&&t.gpuIdleFirstTicks<4*ms+ms/10&&t.gpuIdleLastTicks==0);
+        result=GpuCompletion::complete;
     } else if (!std::strcmp(name,"poll-step")) {
+        platformSetGpuWakeOnIdle(false); // the clock of the wait on its own
         // A completion 0.5 ms into the wait is seen within one 100 us step; one
         // 5 ms in, within one 1 ms step. The old 1 ms steps rounded both up.
         const u64 ms = nativeTickFrequency / 1000;
@@ -386,7 +682,7 @@ int main(int argc, char** argv) {
         // A command-arena reclaim is counted apart from other full drains, and
         // the periodic line names the reasons and the calling sites.
         assert(platformBeginGpuFrame(0)&&platformBeginGpuCommands());
-        offset=16384-100;assert(platformPrepareGpuDraw()&&offset==0);
+        offset=16384-100;assert(platformPrepareGpuDraw()&&offset==0&&arenaStarts=="pr");
         offset=8;assert(platformCompleteGpu(500000000)==GpuCompletion::complete);
         const auto telemetry=platformTakeGpuTelemetry();
         assert(telemetry.reclaims==1&&telemetry.completes==2&&telemetry.reclaimWaitTicks>0&&telemetry.reclaimWaitTicks<telemetry.completeWaitTicks);

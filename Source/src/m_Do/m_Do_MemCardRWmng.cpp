@@ -13,6 +13,10 @@
 
 #include "dusk/version.hpp"
 
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/card_batch.hpp"
+#endif
+
 #if VERSION == VERSION_GCN_JPN
 #define HEADER_TITLE   "ゼルダの伝説 ﾄﾜｲﾗｲﾄﾌﾟﾘﾝｾｽ"
 #define HEADER_COMMENT "%d月%d日のセーブデータです"
@@ -158,6 +162,15 @@ s32 mDoMemCdRWm_Restore(CARDFileInfo* file, void* data, u32 length) {
     }
 
     if (rewrite) {
+#if defined(DUSK_TARGET_3DS)
+        // The repaired save is in memory: a card that does not take it now gets it with the next save.
+        dusk::native::CardBatch batch;
+        if (CARDWrite(file, saves, SECTOR_SIZE, 0x4000) == CARD_RESULT_READY &&
+            CARDWrite(file, saves, SECTOR_SIZE, 0x6000) == CARD_RESULT_READY)
+        {
+            batch.commit();
+        }
+#else
         ret = CARDWrite(file, saves, SECTOR_SIZE, 0x4000);
         if (ret != CARD_RESULT_READY) {
             return ret;
@@ -167,6 +180,7 @@ s32 mDoMemCdRWm_Restore(CARDFileInfo* file, void* data, u32 length) {
         if (ret != CARD_RESULT_READY) {
             return ret;
         }
+#endif
     }
 
     memcpy(data, saves->data, length);

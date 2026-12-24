@@ -11,6 +11,7 @@
 #include "JSystem/J2DGraph/J2DTextBox.h"
 #include "d/d_com_inf_game.h"
 #include "d/d_msg_object.h"
+#include "d/d_msg_scrn_keep.h"
 #include "d/d_msg_scrn_light.h"
 #include "d/d_pane_class.h"
 #include <cstring>
@@ -40,7 +41,7 @@ dMsgScrnJimaku_c::dMsgScrnJimaku_c(u8 param_0, JKRExpHeap* i_heap) {
     JUT_ASSERT(0, fg != false);
     dPaneClass_showNullPane(mpScreen);
 
-    mpLight_c = JKR_NEW dMsgScrnLight_c(0, param_0);
+    mpLight_c = dMsgScrnKeep_newLight(0, param_0);
     JUT_ASSERT(0, mpLight_c != NULL);
 
     void* mpBuf = heap->alloc(0x106A, 0x20);
@@ -164,7 +165,7 @@ dMsgScrnJimaku_c::~dMsgScrnJimaku_c() {
     JKR_DELETE(mpScreen);
     mpScreen = NULL;
 
-    JKR_DELETE(mpLight_c);
+    dMsgScrnKeep_delete(mpLight_c);
     mpLight_c = NULL;
 
     if (mCharInfoPtr != NULL) {

@@ -106,7 +106,16 @@ public:
     }
     /* vt 0x2C */ virtual void calcMtx() {
         if (mPaneTree.getParent() != NULL) {
+#if defined(DUSK_TARGET_3DS)
+            // Every setter ends here and only the last matrix is drawn: built
+            // when it is read (settleMtx). A turning pane costs three sines,
+            // three cosines and three products a time, and the glow of one
+            // letter set it four times.
+            mMtxStale = true;
+            notePlace(markPlace);
+#else
             makeMatrix(mTranslateX, mTranslateY);
+#endif
         }
     }
     /* vt 0x30 */ virtual void update() {}
@@ -162,11 +171,30 @@ public:
 
     f32 getRotOffsetY() const { return mRotateOffsetY; }
 
-    MtxP getGlbMtx() { return mGlobalMtx; }
+    // The callers write into it (file select, name entry).
+    MtxP getGlbMtx() {
+        notePlace(markPlace | markRest);
+        return mGlobalMtx;
+    }
 
     const JGeometry::TBox2<f32>& getGlbBounds() const { return mGlobalBounds; }
 
+#if defined(DUSK_TARGET_3DS)
+    void setMtx(Mtx m) {
+        mMtxStale = false;
+        MTXCopy(m, mPositionMtx);
+        notePlace(markPlace);
+    }
+    // What calcMtx put off. Every write of the place, scale, turn or pivot is
+    // followed by calcMtx, so the values here are the ones it was called with.
+    void settleMtx() {
+        if (mMtxStale) {
+            buildMatrix(mTranslateX, mTranslateY, -mBounds.i.x, -mBounds.i.y);
+        }
+    }
+#else
     void setMtx(Mtx m) { MTXCopy(m, mPositionMtx); }
+#endif
 
     void translate(f32 transX, f32 transY) {
         mTranslateX = transX;
@@ -197,7 +225,14 @@ public:
 
     u64 getUserInfo() const { return mUserInfoTag; }
     void setUserInfo(u64 info) { mUserInfoTag = info; }
+#if defined(DUSK_TARGET_3DS)
+    const Mtx* getMtx() {
+        settleMtx();
+        return &mPositionMtx;
+    }
+#else
     const Mtx* getMtx() const { return &mPositionMtx; }
+#endif
 
     static s16 J2DCast_F32_to_S16(f32 value, u8 arg2);
 
@@ -232,11 +267,40 @@ public:
     bool nativeSplitsChildren() const { return mNativeSplitChildren; }
 #endif
 
+    // What was written of a pane's place since the last draw worked it out. The
+    // native draw (J2DPane::walk) places again only the panes with a mark and
+    // those below a pane that moved, so every write that can move one ends in
+    // notePlace.
+    enum : u32 {
+        markPlace = 1,  // its place, scale, turn, pivot, matrix or parent
+        markRest = 2,   // what the panes below start from: its box, its global matrix
+        markBelow = 4,  // a pane below it has a mark
+    };
+#if defined(DUSK_PICA_GAME_DRAW)
+    void notePlace(u32 marks);
+#else
+    void notePlace(u32) {}
+#endif
+
+private:
+    void buildMatrix(f32 x, f32 y, f32 left, f32 top);
+    void placeUnder(const J2DPane* parent, const J2DGrafContext* p_grafCtx);
+    void placeRoot(f32 x, f32 y, const J2DGrafContext* p_grafCtx);
+#if defined(DUSK_PICA_GAME_DRAW)
+    struct Walk;
+    void walk(Walk& walk, f32 x, f32 y, bool shown, bool moved);
+    bool placeAgain(const J2DPane* parent, f32 x, f32 y, const J2DGrafContext* p_grafCtx);
+#if !defined(__3DS__) || defined(DUSK_GAME_DIAGNOSTICS)
+    void checkPlaces(const J2DGrafContext* p_grafCtx);
+#endif
+#endif
+
 public:
     /* 0x04 */ u16 field_0x4;
 #if defined(DUSK_TARGET_3DS)
 private:
     bool mNativeSplitChildren = false;
+    bool mMtxStale = false;
 public:
 #endif
     /* 0x08 */ int mKind;
@@ -267,7 +331,9 @@ public:
     /* 0xDC */ JSUTree<J2DPane> mPaneTree;
     /* 0xF8 */ const J2DAnmTransform* mTransform;
 
-    #if !(PLATFORM_WII || PLATFORM_SHIELD)
+    #if defined(DUSK_PICA_GAME_DRAW)
+    /* 0xFC */ u32 mPlaceMarks = markPlace | markRest | markBelow;  // beside the tree's links: one cache line
+    #elif !(PLATFORM_WII || PLATFORM_SHIELD)
     /* 0xFC */ u32 _fc;
     #endif
 };

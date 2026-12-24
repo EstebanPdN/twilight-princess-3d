@@ -3,7 +3,11 @@
 #include "JSystem/JUtility/JUTPalette.h"
 #include <gx.h>
 #include <os.h>
-#if defined(DUSK_TARGET_3DS)
+#include "helpers/native_gx_free.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "helpers/native_texobj.h"
+JUTPalette::~JUTPalette(){dtexobj::tlutDestroy(&mTlutObj);}
+#elif defined(DUSK_TARGET_3DS)
 #include "../../../../platforms/3ds/runtime/gx_state.hpp"
 JUTPalette::~JUTPalette(){dusk::native::gx::destroyTlutObject(&mTlutObj);}
 #endif
@@ -17,7 +21,7 @@ void JUTPalette::storeTLUT(GXTlut param_0, ResTLUT* tlut) {
     mTransparency = (const u8)tlut->transparency;
     mNumColors = tlut->numColors;
     mColorTable = (ResTLUT*)((u8*)tlut + 0x20);
-    GXInitTlutObj(&mTlutObj, (void*)mColorTable, (GXTlutFmt)mFormat, mNumColors);
+    DUSK_GX_PORT(GXInitTlutObj, dtexobj::tlutInit)(&mTlutObj, (void*)mColorTable, (GXTlutFmt)mFormat, mNumColors);
 }
 
 void JUTPalette::storeTLUT(GXTlut param_0, GXTlutFmt param_1, JUTTransparency param_2,
@@ -27,13 +31,15 @@ void JUTPalette::storeTLUT(GXTlut param_0, GXTlutFmt param_1, JUTTransparency pa
     mTransparency = param_2;
     mNumColors = param_3;
     mColorTable = (ResTLUT*)param_4;
-    GXInitTlutObj(&mTlutObj, (void*)mColorTable, (GXTlutFmt)mFormat, mNumColors);
+    DUSK_GX_PORT(GXInitTlutObj, dtexobj::tlutInit)(&mTlutObj, (void*)mColorTable, (GXTlutFmt)mFormat, mNumColors);
 }
 
 bool JUTPalette::load() {
     bool check = mNumColors != 0;
     if (check) {
-#if TARGET_PC
+#if defined(DUSK_PICA_GAME_DRAW)
+        // Native draws read the palette with the image (J2DNative.h mapOf).
+#elif TARGET_PC
         GXLoadTlut(&mTlutObj, (GXTlut)mTlutName);
 #else
         GXLoadTlut(&mTlutObj, mTlutName);
@@ -45,6 +51,6 @@ bool JUTPalette::load() {
 
 #if TARGET_PC
 void JUTPalette::dataUploaded() {
-    GXInitTlutObjData(&mTlutObj, (void*)mColorTable);
+    DUSK_GX_PORT(GXInitTlutObjData, dtexobj::tlutInitData)(&mTlutObj, (void*)mColorTable);
 }
 #endif

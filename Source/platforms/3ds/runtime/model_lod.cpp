@@ -62,17 +62,16 @@ Slot* remember(std::uint32_t generation, const Model* model, int request = -1) {
 }
 std::uint64_t ticksToMicroseconds(std::uint64_t ticks) { return ticks * 1000000ull / SYSCLOCK_ARM11; }
 
-// Records are read by a thread of their own (Alpha 25). Read in the picture
-// that first showed its model, a record stalled that picture: the console's
-// Alpha 24 run read 1,649 records in 79.3 s of game-thread time (48 ms each;
-// his play before it 6 to 55 ms by size: dumps/alpha24 "Native model levels"
-// log lines), each time a room opened or the camera turned to models not
-// seen yet in that stage. The game thread now only finds the record in the
-// index (in memory) and parses it once read; the model is drawn whole, as
-// without levels, for the few pictures the read takes. The reader is below
+// Records are read by a thread of their own. Read in the picture that first
+// showed its model, a record stalled that picture: the console's Alpha 24 run
+// read 1,649 records in 79.3 s of game-thread time (48 ms each; 6 to 55 ms by
+// size in ordinary play), each time a room opened or the camera turned to
+// models not seen yet in that stage. The game thread now only finds the record
+// in the index (in memory) and parses it once read; the model is drawn whole,
+// as without levels, for the few pictures the read takes. The reader is below
 // the game thread's priority on the same core: its SD call waits in the FS
-// service, not on the CPU. sdmc:/3ds/DuskLight/lod-read-sync.txt keeps the
-// read in the picture as before (also used when the thread cannot start).
+// service, not on the CPU. sdmc:/3ds/zeldatp/lod-read-sync.txt keeps the read
+// in the picture as before (also used when the thread cannot start).
 namespace reader {
 enum : std::uint8_t { idle, queued, done };
 struct Request {
@@ -118,13 +117,13 @@ void main(void*) {
     }
 }
 void start() {
-    if (std::FILE* sync = std::fopen("sdmc:/3ds/DuskLight/lod-read-sync.txt", "rb")) {
+    if (std::FILE* sync = std::fopen("sdmc:/3ds/zeldatp/lod-read-sync.txt", "rb")) {
         std::fclose(sync);
         OSReport("Native model levels: records read in the picture that needs them (lod-read-sync.txt)\n");
         return;
     }
     if (R_FAILED(FSUSER_OpenFileDirectly(&file, ARCHIVE_SDMC, fsMakePath(PATH_EMPTY, ""),
-                                         fsMakePath(PATH_ASCII, "/3ds/DuskLight/zelda.lod"), FS_OPEN_READ, 0))) {
+                                         fsMakePath(PATH_ASCII, "/3ds/zeldatp/zelda.lod"), FS_OPEN_READ, 0))) {
         OSReport("Native model levels: reader file refused, records read in the picture that needs them\n");
         return;
     }
@@ -278,9 +277,9 @@ JoinCounters joins;
 JoinCounters& joinCounters() { return joins; }
 
 void open() {
-    const auto status = store.open("sdmc:/3ds/DuskLight/zelda.lod");
+    const auto status = store.open("sdmc:/3ds/zeldatp/zelda.lod");
     opened = status == ModelLodStore::Status::ready;
-    OSReport("Native model levels: %s%s (sdmc:/3ds/DuskLight/zelda.lod, %lu models, index %lu KiB; made by Tools/3ds/model_lod.py)\n",
+    OSReport("Native model levels: %s%s (sdmc:/3ds/zeldatp/zelda.lod, %lu models, index %lu KiB; made by Tools/3ds/model_lod.py)\n",
              ModelLodStore::statusText(status), opened ? "" : ": every model is drawn whole",
              static_cast<unsigned long>(store.models()), static_cast<unsigned long>(store.indexBytes() / 1024));
     if (opened) reader::start();

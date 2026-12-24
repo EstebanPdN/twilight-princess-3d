@@ -8,6 +8,9 @@
 #include "d/actor/d_a_kytag00.h"
 #include "d/d_com_inf_game.h"
 #include "f_op/f_op_camera_mng.h"
+#if TARGET_PC
+#include "dusk/game_clock.h"
+#endif
 
 static cXyz get_check_pos(kytag00_class* i_this) {
     fopAc_ac_c* a_this = (fopAc_ac_c*)i_this;
@@ -381,7 +384,7 @@ static void wether_tag_efect_move(kytag00_class* i_this) {
 }
 
 static int daKytag00_Draw(kytag00_class* i_this) {
-    wether_tag_efect_move(i_this);
+    DUSK_EACH_TICK wether_tag_efect_move(i_this);
     return 1;
 }
 

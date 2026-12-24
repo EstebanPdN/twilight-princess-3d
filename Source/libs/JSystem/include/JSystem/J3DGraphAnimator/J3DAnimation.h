@@ -561,6 +561,8 @@ public:
 
 #if defined(DUSK_TARGET_3DS)
     void prepareNativeTracks();
+    void curves(f32 frame, const J3DNativeJointTracks& tracks, J3DTransformInfo* pTransform) const;
+    void nativeScalars(f32 frame, J3DNativeJointTracks& tracks, J3DTransformInfo* pTransform) const;
 #endif
     void calcTransform(f32, u16, J3DTransformInfo*) const;
 

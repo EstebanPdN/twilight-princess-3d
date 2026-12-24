@@ -7,9 +7,67 @@
 
 namespace dusk::native::story {
 
+// A cutscene starts where the story stands when the game plays it: an earlier
+// state and what was done since. Flags that a scene's own timeline sets
+// (daDemo00 commands of its .stb) belong to the states after that scene.
+struct SceneState {
+    Checkpoint checkpoint, from;
+    std::initializer_list<u16> on{}, off{};
+    std::initializer_list<u8> items{};
+    u8 clothes{}; // worn, if not those of the earlier state
+};
+inline const SceneState* sceneState(Checkpoint checkpoint) {
+    using Flag = dSv_event_flag_c;
+    static constexpr SceneState states[]{
+        {Checkpoint::firstEvening, Checkpoint::opening, {Flag::M_001}},
+        {Checkpoint::childrenRescued, Checkpoint::faron, {Flag::F_0574, Flag::F_0601}, {Flag::M_002}},
+        {Checkpoint::secondDayOver, Checkpoint::childrenRescued, {Flag::F_0565}},
+        {Checkpoint::iliaForgave, Checkpoint::secondDayOver, {Flag::M_002}},
+        {Checkpoint::springAttacked, Checkpoint::iliaForgave, {Flag::M_008}},
+        // F_0565 (second day over): without it Faron Woods has no twilight.
+        {Checkpoint::imprisoned, Checkpoint::prison, {Flag::F_0574, Flag::F_0601, Flag::F_0565}, {Flag::F_0630}},
+        {Checkpoint::prisonEscape, Checkpoint::sewers, {Flag::F_0574, Flag::F_0601, Flag::F_0565},
+            {Flag::M_009, Flag::F_0550}},
+        {Checkpoint::metZelda, Checkpoint::sewers, {Flag::F_0574, Flag::F_0601, Flag::F_0565, Flag::M_012}},
+        {Checkpoint::leftCastle, Checkpoint::metZelda, {Flag::M_014, Flag::F_0800}},
+        // M_068 off: the wolf carries the sword and the shield on its back until demo10.
+        {Checkpoint::ordonArmed, Checkpoint::leftCastle, {Flag::M_013, Flag::M_015, Flag::M_072, Flag::F_0363},
+            {Flag::F_0800}, {dItemNo_SWORD_e, dItemNo_WOOD_SHIELD_e}},
+        {Checkpoint::metOrdona, Checkpoint::ordonArmed, {Flag::M_016}},
+        {Checkpoint::faronTears, Checkpoint::metOrdona, {Flag::M_017, Flag::M_068}},
+        {Checkpoint::eldinDark, Checkpoint::eldinTwilight, {Flag::M_068}},
+        {Checkpoint::eldinRestored, Checkpoint::mines, {},
+            {Flag::M_020, Flag::M_023, Flag::M_024, Flag::M_026, Flag::M_029, Flag::F_0232}},
+        // Epona is not in the village before the Gorons stopped Link on the mountain path.
+        {Checkpoint::goronsMet, Checkpoint::eldinRestored, {Flag::F_0066}},
+        {Checkpoint::eponaTamed, Checkpoint::mines, {}, {Flag::M_020, Flag::M_024, Flag::M_029}},
+        {Checkpoint::colinRescued, Checkpoint::mines, {Flag::M_052, Flag::M_053}, {Flag::M_024, Flag::M_029}},
+        {Checkpoint::minesCleared, Checkpoint::minesBow, {Flag::M_031, Flag::M_052, Flag::M_053}},
+        {Checkpoint::zoraThawed, Checkpoint::zoraIce, {Flag::M_032, Flag::M_068}},
+        {Checkpoint::iliaFound, Checkpoint::escort, {}, {Flag::M_033, Flag::M_034, Flag::M_036}},
+        {Checkpoint::escortAgreed, Checkpoint::escort, {}, {Flag::M_033, Flag::M_036}},
+        {Checkpoint::midnaDying, Checkpoint::zeldaReunion, {Flag::M_068}},
+        {Checkpoint::midnaRevived, Checkpoint::midnaDying, {Flag::F_0250}},
+        {Checkpoint::midnaTold, Checkpoint::desert, {Flag::F_0526}},
+        {Checkpoint::mirrorShattered, Checkpoint::mirrorShard, {Flag::F_0685}},
+        {Checkpoint::iliaRemembers, Checkpoint::hiddenVillage, {Flag::F_288}},
+        {Checkpoint::secondMorning, Checkpoint::ordon, {Flag::F_0574, Flag::F_0575}, {Flag::M_002}},
+        {Checkpoint::secondDay, Checkpoint::secondMorning, {Flag::F_0600}, {},
+            {dItemNo_WOOD_STICK_e, dItemNo_PACHINKO_e}},
+        {Checkpoint::childrenSeen, Checkpoint::eldinDark, {Flag::M_027}},
+        {Checkpoint::ralisSaved, Checkpoint::escort, {Flag::M_035}},
+        // The third arena of Zant's fight is under water.
+        {Checkpoint::palaceDiver, Checkpoint::palaceLight, {}, {}, {}, dItemNo_WEAR_ZORA_e},
+    };
+    for (const auto& state : states)
+        if (state.checkpoint == checkpoint) return &state;
+    return nullptr;
+}
+
 // Reuse the early loadout where it precedes the slice. The dungeon entry
 // slices use an earlier base so their own dungeon clear stays unset.
 inline Checkpoint chapterBase(Checkpoint checkpoint) {
+    if (const auto* scene = sceneState(checkpoint)) return chapterBase(scene->from);
     if (checkpoint == Checkpoint::lanayruWestOpened) return Checkpoint::lanayruTwilight;
     if (checkpoint < Checkpoint::ranch) return checkpoint;
     if (checkpoint == Checkpoint::ranch) return Checkpoint::opening;
@@ -20,6 +78,14 @@ inline Checkpoint chapterBase(Checkpoint checkpoint) {
 }
 
 inline void applyChapterCheckpoint(Checkpoint checkpoint) {
+    if (const auto* scene = sceneState(checkpoint)) {
+        applyChapterCheckpoint(scene->from);
+        for (u16 flag : scene->on) dComIfGs_onEventBit(flag);
+        for (u16 flag : scene->off) dComIfGs_offEventBit(flag);
+        for (u8 item : scene->items) execItemGet(item);
+        if (scene->clothes) dComIfGs_setSelectEquipClothes(scene->clothes);
+        return;
+    }
     if (checkpoint < Checkpoint::ranch) return;
     if (checkpoint == Checkpoint::bulblinCampKey) {
         // Resume after the key guard on the preceding camp skirmish street.
@@ -122,8 +188,13 @@ inline void applyChapterCheckpoint(Checkpoint checkpoint) {
     if (checkpoint == Checkpoint::desperateHour) return;
     mark({Flag::M_071});
     dComIfGs_onTransformLV(3);
+    // The injured Midna is still riding when Wolf Link arrives. Clearing
+    // M_067 here selects her shadow body under the animated close-up face.
+    if (checkpoint == Checkpoint::zeldaReunion) {
+        mark({Flag::M_067});
+        return;
+    }
     dComIfGs_offEventBit(Flag::M_067);
-    if (checkpoint == Checkpoint::zeldaReunion) return;
     mark({Flag::F_0250});
     if (checkpoint == Checkpoint::grove) return;
 

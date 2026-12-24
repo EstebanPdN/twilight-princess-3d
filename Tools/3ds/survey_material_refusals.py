@@ -12,9 +12,8 @@ checked against the GX reference evaluator. --group adds per-stage counts
 every material still refused for an operation, with its TEV stages.
 
 The surveys hold TEV/raster numbers only (no image or game data) and stay on
-this Mac. Typical inputs: /tmp/alpha6-analysis/tev-coverage/materials.tsv
-(disc MAT3), Build/alpha12/tev-survey/live-alpha11.tsv (live J3D materials of
-the Alpha 11 console dumps, extracted with livemats.py).
+your computer: the materials of the disc's models (MAT3), or the live J3D
+materials of a console dump.
 """
 import argparse
 from pathlib import Path
@@ -22,7 +21,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / 'Diagnostics/implementation-21/material-refusal-survey'
+OUT = ROOT / 'Diagnostics/host/material-refusal-survey'
 
 
 def main():

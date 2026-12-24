@@ -9,9 +9,20 @@
 #include "SSystem/SComponent/c_math.h"
 #include "d/d_com_inf_game.h"
 #include <types.h>
+#include "helpers/native_texobj.h"
 #if defined(DUSK_TARGET_3DS)
 #include "../../platforms/3ds/runtime/texture_resources.hpp"
 #include "../../platforms/3ds/runtime/gx_state.hpp"
+#endif
+
+#if defined(DUSK_PICA_GAME_DRAW)
+// The image a texture object was last set from, for native draws that are
+// handed a texture object (blob shadows). The object holds it itself: a table
+// of 64 objects lost the round shadows' image after nine area changes, seven
+// map icons each.
+const ResTIMG* mDoLib_nativeTexObjImage(const TGXTexObj* i_texObj) {
+    return static_cast<const ResTIMG*>(dtexobj::header(i_texObj));
+}
 #endif
 
 u32 mDoLib_setResTimgObj(ResTIMG const* i_img, TGXTexObj* o_texObj, u32 tlut_name,
@@ -19,6 +30,29 @@ u32 mDoLib_setResTimgObj(ResTIMG const* i_img, TGXTexObj* o_texObj, u32 tlut_nam
 #ifdef TARGET_PC
     o_texObj->reset();
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native: plain descriptors (dtexobj); native draws read the image
+    // (mDoLib_nativeTexObjImage) and keep it for the game's lifetime.
+    if (i_img->indexTexture) {
+        JUT_ASSERT(44, o_tlutObj != NULL);
+        o_tlutObj->reset();
+        dtexobj::tlutInit(o_tlutObj, (u8*)i_img + i_img->paletteOffset, (GXTlutFmt)i_img->colorFormat,
+                          (u16)i_img->numColors);
+        dtexobj::initCI(o_texObj, (u8*)i_img + i_img->imageOffset, i_img->width, i_img->height,
+                        (GXCITexFmt)i_img->format, (GXTexWrapMode)i_img->wrapS, (GXTexWrapMode)i_img->wrapT,
+                        i_img->mipmapCount > 1 ? GX_TRUE : GX_FALSE, tlut_name);
+    } else {
+        dtexobj::init(o_texObj, (u8*)i_img + i_img->imageOffset, i_img->width, i_img->height, i_img->format,
+                      (GXTexWrapMode)i_img->wrapS, (GXTexWrapMode)i_img->wrapT,
+                      i_img->mipmapCount > 1 ? GX_TRUE : GX_FALSE);
+    }
+    dtexobj::initLOD(o_texObj, (GXTexFilter)i_img->minFilter, (GXTexFilter)i_img->magFilter,
+                     (f32)i_img->minLOD * 0.125f, (f32)i_img->maxLOD * 0.125f, (f32)i_img->LODBias * 0.01f,
+                     (GXBool)i_img->biasClamp, (GXBool)i_img->doEdgeLOD, (GXAnisotropy)i_img->maxAnisotropy);
+    dtexobj::setHeader(o_texObj, i_img);
+    if (!dusk::native::retainArchiveTextureForLifetime(i_img))
+        OSPanic(__FILE__, __LINE__, "Native resource texture: %s", dusk::native::textureResourceFailure());
+#else
     if (i_img->indexTexture) {
         JUT_ASSERT(44, o_tlutObj != NULL);
 #ifdef TARGET_PC
@@ -45,15 +79,22 @@ u32 mDoLib_setResTimgObj(ResTIMG const* i_img, TGXTexObj* o_texObj, u32 tlut_nam
     if(!dusk::native::retainArchiveTextureForLifetime(i_img,metadata.handle))
         OSPanic(__FILE__,__LINE__,"Native resource texture: %s",dusk::native::textureResourceFailure());
 #endif
+#endif
     return i_img->indexTexture;
 }
 
 #if defined(DUSK_TARGET_3DS)
 void mDoLib_retainNativeTexture(const ResTIMG* i_img, const void* i_texObj) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    (void)i_texObj;
+    if(!dusk::native::retainArchiveTextureForLifetime(i_img))
+        OSPanic(__FILE__,__LINE__,"Native resource texture: %s",dusk::native::textureResourceFailure());
+#else
     dusk::native::gx::Texture metadata;
     dusk::native::gx::queryTextureObject(i_texObj,metadata);
     if(!dusk::native::retainArchiveTextureForLifetime(i_img,metadata.handle))
         OSPanic(__FILE__,__LINE__,"Native resource texture: %s",dusk::native::textureResourceFailure());
+#endif
 }
 #endif
 

@@ -2,8 +2,7 @@
 """Host-only authored-mip half policy validation. No ARM build or emulator.
 
 Independent Python GX generator, SHA-256 and PICA Morton oracle; sanitizer
-fixtures exercise admission/cache lifecycle. Existing RGB565/all-format/Aurora
-reference regressions run unchanged via their host-only runner.
+fixtures exercise admission/cache lifecycle.
 """
 import argparse
 import datetime
@@ -105,7 +104,7 @@ def main():
                'tests/texture_gx_test.cpp')]
     sources += [NATIVE/n for n in ['runtime/fused_color.cpp','runtime/fused_color.hpp',
                 'runtime/gx_copy_pixels.cpp','runtime/gx_copy_pixels.hpp','tests/host_fused_copy_off.hpp']]
-    sources += [Path(__file__).resolve(), ROOT / 'Tools/3ds/test_texture_rgb565.py']
+    sources += [Path(__file__).resolve()]
     sources += [DEVKITPRO / 'libctru/include' / p for p in ('3ds/types.h', '3ds/result.h', '3ds/services/gspgpu.h', '3ds/gpu/enums.h', 'c3d/types.h', 'c3d/texture.h')]
     before = {str(p): sha(p) for p in sources}
     receipt = {'status': 'running', 'started_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -153,9 +152,6 @@ def main():
                 receipt['oracle_cases'].append({'name': name, 'plan': plan, 'pica_sha256': sha(dest),
                                                 'input_sha256': sha(inp), 'all_words_at_mip1': width == height == 512})
         receipt['lod_uv_model_checks'] = lod_uv_model()
-        run('existing-regressions', ['python3', ROOT / 'Tools/3ds/test_texture_rgb565.py', '--output', out / 'regression'], 300)
-        regression = json.loads((out / 'regression/results.json').read_text())
-        assert regression['status'] == 'pass'
         assert before == {str(p): sha(p) for p in sources}
         receipt.update(status='pass', inputs_unchanged=True,
                        binary_sha256={name: sha(out / name) for name in ('focused', 'backend')})

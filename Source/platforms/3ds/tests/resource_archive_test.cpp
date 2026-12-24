@@ -1,5 +1,5 @@
 #include "../runtime/resource_archive.hpp"
-#include "../runtime/disc.hpp"
+#include "../../../../Tools/3ds/disc_image.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -141,9 +141,9 @@ void textureTests() {
 }
 int privateProbe(const char* path) {
     using Clock = std::chrono::steady_clock;
-    Disc disc; DiscFile file;
-    if (disc.open(path) != DiscStatus::ready ||
-        disc.findFile("/res/Object/LogoUs.arc", file) != DiscFileStatus::ready || file.size() > 64 * 1024) return 2;
+    DiscImage disc; DiscImageFile file;
+    if (disc.open(path) != DiscImageStatus::ready ||
+        disc.findFile("/res/Object/LogoUs.arc", file) != DiscImageFileStatus::ready || file.size() > 64 * 1024) return 2;
     std::vector<unsigned char> encoded(file.size());
     if (!disc.readFile(file, 0, encoded.data(), encoded.size())) return 3;
     std::uint32_t size;

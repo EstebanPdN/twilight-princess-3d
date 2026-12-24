@@ -36,7 +36,14 @@ DUSK_GAME_DATA s32 JFWSystem::CSetUpParam::aPiecePriority = 6;
 
 DUSK_GAME_DATA ResFONT* JFWSystem::CSetUpParam::systemFontRes = (ResFONT*)&JUTResFONT_Ascfont_fix12;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// The same 640x480 descriptor, defined by the native video mode
+// (platforms/3ds/runtime/video_mode.cpp) without a GX symbol.
+extern "C" GXRenderModeObj duskNativeVideoMode;
+DUSK_GAME_DATA const GXRenderModeObj* JFWSystem::CSetUpParam::renderMode = &duskNativeVideoMode;
+#else
 DUSK_GAME_DATA const GXRenderModeObj* JFWSystem::CSetUpParam::renderMode = &GXNtsc480IntDf;
+#endif
 
 DUSK_GAME_DATA u32 JFWSystem::CSetUpParam::exConsoleBufferSize = 0x24FC;
 

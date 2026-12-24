@@ -1064,6 +1064,22 @@ void dKy_set_vrboxcol_ratio(f32 ratio);
 f32 dKy_get_parcent(f32 max, f32 min, f32 value);
 void dKy_setLight_nowroom_grass(char room_no, f32 light_ratio);
 void dKy_Global_amb_set(dKy_tevstr_c* tevstr_p);
+GXColor dKy_Global_amb_color(dKy_tevstr_c* tevstr_p);
+#if defined(DUSK_PICA_GAME_DRAW)
+// Native 3D lines (m_Do_ext.cpp): the lights dKy_GlobalLight_set loads, as
+// data. Lights whose bit is in `mask` (GX_LIGHT0..7) and whose colour is not
+// black; positions in view space, direction and attenuation as the light
+// registers hold them (dir already negated, spot a0..a2, distance k0..k2).
+typedef J3DNativeLight dKy_nativeLight;
+int dKy_nativeGlobalLights(dKy_nativeLight* out, int capacity, u32 mask);
+// dKy_GxFog_tevstr_set as data: the tevstr's perspective linear fog and the
+// stage's range adjustment.
+void dKy_nativeTevstrFog(dKy_tevstr_c* tevstr_p, dusk::pica::LinearFog& fog);
+// dKy_setLight_nowroom_grass(room_no, light_ratio) as data: 0 takes the room's
+// grass light ratio (grass, particles), any other value is used as given
+// (flowers pass 1).
+int dKy_nativeGrassLights(char room_no, f32 light_ratio, dKy_nativeLight* out, int capacity, u32 mask);
+#endif
 u8 dKy_pol_eff_prim_get(const cBgS_PolyInfo* polyinfo_p, GXColor* out_color_p);
 u8 dKy_pol_eff_env_get(const cBgS_PolyInfo* polyinfo_p, GXColor* out_color_p);
 u8 dKy_pol_eff_alpha_get(const cBgS_PolyInfo* polyinfo_p);

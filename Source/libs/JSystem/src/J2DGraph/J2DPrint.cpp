@@ -165,10 +165,12 @@ void J2DPrint::printReturn(char const* pString, f32 param_1, f32 param_2,
                 local_2b0[i] = 0;
                 break;
             case HBIND_RIGHT:
-                local_2b0[i] = param_1 - local_2b0[i];
+                // Through s32 as the original does, here and wherever this file stores a line's
+                // width: read back as s16, a line wider than its box starts left of the box.
+                local_2b0[i] = (u16)(s32)(param_1 - local_2b0[i]);
                 break;
             case HBIND_CENTER:
-                local_2b0[i] = (param_1 - local_2b0[i]) / 2;
+                local_2b0[i] = (u16)(s32)((param_1 - local_2b0[i]) / 2);
                 break;
             }
         }
@@ -226,7 +228,7 @@ f32 J2DPrint::parse(const u8* pString, int length, int param_2, u16* param_3,
 
         if (iCharacter == 0 || ((uintptr_t)pString - (uintptr_t)pStringStart) > length) {
             if (!param_6 && param_3 != NULL) {
-                param_3[someIndex] = 0.5f + f31;
+                param_3[someIndex] = (u16)(s32)(0.5f + f31);
             }
             someIndex++;
             break;
@@ -238,7 +240,7 @@ f32 J2DPrint::parse(const u8* pString, int length, int param_2, u16* param_3,
                     u16 code = doEscapeCode(&pString, alpha);
                     if (code == 'HM') {
                         if (!param_6 && param_3 != NULL) {
-                            param_3[someIndex] = 0.5f + f31;
+                            param_3[someIndex] = (u16)(s32)(0.5f + f31);
                         }
 
                         mCursorH = prevCursorH;
@@ -260,7 +262,7 @@ f32 J2DPrint::parse(const u8* pString, int length, int param_2, u16* param_3,
                     r25 = false;
                     if (iCharacter == 10) {
                         if (!param_6 && param_3 != NULL) {
-                            param_3[someIndex] = 0.5f + f31;
+                            param_3[someIndex] = (u16)(s32)(0.5f + f31);
                         }
 
                         someIndex++;
@@ -273,7 +275,7 @@ f32 J2DPrint::parse(const u8* pString, int length, int param_2, u16* param_3,
                 }
             } else if (b2ByteCharacter && ((uintptr_t)pString - (uintptr_t)pStringStart > (u32)length)) {
                 if (!param_6 && param_3 != NULL) {
-                    param_3[someIndex] = 0.5f + f31;
+                    param_3[someIndex] = (u16)(s32)(0.5f + f31);
                 }
                 someIndex++;
                 break;
@@ -303,7 +305,7 @@ f32 J2DPrint::parse(const u8* pString, int length, int param_2, u16* param_3,
                     mCursorV += field_0x14;
 
                     if (!param_6 && (param_3 != NULL)) {
-                        param_3[someIndex] = 0.5f + f31;
+                        param_3[someIndex] = (u16)(s32)(0.5f + f31);
                     }
 
                     someIndex++;

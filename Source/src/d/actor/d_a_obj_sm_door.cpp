@@ -8,6 +8,7 @@
 #include "d/actor/d_a_obj_sm_door.h"
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
 #include "f_op/f_op_actor_mng.h"
+#include "f_pc/f_pc_named_search.h"
 #include "d/d_bg_w.h"
 #include "d/d_com_inf_game.h"
 #include "d/actor/d_a_e_pm.h"
@@ -47,7 +48,7 @@ f32 dummy_literal() {
 void daObjSM_DOOR_c::Action() {
     switch (mMode) {
     case 0: {
-        daE_PM_c* skullkid = (daE_PM_c*)fpcM_Search(s_obj_sub, this);
+        daE_PM_c* skullkid = (daE_PM_c*)fpcM_SearchNamed(s_obj_sub, this, fpcNm_E_PM_e);
         if (skullkid != NULL) {
             if (skullkid->DoorChk() == 2) {
                 ChangeModel();
@@ -62,7 +63,7 @@ void daObjSM_DOOR_c::Action() {
     }
 
     case 1: {
-        daE_PM_c* skullkid = (daE_PM_c*)fpcM_Search(s_obj_sub, this);
+        daE_PM_c* skullkid = (daE_PM_c*)fpcM_SearchNamed(s_obj_sub, this, fpcNm_E_PM_e);
         if (skullkid != NULL) {
             if (current.pos.absXZ(fopAcM_GetPosition(skullkid)) < 600.0f) {
                 Z2GetAudioMgr()->seStart(Z2SE_OBJ_PM_WALL_FADEAWAY, &current.pos,

@@ -12,12 +12,52 @@
 #include <vi.h>
 #include "global.h"
 #include <cstring>
+#if defined(DUSK_TARGET_3DS)
+// A read the SD card refuses waits for the card in there. The original loops
+// below retry after a VIWaitForRetrace, which here only the game thread may
+// call: the first failure on a loader thread ended the game.
+#include "helpers/disc_read.h"
+#define DVDReadPrio dusk::native::readDisc
+#endif
 
 static int JKRDecompressFromDVDToAram(JKRDvdFile*, u32, u32, u32, u32, u32, u32*);
 static int decompSZS_subroutine(u8*, u32);
 static u8* firstSrcData();
 static u8* nextSrcData(u8*);
 static u32 dmaBufferFlush(u32);
+
+#if defined(DUSK_TARGET_3DS)
+// The bytes go where they belong in one read. The way of the original takes
+// them 8 KiB at a time through a buffer, the stream's thread and ARAM's, all
+// above the game: 1,525 times for the 12 MB of sounds of a start.
+static bool loadInPlace(JKRDvdFile* dvdFile, u32 address, JKRExpandSwitch expandSwitch, u32 offset,
+                        u32 limit, u32* loaded) {
+    u32 size = dvdFile->getFileSize();
+    if (limit && size > limit) {
+        size = limit;
+    }
+    size = ALIGN_NEXT(size, 0x20) - offset;
+
+    void* memory = dusk::native::aramMemory(address, size);
+    if (!memory) {
+        return false;
+    }
+    if (expandSwitch == EXPAND_SWITCH_UNKNOWN1) {
+        alignas(0x20) u8 header[0x20];
+        if (DVDReadPrio(dvdFile->getFileInfo(), header, sizeof(header), 0, 2) < 0 ||
+            JKRCheckCompressed_noASR(header) != COMPRESSION_NONE) {
+            return false;
+        }
+    }
+    if (DVDReadPrio(dvdFile->getFileInfo(), memory, size, offset, 2) < 0) {
+        return false;
+    }
+    if (loaded) {
+        *loaded = size;
+    }
+    return true;
+}
+#endif
 
 JKRAramBlock* JKRDvdAramRipper::loadToAram(s32 entryNumber, u32 address,
                                            JKRExpandSwitch expandSwitch, u32 param_3, u32 param_4,
@@ -26,6 +66,11 @@ JKRAramBlock* JKRDvdAramRipper::loadToAram(s32 entryNumber, u32 address,
     if (!dvdFile.open(entryNumber)) {
         return NULL;
     } else {
+#if defined(DUSK_TARGET_3DS)
+        if (address && loadInPlace(&dvdFile, address, expandSwitch, param_3, param_4, param_5)) {
+            return (JKRAramBlock*)-1;
+        }
+#endif
         return loadToAram(&dvdFile, address, expandSwitch, param_3, param_4, param_5);
     }
 }

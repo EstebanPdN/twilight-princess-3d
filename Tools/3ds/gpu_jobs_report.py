@@ -11,7 +11,7 @@ listed with their index count, unique vertices, textures and raster state, and,
 for draws of the rigid 32-byte records, the triangles inside the clip volume
 and their screen area (vertices transformed with the uniforms the list sent).
 
-With sdmc:/3ds/DuskLight/gpu-draw-times.txt each command list holds one draw,
+With sdmc:/3ds/zeldatp/gpu-draw-times.txt each command list holds one draw,
 so the time of each draw is measured: --draws lists them, most expensive first,
 and a least-squares fit gives the cost per index and per screen of area.
 
@@ -263,7 +263,7 @@ def main():
             timed.append((job['ms'], draws[0]))
     print('  by kind: ' + ', '.join(f'{k} {v:.2f} ms' for k, v in sorted(by_kind.items(), key=lambda kv: -kv[1])))
     if len(timed) < 8:
-        print('Fewer than 8 one-draw lists: run with sdmc:/3ds/DuskLight/gpu-draw-times.txt for the time of each draw.')
+        print('Fewer than 8 one-draw lists: run with sdmc:/3ds/zeldatp/gpu-draw-times.txt for the time of each draw.')
         return
     print(f'\nOne-draw lists: {len(timed)}, {sum(t for t, _ in timed):.2f} ms. Most expensive:')
     for ms, d in sorted(timed, key=lambda item: -item[0])[:args.draws]:

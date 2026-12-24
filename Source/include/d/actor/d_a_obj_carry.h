@@ -255,6 +255,9 @@ public:
     void setTgHitCallBack();
     void setCoHitCallBack();
     int CreateInitCall();
+#if defined(DUSK_TARGET_3DS)
+    int nativeTick(bool i_stands);
+#endif
 
     s32 getType() { return mType; }
     u8 getSwbit() { return fopAcM_GetParamBit(this, 6, 8); }
@@ -406,6 +409,18 @@ public:
     /* 0xE25 */ u8 field_0xe25;
     /* 0xE26 */ u8 field_0xe26;
     /* 0xE27 */ u8 field_0xe27;
+#if defined(DUSK_TARGET_3DS)
+    // What a tick that left the object as it was found (carry_tick, logic.txt objrest).
+    struct {
+        enum { triesApart = 16 };
+        bool still = false;     // the last tick was one, or stood for one
+        u8 pause = triesApart;  // whole ticks before the next one that is watched
+        csXyz angle, shape;     // current.angle and shape_angle
+        f32 groundY;            // the answer to checkRollAngle's query
+        cBgS_PolyInfo ground;
+        dBgS_NativeStill world;
+    } mNative;
+#endif
 
     u16 getType_private() { return field_0xd18 >> 1 & 0x1f; }
 };

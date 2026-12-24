@@ -4,6 +4,13 @@
 #include <gx.h>
 
 #include "JSystem/JKernel/JKRHeap.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "helpers/native_texobj.h"
+// Native build: there is no GX FIFO. The PICA command lists belong to the
+// native engine (the platform frame); the GPU is idle for JSystem whenever
+// the game thread runs.
+#define JUT_NATIVE_FIFO 1
+#endif
 
 /**
  * @ingroup jsystem-jutility
@@ -16,8 +23,16 @@ public:
     virtual ~JUTGraphFifo();
 
     static bool* getGpStatus() {
+#if defined(JUT_NATIVE_FIFO)
+        mGpStatus[0] = false;
+        mGpStatus[1] = true;
+        mGpStatus[2] = true;
+        mGpStatus[3] = true;
+        mGpStatus[4] = false;
+#else
         GXGetGPStatus((GXBool*)&mGpStatus[0], (GXBool*)&mGpStatus[1], (GXBool*)&mGpStatus[2],
                       (GXBool*)&mGpStatus[3], (GXBool*)&mGpStatus[4]);
+#endif
         return mGpStatus;
     }
 
@@ -27,7 +42,7 @@ public:
     }
 
     void save() {
-#if !PLATFORM_SHIELD
+#if !PLATFORM_SHIELD && !defined(JUT_NATIVE_FIFO)
         GXSaveCPUFifo(this->mFifo);
 #endif
     }

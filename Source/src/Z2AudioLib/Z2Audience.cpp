@@ -5,6 +5,9 @@
 #include "dusk/settings.h"
 #include <cmath>
 #endif
+#if defined(DUSK_TARGET_3DS)
+#include "dusk/game_clock.h"
+#endif
 #include "Z2AudioLib/Z2Calc.h"
 #include "Z2AudioLib/Z2Param.h"
 #include "JSystem/JAudio2/JAISound.h"
@@ -271,6 +274,14 @@ void Z2AudioCamera::setCameraState(f32 const (*viewMatrix)[4], Vec& pos, bool in
         mLastPos.set(mPos);
         mPos.set(pos);
         mVel.sub(mPos, mLastPos);
+#if defined(DUSK_TARGET_3DS)
+        // The camera is drawn once per picture, and a slow picture stands for several
+        // ticks. A sound's own speed is what it moves in one tick, so the listener's is too.
+        const f32 ticks = dusk::game_clock::presentation_frames();
+        if (ticks > 1.0f) {
+            mVel.scale(1.0f / ticks);
+        }
+#endif
     }
 }
 

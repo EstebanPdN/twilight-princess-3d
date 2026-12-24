@@ -4,10 +4,35 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import random
 import native_texture_pack as pack
 import native_texture_compression as compression
+import texture_lab_formats as lab
 
 ROOT=Path(__file__).resolve().parents[2]
+
+def check_encoder(encoder,scratch):
+    """The program tiles, encodes and judges by itself; the lab does the same
+    with other code, one level after another."""
+    noise=random.Random(1);images=[];sources=[]
+    for fmt in ('rgb565','etc1','etc1a4','rgba8'):
+        levels,rgbas=[],[]
+        for w,h in ((32,16),(16,8)):
+            if fmt=='rgb565':
+                levels.append(noise.randbytes(w*h*2));rgbas.append(lab.decode16(levels[-1],w,h,'RGB565'))
+            else:
+                alphas={'etc1':(255,),'etc1a4':range(0,256,17),'rgba8':range(256)}[fmt]
+                rgbas.append(b''.join(noise.randbytes(3)+bytes((noise.choice(alphas),)) for _ in range(w*h)));levels.append(pack.tile_rgba8(rgbas[-1],w,h))
+        images.append({'id':len(images),'width':32,'height':16,'format':'rgb565' if fmt=='rgb565' else 'rgba8','levels':levels});sources.append((fmt,rgbas))
+    for (fmt,rgbas),result in zip(sources,compression.encode(images,encoder,scratch),strict=True):
+        if fmt=='rgba8':assert result is None;continue
+        native,levels,metrics=result;assert native==('etc1a4' if fmt=='etc1a4' else 'etc1')
+        for n,rgba in enumerate(rgbas):
+            w,h=32>>n,16>>n
+            expected,_=lab.encode_etc(rgba,w,h,native.upper(),encoder,scratch);decoded=lab.decode_etc(expected,w,h,native.upper())
+            errors=[a-b for i,(a,b) in enumerate(zip(rgba,decoded)) if i%4!=3]
+            assert levels[n]==expected and decoded[3::4]==rgba[3::4]
+            assert metrics[n]=={'max_rgb_error':max(map(abs,errors)),'rgb_mse':sum(e*e for e in errors)/len(errors),'alpha_exact':True}
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--codec-source',type=Path,required=True);parser.add_argument('--output',type=Path,required=True);args=parser.parse_args()
@@ -23,6 +48,7 @@ def main():
     assert pack.compile_images(compression.images_from_pack(original))==original
     same,receipt=compression.compile_profile(original,out/'missing-codec',out,set(),digest)
     assert same==original and not receipt['default_enabled'] and receipt['encoder_sha256'] is None
+    scratch=out/'lab';scratch.mkdir(exist_ok=False);check_encoder(encoder,scratch)
     scratch=out/'admitted';scratch.mkdir(exist_ok=False)
     converted,receipt=compression.compile_profile(original,encoder,scratch,{1,2,3},digest)
     result=compression.images_from_pack(converted)
@@ -60,6 +86,6 @@ def main():
     files=[ROOT/'Tools/3ds'/name for name in ['native_texture_compression.py','native_texture_pack.py','texture_lab_formats.py','texture_lab_etc_host.cpp','test_native_texture_compression.py']]
     (out/'receipt.json').write_text(json.dumps({'status':'pass','refusals':refused,'compression_receipt':receipt,'strict_quality_receipt':strict,
         'source_sha256':{str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in files},'scope':'Stored bytes and admission only; not GPU, sampler or material acceptance.'},indent=2)+'\n')
-    print(f'PASS default OFF, bank-bound admission, ETC1/ETC1A4 exact alpha, quality rejection and {refused} invalid inputs')
+    print(f'PASS default OFF, encoder as the texture lab, bank-bound admission, ETC1/ETC1A4 exact alpha, quality rejection and {refused} invalid inputs')
 
 if __name__=='__main__':main()

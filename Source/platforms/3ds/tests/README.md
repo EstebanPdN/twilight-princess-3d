@@ -1,26 +1,21 @@
-# Native fixtures and regression source
+# Tests that run on a computer
 
-These C++ fixtures exercise production adapters using synthetic data or explicit
-local runtime inputs. Host primitive, thread and GPU substitutes are test
-backends; they do not prove PICA rendering or physical service behavior.
+Each `*_test.cpp` is a small program compiled together with the source it checks. Files such
+as `host_primitives.cpp` stand in for the services of the console.
 
-Use the root [public host runner](../../../../Tools/3ds/test_public_host.py) for
-the enumerated data-free checks. It compiles the existing disc, texture, PICA
-math, bootstrap and controller fixtures with sanitizers, then runs synthetic
-USA/PAL bundle round trips and dump verification.
-[Testing](../../../../docs/TESTING.md) defines the limits.
+Run them from the root of the repository:
 
-The other fixtures are retained for source completeness and focused research.
-Their corresponding `Tools/3ds/test_*.py` runners may need a private disc, a
-particular SDK, public reference checkout or historical baseline not included
-in Git. Do not infer that all fixtures form a clean-checkout test suite.
+```sh
+python3 Tools/3ds/run_host_tests.py --only NAME
+```
 
-The focused full-color compatibility fixtures and asset-free
-`color_lookup_gpu_probe.cpp` are described in
-[regional/GX checks](../../../../docs/TESTING.md#regional-data-and-gx-compatibility-checks).
-Host GPU substitutes, actual emulator pixels and physical console execution are
-separate evidence levels.
+A fixture that is one file is started by the runner itself (`SINGLE` and `FIXTURES` in
+[`run_host_tests.py`](../../../../Tools/3ds/run_host_tests.py)). The others have a script of
+their own, `Tools/3ds/test_NAME.py`, which also prepares their inputs and plants faults.
 
-Keep synthetic assets small and generated inside tests. Place local results
-under ignored `Build/` or `Diagnostics/`; never add a real game's captured
-resource, savedata or memory image as a public fixture.
+To add one, write `NAME_test.cpp`, return a value other than 0 when a check fails, and add
+its name to the runner. Make its inputs inside the test: no file of a real game, no save and
+no dump belongs here.
+
+[Testing](../../../../docs/TESTING.md) says what these tests can show and what only a console
+can.

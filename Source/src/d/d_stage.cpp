@@ -21,6 +21,9 @@
 #include "m_Do/m_Do_Reset.h"
 #include <cstdio>
 #include <cstring>
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../../platforms/3ds/native/model_requests.hpp"
+#endif
 #if TARGET_PC
 #include "helpers/string.hpp"
 #endif
@@ -435,6 +438,9 @@ char* dStage_roomControl_c::getArcBank(int i_bank) {
 }
 
 bool dStage_roomControl_c::resetArchiveBank(int i_bank) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    const dusk::pica::models::AtOnce atOnce; // They leave: the door does not wait for their models.
+#endif
     for (int i = i_bank; i < 32; i++) {
         char* bank = getArcBank(i);
 

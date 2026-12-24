@@ -47,7 +47,11 @@ def main():
             pixels=[rgba[((by+y)*16+bx+x)*4:((by+y)*16+bx+x+1)*4] for y in range(4) for x in range(4)]
             planar.extend(b''.join(bytes((p[3],p[0])) for p in pixels)+b''.join(bytes((p[1],p[2])) for p in pixels))
     scratch=out/'coordinates';scratch.mkdir(exist_ok=False)
-    packed,_=compiler.convert(model([(6,[bytes(planar)],b'')]),decoder,scratch);assert packed[64:]==tile_rgba8(rgba,16,16)
+    packed,_=compiler.convert(model([(6,[bytes(planar)],b'')]),decoder,scratch);assert packed[64:]==tile_rgba8(b''.join(rgba[y*64:y*64+64] for y in reversed(range(16))),16,16)
+    for bpp in (1,2,4):
+        for w,h in [(8,8),(16,32),(64,16)]:
+            pattern=bytes((x*47+11)%256 for x in range(w*h*bpp))
+            assert compiler.native_rows(compiler.native_rows(pattern,w,h,bpp),w,h,bpp)==pattern
     empty,receipt=compiler.convert(model([]),decoder,scratch)
     assert empty is None and not receipt['images'] and not receipt['native_image_pack_needed'] and receipt['image_storage_converted']
     external=bytearray(model([(6,[bytes(planar)],b'')]))

@@ -1,7 +1,7 @@
 # Contributing
 
-This repository maintains an experimental New3DS adaptation independently from
-upstream Dusklight. Begin with [Architecture](docs/ARCHITECTURE.md),
+Twilight Princess 3D is a port for New Nintendo 3DS made independently from upstream
+Dusklight. Begin with [Architecture](docs/ARCHITECTURE.md),
 [Repository map](docs/REPOSITORY.md) and [Building](docs/BUILDING.md).
 
 ## A focused change
@@ -9,35 +9,29 @@ upstream Dusklight. Begin with [Architecture](docs/ARCHITECTURE.md),
 1. Create a branch from `main` and describe one concrete problem or improvement.
 2. Preserve the original source layout and use the existing platform guards.
 3. Update affected documentation and component provenance with the change.
-4. Run the publication checker, relevant synthetic tests and the native build
-   when changing target code. Record exactly which checks ran.
-5. For runtime changes, state the observed scene/input/behavior and evidence
-   level. Identify unavailable data, emulator and hardware checks explicitly.
+4. Run `check_publication.py`, the tests of the area
+   (`run_host_tests.py --only WORD`) and a build. Say which ones you ran.
+5. If the change can be seen or felt while playing, say where you looked, and whether it
+   was on a console or in an emulator.
 6. Open a pull request with the problem, resulting behavior, validation and
    remaining limits. Use short, plain English commit subjects.
 
-File-organization commits use `Clean project files`. Avoid unrelated broad
-formatting of reconstructed game code. Do not change original savedata or omit
-unsupported draws just to turn a test green.
+Do not reformat the original game code. Do not make a test pass by leaving out what it
+checks.
 
 ## Tests and reports
 
-Use synthetic fixtures where they can exercise the real production contract.
-Keep game data, saves, raw dumps and personal development records out of commits
-and issue attachments. The [testing guide](docs/TESTING.md) explains historical
-runner prerequisites and the [diagnostic guide](docs/DIAGNOSTICS.md) describes
-useful sanitized reports.
+Make the inputs of a test inside the test. Game data, saves and dumps do not belong in a
+commit or in an issue. [Testing](docs/TESTING.md) shows how to run and add tests, and
+[Diagnostics](docs/DIAGNOSTICS.md#reporting-a-problem) what a good report has.
 
-## Licensing and attribution
+## Licenses and attribution
 
-Preserve upstream copyright and license notices. Any new dependency needs an
-explicit source pin and a compatible license assessment. Reference-only GPL
-projects do not automatically become code dependencies. Identify AI-assisted
-changes honestly and review the produced source and actual results.
+Keep the copyright and license notices of the original projects. A new dependency needs a
+fixed revision and a compatible license. Say when a change was made with the help of an AI
+tool, and review it as your own.
 
-## Release status
+## Releases
 
-Binaries are published only as the owner's Public Beta pre-releases. A build,
-pull request or merge is not authorization to tag or publish a binary, or to
-change an existing release. There is no automatic release workflow in this
-repository.
+Releases are published by hand by the maintainer of the project. A merged change ships with
+the next one.

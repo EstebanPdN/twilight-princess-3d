@@ -51,6 +51,10 @@ def parse(source):
     for name, semantic in re.findall(r'^\.out (\w+) (\w+)', source, re.M):
         outputs[name] = semantic
     body = source.split('.proc main', 1)[1]
+    if 'call lightSum' in body:
+        parts = (NATIVE / 'gx_rigid_mt_parts.v.pica').read_text()
+        lights = parts.split('.proc lightSum\n', 1)[1].split('\n.end', 1)[0]
+        body = body.replace('call lightSum', lights)
     lines = [x.split(';', 1)[0].strip() for x in body.splitlines()]
     lines = [x for x in lines if x]
     pos = 0
@@ -148,6 +152,11 @@ class Machine:
                 return True
             op, rest = line.split(' ', 1)
             args = [x.strip() for x in rest.split(',')]
+            if op == 'callu':
+                # farlights (b1): the proc lives in gx_rigid_mt_parts.v.pica;
+                # the CPU route plans these cases with the switch off.
+                assert not self.condition(args[0]), ('call not modelled', line)
+                continue
             if op == 'cmp':
                 a, b = self.read(args[0]), self.read(args[3])
                 tests = {'eq': lambda x, y: x == y, 'ne': lambda x, y: x != y, 'lt': lambda x, y: x < y,
@@ -199,7 +208,7 @@ def compare(source, data):
                 assert abs(out['outpos'][n]-want) <= 2e-4*max(1, abs(want)), (case['name'], 'clip', n, out['outpos'][n], want)
             for u, want in enumerate(vertex['expected']):
                 got = out[['outtex', 'outtex1', 'outtex2'][u]]
-                for c in range(2):
+                for c in range(len(want)):
                     assert abs(got[c]-want[c]) <= 2e-5*max(1, abs(want[c])), (case['name'], 'unit', u, c, got[c], want[c])
                 units += 1
             if 'alpha' in vertex:
@@ -257,9 +266,10 @@ def main():
         for name, old, new in [('normal-input', 'dp4 r6.x, u[85], r14', 'dp4 r6.x, u[85], r12'),
                                ('normal-role-compare', 'cmp u[13].w, eq, lt, r8', 'cmp u[13].w, eq, gt, r8'),
                                ('normal-t-row', 'dp4 r5.y, u[91], r14', 'dp4 r5.y, u[92], r14'),
+                               ('paired-screen-divisor', 'mov r5.z, r2.w', 'mov r5.z, k.y'),
                                ('view-position-input', 'dp4 r5.x, u[89], r0', 'dp4 r5.x, u[89], v0'),
-                               ('normal-unit2-input', 'dp4 r7.y, u[83], r14', 'dp4 r7.y, u[83], r13'),
-                               ('role1-row', 'dp4 r4.y, u[86], r13', 'dp4 r4.y, u[86], r12'),
+                               ('normal-unit2-input', 'dp4 r7.y, u[83], r14', 'dp4 r7.y, u[83], v5'),
+                               ('role1-row', 'dp4 r4.y, u[86], v5', 'dp4 r4.y, u[86], r12'),
                                ('lit-alpha-flag', 'cmp u[17].w, lt, lt, r15.x', 'cmp u[17].w, gt, gt, r15.x'),
                                ('lit-alpha-lane', 'mul r10.w, r10.w, r3.x', 'mul r10.w, r10.w, r10.x')]:
             assert source.count(old) == 1, name
@@ -273,12 +283,24 @@ def main():
         picasso = devkitpro/'tools/bin/picasso'
         if picasso.exists():
             shbin = out/'gx_rigid_mt.shbin'
-            subprocess.run([str(picasso), '-o', str(shbin), str(SHADER)], check=True, capture_output=True, timeout=60)
+            # The general program calls a proc of the parts file (farlights):
+            # assemble the same file set as the build.
+            parts = [NATIVE/f'gx_rigid_mt_{name}.v.pica' for name in
+                     ('tex_fog', 'tex_ramp', 'projected_ramp', 'projected_tex2', 'parts')]
+            subprocess.run([str(picasso), '-o', str(shbin), str(SHADER), *map(str, parts)],
+                           check=True, capture_output=True, timeout=60)
             check = subprocess.run(['python3', '-I', str(ROOT/'Tools/3ds/check_pica_shader.py'), str(shbin)],
                                    capture_output=True, text=True, timeout=60)
             if check.returncode: raise AssertionError('check_pica_shader: '+check.stderr)
             data_bytes = shbin.read_bytes()
-            assembled = {'instructions': struct.unpack_from('<I', data_bytes, 12+12)[0],
+            # DVLB has one offset per entry point. The MT program shares
+            # the same DVLP section with its four specialized variants.
+            count = struct.unpack_from('<I', data_bytes, 4)[0]
+            dvlp = 8 + 4 * count
+            assert data_bytes[dvlp:dvlp+4] == b'DVLP'
+            words = struct.unpack_from('<I', data_bytes, dvlp+12)[0]
+            assert 0 < words <= 512
+            assembled = {'instructions': words,
                          'sha256': hashlib.sha256(data_bytes).hexdigest(), 'output_rule': 'pass'}
         assert hashes == {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}
         receipt.update(status='pass', cases=[c['name'] for c in data['cases']],

@@ -116,6 +116,9 @@ int daE_DK_c::draw() {
         } else {
             matNodePtr->getTevKColor(3)->a = (u8)field_0x691;
         }
+#if defined(DUSK_PICA_GAME_DRAW)
+        model->setNativePixels(matNodePtr);
+#endif
     }
 
     mpBrkAnm[field_0x6a0]->entry(model->getModelData());

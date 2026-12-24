@@ -17,9 +17,9 @@ bool tryLock(std::int32_t* value) { return LightLock_TryLock(value) == 0; }
 void unlock(std::int32_t* value) { LightLock_Unlock(value); }
 void conditionInit(std::int32_t* value) { CondVar_Init(value); }
 void conditionWait(std::int32_t* condition, std::int32_t* lock) { CondVar_Wait(condition, lock); }
-void conditionWaitTimeout(std::int32_t* condition, std::int32_t* lock, std::int64_t nanoseconds) {
-    // The predicate owner distinguishes notifications from timeouts/spurious wakes.
-    CondVar_WaitTimeout(condition, lock, nanoseconds);
+bool conditionWaitTimeout(std::int32_t* condition, std::int32_t* lock, std::int64_t nanoseconds) {
+    // The predicate owner distinguishes notifications from spurious wakes.
+    return CondVar_WaitTimeout(condition, lock, nanoseconds) != 0;
 }
 void conditionBroadcast(std::int32_t* value) { CondVar_Broadcast(value); }
 std::uint64_t counterTicks() { return svcGetSystemTick(); }

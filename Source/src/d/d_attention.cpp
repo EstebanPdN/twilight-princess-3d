@@ -1,5 +1,8 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "d/d_tick_profile.h"
+#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+#include "../../platforms/3ds/runtime/logic_trial.hpp"
+#endif
 
 #include "d/d_attention.h"
 #include "JSystem/JKernel/JKRSolidHeap.h"
@@ -14,6 +17,7 @@
 #include <cstring>
 
 #if TARGET_PC
+#include "dusk/game_clock.h"
 #if !defined(DUSK_TARGET_3DS)
 #include "dusk/settings.h"
 #endif
@@ -658,26 +662,71 @@ int dAttention_c::SelectAttention(fopAc_ac_c* i_actor) {
 
     mPlayerAttentionFlags = mpPlayer->attention_info.flags;
 
+#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+    // Skip the polar conversion only when every available attention
+    // category is impossible, including the player's action and check lists.
+    auto& trial=dusk::native::logic_trial::attention;
+    bool reject=false;
+    if(trial.requested){
+        auto maySelect=[&](){
+            const auto flags=mPlayerAttentionFlags&i_actor->attention_info.flags;
+            const bool lock=!chkFlag(0x4000)&&(flags&fopAc_AttnFlags_LOCK);
+            const bool action=flags&fopAc_AttnFlags_ACTION;
+            const bool check=flags&fopAc_AttnFlag_CHECK_e;
+            if(!lock&&!action&&!check)return false;
+            const auto delta=i_actor->attention_info.position-mOwnerAttnPos;
+            bool measured=false;
+            float radius=0;
+            auto measure=[&](){
+                if(!measured){radius=delta.absXZ();measured=true;}
+                return radius;
+            };
+            auto distance=[&](int type)->const dist_entry*{
+                const unsigned index=i_actor->attention_info.distances[type];
+                return index<sizeof(dist_table)/sizeof(dist_table[0])?dist_table+index:nullptr;
+            };
+            using dusk::native::logic_trial::possible;
+            return (lock&&possible(flags,loc_type_tbl,loc_type_num,distance,delta.y,measure))||
+                   (action&&possible(flags,act_type_tbl,act_type_num,distance,delta.y,measure))||
+                   (check&&possible(flags,chk_type_tbl,chk_type_num,distance,delta.y,measure));
+        };
+        reject=trial.test(trial.mode&&!maySelect());
+        if(reject&&trial.mode==1)return 0;
+    }
+    bool selected=false;
+#endif
     cSGlobe globe(i_actor->attention_info.position - mOwnerAttnPos);
     angle = globe.U() - fopAcM_GetShapeAngle_p(mpPlayer)->y;
     inv_angle = cSAngle(globe.U().Inv()) - fopAcM_GetShapeAngle_p(i_actor)->y;
 
-    u32 attn_type;
+    u32 attn_type=0;
     if ((i_actor->attention_info.flags & fopAc_AttnFlags_LOCK) && !chkFlag(0x4000)) {
         f32 weight = calcWeight('L', i_actor, globe.R(), angle.Val(), inv_angle.Val(), &attn_type);
+#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+        selected|=weight>0.f;
+#endif
         setList('L', i_actor, weight, globe.R(), angle, attn_type);
     }
 
     if (i_actor->attention_info.flags & fopAc_AttnFlags_ACTION) {
         f32 weight = calcWeight('A', i_actor, globe.R(), angle.Val(), inv_angle.Val(), &attn_type);
+#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+        selected|=weight>0.f;
+#endif
         setList('A', i_actor, weight, globe.R(), angle, attn_type);
     }
 
     if (i_actor->attention_info.flags & fopAc_AttnFlag_CHECK_e) {
         f32 weight = calcWeight('C', i_actor, globe.R(), angle.Val(), inv_angle.Val(), &attn_type);
+#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+        selected|=weight>0.f;
+#endif
         setList('C', i_actor, weight, globe.R(), angle, attn_type);
     }
 
+#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+    if(reject)trial.check(!selected);
+#endif
     return 0;
 }
 
@@ -1620,7 +1669,7 @@ void dAttDraw_c::draw(cXyz& i_pos, Mtx i_mtx) {
     cXyz scale(mCursorSizeX * size, mCursorSizeY * size, mCursorSizeX * size);
     mModel[mDrawType]->setBaseScale(scale);
 
-    alphaAnm();
+    DUSK_EACH_TICK alphaAnm();
 
     if (field_0x175 != 0) {
         mImpactBck.entry(modelData);

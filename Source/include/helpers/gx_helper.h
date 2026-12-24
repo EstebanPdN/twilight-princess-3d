@@ -24,13 +24,22 @@
 #define GX_DEBUG_GROUP(name, ...) name(__VA_ARGS__)
 #endif
 
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "helpers/native_texobj.h"
+#define DUSK_TEXOBJ_RELEASE(o) dtexobj::destroy(o)
+#define DUSK_TLUTOBJ_RELEASE(o) dtexobj::tlutDestroy(o)
+#else
+#define DUSK_TEXOBJ_RELEASE(o) GXDestroyTexObj(o)
+#define DUSK_TLUTOBJ_RELEASE(o) GXDestroyTlutObj(o)
+#endif
+
 #ifdef TARGET_PC
 class GXTexObjRAII : public GXTexObj {
 public:
     GXTexObjRAII() : GXTexObj() {}
-    ~GXTexObjRAII() { GXDestroyTexObj(this); }
+    ~GXTexObjRAII() { DUSK_TEXOBJ_RELEASE(this); }
 
-    void reset() { GXDestroyTexObj(this); }
+    void reset() { DUSK_TEXOBJ_RELEASE(this); }
 
     GXTexObjRAII(const GXTexObjRAII&) = delete;
     GXTexObjRAII& operator=(const GXTexObjRAII&) = delete;
@@ -53,9 +62,9 @@ typedef GXTexObjRAII TGXTexObj;
 class GXTlutObjRAII : public GXTlutObj {
 public:
     GXTlutObjRAII() : GXTlutObj() {}
-    ~GXTlutObjRAII() { GXDestroyTlutObj(this); }
+    ~GXTlutObjRAII() { DUSK_TLUTOBJ_RELEASE(this); }
 
-    void reset() { GXDestroyTlutObj(this); }
+    void reset() { DUSK_TLUTOBJ_RELEASE(this); }
 
     GXTlutObjRAII(const GXTlutObjRAII&) = delete;
     GXTlutObjRAII& operator=(const GXTlutObjRAII&) = delete;

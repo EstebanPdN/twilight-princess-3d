@@ -1,4 +1,5 @@
 #include "d/dolzel.h" // IWYU pragma: keep
+#include "helpers/native_gx_free.h"
 
 #include "d/d_menu_fmap2D.h"
 #include "JSystem/J2DGraph/J2DAnmLoader.h"
@@ -20,11 +21,11 @@
 #include <cstring>
 #include "helpers/platform_features.h"
 #if TARGET_PC
+#include "dusk/game_clock.h"
 #include "dusk/version.hpp"
 #endif
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-#include "dusk/game_clock.h"
 #include "dusk/interp/frame_interpolation.h"
 #include "dusk/interp/user_interface.h"
 #include "dusk/ui/touch_controls.hpp"
@@ -296,7 +297,7 @@ void dMenu_Fmap2DBack_c::draw() {
     grafPort->setup2D();
 
     u32 scissorLeft, scissorTop, scissorWidth, scissorHeight;
-    GXGetScissor(&scissorLeft, &scissorTop, &scissorWidth, &scissorHeight);
+    DUSK_GX_PORT(GXGetScissor(&scissorLeft, &scissorTop, &scissorWidth, &scissorHeight), dnport::getScissor(&scissorLeft, &scissorTop, &scissorWidth, &scissorHeight));
 
     grafPort->scissor(mTransX, 0.0f, FB_WIDTH, FB_HEIGHT);
     grafPort->setScissor();
@@ -400,7 +401,7 @@ void dMenu_Fmap2DBack_c::draw() {
                         (mArrowPos3DZ + control_ypos + fVar3) - fVar5, &mArrowPos2DX,
                         &mArrowPos2DY);
 
-        field_0x11e0 -= g_fmapHIO.mCursorSpeed DUSK_DESKTOP_ONLY(* dusk::game_clock::original_frames());
+        field_0x11e0 -= g_fmapHIO.mCursorSpeed IF_DUSK(* dusk::game_clock::original_frames());
 
         if (field_0x11e0 < 0.0f) {
             field_0x11e0 += 360.0f;
@@ -1868,14 +1869,16 @@ void dMenu_Fmap2DBack_c::calcBlink() {
     dusk::vdt::advance_looping_frame(field_0x1218, 1.0f, selected_blink_speed);
     dusk::vdt::advance_looping_frame(field_0x121a, 1.0f, unselected_blink_speed);
 #else
-    field_0x1218++;
-    if (field_0x1218 >= selected_blink_speed) {
-        field_0x1218 = 0;
-    }
+    DUSK_EACH_TICK {
+        field_0x1218++;
+        if (field_0x1218 >= selected_blink_speed) {
+            field_0x1218 = 0;
+        }
 
-    field_0x121a++;
-    if (field_0x121a >= unselected_blink_speed) {
-        field_0x121a = 0;
+        field_0x121a++;
+        if (field_0x121a >= unselected_blink_speed) {
+            field_0x121a = 0;
+        }
     }
 #endif
 
@@ -2823,7 +2826,7 @@ void dMenu_Fmap2DTop_c::draw() {
     u32 scissor_left, scissor_top, scissor_width, scissor_height;
     J2DOrthoGraph* ctx = static_cast<J2DOrthoGraph*>(dComIfGp_getCurrentGrafPort());
     ctx->setup2D();
-    GXGetScissor(&scissor_left, &scissor_top, &scissor_width, &scissor_height);
+    DUSK_GX_PORT(GXGetScissor(&scissor_left, &scissor_top, &scissor_width, &scissor_height), dnport::getScissor(&scissor_left, &scissor_top, &scissor_width, &scissor_height));
     ctx->scissor(mTransX, 0.0f, FB_WIDTH, FB_HEIGHT);
     ctx->setScissor();
     mpTitleScreen->draw(mTransX, mTransY, ctx);

@@ -37,9 +37,15 @@
 #include "m_Do/m_Do_machine.h"
 #include "m_Do/m_Do_main.h"
 
+#if defined(__3DS__) || defined(DUSK_PICA_GAME_DRAW)
+#include "../../platforms/3ds/runtime/gx_framebuffer.hpp"
+#endif
+
 #if defined(DUSK_PICA_GAME_DRAW)
 #include "../../platforms/3ds/native/game_draw_api.hpp"
-#include "../../platforms/3ds/runtime/gx_framebuffer.hpp"
+#include "JSystem/J2DGraph/J2DNative.h"
+#include "JSystem/J3DGraphBase/J3DDrawBuffer.h"
+#include "d/d_native_fx.h"
 static void publishNativeSceneCamera(const Mtx44 projection, const view_port_class* viewport) {
     if (!projection || !viewport) { dusk::pica::game::invalidateCamera(); return; }
     dusk::pica::Matrix clip;
@@ -80,28 +86,48 @@ static void publishNativeSceneCamera(const Mtx44 projection, const view_port_cla
 
 #include "helpers/endian.h"
 #include "helpers/gx_helper.h"
+#include "helpers/native_gx_free.h"
+#include "helpers/native_texobj.h"
 #include "helpers/platform_features.h"
 #include "dusk/game_clock.h"
 #include <algorithm>
 #if defined(DUSK_TARGET_3DS)
 #include "../../platforms/3ds/runtime/gx_copy_images.hpp"
 #include "../../platforms/3ds/runtime/screen_effects.hpp"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../../platforms/3ds/runtime/native_bloom.hpp"
+#endif
 #include "helpers/native_effects.h"
 #include "../../platforms/3ds/runtime/gx_profile.hpp"
 #include "../../platforms/3ds/runtime/hud_tape.hpp"
+#include "JSystem/JKernel/JKRHeap.h"
+#include "d/d_meter_HIO.h"
+#include "d/d_msg_object.h"
 #include "../../platforms/3ds/runtime/gpu_sync.hpp"
+#include "../../platforms/3ds/runtime/perf_features.hpp"
+#include "../../platforms/3ds/runtime/ordon_render.hpp"
 #include "../../platforms/3ds/runtime/scene_transition.hpp"
+#include "../../platforms/3ds/runtime/companion_bridge.hpp"
+#if defined(DUSK_GAME_DIAGNOSTICS)
+#include "../../platforms/3ds/runtime/paint_peak.hpp"
+#define DUSK_LIST_BEGIN const auto listStart = dusk::native::paint::picture.recording ? dusk::native::gxProfileTick() : 0
+#define DUSK_LIST_END(label) do { if (listStart) dusk::native::paint::picture.note( \
+    gpuPhase==dusk::native::gpuPhase2D,label,dusk::native::gxProfileTick()-listStart); } while(0)
+#else
+#define DUSK_LIST_BEGIN ((void)0)
+#define DUSK_LIST_END(label) ((void)0)
+#endif
 #undef GX_DEBUG_GROUP
 // Each painter call is a CPU profile scope and, with gpu-phases.txt, the
 // start of a GPU phase (gpu_sync.hpp markGpuPhase; one test when off).
-// Alpha 27: and the label of what it issues without a model (gx_profile.hpp
+// And the label of what it issues without a model (gx_profile.hpp
 // GxPainterPassScope).
 #define GX_DEBUG_GROUP(name, ...) do { \
-    static const unsigned profileIndex=dusk::native::registerGxNamedProfile(#name); \
-    static const unsigned gpuPhase=dusk::native::gpuPhaseForPainterCall(#name); \
+    constexpr unsigned gpuPhase=dusk::native::gpuPhaseForPainterCall(#name); \
     dusk::native::markGpuPhase(gpuPhase); \
     dusk::native::GxPainterPassScope pass(gpuPhase); \
-    dusk::native::GxNamedProfileScope profile(profileIndex); name(__VA_ARGS__); \
+    dusk::native::GxNamedProfileScope profile(DUSK_GX_PROFILE_INDEX(#name)); \
+    DUSK_LIST_BEGIN; name(__VA_ARGS__); DUSK_LIST_END(#name); \
 } while(0)
 #endif
 
@@ -123,6 +149,7 @@ public:
     /* 0x4 */ s8 id;
 };
 
+#if DEBUG
 static void drawQuad(f32 param_0, f32 param_1, f32 param_2, f32 param_3) {
     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
     GXPosition2f32(param_0, param_1);
@@ -131,8 +158,6 @@ static void drawQuad(f32 param_0, f32 param_1, f32 param_2, f32 param_3) {
     GXPosition2f32(param_0, param_3);
     GXEnd();
 }
-
-#if DEBUG
 class dDlst_heapMap_c : public dDlst_base_c {
 public:
     dDlst_heapMap_c() {
@@ -286,7 +311,7 @@ static void drawHeapMap() {
 #endif
 
 static ResTIMG* createTimg(u16 width, u16 height, u32 format) {
-    u32 bufferSize = GXGetTexBufferSize(width, height, format, GX_FALSE, 0) + 0x20;
+    u32 bufferSize = dtexobj::bufferSize(width, height, format, GX_FALSE, 0) + 0x20;
     ResTIMG* timg;
 
     #if PLATFORM_GCN
@@ -308,7 +333,9 @@ static ResTIMG* createTimg(u16 width, u16 height, u32 format) {
     timg->magFilter = GX_LINEAR;
     timg->mipmapCount = 1;
     timg->imageOffset = 0x20;
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
+    // GX translator: the image is a copy destination. The native build takes
+    // its frame captures into engine images instead (game_draw snapshot).
     // Preserve the original initialized allocation, including its initial zero
     // pixels. Real GXCopyTex calls refresh the provider without changing J3D's
     // display-list token. Registration itself never claims an EFB capture.
@@ -385,13 +412,13 @@ void mDoGph_gInf_c::create() {
     JUT_ASSERT(374, mFrameBufferTimg != NULL);
     mFrameBufferTex = (char*)mFrameBufferTimg + sizeof(ResTIMG);
 #if defined(DUSK_TARGET_3DS)
-    // drawDepth2 is disabled on native, so it cannot initialize the shared
-    // capture sampler for monochrome filtering. The provider already owns the
+    // drawDepth2's GX part is left out on native, so it cannot initialize the
+    // shared capture sampler for monochrome filtering. The provider already owns the
     // zero-initialized pixels; later GXCopyTex refreshes that same identity.
-    GXInitTexObj(&mFrameBufferTexObj, mFrameBufferTex, mFrameBufferTimg->width,
-                 mFrameBufferTimg->height, GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE);
-    GXInitTexObjLOD(&mFrameBufferTexObj, GX_LINEAR, GX_LINEAR, 0.0f, 0.0f,
-                    0.0f, GX_FALSE, GX_FALSE, GX_ANISO_1);
+    dtexobj::init(&mFrameBufferTexObj, mFrameBufferTex, mFrameBufferTimg->width,
+                   mFrameBufferTimg->height, GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE);
+    dtexobj::initLOD(&mFrameBufferTexObj, GX_LINEAR, GX_LINEAR, 0.0f, 0.0f,
+                      0.0f, GX_FALSE, GX_FALSE, GX_ANISO_1);
 #endif
 
     mZbufferTimg = createTimg(FB_WIDTH / 2, FB_HEIGHT / 2, GX_TF_IA8);
@@ -490,6 +517,31 @@ void mDoGph_gInf_c::fadeOut(f32 fadeSpeed) {
 
 void darwFilter(GXColor matColor) {
     DUSK_DESKTOP_ONLY(ZoneScoped;)
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The colour filter of the fades: one quad over the whole view in the
+    // filter colour (the channel's material colour, here each corner's),
+    // blended by its alpha, no depth, no fog, through a unit orthographic port.
+    {
+        Mtx44 mtx;
+        C_MTXOrtho(mtx, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 10.0f);
+        const f32 width = mDoGph_gInf_c::getWidth();
+        const f32 height = mDoGph_gInf_c::getHeight();
+        dnport::projection(mtx);
+        dnport::position(cMtx_getIdentity());
+        dnport::viewport(0.0f, 0.0f, width, height);
+        dnport::scissor(0, 0, u32(width), u32(height));
+        dnport::cull(GX_CULL_NONE);
+        j2dnative::Program program;
+        j2dnative::fromFill(program, GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_OR);
+        program.pixel.alphaCompare0 = GX_ALWAYS;
+        program.pixel.alphaCompare1 = GX_ALWAYS;
+        const u32 rgba = (u32(matColor.r) << 24) | (u32(matColor.g) << 16) | (u32(matColor.b) << 8) | matColor.a;
+        const j2dnative::Corner corners[4] = {
+            {0, 0, -5, rgba, 0, 0}, {1, 0, -5, rgba, 0, 0}, {1, 1, -5, rgba, 0, 0}, {0, 1, -5, rgba, 0, 0},
+        };
+        j2dnative::draw(program, j2dnative::position(), corners, 4, j2dnative::Primitive::quads);
+    }
+#else
     GXSetNumChans(1);
     GXSetChanCtrl(GX_COLOR0A0, GX_FALSE, GX_SRC_REG, GX_SRC_REG, GX_LIGHT_NULL, GX_DF_NONE,
                   GX_AF_NONE);
@@ -533,6 +585,7 @@ void darwFilter(GXColor matColor) {
     GXPosition3s8(1, 1, -5);
     GXPosition3s8(0, 1, -5);
     GXEnd();
+#endif
 }
 
 void mDoGph_gInf_c::calcFade() {
@@ -937,6 +990,7 @@ int mDoGph_AfterOfDraw() {
         JUTDbPrint::getManager()->setVisible(console_visible);
     }
 
+#if !defined(DUSK_PICA_GAME_DRAW)
     GXSetZCompLoc(GX_ENABLE);
     GXSetZMode(GX_DISABLE, GX_ALWAYS, GX_DISABLE);
     GXSetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
@@ -948,6 +1002,9 @@ int mDoGph_AfterOfDraw() {
     GXSetDither(GX_ENABLE);
     GXSetClipMode(GX_CLIP_ENABLE);
     GXSetCullMode(GX_CULL_NONE);
+#else
+    dnport::cull(GX_CULL_NONE);
+#endif
 
     #if WIDESCREEN_SUPPORT
     struct viwidth {
@@ -979,7 +1036,7 @@ int mDoGph_AfterOfDraw() {
     return 1;
 }
 
-#if PLATFORM_WII || TARGET_PC
+#if (PLATFORM_WII || TARGET_PC) && !defined(DUSK_PICA_GAME_DRAW)
 void mDoGph_drawFilterQuad(s8 param_0, s8 param_1) {
     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
     GXPosition3s8(0, 0, -5);
@@ -1093,16 +1150,24 @@ static void drawDepth_blurTex(TGXTexObj &dst) {
 
 #if defined(DUSK_TARGET_3DS)
 static void retry_captue_frame(view_class* param_0, view_port_class* param_1, int param_2);
+
+// The screen's lines that a cutscene's bars leave (trimming).
+static void linesBetweenBars(const view_port_class& port, unsigned char& top, unsigned char& bottom) {
+    const f32 lines = 240.0f / FB_HEIGHT;
+    const f32 end = (port.scissor.y_orig + port.scissor.height) * lines;
+    top = cLib_minMaxLimit<int>(port.scissor.y_orig * lines, 0, 240);
+    bottom = cLib_minMaxLimit<int>(ceilf(end), 0, 240);
+}
 #endif
 static void drawDepth2(view_class* param_0, view_port_class* param_1, int param_2) {
 #if defined(DUSK_TARGET_3DS)
-    // Native: no depth-of-field pass, but its frame copy stays. The lists drawn
+    // Native: its frame copy first, whether it blurs or not. The lists drawn
     // next (refracting water, heat haze) sample the scene as it is now; without
     // this copy they read the one taken after they were drawn in the previous
     // frame and feed on their own image until only the fog colour is left.
     retry_captue_frame(param_0, param_1, param_2);
-    return;
 #endif
+#if !defined(DUSK_TARGET_3DS) || defined(DUSK_PICA_GAME_DRAW)
     DUSK_DESKTOP_ONLY(ZoneScoped;)
     static GXColorS10 l_tevColor0 = {0, 0, 0, 0};
 
@@ -1112,6 +1177,7 @@ static void drawDepth2(view_class* param_0, view_port_class* param_1, int param_
         if (g_envHIO.mOther.mDepthOfField)
         #endif
         {
+#if !defined(DUSK_TARGET_3DS)
             if (mDoGph_gInf_c::isAutoForcus()) {
                 f32 sp4C[7];
                 f32 sp34[6];
@@ -1127,6 +1193,7 @@ static void drawDepth2(view_class* param_0, view_port_class* param_1, int param_
                 param_2 = (0xFF0000 - (int)(16777215.0f * sp14)) >> 8;
                 param_2 = cLib_minMaxLimit<int>(param_2, -0x400, 0);
             }
+#endif
 
             fopAc_ac_c* player_p = dComIfGp_getPlayer(0);
             camera_class* camera_p = (camera_class*)dComIfGp_getCamera(0);
@@ -1183,12 +1250,14 @@ static void drawDepth2(view_class* param_0, view_port_class* param_1, int param_
                 }
             }
 
+            DUSK_EACH_TICK
             cLib_addCalc(&g_env_light.field_0x1264, var_f28, SREG_F(5) + 0.1f, SREG_F(4) + 100.0f, 0.0001f);
             l_tevColor0.a = g_env_light.field_0x1264;
             if (l_tevColor0.a <= -254) {
                 l_tevColor0.a = -255;
             }
 
+#if !defined(DUSK_TARGET_3DS)
             s16 x_orig = (int)param_1->x_orig & ~7;
             s16 y_orig = (int)param_1->y_orig & ~7;
             s16 y_orig_pos = y_orig < 0 ? 0 : y_orig;
@@ -1238,6 +1307,7 @@ static void drawDepth2(view_class* param_0, view_port_class* param_1, int param_
             GXInvalidateTexAll();
             GXLoadTexObj(mDoGph_gInf_c::getFrameBufferTexObj(), GX_TEXMAP1);
             GXLoadTexObj(mDoGph_gInf_c::getZbufferTexObj(), GX_TEXMAP0);
+#endif
 
             if (0.0f != g_env_light.mDemoAttentionPoint) {
                 if (g_env_light.mDemoAttentionPoint >= 0.0f) {
@@ -1253,7 +1323,34 @@ static void drawDepth2(view_class* param_0, view_port_class* param_1, int param_
             }
             #endif
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+            // The rest is one native pass (native_depth_of_field.hpp).
+            if (l_tevColor0.a > -255 && dusk::native_effects::depthOfField) {
+                dusk::native::BloomSettings settings;
+                settings.focus.shift = l_tevColor0.a;
+                settings.focus.nearSide = g_env_light.mDemoAttentionPoint < 0.0f;
+#if defined(DUSK_GAME_DIAGNOSTICS)
+                settings.copied = dusk::native_effects::copiedFrame;
+#endif
+                linesBetweenBars(*param_1, settings.focus.top, settings.focus.bottom);
+                const cXyz& eye = param_0->lookat.eye;
+                const cXyz& center = param_0->lookat.center;
+                if (dusk::native_effects::depthOfField != 2 &&
+                    !dusk::native::focusReaches(settings.focus, {eye.x, eye.y, eye.z}, {center.x, center.y, center.z})) {
+#if defined(DUSK_GAME_DIAGNOSTICS)
+                    ++dusk::native_effects::focusLeftOut;
+#endif
+                } else if (dusk::native::drawBloom(settings)) {
+                    dusk::native_effects::counters.depthOfFieldPasses++;
+#if defined(DUSK_GAME_DIAGNOSTICS)
+                    ++dusk::native_effects::focusPasses;
+                    dusk::native_effects::focusQuads += settings.copied ? dusk::native::focusPlanes(settings.focus).count : 1;
+                    dusk::native_effects::inPlacePasses += !settings.copied;
+#endif
+                }
+            }
+#else
+#if TARGET_PC
             if (dusk::getSettings().game.depthOfFieldMode.getValue() == dusk::DepthOfFieldMode::Off)
                 return;
 
@@ -1368,11 +1465,10 @@ static void drawDepth2(view_class* param_0, view_port_class* param_1, int param_
             GXSetTevSwapModeTable(GX_TEV_SWAP3, GX_CH_BLUE, GX_CH_BLUE, GX_CH_BLUE, GX_CH_ALPHA);
             GXSetTevSwapMode(GX_TEVSTAGE0, GX_TEV_SWAP0, GX_TEV_SWAP0);
             GXSetProjection(param_0->projMtx, GX_PERSPECTIVE);
-#if defined(DUSK_PICA_GAME_DRAW)
-            publishNativeSceneCamera(param_0->projMtx, param_1);
 #endif
         }
     }
+#endif
 }
 
 static void trimming(view_class* param_0, view_port_class* param_1) {
@@ -1406,6 +1502,31 @@ static void trimming(view_class* param_0, view_port_class* param_1) {
         s32 sc_top = (int)param_1->scissor.y_orig;
         s32 sc_bottom = param_1->scissor.y_orig + param_1->scissor.height;
         #endif
+#if defined(DUSK_PICA_GAME_DRAW) && TARGET_PC
+        {
+            // The same four black trapezoids as below: colour and alpha zero,
+            // no blend, alpha ALWAYS, no depth, through an orthographic port.
+            Mtx44 ortho;
+            C_MTXOrtho(ortho, 0.0f, param_1->height, 0.0f, param_1->width, 0.0f, 10.0f);
+            dusk::pica::game::notifyCameraChange();
+            j2dnative::setProjection(ortho);
+            j2dnative::setPosition(cMtx_getIdentity());
+            j2dnative::noteCull(GX_CULL_NONE);
+            j2dnative::Program program;
+            j2dnative::fromFill(program, GX_BM_NONE, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+            program.pixel.alphaCompare0 = GX_ALWAYS;
+            program.pixel.alphaCompare1 = GX_ALWAYS;
+            const f32 w = param_1->width, h = param_1->height;
+            const j2dnative::Corner corners[16] = {
+                {0, 0, -5, 0, 0, 0}, {w, 0, -5, 0, 0, 0}, {sc_right, sc_top, -5, 0, 0, 0}, {sc_left, sc_top, -5, 0, 0, 0},
+                {sc_left, sc_bottom, -5, 0, 0, 0}, {sc_right, sc_bottom, -5, 0, 0, 0}, {w, h, -5, 0, 0, 0}, {0, h, -5, 0, 0, 0},
+                {0, 0, -5, 0, 0, 0}, {sc_left, sc_top, -5, 0, 0, 0}, {sc_left, sc_bottom, -5, 0, 0, 0}, {0, h, -5, 0, 0, 0},
+                {sc_right, sc_top, -5, 0, 0, 0}, {w, 0, -5, 0, 0, 0}, {w, h, -5, 0, 0, 0}, {sc_right, sc_bottom, -5, 0, 0, 0},
+            };
+            j2dnative::draw(program, j2dnative::position(), corners, 16, j2dnative::Primitive::quads);
+            return;
+        }
+#else
         GXSetNumChans(1);
         GXSetChanCtrl(GX_ALPHA0, GX_FALSE, GX_SRC_REG, GX_SRC_REG, 0, GX_DF_NONE, GX_AF_NONE);
         GXSetNumTexGens(0);
@@ -1475,6 +1596,7 @@ static void trimming(view_class* param_0, view_port_class* param_1) {
         #endif
 
         GXEnd();
+#endif
     }
 #ifndef TARGET_PC
     // due to rounding, the scaled scissor region doesn't align with the untrimmed area
@@ -1788,34 +1910,68 @@ void mDoGph_gInf_c::bloom_c::draw2() {
 }
 #endif
 
-void mDoGph_gInf_c::bloom_c::draw() {
-    DUSK_DESKTOP_ONLY(ZoneScoped;)
 #if defined(DUSK_TARGET_3DS)
-    // Native bloom and monochrome filter (platforms/3ds/runtime/screen_effects.hpp).
-    const bool filters = (mEnable || mMonoColor.a != 0) && dusk::native_effects::bloom != 0;
+// Native bloom and monochrome filter (platforms/3ds/runtime/screen_effects.hpp).
+static void drawNativeBloom(dusk::native::BloomPart part) {
+    using dusk::native::BloomPart;
+    const mDoGph_gInf_c::bloom_c& bloom = *mDoGph_gInf_c::getBloom();
+    const bool filters = (bloom.mEnable || bloom.mMonoColor.a != 0) && dusk::native_effects::bloom != 0;
     const dusk::native_effects::Haze haze = dusk::native_effects::haze;
     dusk::native_effects::haze = {};
     if (filters || haze.alpha != 0) {
         static unsigned hazePhase;
         dusk::native::BloomSettings settings;
+        settings.part = part;
         settings.haze = haze.alpha;
         settings.hazeAmplitude = haze.amplitude;
-        settings.hazePhase = ++hazePhase;
-        settings.glow = filters && mEnable;
-        if (filters) {
-            settings.mono = {mMonoColor.r, mMonoColor.g, mMonoColor.b, mMonoColor.a};
+        if (part != BloomPart::finish) {
+            hazePhase += dusk::game_clock::draw_ticks();
         }
-        settings.point = mPoint;
-        settings.blurSize = mBlureSize;
-        settings.blurRatio = mBlureRatio;
-        settings.mode = mMode;
-        settings.blend = {mBlendColor.r, mBlendColor.g, mBlendColor.b, mBlendColor.a};
-        if (dusk::native::drawGxBloom(settings)) {
+        settings.hazePhase = hazePhase;
+        linesBetweenBars(*dComIfGp_getWindow(0)->getViewPort(), settings.top, settings.bottom);
+        settings.glow = filters && bloom.mEnable;
+        if (filters) {
+            settings.mono = {bloom.mMonoColor.r, bloom.mMonoColor.g, bloom.mMonoColor.b, bloom.mMonoColor.a};
+        }
+        settings.point = bloom.mPoint;
+        settings.blurSize = bloom.mBlureSize;
+        settings.blurRatio = bloom.mBlureRatio;
+        settings.classic = settings.glow && dusk::native_effects::bloom == 2;
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        settings.folded = settings.glow && dusk::native_effects::bloom == 3;
+        settings.narrow = settings.glow && dusk::native_effects::bloom == 4;
+        settings.copied = dusk::native_effects::copiedFrame;
+#endif
+        if (settings.classic) {
+            settings.taps = dusk::native::classicBloomTaps(
+                bloom.mBlureSize * ((448.0f / FB_HEIGHT) / 6400.0f), mDoGph_gInf_c::getInvScale(),
+                [](u16 angle) { return cM_scos(s16(angle)); },
+                [](u16 angle) { return cM_ssin(s16(angle)); });
+        }
+        settings.mode = bloom.mMode;
+        settings.blend = {bloom.mBlendColor.r, bloom.mBlendColor.g, bloom.mBlendColor.b, bloom.mBlendColor.a};
+#if defined(DUSK_PICA_GAME_DRAW)
+        const bool drawn = dusk::native::drawBloom(settings);
+#else
+        const bool drawn = dusk::native::drawGxBloom(settings);
+#endif
+        if (drawn && part != BloomPart::source) {
             dusk::native_effects::counters.bloomPasses++;
+#if defined(DUSK_GAME_DIAGNOSTICS)
+            if(settings.folded)++dusk::native_effects::foldedBloomPasses;
+            if(settings.narrow)++dusk::native_effects::narrowBloomPasses;
+            if(!settings.copied)++dusk::native_effects::inPlacePasses;
+#endif
         }
     }
-    return;
+}
 #endif
+
+void mDoGph_gInf_c::bloom_c::draw() {
+    DUSK_DESKTOP_ONLY(ZoneScoped;)
+#if defined(DUSK_TARGET_3DS)
+    drawNativeBloom(dusk::native::BloomPart::whole);
+#else
 #if !defined(DUSK_TARGET_3DS)
     if (dusk::getSettings().game.bloomMode.getValue() == dusk::BloomMode::Dusk) {
         draw2();
@@ -2057,9 +2213,10 @@ void mDoGph_gInf_c::bloom_c::draw() {
             mDoGph_drawFilterQuad(4, 4);
         }
     }
+#endif
 }
 
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
 extern "C" void GXNativeOptionalCopy();
 #endif
 static void retry_captue_frame(view_class* param_0, view_port_class* param_1, int param_2) {
@@ -2082,13 +2239,62 @@ static void retry_captue_frame(view_class* param_0, view_port_class* param_1, in
         if (y_orig < 0) {
             height += y_orig;
             y_orig = -y_orig >> 1;
-            tex = (char*)tex + GXGetTexBufferSize(FB_WIDTH / 2, y_orig,
+            DUSK_GX_ONLY(tex = (char*)tex + GXGetTexBufferSize(FB_WIDTH / 2, y_orig,
                                                   mDoGph_gInf_c::getFrameBufferTimg()->format,
-                                                  GX_FALSE, 0);
+                                                  GX_FALSE, 0));
         }
 
         var_r24 = width >> 1;
         var_r23 = height >> 1;
+#if defined(DUSK_PICA_GAME_DRAW)
+        {
+            // The native snapshot of the same rectangle (flat draws sample it
+            // through the copy image's identity). The GX copy below stays for
+            // the GX users that still read it.
+            dusk::pica::game::SnapshotCopy copy;
+            copy.left = x_orig;
+            copy.top = y_orig_pos;
+            copy.sourceWidth = width;
+            copy.sourceHeight = height;
+            copy.canvasWidth = FB_WIDTH;
+            copy.canvasHeight = FB_HEIGHT;
+            copy.width = var_r24;
+            copy.height = var_r23;
+            copy.firstRow = y_orig_pos == 0 ? u16(y_orig) : 0; // y_orig is the row offset after a negative origin.
+            copy.imageWidth = mDoGph_gInf_c::getFrameBufferTimg()->width;
+            copy.imageHeight = mDoGph_gInf_c::getFrameBufferTimg()->height;
+            dusk::pica::game::takeSnapshot(mDoGph_gInf_c::getFrameBufferTimg(), copy);
+            if (dusk::native_effects::snapshotShow && dComIfGd_getView() != NULL) {
+                // Test view: the snapshot on a view-space quad over the top-left
+                // third of the viewport (GX orientation: t = 0 at the top).
+                const Mtx44& p = dComIfGd_getView()->projMtx;
+                const f32 z = -200.0f;
+                const f32 ndc[4][2] = {{-1.0f, 1.0f}, {-0.333f, 1.0f}, {-0.333f, 0.333f}, {-1.0f, 0.333f}};
+                cXyz pos[4];
+                for (int k = 0; k < 4; k++) {
+                    pos[k].x = (ndc[k][0] * -z - p[0][2] * z) / p[0][0];
+                    pos[k].y = (ndc[k][1] * -z - p[1][2] * z) / p[1][1];
+                    pos[k].z = z;
+                }
+                dnativefx::Effect fx;
+                fx.map(GX_TEXMAP0, mDoGph_gInf_c::getFrameBufferTimg());
+                fx.noChannel();
+                fx.texgens(1);
+                fx.stages(1);
+                fx.order(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
+                fx.colorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_TEXC);
+                fx.alphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_TEXA);
+                fx.add(GX_TEVSTAGE0, true);
+                fx.blend(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
+                fx.alphaCompare(GX_ALWAYS, 0, GX_AOP_OR, GX_ALWAYS, 0);
+                fx.zmode(false, GX_ALWAYS, false);
+                fx.cull(GX_CULL_NONE);
+                fx.noFog();
+                fx.position(cMtx_getIdentity());
+                fx.quad(pos, 0, 0, 256, 256);
+            }
+        }
+#else
         GXSetTexCopySrc(x_orig, y_orig_pos, width, height);
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
         GXSetTexCopyDst(width, height, (GXTexFmt)mDoGph_gInf_c::getFrameBufferTimg()->format, GX_FALSE);
@@ -2102,6 +2308,7 @@ static void retry_captue_frame(view_class* param_0, view_port_class* param_1, in
         GXCopyTex(tex, GX_FALSE);
         GXPixModeSync();
         GXInvalidateTexAll();
+#endif
     }
 }
 
@@ -2110,7 +2317,7 @@ static void motionBlure(view_class* param_0) {
     // Keep invisible-list ordering consistent with the disabled feedback pass.
     g_env_light.is_blure = 0;
     return;
-#endif
+#else
     DUSK_DESKTOP_ONLY(ZoneScoped;)
     if (g_env_light.is_blure) {
         GXLoadTexObj(mDoGph_gInf_c::getFrameBufferTexObj(), GX_TEXMAP0);
@@ -2156,9 +2363,11 @@ static void motionBlure(view_class* param_0) {
     } else {
         g_env_light.is_blure = 0;
     }
+#endif
 }
 
 static void setLight() {
+#if !defined(DUSK_PICA_GAME_DRAW)  // native models take their lights from their materials
     GXLightObj obj;
 
     GXInitLightPos(&obj, -35000.0f, 0.0f, -30000.0f);
@@ -2167,6 +2376,7 @@ static void setLight() {
     GXInitLightDistAttn(&obj, 0.0f, 0.0f, GX_DA_GENTLE);
     GXInitLightSpot(&obj, 0.0f, GX_SP_FLAT);
     GXLoadLightObjImm(&obj, GX_LIGHT0);
+#endif
 }
 
 #if DEBUG
@@ -2301,12 +2511,162 @@ static void drawItem3D() {
 
     setLight();
     j3dSys.setViewMtx(item_mtx);
-    GXSetClipMode(GX_CLIP_DISABLE);
+    DUSK_GX_ONLY(GXSetClipMode(GX_CLIP_DISABLE));
     dComIfGd_drawListItem3d();
-    GXSetClipMode(GX_CLIP_ENABLE);
+    DUSK_GX_ONLY(GXSetClipMode(GX_CLIP_ENABLE));
     j3dSys.reinitGX();
 }
 
+#if defined(DUSK_TARGET_3DS)
+// d_meter2_draw.cpp: the level sound the HUD pass's draw keeps playing.
+void dMeter2Draw_hudLevelSoundBegin();
+void dMeter2Draw_hudLevelSoundReplay(const void* entry);
+// d_meter2_draw.cpp, d_msg_scrn_talk.cpp: the draw-time counters of an
+// entry of the pass, stepped in a picture whose pass the tape replays.
+void dMeter2Draw_hudReplayStep(const void* entry);
+void dMsgScrnTalk_hudReplayStep(const void* entry);
+// d_meter2_draw.cpp dMeter2Draw_hudTickStep: the entries a paint drew.
+void dMeter2Draw_hudPaintMark(const void* entry);
+void dMsgScrnTalk_hudPaintMark(const void* entry);
+// hudchange (platforms/3ds/runtime/hud_tape.hpp): what the HUD pass draws
+// from besides the J2D objects its draws collect. Words: the 2D list's
+// entries (address and class) and the play flags their draws read that are
+// not in a hashed object. Objects hashed in every picture: the graf port, the
+// HUD's item info (life, rupees, keys, magic, oil, oxygen, arrows, bombs,
+// button statuses and flags), the meter's info and its tuning table (the
+// sparkles of the light drops keep a frame there).
+namespace {
+// Every entry of the pass, in the order the pass draws them. By
+// one logic tick (picture_frames() in a paint); the paint's skipped ticks step
+// the others.
+#if !defined(DUSK_PICA_GAME_DRAW)
+void nativeHudReplayStep() {
+    dusk::game_clock::PresentationFramesScope oneTick(dusk::game_clock::picture_frames());
+    dDlst_list_c& list = g_dComIfG_gameInfo.drawlist;
+    for (dDlst_base_c** at = list.mp2DOpaTopDrawLists; at < list.mp2DOpaTopStart; ++at) {
+        dMeter2Draw_hudReplayStep(*at);
+        dMsgScrnTalk_hudReplayStep(*at);
+    }
+}
+#endif
+// Every entry of the pass was painted, whether drawn or replayed.
+void nativeHudPaintMark() {
+    dDlst_list_c& list = g_dComIfG_gameInfo.drawlist;
+    for (dDlst_base_c** at = list.mp2DOpaTopDrawLists; at < list.mp2DOpaTopStart; ++at) {
+        dMeter2Draw_hudPaintMark(*at);
+        dMsgScrnTalk_hudPaintMark(*at);
+    }
+}
+#if !defined(DUSK_PICA_GAME_DRAW)
+// A keyed replay starts the level sound its pure draw started.
+void nativeHudReplaySound() {
+    dDlst_list_c& list = g_dComIfG_gameInfo.drawlist;
+    for (dDlst_base_c** at = list.mp2DOpaTopDrawLists; at < list.mp2DOpaTopStart; ++at) {
+        dMeter2Draw_hudLevelSoundReplay(*at);
+    }
+}
+u32 nativeHudWords[64];
+dusk::native::HudChangeRegion nativeHudObjects[6];
+bool nativeHudChangeBegin() {
+    // The periodic tape needs its decision reset, but consumes no HUD key.
+    if (!dusk::native::features::on(dusk::native::features::Id::hudChange))
+        return dusk::native::hudchange::begin(nullptr, 0, nullptr, 0);
+    dDlst_list_c& list = g_dComIfG_gameInfo.drawlist;
+    unsigned n = 0;
+    const unsigned entries = unsigned(list.mp2DOpaTopStart - list.mp2DOpaTopDrawLists);
+    nativeHudWords[n++] = entries;
+    for (unsigned i = 0; i < entries && i < 16; i++) {
+        dDlst_base_c* const entry = list.mp2DOpaTopDrawLists[i];
+        nativeHudWords[n++] = u32(uintptr_t(entry));
+        nativeHudWords[n++] = entry != NULL ? *reinterpret_cast<const u32*>(entry) : 0;
+    }
+    nativeHudWords[n++] = dComIfGp_getAdvanceDirection();
+    nativeHudWords[n++] = dComIfGp_checkPlayerStatus0(0, 0x1000);
+    nativeHudWords[n++] = dComIfGp_getNeedLightDropNum();
+    // The companion's partition (d_meter2_draw.cpp drawScreenWithCompanionPartition,
+    // d_meter_map.cpp): the top screen leaves out the panes the lower screen shows.
+    nativeHudWords[n++] = dusk::companion::hudOnLowerScreen();
+    // Read by the meter's draw itself (d_meter2_draw.cpp: the sparkles, the
+    // oxygen meter's colour and animation).
+    nativeHudWords[n++] = dComIfGp_isPauseFlag();
+    nativeHudWords[n++] = dMsgObject_isTalkNowCheck();
+    nativeHudWords[n++] = u32(dComIfGp_getOxygen());
+    nativeHudWords[n++] = u32(dComIfGp_getMaxOxygen());
+    J2DGrafContext* const graf = dComIfGp_getCurrentGrafPort();
+    nativeHudWords[n++] = u32(uintptr_t(graf));
+    // I-HUD-17: what the entries' draws read besides.
+    // The frame clock: a draw-time animation advances by original_frames()
+    // times its speed, so a pure draw (nothing advanced) at frames above 0 is
+    // pure at any frames above 0; a picture whose clock stood still (0) would
+    // key a draw that only stood still with it.
+    nativeHudWords[n++] = dusk::game_clock::original_frames() > 0.0f && dusk::game_clock::presentation_frames() > 0.0f;
+    // The message window's kind and state (d_msg_scrn_talk.cpp drawSelf takes
+    // the spirit's letters or the glyph glow by the kind).
+    dMsgObject_c* const message = dMsgObject_getMsgObjectClass();
+    nativeHudWords[n++] = message != NULL ? (u32(message->getFukiKind()) << 16) | u32(message->getStatus() & 0xffff) : 0xffffffffu;
+    // The screen's extent (d_scope.cpp draw, the widescreen layout).
+    const f32 extent[6] = {mDoGph_gInf_c::getMinXF(), mDoGph_gInf_c::getMinYF(), mDoGph_gInf_c::getMaxXF(),
+                           mDoGph_gInf_c::getMaxYF(), mDoGph_gInf_c::getWidthF(), mDoGph_gInf_c::getHeightF()};
+    for (const f32 value : extent) {
+        u32 bits;
+        std::memcpy(&bits, &value, sizeof(bits));
+        nativeHudWords[n++] = bits;
+    }
+    unsigned objects = 0;
+    if (graf != NULL) {
+        nativeHudObjects[objects++] = {graf, u32(sizeof(J2DOrthoGraph))};
+    }
+    // The whole list in draw order (the words above name its first 16
+    // entries only; an entry after them replaced by another object kept the key).
+    if (entries != 0) {
+        nativeHudObjects[objects++] = {list.mp2DOpaTopDrawLists, u32(entries * sizeof(dDlst_base_c*))};
+    }
+    // The message tuning table the talk window and the sparkles read.
+    nativeHudObjects[objects++] = {&g_MsgObject_HIO_c, u32(sizeof(g_MsgObject_HIO_c))};
+    nativeHudObjects[objects++] = {&g_dComIfG_gameInfo.play.mItemInfo, u32(sizeof(g_dComIfG_gameInfo.play.mItemInfo))};
+    nativeHudObjects[objects++] = {&g_meter2_info, u32(sizeof(g_meter2_info))};
+    nativeHudObjects[objects++] = {&g_drawHIO, u32(sizeof(g_drawHIO))};
+    return dusk::native::hudchange::begin(nativeHudWords, n, nativeHudObjects, objects);
+}
+// Each entry (a heap block: its size is the block's) and every heap block of
+// up to 16 KiB its words point to: the pane managers, screens, pictures,
+// animation objects and helpers the entry's draw reads.
+void nativeHudChangeCollectEntries() {
+    dDlst_list_c& list = g_dComIfG_gameInfo.drawlist;
+    JKRHeap* const root = JKRHeap::getRootHeap();
+    if (root == NULL) {
+        dusk::native::hudchange::uncovered(dusk::native::hudchange::causeEntry);
+        return;
+    }
+    const uintptr_t low = uintptr_t(root->getStartAddr()), high = uintptr_t(root->getEndAddr());
+    for (dDlst_base_c** at = list.mp2DOpaTopDrawLists; at < list.mp2DOpaTopStart; ++at) {
+        void* const entry = *at;
+        const s32 size = entry != NULL && uintptr_t(entry) >= low && uintptr_t(entry) < high ? JKRHeap::getSize(entry, NULL) : -1;
+        if (size <= 0) {
+            dusk::native::hudchange::uncovered(dusk::native::hudchange::causeEntry);
+            continue;
+        }
+        dusk::native::hudchange::collect(entry, size_t(size));
+        const u32* const words = static_cast<const u32*>(entry);
+        for (s32 i = 0; i < size / 4; i++) {
+            const uintptr_t pointee = words[i];
+            if (pointee < low || pointee >= high || (pointee & 3) != 0 || pointee == uintptr_t(entry)) {
+                continue;
+            }
+            const s32 bytes = JKRHeap::getSize(reinterpret_cast<void*>(pointee), NULL);
+            if (bytes > 0 && bytes <= 16384) {
+                dusk::native::hudchange::collect(reinterpret_cast<const void*>(pointee), size_t(bytes));
+            }
+        }
+    }
+}
+#endif  // !DUSK_PICA_GAME_DRAW
+}
+#endif
+
+#if defined(DUSK_PICA_GAME_DRAW) && defined(__3DS__)
+void dKyr_evil_prepare();
+#endif
 int mDoGph_Painter() {
     DUSK_DESKTOP_ONLY(ZoneScoped;)
 
@@ -2329,7 +2689,38 @@ int mDoGph_Painter() {
     IF_NOT_DUSK(dComIfGp_particle_calcMenu());
 
     JFWDisplay::getManager()->setFader(mDoGph_gInf_c::getFader());
+#if defined(__3DS__) && !defined(DUSK_PICA_GAME_DRAW)
+    namespace ord = dusk::native::ordon;
+    const bool village = ord::mode && dComIfGp_roomControl_getStayNo() == 0 &&
+        !strcmp(dComIfGp_getStartStageName(), "F_SP103");
+    const auto& lists = g_dComIfG_gameInfo.drawlist;
+    const bool haveSky = village && ord::pending && !g_env_light.hide_vrbox &&
+        dComIfGp_getWindowNum() == 1 && dComIfGp_getWindow(0) &&
+        dComIfGp_getCamera(dComIfGp_getWindow(0)->getCameraID()) &&
+        !dComIfGp_isPauseFlag() && !fapGm_HIO_c::isCaptureScreen() &&
+        lists.mpCopy2DStart == lists.mpCopy2DDrawLists;
+    ord::pending = false;
+    const unsigned mask = village ? ord::mode & (haveSky ? 7u : ord::geometry) : 0;
+    ord::frameMask.store(mask);
+    const bool lateSky = (mask & ord::lateSky) != 0;
+    auto background = mDoGph_gInf_c::getBackColor();
+    if (mask & ord::clearBase) {
+        background.r = ord::red;
+        background.g = ord::green;
+        background.b = ord::blue;
+        ++ord::clears;
+    }
+    mDoGph_gInf_c::setClearColor(background);
+#else
     mDoGph_gInf_c::setClearColor(mDoGph_gInf_c::getBackColor());
+#endif
+#if defined(__3DS__) && !defined(DUSK_PICA_GAME_DRAW)
+    const bool scaleEligible=dusk::native::reducedSceneRequested()&&dComIfGp_getWindowNum()==1&&dComIfGp_getWindow(0)&&
+        dComIfGp_getCamera(dComIfGp_getWindow(0)->getCameraID())&&dComIfGp_getPlayer(0)&&
+        !dComIfGp_isPauseFlag()&&!fapGm_HIO_c::isCaptureScreen();
+    if(!dusk::native::selectFramebufferScene(scaleEligible))
+        OSPanic(__FILE__,__LINE__,"Native scene target selection failed");
+#endif
 #if defined(DUSK_TARGET_3DS)
     {static const unsigned index=dusk::native::registerGxNamedProfile("beginRender");
      dusk::native::GxPainterPassScope part(dusk::native::gxUnownedFrameBegin);
@@ -2342,11 +2733,11 @@ int mDoGph_Painter() {
     fapGm_HIO_c::startCpuTimer();
     #endif
 
-    GXSetAlphaUpdate(GX_DISABLE);
+    DUSK_GX_ONLY(GXSetAlphaUpdate(GX_DISABLE));
     mDoGph_gInf_c::setBackColor(g_clearColor);
 
     j3dSys.drawInit();
-    GXSetDither(GX_ENABLE);
+    DUSK_GX_ONLY(GXSetDither(GX_ENABLE));
 
     J2DOrthoGraph ortho(0.0f, 0.0f, FB_WIDTH, FB_HEIGHT, -1.0f, 1.0f);
     ortho.setOrtho(mDoGph_gInf_c::getMinXF(), mDoGph_gInf_c::getMinYF(),
@@ -2407,10 +2798,14 @@ int mDoGph_Painter() {
             captureScreenSetScissor(&view_port->scissor);
             #endif
 
-            GXSetViewport(view_port->x_orig, view_port->y_orig, view_port->width,
-                          view_port->height, view_port->near_z, view_port->far_z);
-            GXSetScissor(view_port->x_orig, view_port->y_orig, view_port->width,
-                         view_port->height);
+            DUSK_GX_PORT(GXSetViewport(view_port->x_orig, view_port->y_orig, view_port->width,
+                                       view_port->height, view_port->near_z, view_port->far_z),
+                         dnport::viewport(view_port->x_orig, view_port->y_orig, view_port->width,
+                                          view_port->height));
+            DUSK_GX_PORT(GXSetScissor(view_port->x_orig, view_port->y_orig, view_port->width,
+                                      view_port->height),
+                         dnport::scissor(view_port->x_orig, view_port->y_orig, view_port->width,
+                                         view_port->height));
 
 #ifdef TARGET_PC
             // FRAME INTERP NOTE: Call setViewMtx earlier so that it's interpolated in time for draw_info to use it
@@ -2451,7 +2846,8 @@ int mDoGph_Painter() {
             dComIfGp_setCurrentWindow(window_p);
             dComIfGp_setCurrentView(&camera_p->view);
             dComIfGp_setCurrentViewport(view_port);
-            GXSetProjection(camera_p->view.projMtx, GX_PERSPECTIVE);
+            DUSK_GX_PORT(GXSetProjection(camera_p->view.projMtx, GX_PERSPECTIVE),
+                         dnport::projection(camera_p->view.projMtx));
 #if defined(DUSK_PICA_GAME_DRAW)
             publishNativeSceneCamera(camera_p->view.projMtx, view_port);
 #endif
@@ -2471,15 +2867,25 @@ int mDoGph_Painter() {
                 dKy_setLight_again();
             }
 #endif
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW) && defined(__3DS__)
+            // The dark mist's particles go to core 3 now, while the opaque
+            // lists are painted (d_kankyo_rain.cpp).
+            dKyr_evil_prepare();
+#endif
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
             // From the sky to the translucent lists: draws that are not J3D
             // shapes may go to the second-core worker too (gx_worker.hpp).
             duskNativeDeferRuns(1);
 #endif
-            GX_DEBUG_GROUP(dComIfGd_drawOpaListSky);
-            GX_DEBUG_GROUP(dComIfGd_drawXluListSky);
+#if defined(__3DS__) && !defined(DUSK_PICA_GAME_DRAW)
+            if (!lateSky)
+#endif
+            {
+                GX_DEBUG_GROUP(dComIfGd_drawOpaListSky);
+                GX_DEBUG_GROUP(dComIfGd_drawXluListSky);
+            }
 
-            GXSetClipMode(GX_CLIP_ENABLE);
+            DUSK_GX_ONLY(GXSetClipMode(GX_CLIP_ENABLE));
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
             dusk::mods::gfx_run_stage(GFX_STAGE_SCENE_BEGIN, &camera_p->view, view_port);
@@ -2493,6 +2899,18 @@ int mDoGph_Painter() {
             #endif
 
             GX_DEBUG_GROUP(dComIfGd_drawOpaListBG);
+#if defined(__3DS__) && !defined(DUSK_PICA_GAME_DRAW)
+            if (lateSky) {
+                // Leave water, particles and the remaining transparent lists in place.
+                ord::paintingLate = true;
+                duskNativePaintOwner(0);
+                GX_DEBUG_GROUP(dComIfGd_drawOpaListSky);
+                GX_DEBUG_GROUP(dComIfGd_drawXluListSky);
+                ord::paintingLate = false;
+                duskNativePaintOwner(0);
+                GXSetClipMode(GX_CLIP_ENABLE);
+            }
+#endif
             GX_DEBUG_GROUP(dComIfGd_drawOpaListDarkBG);
             GX_DEBUG_GROUP(dComIfGd_drawOpaListMiddle);
 #if defined(DUSK_TARGET_3DS)
@@ -2565,6 +2983,11 @@ int mDoGph_Painter() {
             fapGm_HIO_c::startCpuTimer();
             #endif
 
+#if defined(DUSK_PICA_GAME_DRAW)
+            // The opaque custom packets and shadows own their own rendering
+            // state. Start translucent terrain from the current game camera.
+            publishNativeSceneCamera(camera_p->view.projMtx, view_port);
+#endif
             GX_DEBUG_GROUP(dComIfGd_drawXluListBG);
             GX_DEBUG_GROUP(dComIfGd_drawXluListDarkBG);
 
@@ -2589,7 +3012,7 @@ int mDoGph_Painter() {
             } else {
                 GX_DEBUG_GROUP(dComIfGd_drawXluListDark);
             }
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
             // The end of the 3D lists: with late runs the 3D passes behind
             // them (projection and screen particles, filters) may still go to
             // the worker; the call before the bloom ends that.
@@ -2602,7 +3025,7 @@ int mDoGph_Painter() {
             #endif
 
             j3dSys.reinitGX();
-            GXSetClipMode(GX_CLIP_ENABLE);
+            DUSK_GX_ONLY(GXSetClipMode(GX_CLIP_ENABLE));
 
 #if DEBUG
             if (dJcame_c::get()) {
@@ -2628,8 +3051,8 @@ int mDoGph_Painter() {
                 #endif
 
                 GX_DEBUG_GROUP(drawDepth2, &camera_p->view, view_port, dComIfGp_getCameraZoomForcus(camera_id));
-                GXInvalidateTexAll();
-                GXSetClipMode(GX_CLIP_ENABLE);
+                DUSK_GX_ONLY(GXInvalidateTexAll());
+                DUSK_GX_ONLY(GXSetClipMode(GX_CLIP_ENABLE));
 
                 #if DEBUG
                 // "depth of field (Rendering)"
@@ -2675,7 +3098,7 @@ int mDoGph_Painter() {
                 fapGm_HIO_c::startCpuTimer();
                 #endif
 
-                GXSetClipMode(GX_CLIP_ENABLE);
+                DUSK_GX_ONLY(GXSetClipMode(GX_CLIP_ENABLE));
 
                 if (DEBUG && g_kankyoHIO.navy.field_0x30d) {
                     if (dKy_darkworld_check() != TRUE) {
@@ -2692,7 +3115,7 @@ int mDoGph_Painter() {
                 fapGm_HIO_c::startCpuTimer();
                 #endif
 
-                GXSetClipMode(GX_CLIP_ENABLE);
+                DUSK_GX_ONLY(GXSetClipMode(GX_CLIP_ENABLE));
 
                 if (fapGmHIO_getParticle()) {
                     GX_DEBUG_GROUP(dComIfGp_particle_drawFogPri1, &draw_info);
@@ -2713,6 +3136,20 @@ int mDoGph_Painter() {
 
                 retry_captue_frame(&camera_p->view, view_port, dComIfGp_getCameraZoomForcus(camera_id));
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                // The original's filter and glow read its last capture of the frame. Where that
+                // is this one, the mist, the sun's flare, a scent or a water pillar
+                // (drawIndScreen) comes after it and must not glow: the native pass, which
+                // reads the frame itself, takes its light here.
+                const char* stage = dComIfGp_getStartStageName();
+                const bool glowTaken = dComIfGd_getOpaListIndScreen()->mpBuffer[0] != NULL &&
+                                       !g_env_light.camera_water_in_status &&
+                                       strcmp(stage, "F_SP124") != 0 && strcmp(stage, "D_MN08") != 0;
+                if (glowTaken) {
+                    GX_DEBUG_GROUP(drawNativeBloom, dusk::native::BloomPart::source);
+                }
+#endif
+
                 #if DEBUG
                 // "Frame Buffer capture 2nd time (Rendering)"
                 fapGm_HIO_c::stopCpuTimer("フレームバッファキャプチャー２回目（レンダリング）");
@@ -2720,7 +3157,7 @@ int mDoGph_Painter() {
                 fapGm_HIO_c::startCpuTimer();
                 #endif
 
-                GXSetClipMode(GX_CLIP_ENABLE);
+                DUSK_GX_ONLY(GXSetClipMode(GX_CLIP_ENABLE));
 
                 if (!(DEBUG && g_kankyoHIO.navy.field_0x30d != 0 &&
                       dKy_darkworld_check() == TRUE)) {
@@ -2741,8 +3178,11 @@ int mDoGph_Painter() {
                 fapGm_HIO_c::startCpuTimer();
                 #endif
 
-                GXSetClipMode(GX_CLIP_ENABLE);
+                DUSK_GX_ONLY(GXSetClipMode(GX_CLIP_ENABLE));
 
+#if defined(DUSK_PICA_GAME_DRAW)
+                publishNativeSceneCamera(camera_p->view.projMtx, view_port);
+#endif
                 GX_DEBUG_GROUP(dComIfGd_drawIndScreen);
 
                 if (strcmp(dComIfGp_getStartStageName(), "F_SP124") == 0) {
@@ -2750,7 +3190,8 @@ int mDoGph_Painter() {
                                        dComIfGp_getCameraZoomForcus(camera_id));
                 }
 
-                GXSetViewport(0.0f, 0.0f, FB_WIDTH, FB_HEIGHT, 0.0f, 1.0f);
+                DUSK_GX_PORT(GXSetViewport(0.0f, 0.0f, FB_WIDTH, FB_HEIGHT, 0.0f, 1.0f),
+                             dnport::viewport(0.0f, 0.0f, FB_WIDTH, FB_HEIGHT));
 
                 Mtx m2;
                 Mtx44 m;
@@ -2761,7 +3202,7 @@ int mDoGph_Painter() {
                 C_MTXPerspective(m, AREG_F(8) + 60.0f, mDoGph_gInf_c::getAspect(), 1.0f, 100000.0f);
                 #endif
 
-                GXSetProjection(m, GX_PERSPECTIVE);
+                DUSK_GX_PORT(GXSetProjection(m, GX_PERSPECTIVE), dnport::projection(m));
 #if defined(DUSK_PICA_GAME_DRAW)
                 const view_port_class nativeScreenViewport{0, 0, float(FB_WIDTH), float(FB_HEIGHT), 0, 1, {}};
                 publishNativeSceneCamera(m, &nativeScreenViewport);
@@ -2774,7 +3215,8 @@ int mDoGph_Painter() {
                 GX_DEBUG_GROUP(dComIfGd_drawXluList2DScreen);
 
                 j3dSys.setViewMtx(camera_p->view.viewMtx);
-                GXSetProjection(camera_p->view.projMtx, GX_PERSPECTIVE);
+                DUSK_GX_PORT(GXSetProjection(camera_p->view.projMtx, GX_PERSPECTIVE),
+                             dnport::projection(camera_p->view.projMtx));
 #if defined(DUSK_PICA_GAME_DRAW)
                 publishNativeSceneCamera(camera_p->view.projMtx, view_port);
 #endif
@@ -2805,12 +3247,17 @@ int mDoGph_Painter() {
                 fapGm_HIO_c::startCpuTimer();
                 #endif
 
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
                 duskNativeDeferRuns(0);
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+                GX_DEBUG_GROUP(drawNativeBloom, glowTaken ? dusk::native::BloomPart::finish : dusk::native::BloomPart::whole);
+#else
                 GX_DEBUG_GROUP(mDoGph_gInf_c::getBloom()->draw);
+#endif
                 j3dSys.setViewMtx(camera_p->view.viewMtx);
-                GXSetProjection(camera_p->view.projMtx, GX_PERSPECTIVE);
+                DUSK_GX_PORT(GXSetProjection(camera_p->view.projMtx, GX_PERSPECTIVE),
+                             dnport::projection(camera_p->view.projMtx));
 #if defined(DUSK_PICA_GAME_DRAW)
                 publishNativeSceneCamera(camera_p->view.projMtx, view_port);
 #endif
@@ -2868,7 +3315,7 @@ int mDoGph_Painter() {
                 fapGm_HIO_c::stopCpuTimer("カラーフェード描画（レンダリング）");
                 #endif
             }
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
             // Paused: the late runs end here (before any 2D pass).
             duskNativeDeferRuns(0);
 #endif
@@ -2928,7 +3375,11 @@ int mDoGph_Painter() {
     }
     #endif
 
-    GXSetClipMode(GX_CLIP_ENABLE);
+#if defined(__3DS__) && !defined(DUSK_PICA_GAME_DRAW)
+    if(!dusk::native::composeFramebufferScene())
+        OSPanic(__FILE__,__LINE__,"Native scene composition failed");
+#endif
+    DUSK_GX_ONLY(GXSetClipMode(GX_CLIP_ENABLE));
     dDlst_list_c::calcWipe();
     j3dSys.reinitGX();
 
@@ -2969,16 +3420,79 @@ int mDoGph_Painter() {
         captureScreenSetPort();
         #endif
 
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+        // Native build: no HUD tape (a GX translator replay); the pass is
+        // drawn in every picture, as the GX build does in a recording one.
+        nativeHudPaintMark();
+        dMeter2Draw_hudLevelSoundBegin();
+        GX_DEBUG_GROUP(dComIfGd_draw2DOpaTop);
+#elif defined(DUSK_TARGET_3DS)
         // HUD tape (platforms/3ds/runtime/hud_tape.hpp): in the pictures
         // between two recordings the PICA commands of the last recorded pass
-        // are run again and the list is not walked.
+        // are run again and the list is not walked. hudchange: a recording
+        // when what the pass draws from changed (nativeHudChangeBegin).
         {
             static const unsigned tapeProfile=dusk::native::registerGxNamedProfile("hud.tape");
-            int hudTape;
-            {dusk::native::GxNamedProfileScope profile(tapeProfile);hudTape=duskHudTapeBegin();}
-            if(hudTape!=2){GX_DEBUG_GROUP(dComIfGd_draw2DOpaTop);}
+            // The dialogue draws in 2DOpa while its Next prompt and hearts
+            // draw in 2DOpaTop. Keep the two passes on the same picture.
+            const bool live = dMsgObject_getMsgObjectClass() && dMsgObject_isTalkNowCheck();
+            const bool keyed = !live && nativeHudChangeBegin();
+            int hudTape = 0;
+            {
+                dusk::native::GxNamedProfileScope profile(tapeProfile);
+                if (live) dusk::native::hudchange::livePicture();
+                else hudTape = duskHudTapeBegin();
+            }
+            // What the pass's draw advances (sparkle and blink frames,
+            // the minigame string and its end, the button timers: written
+            // with game_clock::original_frames) moved one picture's worth in
+            // one picture of four with the periodic tape: four times too
+            // slowly. The draw now advances by every picture since it last
+            // ran; a level sound it keeps playing is started again in the
+            // replayed pictures. Keyed replays (hudchange) skip only pure
+            // draws, which advance nothing.
+            // What the draw advances once per drawn pass with the
+            // original ++ (light drops field_0x756, oxygen blink field_0x558,
+            // the paused talk's halo delay field_0x35c) is stepped in the
+            // replayed picture itself, with that picture's state: its steps,
+            // == tests and sounds fall where they fall when the pass is drawn
+            // in every picture (that state then advances by picture_frames()
+            // in the drawn pass, not by the catch-up). A periodic replay under
+            // hudchange (an incomplete collection) skips a draw too: only
+            // the keyed replays are left out.
+            // The state the replay step moves advances by one logic tick in a
+            // paint (picture_frames(), f_pc_manager.cpp), and the ticks whose
+            // paint was skipped stepped the entries this paint marks.
+            static float hudSkippedFrames=0.0f;
+            const float hudFrames=dusk::game_clock::presentation_frames();
+            const float tickFrames=dusk::game_clock::picture_frames();
+            nativeHudPaintMark();
+            if(hudTape==2){
+                if(!dusk::native::hudchange::replayKeyed()){
+                    hudSkippedFrames+=hudFrames;
+                    nativeHudReplayStep();
+                }else{
+                    nativeHudReplaySound();
+                }
+            }
+            if(hudTape!=2){
+                if(keyed)dusk::native::hudchange::startCollecting(hudTape);
+                dusk::game_clock::set_presentation_frames(hudFrames+hudSkippedFrames);
+                dusk::game_clock::set_picture_frames(tickFrames);
+                hudSkippedFrames=0.0f;
+                dMeter2Draw_hudLevelSoundBegin();
+                GX_DEBUG_GROUP(dComIfGd_draw2DOpaTop);
+                dusk::game_clock::set_presentation_frames(hudFrames);
+                dusk::game_clock::set_picture_frames(tickFrames);
+                if(keyed&&dusk::native::hudchange::collecting()){
+                    dusk::native::hudchange::source=dusk::native::hudchange::sourceEntry;
+                    nativeHudChangeCollectEntries();
+                    dusk::native::hudchange::source=dusk::native::hudchange::sourceMeasure;
+                }
+                dusk::native::hudchange::stopCollecting();
+            }
             if(hudTape==1){dusk::native::GxNamedProfileScope profile(tapeProfile);duskHudTapeEnd();}
+            if(keyed)dusk::native::hudchange::end(hudTape);
         }
 #else
         GX_DEBUG_GROUP(dComIfGd_draw2DOpaTop);

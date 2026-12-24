@@ -19,6 +19,9 @@
 #include "d/actor/d_a_obj_smw_stone.h"
 #include "f_op/f_op_actor_enemy.h"
 #include "f_op/f_op_camera_mng.h"
+#if TARGET_PC
+#include "dusk/game_clock.h"
+#endif
 #include "dusk/version.hpp"
 
 class daE_PM_HIO_c {
@@ -2583,7 +2586,7 @@ int daE_PM_c::Draw() {
         color.r = l_HIO.mBossLightR;
         color.g = l_HIO.mBossLightG;
         color.b = l_HIO.mBossLightB;
-        cLib_chaseF(&field_0x5fc, l_HIO.field_0x48, 0.01f);
+        DUSK_EACH_TICK cLib_chaseF(&field_0x5fc, l_HIO.field_0x48, 0.01f);
         dKy_BossLight_set(&mLampPosition, &color, field_0x5fc, 1);
     }
 

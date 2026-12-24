@@ -94,6 +94,12 @@ public:
     void* mNativeAtlasImage{};
     bool mNativeAtlasChecked{};
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+public:
+    // The page loadImage selected last (what GXLoadTexObj bound): a glyph
+    // drawn without a batch context draws from it.
+    dusk::native::FontImage mNativeImage{};
+#endif
 
     void initJoinedTexture();
 #endif

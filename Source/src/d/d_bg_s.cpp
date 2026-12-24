@@ -158,19 +158,23 @@ static int l_SetCounter;
 
 #if defined(DUSK_TARGET_3DS)
 #include "d/d_native_logic.h"
-// Logic census: slots each walk visits (one add per walk, no cost per slot).
-#define DUSK_BG_CENSUS(kind) (dNativeLogic::census.bgScanned[kind] += DUSK_BG_SCAN_END, dNativeLogic::census.bgWalks[kind]++)
+#include "../../platforms/3ds/runtime/collision_reuse.hpp"
+// Logic census: the slots in use at each walk (one add per walk, no cost per slot).
+#define DUSK_BG_CENSUS(kind) (dNativeLogic::census.bgScanned[kind] += l_ChkSlots.count, dNativeLogic::census.bgWalks[kind]++)
 #else
 #define DUSK_BG_CENSUS(kind)
 #endif
 
 #if defined(DUSK_TARGET_3DS)
-// One past the highest slot in use (the game has one cBgS, in dComIfG play).
-// Every collision query walked all 256 slots, 6-8 walks per check, several
-// checks per actor per logic tick; the slots in use are packed at the start.
-// The walks keep their order, so every result is the same.
+// The slots in use (the game has one cBgS, in dComIfG play). Every collision
+// query walked all 256 slots, 6-8 walks per check, several checks per actor per
+// logic tick. The walks keep their order, so every result is the same.
+static dusk::native::collision_reuse::UsedSlots l_ChkSlots;
+#define DUSK_BG_FIRST_SLOT l_ChkSlots.from(0)
+#define DUSK_BG_NEXT_SLOT(i) l_ChkSlots.from((i) + 1)
+
+// One past the highest slot in use: the slots a stored correction has to look at.
 static int l_ChkEnd = 0x100;
-#define DUSK_BG_SCAN_END l_ChkEnd
 static void duskBgShrinkEnd(const cBgS_ChkElm* elm) {
     while (l_ChkEnd > 0 && !elm[l_ChkEnd - 1].ChkUsed()) {
         l_ChkEnd--;
@@ -234,19 +238,53 @@ static inline const cM3dGAab& duskDzbRootBnd(const cBgW* dzb) {
     return dzb->pm_grp[dzb->m_rootGrpIdx].m_aab;
 }
 
+// The box of a slot's object for the list of slots in use: without a box to test
+// (KCol rooms) or not ready, every query meets it and the walk decides.
+static dusk::native::collision_reuse::Extent duskBgListBox(const cBgW* dzb) {
+    using namespace dusk::native::collision_reuse;
+    if (dzb == NULL || dzb->pm_vtx_tbl == NULL) {
+        return {unbounded, unbounded, unbounded};
+    }
+    const cM3dGAab& aab = duskDzbRootBnd(dzb);
+    return boxExtent(&aab.mMin.x, &aab.mMax.x);
+}
+
+void dBgS_NativeBoxChanged(const cBgW* i_dzb) {
+    if (i_dzb->ChkUsed()) {
+        l_ChkSlots.set(i_dzb->DuskGetId(), duskBgListBox(i_dzb));
+    }
+}
+
 // cBgW::ChkNotReady() without the virtual call (dBgW and its subclasses keep it).
 static inline bool duskBgNotReady(int i, dBgW_Base* pbgw) {
     const cBgW* dzb = l_ChkDzb[i];
     return dzb != NULL ? dzb->pm_vtx_tbl == NULL : pbgw->ChkNotReady();
 }
 
+// What each query below reaches, in the bounds of the list: never less than the
+// exact test after it lets through, so the slots a walk passes over are slots
+// that test refuses.
+using dusk::native::collision_reuse::Extent;
+using dusk::native::collision_reuse::point;
+using dusk::native::collision_reuse::segment;
+using dusk::native::collision_reuse::span;
+
 // cBgW::LineCheckGrpRp
+static inline Extent duskBgReachLine(cBgS_LinChk* plinchk) {
+    const cXyz& start = plinchk->GetLinP()->GetStart();
+    const cXyz& end = plinchk->GetLinP()->GetEnd();
+    return {segment(start.x, end.x), segment(start.z, end.z), segment(start.y, end.y)};
+}
 static inline bool duskBgMayLine(int i, cBgS_LinChk* plinchk) {
     const cBgW* dzb = l_ChkDzb[i];
     return dzb == NULL || duskDzbRootBnd(dzb).Cross(plinchk->GetLinP());
 }
 
 // cBgW::GroundCrossGrpRp
+static inline Extent duskBgReachGround(cBgS_GndChk* pgndchk) {
+    const cXyz& pos = pgndchk->GetPointP();
+    return {point(pos.x), point(pos.z), span(pgndchk->GetNowY(), pos.y)};
+}
 static inline bool duskBgMayGround(int i, cBgS_GndChk* pgndchk) {
     const cBgW* dzb = l_ChkDzb[i];
     if (dzb == NULL) {
@@ -259,12 +297,22 @@ static inline bool duskBgMayGround(int i, cBgS_GndChk* pgndchk) {
 
 // dBgW::WallCorrectGrpRp, dBgW::WallCorrectGrpRpSort (WallCorrectSort's list stays
 // empty and its statics are reset by the next call before any use)
+static inline Extent duskBgReachWall(dBgS_Acch* pacch) {
+    const cM3dGCyl& cyl = *pacch->GetWallBmdCylP();
+    const cXyz& c = cyl.GetC();
+    return {span(c.x - cyl.GetR(), c.x + cyl.GetR()), span(c.z - cyl.GetR(), c.z + cyl.GetR()),
+            span(c.y, c.y + cyl.GetH())};
+}
 static inline bool duskBgMayWall(int i, dBgS_Acch* pacch) {
     const cBgW* dzb = l_ChkDzb[i];
     return dzb == NULL || duskDzbRootBnd(dzb).Cross(pacch->GetWallBmdCylP());
 }
 
 // dBgW::RoofChkGrpRp
+static inline Extent duskBgReachRoof(dBgS_RoofChk* proof) {
+    const cXyz& pos = *proof->GetPosP();
+    return {point(pos.x), point(pos.z), span(pos.y, proof->GetNowY())};
+}
 static inline bool duskBgMayRoof(int i, dBgS_RoofChk* proof) {
     const cBgW* dzb = l_ChkDzb[i];
     if (dzb == NULL) {
@@ -276,6 +324,10 @@ static inline bool duskBgMayRoof(int i, dBgS_RoofChk* proof) {
 }
 
 // dBgW::SplGrpChkGrpRp
+static inline Extent duskBgReachSpl(dBgS_SplGrpChk* pspl) {
+    const cXyz& pos = pspl->GetPosP();
+    return {point(pos.x), point(pos.z), span(pspl->GetHeight(), pspl->GetRoof())};
+}
 static inline bool duskBgMaySpl(int i, dBgS_SplGrpChk* pspl) {
     const cBgW* dzb = l_ChkDzb[i];
     if (dzb == NULL) {
@@ -287,6 +339,11 @@ static inline bool duskBgMaySpl(int i, dBgS_SplGrpChk* pspl) {
 }
 
 // dBgW::SphChkGrpRp
+static inline Extent duskBgReachSph(dBgS_SphChk* psphchk) {
+    const cXyz& c = psphchk->GetC();
+    const f32 r = psphchk->GetR();
+    return {span(c.x - r, c.x + r), span(c.z - r, c.z + r), span(c.y - r, c.y + r)};
+}
 static inline bool duskBgMaySph(int i, dBgS_SphChk* psphchk) {
     const cBgW* dzb = l_ChkDzb[i];
     return dzb == NULL || duskDzbRootBnd(dzb).Cross(psphchk);
@@ -294,9 +351,43 @@ static inline bool duskBgMaySph(int i, dBgS_SphChk* psphchk) {
 
 // cBgW::ShdwDrawGrpRp, dBgW::CaptPolyGrpRp (these walks never asked ChkNotReady;
 // the call reads the same box, so the order of the tests is the call's)
+static inline Extent duskBgReachBox(const cM3dGAab* pbnd) {
+    return {span(pbnd->mMin.x, pbnd->mMax.x), span(pbnd->mMin.z, pbnd->mMax.z), span(pbnd->mMin.y, pbnd->mMax.y)};
+}
 static inline bool duskBgMayBox(int i, const cM3dGAab* pbnd) {
     const cBgW* dzb = l_ChkDzb[i];
     return dzb == NULL || duskDzbRootBnd(dzb).Cross(pbnd);
+}
+
+// logic.txt slotboxes: only a diagnostics build has the switch.
+#if defined(DUSK_GAME_DIAGNOSTICS)
+#define DUSK_BG_BOXES dNativeLogic::g_slotBoxes
+#else
+#define DUSK_BG_BOXES dNativeLogic::On
+#endif
+
+// The next slot of a query's walk: the first in [i, to) that its reach meets. The
+// reach is read again at every step, as the exact test reads the query: a hit
+// shortens the line or raises the floor, a correction moves the wall circle.
+template <class Reach>
+static inline int duskBgNext(int i, int to, Reach reach) {
+    if (DUSK_BG_BOXES != dNativeLogic::On) {
+        return l_ChkSlots.from(i);
+    }
+    const int slot = l_ChkSlots.meeting(i, to, reach());
+    dNativeLogic::census.bgMet += slot < 0x100;
+    return slot;
+}
+#define DUSK_BG_FROM(i, kind, chk) duskBgNext(i, 0x100, [&] { return duskBgReach##kind(chk); })
+
+// slotboxes=2: every slot the exact test lets through must be one the list offers.
+template <class Reach>
+static inline bool duskBgChecked(int i, bool may, Reach reach) {
+    if (DUSK_BG_BOXES == dNativeLogic::Verify) {
+        dNativeLogic::census.boxChecks++;
+        dNativeLogic::census.boxMismatches += may && l_ChkSlots.meeting(i, i + 1, reach()) != i;
+    }
+    return may;
 }
 
 // Native New 3DS (logic.txt crrskip): a version per slot, taken from one
@@ -317,7 +408,10 @@ struct DuskBgSite {
 static DuskBgSite l_bgSites[32];
 
 static void duskBgBump(int slot, const char* site) {
-    l_bgSlotVersion[slot] = ++l_bgClock;
+    l_bgSlotVersion[slot] = dusk::native::collision_reuse::nextVersion(l_bgClock, l_bgSlotVersion, 0x100);
+    if (!dNativeLogic::config().census) {
+        return;
+    }
     dNativeLogic::census.bgChanges++;
     l_bgSlotChanges[slot]++;
     for (DuskBgSite& s : l_bgSites) {
@@ -381,10 +475,10 @@ u32 dBgS_NativeClock() {
 
 // Could the object in slot i answer a query inside the XZ column? Every dzb
 // query starts with its root box (the broad phase above); a slot without one
-// (KCol rooms, objects that override a query) always could.
+// (KCol rooms, objects that override a query, a mesh that is not ready) always could.
 static bool duskBgTouchesColumn(int i, const dBgS_NativeColumn& c) {
     const cBgW* dzb = l_ChkDzb[i];
-    if (dzb == NULL) {
+    if (dzb == NULL || dzb->pm_vtx_tbl == NULL) {
         return true;
     }
     const cM3dGAab& aab = duskDzbRootBnd(dzb);
@@ -392,45 +486,87 @@ static bool duskBgTouchesColumn(int i, const dBgS_NativeColumn& c) {
 }
 
 void dBgS_NativeTouchMask(const cBgS& bgs, const dBgS_NativeColumn& c, u32 o_mask[8], int* o_end) {
-    for (int k = 0; k < 8; k++) {
-        o_mask[k] = 0;
-    }
-    for (int i = 0; i < l_ChkEnd; i++) {
-        if (bgs.m_chk_element[i].ChkUsed() && duskBgTouchesColumn(i, c)) {
-            o_mask[i >> 5] |= 1u << (i & 31);
-        }
-    }
+    using namespace dusk::native::collision_reuse;
+    const auto reach = [&] { return Extent{span(c.minX, c.maxX), span(c.minZ, c.maxZ), unbounded}; };
+    DUSK_BG_CENSUS(5);
+    columnMask([&](int i) { return duskBgNext(i, 0x100, reach); },
+               [&](int i) {
+                   return bgs.m_chk_element[i].ChkUsed() && duskBgChecked(i, duskBgTouchesColumn(i, c), reach);
+               },
+               o_mask);
     *o_end = l_ChkEnd;
 }
 
 // True when no slot that touched the column at the stored call (mask) and no
 // slot that touches it now has changed since the stored clock; otherwise the
 // first such slot in o_slot.
+// (runtime/collision_reuse.hpp, tests/collision_reuse_property_test.cpp)
 bool dBgS_NativeUnchanged(const cBgS& bgs, u32 i_clock, const u32 i_mask[8], int i_end,
                           const dBgS_NativeColumn& c, int* o_slot) {
-    *o_slot = -1;
-    if (l_bgClock == i_clock) {
-        return true;
-    }
-    const int end = i_end > l_ChkEnd ? i_end : l_ChkEnd;
-    for (int i = 0; i < end; i++) {
-        if (l_bgSlotVersion[i] <= i_clock) {
-            continue;
-        }
-        if ((i_mask[i >> 5] & (1u << (i & 31))) ||
-            (bgs.m_chk_element[i].ChkUsed() && duskBgTouchesColumn(i, c)))
-        {
-            *o_slot = i;
-            return false;
-        }
-    }
-    return true;
+    return dusk::native::collision_reuse::columnUnchanged(
+        l_bgClock, i_clock, i_mask, i_end, l_ChkEnd, l_bgSlotVersion,
+        [&](int i) { return bgs.m_chk_element[i].ChkUsed() && duskBgTouchesColumn(i, c); }, o_slot);
 }
 
 #define DUSK_BG_NOT_READY(i, pbgw) duskBgNotReady(i, pbgw)
-#define DUSK_BG_MAY(kind, i, chk) duskBgMay##kind(i, chk)
+#define DUSK_BG_MAY(kind, i, chk) duskBgChecked(i, duskBgMay##kind(i, chk), [&] { return duskBgReach##kind(chk); })
+
+// The last slot dBgS::WallCorrect / WallCorrectSort below would pass to
+// SetNowActorInfo for this acch in the world as it is now. The three
+// conditions are the loops' own, word for word (Tools/3ds/test_reuse_properties.py
+// checks the text); they only read, and every change they can see bumps a slot
+// version, so a stored call (made with an unchanged clock) left this mark.
+// (runtime/collision_reuse.hpp lastVisited, tests/collision_reuse_property_test.cpp)
+dBgS_NativeScanMark dBgS_NativeWallScanMark(const cBgS& bgs, const dBgS_Acch& acch, bool wallScan) {
+    dBgS_NativeScanMark mark = {-1, NULL, 0};
+    if (!wallScan) {
+        return mark;
+    }
+    const dBgS_Acch* pacch = &acch;
+    const int last = dusk::native::collision_reuse::lastVisited(l_wallRange, [&](int i, int j) {
+        const cBgS_ChkElm* elm = &bgs.m_chk_element[j];
+        if (elm->ChkUsed() && elm->m_bgw_base_ptr->ChkPriority(i) &&
+            !DUSK_BG_NOT_READY(j, elm->m_bgw_base_ptr)) {
+            dBgW_Base* pbgw = elm->m_bgw_base_ptr;
+            if (!pacch->ChkSameActorPid(elm->m_actor_id)) {
+                if (!pacch->ChkMoveBGOnly() || (pbgw->ChkMoveBg() && !pbgw->ChkLock())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    });
+    if (last >= 0) {
+        mark.slot = last;
+        mark.object = bgs.m_chk_element[last].m_bgw_base_ptr;
+        mark.actor = bgs.m_chk_element[last].m_actor_id;
+    }
+    return mark;
+}
+
+// A wall scan that passes over slots leaves the acch with the slot the scan of
+// every slot sets last. Nothing reads the ones it would have set between two calls.
+static void duskBgLeaveScanMark(const cBgS& bgs, dBgS_Acch* pacch) {
+    if (DUSK_BG_BOXES == dNativeLogic::Off) {
+        return;
+    }
+    const dBgS_NativeScanMark mark = dBgS_NativeWallScanMark(bgs, *pacch, true);
+    if (DUSK_BG_BOXES == dNativeLogic::Verify) {
+        dNativeLogic::census.boxChecks++;
+        dNativeLogic::census.boxMismatches +=
+            mark.slot >= 0 && (pacch->m_bg_index != mark.slot || pacch->field_0x7c != mark.object ||
+                               pacch->field_0x80 != mark.actor);
+        return;
+    }
+    if (mark.slot >= 0) {
+        pacch->SetNowActorInfo(mark.slot, const_cast<void*>(mark.object), mark.actor);
+    }
+}
+
 #else
-#define DUSK_BG_SCAN_END 0x100
+#define DUSK_BG_FIRST_SLOT 0
+#define DUSK_BG_NEXT_SLOT(i) ((i) + 1)
+#define DUSK_BG_FROM(i, kind, chk) (i)
 #define DUSK_BG_NOT_READY(i, pbgw) (pbgw)->ChkNotReady()
 #define DUSK_BG_MAY(kind, i, chk) true
 #endif
@@ -469,6 +605,7 @@ bool cBgS::Regist(dBgW_Base* pbgw, fpc_ProcID actor_id, void* pactor) {
             pbgw->Regist(i);
 #if defined(DUSK_TARGET_3DS)
             l_ChkDzb[i] = pbgw->DuskBroadPhaseDzb();
+            l_ChkSlots.add(i, duskBgListBox(l_ChkDzb[i]));
             pbgw->includeWallPriority();
             if (i + 1 > l_ChkEnd) {
                 l_ChkEnd = i + 1;
@@ -516,6 +653,7 @@ bool cBgS::Release(dBgW_Base* pbgw) {
         m_chk_element[id].Release();
         pbgw->Release();
 #if defined(DUSK_TARGET_3DS)
+        l_ChkSlots.remove(id);
         l_ChkDzb[id] = NULL;
         duskBgShrinkEnd(m_chk_element);
         trimWallRanges(m_chk_element);
@@ -556,6 +694,7 @@ static u8 lbl_8074C7F8;
 void cBgS::Ct() {
     l_SetCounter = 0;
 #if defined(DUSK_TARGET_3DS)
+    l_ChkSlots.clear();
     l_ChkEnd = 0;
     for (auto& range : l_wallRange) {
         range = {};
@@ -591,6 +730,7 @@ void cBgS::Dt() {
 #endif
     }
 #if defined(DUSK_TARGET_3DS)
+    l_ChkSlots.clear();
     l_ChkEnd = 0;
     for (auto& range : l_wallRange) {
         range = {};
@@ -603,9 +743,9 @@ bool cBgS::LineCross(cBgS_LinChk* plinchk) {
     plinchk->ClrHit();
     plinchk->PreCalc();
 
-    cBgS_ChkElm* elm = m_chk_element;
     DUSK_BG_CENSUS(0);
-    for (int i = 0; i < DUSK_BG_SCAN_END; i++) {
+    for (int i = DUSK_BG_FROM(0, Line, plinchk); i < 0x100; i = DUSK_BG_FROM(i + 1, Line, plinchk)) {
+        cBgS_ChkElm* elm = &m_chk_element[i];
         if (elm->ChkUsed() && !DUSK_BG_NOT_READY(i, elm->m_bgw_base_ptr) &&
             !plinchk->ChkSameActorPid(elm->m_actor_id) && DUSK_BG_MAY(Line, i, plinchk) &&
             elm->m_bgw_base_ptr->LineCheck(plinchk))
@@ -613,7 +753,6 @@ bool cBgS::LineCross(cBgS_LinChk* plinchk) {
             plinchk->SetActorInfo(i, elm->m_bgw_base_ptr, elm->m_actor_id);
             plinchk->SetHit();
         }
-        elm++;
     }
 
     return plinchk->ChkHit();
@@ -624,16 +763,15 @@ f32 cBgS::GroundCross(cBgS_GndChk* pgndchk) {
     pgndchk->ClearPi();
     pgndchk->PreCheck();
 
-    cBgS_ChkElm* elm = m_chk_element;
     DUSK_BG_CENSUS(1);
-    for (int i = 0; i < DUSK_BG_SCAN_END; i++) {
+    for (int i = DUSK_BG_FROM(0, Ground, pgndchk); i < 0x100; i = DUSK_BG_FROM(i + 1, Ground, pgndchk)) {
+        cBgS_ChkElm* elm = &m_chk_element[i];
         if (elm->ChkUsed() && !DUSK_BG_NOT_READY(i, elm->m_bgw_base_ptr) &&
             !pgndchk->ChkSameActorPid(elm->m_actor_id) && DUSK_BG_MAY(Ground, i, pgndchk) &&
             elm->m_bgw_base_ptr->GroundCross(pgndchk))
         {
             pgndchk->SetActorInfo(i, elm->m_bgw_base_ptr, elm->m_actor_id);
         }
-        elm++;
     }
 
     return pgndchk->GetNowY();
@@ -758,12 +896,12 @@ bool cBgS::GetTriPnt(const cBgS_PolyInfo& polyinfo, cXyz* ppnt0, cXyz* ppnt1, cX
 void cBgS::Draw() {}
 
 void cBgS::ShdwDraw(cBgS_ShdwDraw* pshdw) {
-    cBgS_ChkElm* elm = m_chk_element;
-    for (int i = 0; i < DUSK_BG_SCAN_END; i++) {
+    DUSK_BG_CENSUS(5);
+    for (int i = DUSK_BG_FROM(0, Box, pshdw->GetBndP()); i < 0x100; i = DUSK_BG_FROM(i + 1, Box, pshdw->GetBndP())) {
+        cBgS_ChkElm* elm = &m_chk_element[i];
         if (elm->ChkUsed() && DUSK_BG_MAY(Box, i, pshdw->GetBndP())) {
             elm->m_bgw_base_ptr->ShdwDraw(pshdw);
         }
-        elm++;
     }
 }
 
@@ -843,7 +981,7 @@ void dBgS::Dt() {
 }
 
 void dBgS::ClrMoveFlag() {
-    for (int i = 0; i < DUSK_BG_SCAN_END; i++) {
+    for (int i = DUSK_BG_FIRST_SLOT; i < 0x100; i = DUSK_BG_NEXT_SLOT(i)) {
         if (m_chk_element[i].ChkUsed()) {
             dBgW_Base* bgw_base = m_chk_element[i].m_bgw_base_ptr;
             bgw_base->OffMoveFlag();
@@ -852,13 +990,12 @@ void dBgS::ClrMoveFlag() {
 }
 
 void dBgS::Move() {
-    cBgS_ChkElm* elm = m_chk_element;
-    for (int i = 0; i < DUSK_BG_SCAN_END; i++) {
+    for (int i = DUSK_BG_FIRST_SLOT; i < 0x100; i = DUSK_BG_NEXT_SLOT(i)) {
+        cBgS_ChkElm* elm = &m_chk_element[i];
         if (elm->ChkUsed()) {
             fopAc_ac_c* bgw_actor = elm->m_actor_ptr;
             elm->m_bgw_base_ptr->CalcDiffShapeAngleY(bgw_actor->shape_angle.y);
         }
-        elm++;
     }
 
     #if DEBUG
@@ -1130,12 +1267,12 @@ void dBgS::CaptPoly(dBgS_CaptPoly& capt) {
         }
         #endif
 
-        cBgS_ChkElm* elm = m_chk_element;
-        for (int i = 0; i < DUSK_BG_SCAN_END; i++) {
+        DUSK_BG_CENSUS(5);
+        for (int i = DUSK_BG_FROM(0, Box, capt.GetBndP()); i < 0x100; i = DUSK_BG_FROM(i + 1, Box, capt.GetBndP())) {
+            cBgS_ChkElm* elm = &m_chk_element[i];
             if (elm->ChkUsed() && DUSK_BG_MAY(Box, i, capt.GetBndP())) {
                 elm->m_bgw_base_ptr->CaptPoly(capt);
             }
-            elm++;
         }
 
         #if DEBUG
@@ -1516,14 +1653,15 @@ void dBgS::WallCorrect(dBgS_Acch* pacch) {
     for (int i = 0; i < 3; i++) {
 #if defined(DUSK_TARGET_3DS)
         const auto& range = l_wallRange[i];
-        cBgS_ChkElm* elm = m_chk_element + range.begin;
+        const auto reach = [&] { return duskBgReachWall(pacch); };
         dNativeLogic::census.bgWalks[2]++;
-        dNativeLogic::census.bgScanned[2] += range.end - range.begin;
-        for (unsigned j = range.begin; j < range.end; ++j) {
+        dNativeLogic::census.bgScanned[2] += l_ChkSlots.place[range.end] - l_ChkSlots.place[range.begin];
+        for (unsigned j = duskBgNext(range.begin, range.end, reach); j < range.end;
+             j = duskBgNext(j + 1, range.end, reach)) {
 #else
-        cBgS_ChkElm* elm = m_chk_element;
-        for (int j = 0; j < DUSK_BG_SCAN_END; ++j) {
+        for (int j = 0; j < 0x100; ++j) {
 #endif
+            cBgS_ChkElm* elm = &m_chk_element[j];
             if (elm->ChkUsed() && elm->m_bgw_base_ptr->ChkPriority(i) &&
                 !DUSK_BG_NOT_READY(j, elm->m_bgw_base_ptr)) {
                 dBgW_Base* pbgw = elm->m_bgw_base_ptr;
@@ -1537,9 +1675,11 @@ void dBgS::WallCorrect(dBgS_Acch* pacch) {
                     }
                 }
             }
-            elm++;
         }
     }
+#if defined(DUSK_TARGET_3DS)
+    duskBgLeaveScanMark(*this, pacch);
+#endif
 
     #if DEBUG
     if (m_hio.ChkAcchWallTimer()) {
@@ -1570,14 +1710,15 @@ void dBgS::WallCorrectSort(dBgS_Acch* pacch) {
     for (int i = 0; i < 3; i++) {
 #if defined(DUSK_TARGET_3DS)
         const auto& range = l_wallRange[i];
-        cBgS_ChkElm* elm = m_chk_element + range.begin;
+        const auto reach = [&] { return duskBgReachWall(pacch); };
         dNativeLogic::census.bgWalks[2]++;
-        dNativeLogic::census.bgScanned[2] += range.end - range.begin;
-        for (unsigned j = range.begin; j < range.end; ++j) {
+        dNativeLogic::census.bgScanned[2] += l_ChkSlots.place[range.end] - l_ChkSlots.place[range.begin];
+        for (unsigned j = duskBgNext(range.begin, range.end, reach); j < range.end;
+             j = duskBgNext(j + 1, range.end, reach)) {
 #else
-        cBgS_ChkElm* elm = m_chk_element;
-        for (int j = 0; j < DUSK_BG_SCAN_END; ++j) {
+        for (int j = 0; j < 0x100; ++j) {
 #endif
+            cBgS_ChkElm* elm = &m_chk_element[j];
             if (elm->ChkUsed() && elm->m_bgw_base_ptr->ChkPriority(i) &&
                 !DUSK_BG_NOT_READY(j, elm->m_bgw_base_ptr)) {
                 dBgW_Base* pbgw = elm->m_bgw_base_ptr;
@@ -1591,9 +1732,11 @@ void dBgS::WallCorrectSort(dBgS_Acch* pacch) {
                     }
                 }
             }
-            elm++;
         }
     }
+#if defined(DUSK_TARGET_3DS)
+    duskBgLeaveScanMark(*this, pacch);
+#endif
 
     #if DEBUG
     if (m_hio.ChkAcchWallTimer()) {
@@ -1620,9 +1763,9 @@ f32 dBgS::RoofChk(dBgS_RoofChk* proof) {
 
     proof->Init();
 
-    cBgS_ChkElm* elm = m_chk_element;
     DUSK_BG_CENSUS(3);
-    for (int i = 0; i < DUSK_BG_SCAN_END; i++) {
+    for (int i = DUSK_BG_FROM(0, Roof, proof); i < 0x100; i = DUSK_BG_FROM(i + 1, Roof, proof)) {
+        cBgS_ChkElm* elm = &m_chk_element[i];
         if (elm->ChkUsed() && !DUSK_BG_NOT_READY(i, elm->m_bgw_base_ptr)) {
             if (!proof->ChkSameActorPid(elm->m_actor_id)) {
                 dBgW_Base* pbgw = elm->m_bgw_base_ptr;
@@ -1632,7 +1775,6 @@ f32 dBgS::RoofChk(dBgS_RoofChk* proof) {
                 }
             }
         }
-        elm++;
     }
 
     #if DEBUG
@@ -1663,9 +1805,9 @@ bool dBgS::SplGrpChk(dBgS_SplGrpChk* pspl) {
     bool ret = false;
     pspl->Init();
 
-    cBgS_ChkElm* elm = m_chk_element;
     DUSK_BG_CENSUS(4);
-    for (int i = 0; i < DUSK_BG_SCAN_END; i++) {
+    for (int i = DUSK_BG_FROM(0, Spl, pspl); i < 0x100; i = DUSK_BG_FROM(i + 1, Spl, pspl)) {
+        cBgS_ChkElm* elm = &m_chk_element[i];
         if (elm->ChkUsed() && !DUSK_BG_NOT_READY(i, elm->m_bgw_base_ptr)) {
             if (!pspl->ChkSameActorPid(elm->m_actor_id)) {
                 dBgW_Base* pbgw = elm->m_bgw_base_ptr;
@@ -1679,7 +1821,6 @@ bool dBgS::SplGrpChk(dBgS_SplGrpChk* pspl) {
                 }
             }
         }
-        elm++;
     }
 
     #if DEBUG
@@ -1714,8 +1855,9 @@ bool dBgS::SphChk(dBgS_SphChk* psphchk, void* param_1) {
     bool ret = false;
     psphchk->Init();
 
-    cBgS_ChkElm* elm = m_chk_element;
-    for (int i = 0; i < DUSK_BG_SCAN_END; i++) {
+    DUSK_BG_CENSUS(5);
+    for (int i = DUSK_BG_FROM(0, Sph, psphchk); i < 0x100; i = DUSK_BG_FROM(i + 1, Sph, psphchk)) {
+        cBgS_ChkElm* elm = &m_chk_element[i];
         if (elm->ChkUsed() && !DUSK_BG_NOT_READY(i, elm->m_bgw_base_ptr)) {
             if (!psphchk->ChkSameActorPid(elm->m_actor_id)) {
                 dBgW_Base* pbgw = elm->m_bgw_base_ptr;
@@ -1726,7 +1868,6 @@ bool dBgS::SphChk(dBgS_SphChk* psphchk, void* param_1) {
                 }
             }
         }
-        elm++;
     }
 
     #if DEBUG

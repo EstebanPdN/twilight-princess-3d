@@ -941,7 +941,7 @@ void configure(Mode mode,bool verify,bool direct){game.mode=mode;game.verify=ver
 void configureFromSd(){
     if(game.configured)return;
     char text[8]{};
-    if(auto* file=std::fopen("sdmc:/3ds/DuskLight/native-packets.txt","rb")){(void)std::fread(text,1,sizeof(text)-1,file);std::fclose(file);}
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/native-packets.txt","rb")){(void)std::fread(text,1,sizeof(text)-1,file);std::fclose(file);}
     Mode chosen=defaultMode;bool verify=false,direct=defaultDirect;
     for(const char c:text){
         if(c=='0')chosen=Mode::off;

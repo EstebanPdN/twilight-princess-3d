@@ -14,6 +14,9 @@ thread_local u32 callbackCount=0;
 u32 previousCount;
 bool previousReady=false;
 bool framePaced=false;
+bool presentationPaced=false;
+unsigned retraceInterval=2;
+u32 paintRetrace=0;
 std::uint64_t framePaceTicks=0;
 struct DispatchGuard {
     DispatchGuard(){
@@ -52,7 +55,14 @@ void dusk::native::waitVideoRetrace(){DispatchGuard guard;waitNext();}
 std::uint32_t dusk::native::waitForFrameRetraces(OSMessageQueue* queue,unsigned interval,FrameRetraceDeadline& deadline){
     if(!queue||interval>65535)OSPanic(__FILE__,__LINE__,"Invalid native display retrace deadline");
     DispatchGuard guard;
-    framePaced=true;
+    framePaced=true;retraceInterval=interval?interval:1;
+    if(presentationPaced){
+        deadline.initialized=false;
+        OSMessage message;
+        while(OSReceiveMessage(queue,&message,OS_MESSAGE_NOBLOCK)){}
+        if(dispatchObserved())(void)OSReceiveMessage(queue,&message,OS_MESSAGE_NOBLOCK);
+        return paintRetrace=previousCount;
+    }
     struct PaceTimer {
         std::uint64_t start=dusk::native::platformPaceTick();
         ~PaceTimer(){framePaceTicks+=dusk::native::platformPaceTick()-start;}
@@ -71,11 +81,14 @@ std::uint32_t dusk::native::waitForFrameRetraces(OSMessageQueue* queue,unsigned 
         const auto count=static_cast<u32>(reinterpret_cast<std::uintptr_t>(message));
         // Modular counter comparison remains valid across the u32 IRQ wrap.
         if(std::bit_cast<s32>(count-deadline.next)>=0){
-            deadline.next=count+(interval?interval:1);return count;
+            deadline.next=count+retraceInterval;return paintRetrace=count;
         }
     }
 }
 bool dusk::native::consumeFramePaced(){const bool value=framePaced;framePaced=false;return value;}
+unsigned dusk::native::frameRetraceInterval(){return retraceInterval;}
+std::uint32_t dusk::native::framePaintRetrace(){return paintRetrace;}
+void dusk::native::setFramePresentationPaced(bool paced){presentationPaced=paced;}
 std::uint64_t dusk::native::takeFramePaceTicks(){const auto value=framePaceTicks;framePaceTicks=0;return value;}
 void dusk::native::sleepGameTicks(std::int64_t ticks){
     if(ticks<0)OSPanic(__FILE__,__LINE__,"Negative native display sleep");

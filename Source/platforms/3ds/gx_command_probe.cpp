@@ -80,6 +80,7 @@ bool initializeCommandProbe() {
     const bool detached=setCommandStream(nullptr);
     if (!configured || !detached) { destroyCommandProbe(); return false; }
     processor.setSink(drawGxCommand,&context);
+    setNativeDrawContext(context);
     std::size_t cursor=0;
     list[cursor++]=GX_QUADS; list[cursor++]=0; list[cursor++]=4;
     auto scalar=[&](float f) {

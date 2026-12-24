@@ -8,6 +8,12 @@
 // weak data from it (unlike here).
 
 #include "d/d_particle.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/JParticle/JPANative.h"
+#include "JSystem/J3DGraphAnimator/J3DModel.h"
+#include "d/d_kankyo_data.h"
+#include <cmath>
+#endif
 #include "d/d_jnt_col.h"
 #include "JSystem/JKernel/JKRExpHeap.h"
 #include "JSystem/JKernel/JKRSolidHeap.h"
@@ -24,7 +30,9 @@
 #include "f_op/f_op_actor_mng.h"
 #include "d/actor/d_a_player.h"
 #include "SSystem/SComponent/c_math.h"
+#include "helpers/native_gx_free.h"
 #if defined(DUSK_TARGET_3DS)
+#include "d/d_native_logic.h"
 #include "helpers/native_effects.h"
 #include "../../platforms/3ds/runtime/texture_resources.hpp"
 void JPANativeParticleLogReset(); // JPAResource.cpp
@@ -46,7 +54,9 @@ extern "C" {
     DUSK_GAME_EXTERN dPa_particleTracePcallBack_c JPTracePCB4;
 }
 
+// Native: the particle draws state everything themselves; nothing to put back.
 void dPa_cleanupGX() {
+#if !defined(DUSK_PICA_GAME_DRAW)
     GXSetTevColorOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
     GXSetTevAlphaOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
     GXEnableTexOffsets(GX_TEXCOORD0, GX_ENABLE, GX_ENABLE);
@@ -67,6 +77,7 @@ void dPa_cleanupGX() {
     GXSetChanCtrl(GX_COLOR1A1, GX_FALSE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHT_NULL, GX_DF_NONE,
                   GX_AF_NONE);
     GXSetNumChans(0);
+#endif
 }
 
 dPa_followEcallBack::dPa_followEcallBack(u8 param_0, u8 param_1) {
@@ -146,11 +157,18 @@ u8 dPa_modelEcallBack::mNum;
 static u8 struct_80450E9C;
 static u8 struct_80450E9D;
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// Native: a leaf is held once, with all that its two drawings take (jpanative::holdLeaf).
+static const u8 dPa_leafDraws = 1;
+#else
+static const u8 dPa_leafDraws = 2;
+#endif
+
 void dPa_light8EcallBack::setup(JPABaseEmitter* i_emitter, cXyz const* param_1, csXyz const* param_2, s8 param_3) {
     UNUSED(param_1);
     UNUSED(param_2);
     UNUSED(param_3);
-    i_emitter->setDrawTimes(2);
+    i_emitter->setDrawTimes(dPa_leafDraws);
     i_emitter->setParticleCallBackPtr(dPa_control_c::getLight8PcallBack());
 }
 
@@ -158,7 +176,7 @@ void dPa_gen_b_light8EcallBack::setup(JPABaseEmitter* i_emitter, cXyz const* par
     UNUSED(param_1);
     UNUSED(param_2);
     UNUSED(param_3);
-    i_emitter->setDrawTimes(2);
+    i_emitter->setDrawTimes(dPa_leafDraws);
     i_emitter->setParticleCallBackPtr(dPa_control_c::getGen_b_Light8PcallBack());
     i_emitter->setUserWork(param_3);
 }
@@ -167,7 +185,7 @@ void dPa_gen_d_light8EcallBack::setup(JPABaseEmitter* i_emitter, cXyz const* par
     UNUSED(param_1);
     UNUSED(param_2);
     UNUSED(param_3);
-    i_emitter->setDrawTimes(2);
+    i_emitter->setDrawTimes(dPa_leafDraws);
     i_emitter->setParticleCallBackPtr(dPa_control_c::getGen_d_Light8PcallBack());
     i_emitter->setUserWork(param_3);
 }
@@ -223,6 +241,7 @@ static void dPa_group_id_change(u32* param_0, u8* param_1) {
     }
 }
 
+#if !defined(DUSK_PICA_GAME_DRAW)
 static void initiateLighting8(GXColor& param_0, s16 param_1) {
     GXSetChanCtrl(GX_COLOR0, true, GX_SRC_REG, GX_SRC_VTX, 0xfe, GX_DF_CLAMP, GX_AF_SPOT);
     GXSetChanCtrl(GX_ALPHA0, false, GX_SRC_REG, GX_SRC_VTX, 0xfe, GX_DF_CLAMP, GX_AF_SPOT);
@@ -345,8 +364,109 @@ static void drawSecond_b_light8(JPABaseEmitter* i_emitter) {
     GXSetTevAlphaIn(GX_TEVSTAGE1, GX_CA_ZERO, GX_CA_TEXA, GX_CA_A0, GX_CA_ZERO);
     GXSetTevAlphaOp(GX_TEVSTAGE1, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, true, GX_TEVPREV);
 }
+#endif
+
+#if defined(DUSK_PICA_GAME_DRAW)
+namespace {
+// initiateLighting8's ambient colour (the packed register-0 colour of the
+// emitter, the wolf-sense brightening, 0x3e standing for the room ambient).
+GXColor dPa_nativeLight8Ambient(const GXColor& param_0, s16 param_1) {
+    GXColor color0 = {0, 0, 0, 255};
+    color0.r = (param_1 & 0x1F) << 1;
+    color0.g = ((param_1 >> 5) & 0x1F) << 1;
+    color0.b = ((param_1 >> 10) & 0x1F) << 1;
+    if (daPy_py_c::checkNowWolfPowerUp()) {
+        f32 fVar1 = (g_env_light.bg_amb_col[0].r / 255.0f);
+        color0.r = (((param_1 & 0x1F) << 1) + 0x10) * (4.0f * (fVar1));
+        fVar1 = (g_env_light.bg_amb_col[0].g / 255.0f);
+        color0.g = ((((param_1 >> 5) & 0x1F) << 1) + 0x10) * (4.0f * (fVar1));
+        fVar1 = (g_env_light.bg_amb_col[0].b / 255.0f);
+        color0.b = ((((param_1 >> 10) & 0x1F) << 1) + 0x10) * (4.0f * (fVar1));
+    }
+    if (color0.r == 0x3e) {
+        color0.r = param_0.r & 0xFF;
+    }
+    if (color0.g == 0x3e) {
+        color0.g = param_0.g & 0xFF;
+    }
+    if (color0.b == 0x3e) {
+        color0.b = param_0.b & 0xFF;
+    }
+    return color0;
+}
+
+inline u8 dPa_unit(f32 v) {
+    return u8(v <= 0.0f ? 0 : v >= 1.0f ? 255 : int(v * 255.0f + 0.5f));
+}
+
+// What lights the leaves of the emitter being drawn, as GX's channel 0 does: the lights 1 to 7
+// (GX_DF_CLAMP, GX_AF_SPOT) over an ambient colour, on a white material.
+struct dPa_leafLight_c {
+    void set(const GXColor& i_ambient) {
+        mAmbient[0] = i_ambient.r / 255.0f;
+        mAmbient[1] = i_ambient.g / 255.0f;
+        mAmbient[2] = i_ambient.b / 255.0f;
+        mCount = dKy_nativeGlobalLights(mLights, 8, 0xfe);
+    }
+
+    // The normal is taken as it is, short or long, as GX takes it.
+    GXColor at(const Vec& i_place, const Vec& i_normal) const {
+        f32 r = mAmbient[0], g = mAmbient[1], b = mAmbient[2];
+        for (int i = 0; i < mCount; i++) {
+            const dKy_nativeLight& l = mLights[i];
+            const f32 x = l.position[0] - i_place.x, y = l.position[1] - i_place.y, z = l.position[2] - i_place.z;
+            const f32 facing = i_normal.x * x + i_normal.y * y + i_normal.z * z;
+            if (facing <= 0.0f) {
+                continue;
+            }
+            const f32 square = x * x + y * y + z * z, distance = std::sqrt(square), inverse = 1.0f / distance;
+            const f32 along = (x * l.direction[0] + y * l.direction[1] + z * l.direction[2]) * inverse;
+            const f32 cosine = along < 0.0f ? 0.0f : along;
+            const f32 angle = l.angle[0] + l.angle[1] * cosine + l.angle[2] * cosine * cosine;
+            const f32 falloff = l.distance[0] + l.distance[1] * distance + l.distance[2] * square;
+            if (angle <= 0.0f || falloff == 0.0f) {
+                continue;
+            }
+            const f32 light = facing * inverse * angle / falloff;
+            r += light * l.color[0];
+            g += light * l.color[1];
+            b += light * l.color[2];
+        }
+        return {dPa_unit(r), dPa_unit(g), dPa_unit(b), 255};
+    }
+
+    dKy_nativeLight mLights[8];
+    int mCount;
+    f32 mAmbient[3];
+};
+dPa_leafLight_c dPa_leafLight;
+
+// drawSecond_b_light8's: the actors' ambient colour, or the room's.
+void dPa_setLeafLight_b(JPABaseEmitter* i_emitter) {
+    const dScnKy_env_light_c* envLight = dKy_getEnvlight();
+    dKy_setLight_nowroom(dComIfGp_roomControl_getStayNo());
+    const auto& ambient = i_emitter->getUserWork() == 0 ? envLight->actor_amb_col : envLight->bg_amb_col[0];
+    GXColor color;
+    color.r = ambient.r;
+    color.g = ambient.g;
+    color.b = ambient.b;
+    dPa_leafLight.set(color);
+}
+}  // namespace
+#endif
 
 static void static_light8EcallBack(JPABaseEmitter* i_emitter) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native: its leaves are held by the particle callback; here is their light (drawSecond_light8's).
+    const dScnKy_env_light_c* envLight = dKy_getEnvlight();
+    dKy_setLight_nowroom_grass(dComIfGp_roomControl_getStayNo(), 0.0f);
+    GXColor own, room;
+    i_emitter->getGlobalPrmColor(&own);
+    room.r = envLight->bg_amb_col[0].r;
+    room.g = envLight->bg_amb_col[0].g;
+    room.b = envLight->bg_amb_col[0].b;
+    dPa_leafLight.set(dPa_nativeLight8Ambient(room, s16((own.r << 8) + own.g)));
+#else
     GXFlush();
     GXLoadPosMtxImm(j3dSys.getViewMtx(), 0);
     GXLoadNrmMtxImm(j3dSys.getViewMtx(), 0);
@@ -369,9 +489,13 @@ static void static_light8EcallBack(JPABaseEmitter* i_emitter) {
         drawSecond_light8(i_emitter);
         break;
     }
+#endif
 }
 
 static void static_gen_b_light8EcallBack(JPABaseEmitter* i_emitter) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    dPa_setLeafLight_b(i_emitter);
+#else
     GXFlush();
     Mtx identity;
     MTXIdentity(identity);
@@ -396,9 +520,13 @@ static void static_gen_b_light8EcallBack(JPABaseEmitter* i_emitter) {
         drawSecond_b_light8(i_emitter);
         break;
     }
+#endif
 }
 
 static void static_gen_d_light8EcallBack(JPABaseEmitter* i_emitter) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    dPa_setLeafLight_b(i_emitter);
+#else
     GXFlush();
     GXLoadPosMtxImm(j3dSys.getViewMtx(), 0);
     GXLoadNrmMtxImm(j3dSys.getViewMtx(), 0);
@@ -421,6 +549,7 @@ static void static_gen_d_light8EcallBack(JPABaseEmitter* i_emitter) {
         drawSecond_b_light8(i_emitter);
         break;
     }
+#endif
 }
 
 void dPa_light8EcallBack::draw(JPABaseEmitter* i_emitter) {
@@ -591,6 +720,37 @@ void dPa_modelEcallBack::model_c::cleanup() {
 }
 
 void dPa_modelEcallBack::model_c::draw(f32 (*param_0)[4]) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The GX draw below as native loose shapes (J3DModel.h, as dMdl_c): each
+    // material's own combiners and textures, the tevstr ambient over a white
+    // material colour, the scene lights dKy_setLight_again loads and the
+    // tevstr fog, the model-view matrix of this particle. What the batch
+    // holds is already drawn (JPADrawParticleCallBack flushes it).
+    J3DJoint* joint = mModelData->getJointNodePointer(0);
+    dKy_nativeLight lights[8];
+    J3DNativeLooseShape& loose = J3DNativeLoose();
+    loose.data = mModelData;
+    for (J3DMaterial* material = joint->getMesh(); material != NULL; material = material->getNext()) {
+        if (material->getMaterialAnm() != NULL) {
+            material->getMaterialAnm()->calc(material);
+        }
+        material->calc(param_0);
+        loose.material = material;
+        loose.pattern = material->getTexNo(0) + 1;
+        dKy_setLight_again();
+        const GXColor ambient = dKy_Global_amb_color(&field_0x8);
+        loose.ambient[0] = ambient.r / 255.0f;
+        loose.ambient[1] = ambient.g / 255.0f;
+        loose.ambient[2] = ambient.b / 255.0f;
+        loose.lights = lights;
+        loose.lightCount = dKy_nativeGlobalLights(lights, 8, 0xff);
+        dKy_nativeTevstrFog(&field_0x8, loose.fog);
+        MTXConcat(j3dSys.getViewMtx(), param_0, loose.viewModel);
+        J3DNativeLooseDraw(material->getShape()->getIndex());
+    }
+    loose.pattern = 0;
+    J3DNativeLooseFinish();
+#else
     J3DJoint* joint = mModelData->getJointNodePointer(0);
     for (J3DMaterial* material = joint->getMesh(); material != NULL; material = material->getNext())
     {
@@ -611,6 +771,7 @@ void dPa_modelEcallBack::model_c::draw(f32 (*param_0)[4]) {
         GXLoadNrmMtxImm(auStack_48, 0);
         material->getShape()->simpleDrawCache();
     }
+#endif
 }
 
 void dPa_modelEcallBack::draw(JPABaseEmitter* i_emitter) {
@@ -921,6 +1082,9 @@ void dPa_windPcallBack::execute(JPABaseEmitter* i_emitter, JPABaseParticle* para
 
 void dPa_control_c::level_c::emitter_c::onActive() {
     mStatus |= (u8)1;
+#if defined(DUSK_TARGET_3DS)
+    mNativeDrawSet = dNativeLogic::g_execProcess == NULL;
+#endif
 
     if (dComIfGp_event_runCheck()) {
         onEventMove();
@@ -986,6 +1150,15 @@ void dPa_control_c::level_c::execute(dPa_control_c::level_c::emitter_c* i_emitte
             i_emitter->getEmitter()->stopCalcEmitter();
         }
     } else {
+#if defined(DUSK_TARGET_3DS)
+        // Some actors keep a flame alive by setting it in their draw, which
+        // comes after this pass. That mark lasts until the next tick that
+        // draws: if a tick between used it up, the pass before that draw would
+        // put the flame out, only for the draw to light a new one.
+        if (i_emitter->mNativeDrawSet && !dNativeLogic::g_tickDraws) {
+            return;
+        }
+#endif
         i_emitter->offActive();
     }
 }
@@ -1439,8 +1612,43 @@ void dPa_control_c::draw(JPADrawInfo* param_0, u8 param_1) {
             }
             return;
         }
+        if (mEmitterMng->mNativeOwed != 0) {
+            mEmitterMng->nativeOwedSteps(param_1);
+        }
     }
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Every group draws natively (JPANative.h): world groups (0-13) in the
+    // camera's view space, with the environment fog for groups 6-11; the 2D
+    // and menu groups through the J2D port the game set (J2DOrthoGraph).
+    // Nothing goes to GX: there is no GX state to set or put back.
+    if (mEmitterMng != NULL) {
+        const bool fog = param_1 >= 6 && param_1 <= 11;
+        jpanative::setWorldPass(param_1 <= 13);
+        // The scene lights as the original loads them for the group (the
+        // lit particle callbacks read them, dKy_nativeGlobalLights).
+        dKy_setLight_again();
+        if (fog) {
+            // GxFogSet_Sub and GxXFog_set: linear fog over the eye depth,
+            // the range adjustment table of the current environment.
+            dKyd_xfog_table_set(g_env_light.mFogAdjTableType);
+            jpanative::Fog native{};
+            native.enabled = true;
+            native.start = g_env_light.mFogNear;
+            native.end = g_env_light.mFogFar;
+            const auto clamp = [](s16 v) { return u8(v < 0 ? 0 : v > 255 ? 255 : v); };
+            native.color = {clamp(g_env_light.fog_col.r), clamp(g_env_light.fog_col.g), clamp(g_env_light.fog_col.b), 255};
+            native.radial = g_env_light.mFogAdjEnable != 0;
+            native.center = g_env_light.mFogAdjCenter;
+            for (int i = 0; i < 10; i++) {
+                native.radius[i] = g_env_light.mXFogTbl.r[i];
+            }
+            jpanative::setGroupFog(native);
+        }
+        mEmitterMng->draw(param_0, param_1);
+        jpanative::setWorldPass(false);
+    }
+#else
     if (mEmitterMng != NULL) {
         j3dSys.reinitGX();
         dKy_setLight_again();
@@ -1454,6 +1662,7 @@ void dPa_control_c::draw(JPADrawInfo* param_0, u8 param_1) {
         GXSetNumIndStages(0);
         GXSetClipMode(GX_CLIP_ENABLE);
     }
+#endif
 }
 
 void dPa_control_c::setHitMark(u16 param_1, fopAc_ac_c* param_2, cXyz const* param_3,
@@ -2038,7 +2247,102 @@ void dPa_gen_d_light8PcallBack::execute(JPABaseEmitter* i_emitter, JPABasePartic
     /* empty function */
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+namespace {
+// The two axes a leaf lies on, in view space: across, and away from where it was born.
+void dPa_leafAxes(const JPABaseParticle* i_particle, Vec* o_side, Vec* o_up) {
+    JGeometry::TVec3<f32> side, up, front;
+    i_particle->getBaseAxis(&side);
+    i_particle->getLocalPosition(&up);
+    if (up.isZero()) {
+        up.set(0.0f, 1.0f, 0.0f);
+    } else {
+        up.normalize();
+    }
+    front.cross(side, up);
+    if (front.isZero()) {
+        front.set(0.0f, 0.0f, 1.0f);
+    } else {
+        front.normalize();
+    }
+    side.cross(up, front);
+    side.normalize();
+    // It turns about (1, 1, 1) of its own axes (MTXRotAxisRad).
+    const f32 angle = (f32(-M_PI) / 32768.0f) * i_particle->getRotateAngle();
+    const f32 sine = std::sin(angle) * 0.57735027f, rest = (1.0f - std::cos(angle)) / 3.0f;
+    const f32 own = 1.0f - 2.0f * rest, next = rest + sine, last = rest - sine;
+    const Vec turnedSide = {side.x * own + up.x * next + front.x * last, side.y * own + up.y * next + front.y * last,
+                            side.z * own + up.z * next + front.z * last};
+    const Vec turnedUp = {side.x * last + up.x * own + front.x * next, side.y * last + up.y * own + front.y * next,
+                          side.z * last + up.z * own + front.z * next};
+    MTXMultVecSR(j3dSys.getViewMtx(), &turnedSide, o_side);
+    MTXMultVecSR(j3dSys.getViewMtx(), &turnedUp, o_up);
+}
+
+// Its middle and corners (jpanative::holdLeaf's order), from the middle and half its sides.
+void dPa_leafCorners(jpanative::Point (&o_leaf)[5], const Vec& i_middle, const Vec& i_side, const Vec& i_up) {
+    static const f32 signs[5][2] = {{0.0f, 0.0f}, {1.0f, 1.0f}, {1.0f, -1.0f}, {-1.0f, -1.0f}, {-1.0f, 1.0f}};
+    for (int i = 0; i < 5; i++) {
+        const f32 u = signs[i][0], v = signs[i][1];
+        o_leaf[i].position = {i_middle.x + u * i_side.x + v * i_up.x, i_middle.y + u * i_side.y + v * i_up.y,
+                              i_middle.z + u * i_side.z + v * i_up.z};
+    }
+}
+
+// A leaf of the callbacks b and d: 25 units wide and high, its normals from the middle (none there) to
+// the corners, through the matrix of its size.
+void dPa_holdColored(JPABaseEmitter* i_emitter, const JPABaseParticle* i_particle, Vec i_side, Vec i_up) {
+    JGeometry::TVec3<f32> scale, middle;
+    i_emitter->getGlobalParticleScale(&scale);
+    const f32 width = 12.5f * scale.x * i_particle->getWidth(i_emitter);
+    const f32 height = 12.5f * scale.y * i_particle->getHeight(i_emitter);
+    i_side = {i_side.x * width, i_side.y * width, i_side.z * width};
+    i_up = {i_up.x * height, i_up.y * height, i_up.z * height};
+    i_particle->getGlobalPosition(&middle);
+    MTXMultVec(j3dSys.getViewMtx(), &middle, &middle);
+    jpanative::Point leaf[5];
+    dPa_leafCorners(leaf, middle, i_side, i_up);
+    const f32 unit = 1.0f / (12.5f * 1.4142135f);
+    for (jpanative::Point& p : leaf) {
+        p.color = dPa_leafLight.at(p.position, {(p.position.x - middle.x) * unit, (p.position.y - middle.y) * unit,
+                                                (p.position.z - middle.z) * unit});
+    }
+    jpanative::holdLeaf(leaf, jpanative::Leaf::colored);
+}
+}  // namespace
+#endif
+
 void dPa_light8PcallBack::draw(JPABaseEmitter* param_1, JPABaseParticle* param_2) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (dusk::game_clock::is_sim_frame()) {
+        // The original comes here for each of a leaf's two drawings, and the wind moves it each time.
+        dPa_setWindPower(param_2);
+        dPa_setWindPower(param_2);
+    }
+    Vec side, up;
+    dPa_leafAxes(param_2, &side, &up);
+    JGeometry::TVec3<f32> scale, middle;
+    param_1->getGlobalParticleScale(&scale);
+    const f32 width = 10.0f * scale.x * param_2->getParticleScaleX() * param_2->getWidth(param_1);
+    const f32 height = 10.0f * scale.y * param_2->getParticleScaleY() * param_2->getHeight(param_1);
+    side = {side.x * width, side.y * width, side.z * width};
+    up = {up.x * height, up.y * height, up.z * height};
+    // It stands on its place.
+    param_2->getGlobalPosition(&middle);
+    MTXMultVec(j3dSys.getViewMtx(), &middle, &middle);
+    middle.x += up.x;
+    middle.y += up.y;
+    middle.z += up.z;
+    jpanative::Point leaf[5];
+    dPa_leafCorners(leaf, middle, side, up);
+    // Lit as the ground is: the normal is the world's up.
+    const MtxP view = j3dSys.getViewMtx();
+    const Vec normal = {view[0][1], view[1][1], view[2][1]};
+    for (jpanative::Point& p : leaf) {
+        p.color = dPa_leafLight.at(p.position, normal);
+    }
+    jpanative::holdLeaf(leaf, jpanative::Leaf::grass);
+#else
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
@@ -2110,7 +2414,7 @@ void dPa_light8PcallBack::draw(JPABaseEmitter* param_1, JPABaseParticle* param_2
     MTXScale(auStack_f0, local_130.x, local_130.y, local_130.z);
     MTXConcat(local_60, auStack_f0, local_60);
     MTXConcat(j3dSys.getViewMtx(), local_60, auStack_c0);
-    GXLoadPosMtxImm(auStack_c0, 0);
+    DUSK_GX_ONLY(GXLoadPosMtxImm(auStack_c0, 0));
     JGeometry::TVec3<f32> local_184;
     JGeometry::TVec3<f32> local_190;
     JGeometry::TVec3<f32> local_19c;
@@ -2165,10 +2469,16 @@ void dPa_light8PcallBack::draw(JPABaseEmitter* param_1, JPABaseParticle* param_2
     GXColor4u8(0xff, 0xff, 0xff, globalAlpha);
     GXTexCoord2f32(1.0f, 0.0f);
     GXEnd();
+#endif
     param_2->setInvisibleParticleFlag();
 }
 
 void dPa_gen_b_light8PcallBack::draw(JPABaseEmitter* param_1, JPABaseParticle* param_2) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // It faces the camera.
+    const f32 sine = JMASSin(param_2->getRotateAngle()), cosine = JMASCos(param_2->getRotateAngle());
+    dPa_holdColored(param_1, param_2, {cosine, sine, 0.0f}, {-sine, cosine, 0.0f});
+#else
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
@@ -2200,8 +2510,8 @@ void dPa_gen_b_light8PcallBack::draw(JPABaseEmitter* param_1, JPABaseParticle* p
     local_80[2][2] = 1.0f;
     local_80[2][3] = local_8c.z;
     local_80[0][2] = local_80[1][2] = local_80[2][0] = local_80[2][1] = 0.0f;
-    GXLoadPosMtxImm(local_80, 0);
-    GXLoadNrmMtxImm(local_80, 0);
+    DUSK_GX_ONLY(GXLoadPosMtxImm(local_80, 0));
+    DUSK_GX_ONLY(GXLoadNrmMtxImm(local_80, 0));
     JGeometry::TVec3<f32> local_104;
     JGeometry::TVec3<f32> local_110;
     JGeometry::TVec3<f32> local_11c;
@@ -2256,10 +2566,16 @@ void dPa_gen_b_light8PcallBack::draw(JPABaseEmitter* param_1, JPABaseParticle* p
     GXColor4u8(0xff, 0xff, 0xff, uVar7);
     GXTexCoord2f32(1.0f, 0.0f);
     GXEnd();
+#endif
     param_2->setInvisibleParticleFlag();
 }
 
 void dPa_gen_d_light8PcallBack::draw(JPABaseEmitter* param_1, JPABaseParticle* param_2) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    Vec side, up;
+    dPa_leafAxes(param_2, &side, &up);
+    dPa_holdColored(param_1, param_2, side, up);
+#else
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
@@ -2321,8 +2637,8 @@ void dPa_gen_d_light8PcallBack::draw(JPABaseEmitter* param_1, JPABaseParticle* p
     MTXScale(auStack_f0, local_130.x, local_130.y, local_130.z);
     MTXConcat(local_60, auStack_f0, local_60);
     MTXConcat(j3dSys.getViewMtx(), local_60, auStack_c0);
-    GXLoadPosMtxImm(auStack_c0, 0);
-    GXLoadNrmMtxImm(auStack_c0, 0);
+    DUSK_GX_ONLY(GXLoadPosMtxImm(auStack_c0, 0));
+    DUSK_GX_ONLY(GXLoadNrmMtxImm(auStack_c0, 0));
     JGeometry::TVec3<f32> local_184;
     JGeometry::TVec3<f32> local_190;
     JGeometry::TVec3<f32> local_19c;
@@ -2377,6 +2693,7 @@ void dPa_gen_d_light8PcallBack::draw(JPABaseEmitter* param_1, JPABaseParticle* p
     GXColor4u8(0xff, 0xff, 0xff, uVar6);
     GXTexCoord2f32(1.0f, 0.0f);
     GXEnd();
+#endif
     param_2->setInvisibleParticleFlag();
 }
 

@@ -10,6 +10,7 @@
 #include "d/actor/d_a_obj_poFire.h"
 #if TARGET_PC
 #include "d/actor/d_a_alink.h"
+#include "dusk/game_clock.h"
 #endif
 #include "d/d_cc_d.h"
 #include "d/d_cc_uty.h"
@@ -206,7 +207,7 @@ static int daE_PO_Draw(e_po_class* i_this) {
 
     if (i_this->mActionID == ACT_DEAD && daPy_py_c::checkNowWolf()) {
         if (i_this->mType == 2) {
-            cLib_addCalc2(&i_this->field_0x7D0, 45.0f, 0.7f, 4.0f);
+            DUSK_EACH_TICK cLib_addCalc2(&i_this->field_0x7D0, 45.0f, 0.7f, 4.0f);
         }
 
         if (!((daPy_py_c*)dComIfGp_getPlayer(0))->checkWolfDownAttackPullOut() &&
@@ -1136,7 +1137,10 @@ static void e_po_dead(e_po_class* i_this) {
             camera_player->mCamera.Start();
             camera_player->mCamera.SetTrimSize(0);
             dComIfGp_event_reset();
-#if !TARGET_PC
+            // The desktop counts this soul in item_func_POU_SPIRIT, which the
+            // 3DS build leaves out (desktop item checks): the original counts
+            // it here (I-BUILD-3, check_original_only_sites.py).
+#if !TARGET_PC || defined(DUSK_TARGET_3DS)
             dComIfGs_addPohSpiritNum();
 #if !PLATFORM_SHIELD
             if (dComIfGs_getPohSpiritNum() == 0x14) {

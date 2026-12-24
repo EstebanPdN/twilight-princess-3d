@@ -7,8 +7,9 @@
 // the same vertex format become one draw as long as no GX state is written
 // between them; any state change draws what was collected first, so the
 // picture and the draw order are the original ones. Open it only around code
-// whose drawing all goes through GX calls.
-#if defined(DUSK_TARGET_3DS)
+// whose drawing all goes through GX calls. The native PICA build has no GX
+// calls to merge: an empty scope.
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
 extern "C" void GXNativeMergeImmediate(int enabled);
 struct NativeImmediateMerge {
     NativeImmediateMerge() { GXNativeMergeImmediate(1); }

@@ -323,7 +323,6 @@ static void e_sg_move(e_sg_class* i_this) {
     cLib_addCalc2(&i_this->mJointYRot, fVar6, 0.5f, 1000.0f);
     cLib_addCalc2(&actor->speedF, i_this->mTargetSpeed * l_HIO.mMovementSpeed, 1.0f, max_step);
 
-    BOOL bg_check = fopAcM_otherBgCheck(actor, player);
     if ((i_this->mRandomSeed & 0x7) == (fopAcM_GetID(actor) & 0x7)) {
         target = (fopAc_ac_c*)search_box(i_this);
 
@@ -334,10 +333,14 @@ static void e_sg_move(e_sg_class* i_this) {
             i_this->mRandomSeed = cM_rndF(65536.0f);
             i_this->mTimers[0] = cM_rndF(30.0f) + 30.0f;
 
-        } else if (i_this->mTimers[1] == 0 && bg_check == 0 &&
+        } else if (i_this->mTimers[1] == 0 &&
                    player->current.pos.y - 5.0f < i_this->mGroundY &&
                    player->current.pos.y > i_this->mGroundY - l_HIO.mPlayerHeightThreshold &&
-                   i_this->mTargetDist < i_this->mSearchBound)
+                   i_this->mTargetDist < i_this->mSearchBound &&
+                   // The original traces this line every tick, before the test that lets one
+                   // tick in eight use it. The trace changes nothing, so asking last gives the
+                   // same answer.
+                   !fopAcM_otherBgCheck(actor, player))
         {
             i_this->mAction = ACT_SEARCH;
             i_this->mMode = MODE_IDLE;
@@ -1243,6 +1246,40 @@ static int daE_SG_Create(fopAc_ac_c* i_this) {
 
     return step;
 }
+
+#if defined(DUSK_TARGET_3DS)
+// logic.txt farrest (include/d/d_native_logic.h; not exact, off by default),
+// asked by fopAc_farLogicRests while the fish was not drawn: may it skip its
+// execute? Only an idle wanderer that nothing can start on another action:
+// ACT_SEARCH needs the player within mSearchBound of home and in the water
+// (and the follow/target modes come from it), ACT_B_SEARCH a wooden box,
+// ACT_ESA_SEARCH a fishing hook in the water (search_esa); damage needs its
+// collider, which a resting fish does not set. The player is kept over 3000
+// units away in XZ so that neither its swim sound nor its place could be
+// told apart.
+bool daE_SG_FarRest(fopAc_ac_c* i_actor) {
+    e_sg_class* i_this = (e_sg_class*)i_actor;
+    if (i_this->mInactive || i_this->mInitTimer != 0 || i_this->mAction != ACT_MOVE ||
+        (i_this->mMode != MODE_IDLE && i_this->mMode != MODE_ACTIVE) || i_this->mInvincibilityTimer != 0 ||
+        i_this->mStickIdx != 0 || i_this->health <= 0 || dComIfGp_event_runCheck())
+    {
+        return false;
+    }
+    const fopAc_ac_c* player = dComIfGp_getPlayer(0);
+    if (player == NULL) {
+        return false;
+    }
+    const f32 dx = player->current.pos.x - i_actor->current.pos.x;
+    const f32 dz = player->current.pos.z - i_actor->current.pos.z;
+    if (dx * dx + dz * dz <= 3000.0f * 3000.0f) {
+        return false;
+    }
+    if (fopAcM_SearchByName(fpcNm_OBJ_KBOX_e) != NULL || search_esa(i_this) != NULL) {
+        return false;
+    }
+    return true;
+}
+#endif
 
 AUDIO_INSTANCES;
 

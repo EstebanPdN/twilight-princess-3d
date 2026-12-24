@@ -8,6 +8,9 @@
 #include "d/d_particle_name.h"
 #include "d/d_kankyo_tev_str.h"
 #include "JSystem/JKernel/JKRSolidHeap.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/JParticle/JPANative.h"
+#endif
 
 void dPa_cleanupGX();
 
@@ -152,7 +155,12 @@ public:
     virtual ~dPa_setColorEcallBack() {}
     virtual void draw(JPABaseEmitter* i_emitter) {
         UNUSED(i_emitter);
+#if defined(DUSK_PICA_GAME_DRAW)
+        // TEV register 1 of the native JPA context (JPARegistEnv's register).
+        jpanative::setEnv(mColor);
+#else
         GXSetTevColor(GX_TEVREG1, mColor);
+#endif
     }
     virtual void setup(JPABaseEmitter*, cXyz const*, csXyz const*, s8) {}
 
@@ -232,6 +240,9 @@ public:
 class dPa_light8PcallBack : public JPAParticleCallBack {
 public:
     virtual ~dPa_light8PcallBack() {}
+#if defined(DUSK_TARGET_3DS)
+    virtual bool holdsDraws() const { return true; }
+#endif
     virtual void execute(JPABaseEmitter*, JPABaseParticle*);
     virtual void draw(JPABaseEmitter*, JPABaseParticle*);
 };
@@ -239,6 +250,9 @@ public:
 class dPa_gen_b_light8PcallBack : public JPAParticleCallBack {
 public:
     virtual ~dPa_gen_b_light8PcallBack() {}
+#if defined(DUSK_TARGET_3DS)
+    virtual bool holdsDraws() const { return true; }
+#endif
     virtual void execute(JPABaseEmitter*, JPABaseParticle*);
     virtual void draw(JPABaseEmitter*, JPABaseParticle*);
 };
@@ -246,6 +260,9 @@ public:
 class dPa_gen_d_light8PcallBack : public JPAParticleCallBack {
 public:
     virtual ~dPa_gen_d_light8PcallBack() {}
+#if defined(DUSK_TARGET_3DS)
+    virtual bool holdsDraws() const { return true; }
+#endif
     virtual void execute(JPABaseEmitter*, JPABaseParticle*);
     virtual void draw(JPABaseEmitter*, JPABaseParticle*);
 };
@@ -335,6 +352,9 @@ public:
             /* 0x00 */ u32 mId;
             /* 0x04 */ u16 mNameId;
             /* 0x06 */ u8 mStatus;
+#if defined(DUSK_TARGET_3DS)
+            bool mNativeDrawSet;  // last set by a draw, not by an execute
+#endif
             /* 0x08 */ JPABaseEmitter* mEmitter;
             /* 0x0C */ dPa_levelEcallBack* mCallback;
             /* 0x10 */ emitter_c* mPre;

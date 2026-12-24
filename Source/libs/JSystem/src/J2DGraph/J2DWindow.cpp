@@ -6,6 +6,54 @@
 #include "JSystem/JUtility/JUTPalette.h"
 #include "JSystem/JUtility/JUTResource.h"
 #include "JSystem/JUtility/JUTTexture.h"
+#include "helpers/native_gx_free.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/J2DGraph/J2DNativeLook.h"
+
+namespace {
+// J2DWindow::setTevMode as a look: the texture through black/white (or
+// straight when black is 0 and white is 1), times the vertex colour.
+void windowLook(j2dnative::Look& look, const JUTTexture* texture, JUtility::TColor black,
+                JUtility::TColor white) {
+    look.clear();
+    look.channel(true, true);
+    look.texgens(1);
+    look.map(0, *texture);
+    const bool transparent = texture->getTransparency();
+    if (black == 0 && white == 0xffffffff) {
+        look.order(0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
+        look.colorIn(0, GX_CC_ZERO, GX_CC_TEXC, GX_CC_RASC, GX_CC_ZERO);
+        if (transparent) {
+            look.alphaIn(0, GX_CA_ZERO, GX_CA_TEXA, GX_CA_RASA, GX_CA_ZERO);
+        } else {
+            look.color(GX_TEVREG2, JUtility::TColor(0xffffffff));
+            look.alphaIn(0, GX_CA_ZERO, GX_CA_A2, GX_CA_RASA, GX_CA_ZERO);
+        }
+        look.add(0);
+        look.stages(1);
+    } else {
+        look.order(0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
+        look.color(GX_TEVREG0, black);
+        look.color(GX_TEVREG1, white);
+        look.colorIn(0, GX_CC_C0, GX_CC_C1, GX_CC_TEXC, GX_CC_ZERO);
+        if (transparent) {
+            look.alphaIn(0, GX_CA_A0, GX_CA_A1, GX_CA_TEXA, GX_CA_ZERO);
+        } else {
+            look.color(GX_TEVREG2, JUtility::TColor(0xffffffff));
+            look.alphaIn(0, GX_CA_A0, GX_CA_A1, GX_CA_A2, GX_CA_ZERO);
+        }
+        look.add(0);
+        look.order(1, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+        look.colorIn(1, GX_CC_ZERO, GX_CC_CPREV, GX_CC_RASC, GX_CC_ZERO);
+        look.alphaIn(1, GX_CA_ZERO, GX_CA_APREV, GX_CA_RASA, GX_CA_ZERO);
+        look.add(1);
+        look.stages(2);
+    }
+    look.panePixel();
+    look.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+}
+}  // namespace
+#endif
 
 J2DWindow::J2DWindow()
     : field_0x100(NULL), field_0x104(NULL), field_0x108(NULL), field_0x10c(NULL), field_0x110(NULL),
@@ -313,11 +361,15 @@ void J2DWindow::draw_private(JGeometry::TBox2<f32> const& param_0,
     JGeometry::TBox2<f32> stack_a0(param_1);
     stack_a0.addPos(param_0.i);
     drawContents(stack_a0);
+#if defined(DUSK_PICA_GAME_DRAW)
+    mNativeFrameMap = NULL;
+#else
     GXClearVtxDesc();
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
     GXSetVtxDesc(GX_VA_CLR0, GX_DIRECT);
     GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
     GXSetNumTexGens(1);
+#endif
     if (field_0x100 && field_0x104 && field_0x108 && field_0x10c) {
         f32 f29 = param_0.i.x;
         f32 f28 = param_0.i.y;
@@ -360,23 +412,25 @@ void J2DWindow::draw_private(JGeometry::TBox2<f32> const& param_0,
         drawFrameTexture(field_0x108, f29, f26, field_0x108->getWidth(), f30 - f26, r29,
                          r28, r27, r26, false);
     }
+#if !defined(DUSK_PICA_GAME_DRAW)
     GXSetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
     GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
     GXSetNumTexGens(0);
     GXSetVtxDesc(GX_VA_TEX0, GX_NONE);
+#endif
 }
 
 void J2DWindow::draw(JGeometry::TBox2<f32> const& param_0, JGeometry::TBox2<f32> const& param_1) {
     if (param_0.getWidth() >= field_0x140 && param_0.getHeight() >= field_0x142 && isVisible()) {
         makeMatrix(param_0.i.x, param_0.i.y, 0, 0);
-        GXLoadPosMtxImm(mPositionMtx, GX_PNMTX0);
-        GXSetCurrentMtx(0);
+        DUSK_GX_PORT(GXLoadPosMtxImm(mPositionMtx, GX_PNMTX0), dnport::position(mPositionMtx));
+        DUSK_GX_ONLY(GXSetCurrentMtx(0));
         mColorAlpha = mAlpha;
         JGeometry::TBox2<f32> stack_70(0.0f, 0.0f, param_0.getWidth(), param_0.getHeight());
         draw_private(stack_70, param_1);
         Mtx stack_60;
         MTXIdentity(stack_60);
-        GXLoadPosMtxImm(stack_60, GX_PNMTX0);
+        DUSK_GX_PORT(GXLoadPosMtxImm(stack_60, GX_PNMTX0), dnport::position(stack_60));
     }
 }
 
@@ -417,12 +471,56 @@ void J2DWindow::drawSelf(f32 param_0, f32 param_1, Mtx* param_2) {
     if (stack_50.getWidth() >= field_0x140 && stack_50.getHeight() >= field_0x142) {
         Mtx stack_40;
         MTXConcat(*param_2, mGlobalMtx, stack_40);
-        GXLoadPosMtxImm(stack_40, GX_PNMTX0);
+        DUSK_GX_PORT(GXLoadPosMtxImm(stack_40, GX_PNMTX0), dnport::position(stack_40));
         draw_private(stack_50, field_0x114);
     }
     clip(field_0x114);
 }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+void J2DWindow::drawContents(JGeometry::TBox2<f32> const& param_0) {
+    if (!param_0.isValid()) {
+        return;
+    }
+    if (field_0x110 != NULL) {
+        drawContentsTexture(param_0.i.x, param_0.i.y, param_0.getWidth(), param_0.getHeight());
+        return;
+    }
+    j2dnative::Look look;
+    look.channel(true, true);
+    look.stages(1);
+    look.order(0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+    look.tevOp(0, GX_PASSCLR);
+    look.panePixel();
+    if ((field_0x128 & 0xff) == 0xff && (field_0x12C & 0xff) == 0xff &&
+        (field_0x130 & 0xff) == 0xff && (field_0x134 & 0xff) == 0xff && mColorAlpha == 0xff)
+    {
+        look.blend(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_SET);
+    } else {
+        look.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
+    }
+    JUtility::TColor color1(field_0x128);
+    JUtility::TColor color2(field_0x130);
+    JUtility::TColor color3(field_0x12C);
+    JUtility::TColor color4(field_0x134);
+    if (mColorAlpha != 0xff) {
+        color1.a = color1.a * mColorAlpha / 0xff;
+        color2.a = color2.a * mColorAlpha / 0xff;
+        color3.a = color3.a * mColorAlpha / 0xff;
+        color4.a = color4.a * mColorAlpha / 0xff;
+    }
+    j2dnative::Mesh<4> mesh;
+    mesh.pos(param_0.i.x, param_0.i.y);
+    mesh.color(color1);
+    mesh.pos(param_0.f.x, param_0.i.y);
+    mesh.color(color3);
+    mesh.pos(param_0.f.x, param_0.f.y);
+    mesh.color(color4);
+    mesh.pos(param_0.i.x, param_0.f.y);
+    mesh.color(color2);
+    mesh.draw(look, j2dnative::position(), j2dnative::Primitive::quads);
+}
+#else
 void J2DWindow::drawContents(JGeometry::TBox2<f32> const& param_0) {
     if (param_0.isValid()) {
         GXSetNumChans(1);
@@ -479,12 +577,40 @@ void J2DWindow::drawContents(JGeometry::TBox2<f32> const& param_0) {
         }
     }
 }
+#endif
 
 void J2DWindow::drawFrameTexture(JUTTexture* param_0, f32 param_1, f32 param_2, f32 param_3,
                                  f32 param_4, u16 param_5, u16 param_6, u16 param_7, u16 param_8,
                                  bool param_9) {
     f32 f31 = param_1 + param_3;
     f32 f30 = param_2 + param_4;
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Without param_9 the texture loaded last (and its combiner) draws.
+    if (param_9) {
+        mNativeFrameMap = param_0;
+    }
+    if (mNativeFrameMap == NULL) {
+        return;
+    }
+    j2dnative::Look look;
+    windowLook(look, mNativeFrameMap, mBlack, mWhite);
+    const u32 color = JUtility::TColor(mColorAlpha | 0xffffff00);
+    const f32 unit = 1.0f / 32768.0f;  // GX_U16 coordinates with 15 fraction bits
+    j2dnative::Mesh<4> mesh;
+    mesh.pos(param_1, param_2);
+    mesh.color(color);
+    mesh.st(param_7 * unit, param_8 * unit);
+    mesh.pos(f31, param_2);
+    mesh.color(color);
+    mesh.st(param_5 * unit, param_8 * unit);
+    mesh.pos(f31, f30);
+    mesh.color(color);
+    mesh.st(param_5 * unit, param_6 * unit);
+    mesh.pos(param_1, f30);
+    mesh.color(color);
+    mesh.st(param_7 * unit, param_6 * unit);
+    mesh.draw(look, j2dnative::position(), j2dnative::Primitive::quads);
+#else
     if (param_9) {
         param_0->load(GX_TEXMAP0);
         setTevMode(param_0, mBlack, mWhite);
@@ -506,6 +632,7 @@ void J2DWindow::drawFrameTexture(JUTTexture* param_0, f32 param_1, f32 param_2, 
     GXTexCoord2u16(param_7, param_6);
     GXEnd();
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_S16, 0);
+#endif
 }
 
 void J2DWindow::drawFrameTexture(JUTTexture* param_0, f32 param_1, f32 param_2, bool param_3,
@@ -552,6 +679,24 @@ void J2DWindow::drawContentsTexture(f32 param_0, f32 param_1, f32 param_2, f32 p
         stack_f0.field_0x8.a = stack_f0.field_0x8.a * mColorAlpha / 0xff;
         stack_f0.field_0xc.a = stack_f0.field_0xc.a * mColorAlpha / 0xff;
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    j2dnative::Look look;
+    windowLook(look, field_0x110, 0, 0xffffffff);
+    j2dnative::Mesh<4> mesh;
+    mesh.pos(param_0, param_1);
+    mesh.color(stack_f0.field_0x0);
+    mesh.st(f27, f26);
+    mesh.pos(f29, param_1);
+    mesh.color(stack_f0.field_0x4);
+    mesh.st(f25, f26);
+    mesh.pos(f29, f28);
+    mesh.color(stack_f0.field_0xc);
+    mesh.st(f25, f24);
+    mesh.pos(param_0, f28);
+    mesh.color(stack_f0.field_0x8);
+    mesh.st(f27, f24);
+    mesh.draw(look, j2dnative::position(), j2dnative::Primitive::quads);
+#else
     field_0x110->load(GX_TEXMAP0);
     setTevMode(field_0x110, 0, 0xffffffff);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_CLR_RGBA, GX_RGBA6, 0);
@@ -572,8 +717,10 @@ void J2DWindow::drawContentsTexture(f32 param_0, f32 param_1, f32 param_2, f32 p
     GXEnd();
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_CLR_RGBA, GX_RGBX8, 0xf);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_S16, 0);
+#endif
 }
 
+#if !defined(DUSK_PICA_GAME_DRAW)
 void J2DWindow::setTevMode(JUTTexture* param_0, JUtility::TColor param_1,
                            JUtility::TColor param_2) {
     if (param_1 == 0 && param_2 == 0xffffffff) {
@@ -612,6 +759,7 @@ void J2DWindow::setTevMode(JUTTexture* param_0, JUtility::TColor param_1,
     GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
     GXSetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_SET);
 }
+#endif
 
 JUTTexture* J2DWindow::getFrameTexture(u8 param_0, u8 param_1) const {
     JUTTexture* tmp[4] = {field_0x100, field_0x104, field_0x108, field_0x10c};

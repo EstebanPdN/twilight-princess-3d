@@ -15,7 +15,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "Source/platforms/3ds"
-OUT = ROOT / "Diagnostics/implementation-05/texture-i4"
+OUT = ROOT / "Diagnostics/host/texture-i4"
 
 
 def digest(path):

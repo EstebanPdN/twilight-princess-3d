@@ -28,8 +28,11 @@
 #include "m_Do/m_Do_main.h"
 #include "DynamicLink.h"
 #include "os_report.h"
+#include "helpers/native_gx_free.h"
 #if defined(DUSK_TARGET_3DS)
 #include "../../platforms/3ds/runtime/native_heap_partition.hpp"
+#include "../../platforms/3ds/runtime/game_heap_requests.hpp"
+#include "../../platforms/3ds/runtime/memory_budget.hpp"
 #include <cstdio>
 #include <cerrno>
 #endif
@@ -595,7 +598,7 @@ void myExceptionCallback(u16, OSContext*, u32, u32) {
     }
     DVDChangeDir(MAP_FOLDER);
     JUTDestroyVideoManager();
-    GXSetDrawDoneCallback(NULL);
+    DUSK_GX_ONLY(GXSetDrawDoneCallback(NULL));
     VISetBlack(0);
     VIFlush();
 }
@@ -880,13 +883,21 @@ int mDoMch_Create() {
     // fields need the game heap for room backgrounds that do not fit their
     // original memory block. heap-partition.txt overrides it (game=0 keeps
     // the original split).
-    u32 requestedGame=dusk::native::heap64::maxGame;
-    if(auto* config=std::fopen("sdmc:/3ds/DuskLight/heap-partition.txt","rb")){
+    // J2D heap: 128 KiB more than the original 500 KiB (memory_budget.hpp
+    // j2dExtraBytes); the arena grew by the same bytes, so System keeps its size.
+    j2dHeapSize+=dusk::native::budget::j2dExtraBytes;arenaSize-=dusk::native::budget::j2dExtraBytes;
+    const auto layout=dusk::native::budget::startupSplit;
+    const bool userPartition=layout==dusk::native::budget::Split::normal;
+    u32 requestedGame=dusk::native::budget::gameFor(layout);
+    static_assert(dusk::native::budget::gameFor(dusk::native::budget::Split::normal)==dusk::native::heap64::maxGame);
+    if(userPartition){
+      if(auto* config=std::fopen("sdmc:/3ds/zeldatp/heap-partition.txt","rb")){
         char bytes[32];const auto count=std::fread(bytes,1,sizeof(bytes),config);
         bool okay=!std::ferror(config);if(std::fclose(config))okay=false;
         if(!okay||!dusk::native::heap64::parse({bytes,count},requestedGame))
             OSPanic(__FILE__,__LINE__,"Invalid heap-partition.txt; expected GAME64 game=BYTES\n");
-    }else if(errno!=ENOENT)OSPanic(__FILE__,__LINE__,"Cannot read heap-partition.txt");
+      }else if(errno!=ENOENT)OSPanic(__FILE__,__LINE__,"Cannot read heap-partition.txt");
+    }
     dusk::native::heap64::Split split;
     if(!dusk::native::heap64::partition(arenaSize,gameHeapSize,requestedGame,split))
         OSPanic(__FILE__,__LINE__,"Native heap partition exceeds bounded fixed-arena budget");
@@ -897,12 +908,14 @@ int mDoMch_Create() {
     {
         // Experiment switch: whole MiB moved from the System/Zelda heap (which
         // keeps tens of MiB free in every measured zone) to the archive heap.
-        u32 extraMiB=0;
-        if(auto* config=std::fopen("sdmc:/3ds/DuskLight/archive-heap-extra.txt","rb")){
+        u32 extraMiB=dusk::native::budget::archiveExtra(layout)>>20;
+        if(userPartition)if(auto* config=std::fopen("sdmc:/3ds/zeldatp/archive-heap-extra.txt","rb")){
             unsigned value=0;if(std::fscanf(config,"%u",&value)==1&&value<=16)extraMiB=value;
             std::fclose(config);
         }
         const u32 extra=extraMiB<<20;
+        if(!userPartition&&extra&&arenaSize<=extra+(16u<<20))
+            OSPanic(__FILE__,__LINE__,"Requested archive reservation would reduce the system heap below its floor");
         if(extra&&arenaSize>extra+(16u<<20)){arenaSize-=extra;archiveHeapSize+=extra;}
         OSReport("Native archive heap: %lu bytes (extra %lu MiB), system heap %lu bytes\n",
             static_cast<unsigned long>(archiveHeapSize),static_cast<unsigned long>(extraMiB),static_cast<unsigned long>(arenaSize));
@@ -994,6 +1007,9 @@ int mDoMch_Create() {
 
     // Game Heap size: 4408 KB
     heap = mDoExt_createGameHeap(gameHeapSize, rootHeap);
+#if defined(DUSK_TARGET_3DS) && defined(DUSK_GAME_DIAGNOSTICS)
+    dusk::native::gameRequests.target.store(heap,std::memory_order_relaxed);
+#endif
     my_SysPrintHeap("ゲームヒープ", heap, gameHeapSize);
 
     #if DEBUG

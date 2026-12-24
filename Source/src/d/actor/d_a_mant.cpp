@@ -18,11 +18,17 @@
 
 #if !defined(DUSK_TARGET_3DS)
 #include <aurora/texture.hpp>
+#elif defined(DUSK_PICA_GAME_DRAW)
+#include "../../../platforms/3ds/native/game_draw_api.hpp"
+#include "helpers/native_texobj.h"
 #else
 #include "../../../platforms/3ds/runtime/gx_worker_sync.hpp"
 #include "../../../platforms/3ds/runtime/texture_resources.hpp"
+#include "../../../platforms/3ds/runtime/perf_features.hpp"
+#include "helpers/native_effects.h"
 #endif
 
+#include <cstring>
 #include <type_traits>
 
 using namespace dusk::version;
@@ -81,7 +87,21 @@ static TGXTlutObj tlutObj;
 static TGXTexObj mainTexObj;
 static TGXTexObj undersideTexObj;
 
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+static bool mantTexturesDirty = true;
+
+// Cuts rewrite the CI8 texels in place (and create fills them anew): the
+// native image cache converts both sides again on their next draw.
+static void retainMantTextures() {
+    if (!mantTexturesDirty) return;
+    dusk::pica::game::forgetFlatImage(l_Egnd_mantTEX_copy);
+    dusk::pica::game::forgetFlatImage(l_Egnd_mantTEX_U);
+    mantTexturesDirty = false;
+}
+
+// The native draw copies the vertices it lights: mant_move never waits.
+static void mantQueueGuard(const cXyz*) {}
+#elif defined(DUSK_TARGET_3DS)
 static bool mantTexturesDirty = true;
 
 static void retainMantTextures() {
@@ -105,6 +125,22 @@ static void retainMantTextures() {
             OSReport("Mant texture registration: %s\n", dusk::native::textureResourceFailure());
         }
     }
+}
+
+// More::mantQueue (perf_features.hpp `mantqueue`): the cape's two runs go to
+// the second-core worker's queue with their arrays declared stable. The
+// position buffer the last such draw bound: mant_move has the queue drawn
+// before it fills that buffer again. Counters: draws handed over, and
+// mant_move's syncs before a fill (one line every 300 draws).
+static const cXyz* mantQueuedPos;
+static u32 mantQueuedDraws, mantQueueGuards;
+
+static void mantQueueGuard(const cXyz* fill) {
+    if (fill != mantQueuedPos) return;
+    // The worker may still draw the last picture's shapes during this logic
+    // tick (gx-overlap.txt 2): it returns at once when nothing is left.
+    ++mantQueueGuards;
+    dusk::native::syncGxOverlap(4);
 }
 #endif
 
@@ -195,6 +231,77 @@ static void mant_build_anchor_frame(const cXyz& anchor_a, const cXyz& anchor_b, 
 }
 #endif
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// The cape's texture places as the disc holds them, high byte first, turned
+// round once: the native cloth reads them itself (the GX draw below leaves that
+// to its translator).
+static const f32* mantTexCoord() {
+    static bool turned;
+    f32* const table = l_texCoord;
+    if (!turned) {
+        turned = true;
+        for (int i = 0; i < 338; i++) {
+            u32 bits;
+            std::memcpy(&bits, &table[i], sizeof(bits));
+            bits = __builtin_bswap32(bits);
+            std::memcpy(&table[i], &bits, sizeof(bits));
+        }
+    }
+    return table;
+}
+
+// The GX draw below as two native cloth runs (m_Do_ext.cpp
+// mDoExt_nativeClothDraw): l_Egnd_mantDL of 8-bit position, normal and
+// texture indices; positions in world space under the view matrix, normals
+// through its inverse transpose; channel 0 lit per vertex by the global lights
+// (dKy_setLight_again, no tevstr light) over dKy_Global_amb_color; the CI8
+// image with its RGB5A3 palette; one stage 4 * (lerp(K0, TEXC, RASC) + C0)
+// with K0 = C0 = (1, 0, 0) on the top side (cull back) and 0 on the
+// underside (cull front); the tevstr fog.
+void daMant_packet_c::draw() {
+    dKy_setLight_again();
+    retainMantTextures();
+    if (!textureObjsInitialized) {
+        dtexobj::tlutInit(&tlutObj, l_Egnd_mantPAL, GX_TL_RGB5A3, mantPaletteEntries);
+        dtexobj::initCI(&mainTexObj, l_Egnd_mantTEX_copy, 0x80, 0x80, GX_TF_C8, GX_CLAMP, GX_CLAMP, 0, GX_TLUT0);
+        dtexobj::initLOD(&mainTexObj, GX_LINEAR, GX_LINEAR, 0.0f, 0.0f, 0.0f, 0, 0, GX_ANISO_1);
+        dtexobj::initCI(&undersideTexObj, l_Egnd_mantTEX_U, 0x80, 0x80, GX_TF_C8, GX_CLAMP, GX_CLAMP, 0, GX_TLUT0);
+        dtexobj::initLOD(&undersideTexObj, GX_LINEAR, GX_LINEAR, 0.0f, 0.0f, 0.0f, 0, 0, GX_ANISO_1);
+        textureObjsInitialized = true;
+    }
+
+    mDoExt_nativeCloth cloth;
+    // dKy_GxFog_tevstr_set(mTevStr); the tevstr light is not loaded.
+    mDoExt_nativeClothState(cloth, this->mTevStr, false);
+    Mtx normal;
+    cMtx_inverseTranspose(j3dSys.getViewMtx(), normal);
+    cloth.matrix = j3dSys.getViewMtx();
+    cloth.normalMatrix = normal;
+    cloth.pos = this->getPos();
+    cloth.nrm = this->getNrm();
+    cloth.uv = mantTexCoord();
+    cloth.displayList = l_Egnd_mantDL;
+    cloth.displayListSize = 0x3e0;
+    cloth.palette = &tlutObj;
+
+    cloth.image = &mainTexObj;
+    cloth.reg0 = COMPOUND_LITERAL(GXColor){1, 0, 0, 0};
+    cloth.konst0 = COMPOUND_LITERAL(GXColor){1, 0, 0, 0};
+    cloth.cull = GX_CULL_BACK;
+    mDoExt_nativeClothDraw(cloth);
+
+    cloth.image = &undersideTexObj;
+    cloth.reg0 = COMPOUND_LITERAL(GXColor){0, 0, 0, 0};
+    cloth.konst0 = COMPOUND_LITERAL(GXColor){0, 0, 0, 0};
+    cloth.cull = GX_CULL_FRONT;
+    // The same positions, normals, coordinates, view matrix and lights: the
+    // indexed draw lights the corners once for both sides.
+    cloth.sameCorners = true;
+    mDoExt_nativeClothDraw(cloth);
+
+    this->field_0x74 = lbl_277_bss_0 & 1;
+}
+#else
 void daMant_packet_c::draw() {
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
@@ -361,6 +468,17 @@ void daMant_packet_c::draw() {
 #endif
 
     GXLoadNrmMtxImm(MStack_54, GX_PNMTX0);
+#if defined(DUSK_TARGET_3DS)
+    // More::mantQueue: the runs may be drawn later by the worker. Positions
+    // (this buffer, until mant_move fills it again: mantQueueGuard), normals
+    // and texture coordinates (never written after they are loaded) stay as
+    // they are until then.
+    const bool queueRuns = dusk::native::features::on(dusk::native::features::More::mantQueue);
+    if (queueRuns) {
+        mantQueuedPos = this->getPos();
+        duskNativeArraysStable(1);
+    }
+#endif
     GXCallDisplayList(l_Egnd_mantDL, 0x3e0);
 
 #if TARGET_PC
@@ -385,10 +503,21 @@ void daMant_packet_c::draw() {
 
     GXLoadNrmMtxImm(MStack_54, GX_PNMTX0);
     GXCallDisplayList(l_Egnd_mantDL, 0x3e0);
+#if defined(DUSK_TARGET_3DS)
+    if (queueRuns) {
+        duskNativeArraysStable(0);
+        if (++mantQueuedDraws == 300) {
+            OSReport("Native mant queue (mantqueue=1), last 300 draws: buffer guards in mant_move %lu\n",
+                     static_cast<unsigned long>(mantQueueGuards));
+            mantQueuedDraws = mantQueueGuards = 0;
+        }
+    }
+#endif
 
     this->field_0x74 = lbl_277_bss_0 & 1;
     J3DShape::resetVcdVatCache();
 }
+#endif
 
 static int daMant_Draw(mant_class* i_this) {
     g_env_light.settingTevStruct(0, &i_this->current.pos, &i_this->tevStr);
@@ -673,6 +802,9 @@ static void mant_move(mant_class* i_this) {
 #if TARGET_PC
     u8 uVar1 = i_this->field_0x0570.field_0x74 ^ 1;
     cXyz* pcVar5 = &i_this->field_0x0570.mPos[uVar1][0];
+#if defined(DUSK_TARGET_3DS)
+    mantQueueGuard(pcVar5);
+#endif
 #else
     u8 uVar1 = i_this->field_0x0570.field_0x74;
     cXyz* pcVar5 = i_this->field_0x0570.getPos();
@@ -851,7 +983,9 @@ static BOOL daMant_IsDelete(mant_class* i_this) {
 }
 
 static int daMant_Delete(mant_class* i_this) {
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+    mantTexturesDirty = true;
+#elif defined(DUSK_TARGET_3DS)
     dusk::native::releaseTextureResources(&tlutObj);
     mantTexturesDirty = true;
 #endif

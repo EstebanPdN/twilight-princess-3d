@@ -76,6 +76,22 @@ inline bool ownsDepthBuffer(const C3D_RenderTarget* target) { return layout::of(
 inline unsigned exceptionKind(const ERRF_ExceptionInfo* info) { return layout::of(info).kind; }
 inline u32 exceptionFsr(const ERRF_ExceptionInfo* info) { return layout::of(info).fsr; }
 inline u32 exceptionFar(const ERRF_ExceptionInfo* info) { return layout::of(info).far; }
+// The target no longer frees its buffers when it is destroyed (stereo.hpp:
+// the 800-line pair owns the main target's memory).
+inline void releaseBufferOwnership(C3D_RenderTarget* target) {
+    auto& t = *reinterpret_cast<layout::RenderTarget*>(target);
+    t.ownsColorBuffer = t.ownsDepthBuffer = false;
+}
+// Another target's depth buffer, format and read/write mask, as Citro3D's
+// C3D_FrameBufDepth sets them (the native intermediate colour buffer borrows
+// the main target's depth; it never owns or frees it).
+inline void borrowDepth(C3D_FrameBuf* to, const C3D_FrameBuf* from) {
+    auto& t = *reinterpret_cast<layout::FrameBuf*>(to);
+    const auto& f = layout::of(from);
+    t.depthBuf = f.depthBuf;
+    t.depthFormat = f.depthFormat;
+    t.depthWriteMask = f.depthWriteMask;
+}
 #else
 // Host tests compile their stand-in SDK with this compiler's enum size.
 inline unsigned colorFormat(const C3D_FrameBuf* fb) { return unsigned(fb->colorFmt); }
@@ -85,6 +101,7 @@ inline unsigned colorWriteMask(const C3D_FrameBuf* fb) { return fb->colorMask; }
 inline unsigned depthWriteMask(const C3D_FrameBuf* fb) { return fb->depthMask; }
 inline bool ownsColorBuffer(const C3D_RenderTarget* target) { return target->ownsColor; }
 inline bool ownsDepthBuffer(const C3D_RenderTarget* target) { return target->ownsDepth; }
+inline void releaseBufferOwnership(C3D_RenderTarget* target) { target->ownsColor = target->ownsDepth = false; }
 #endif
 // The fields before the first enum member (buffers, width, height) keep their
 // offsets and may be read directly; this is the frame buffer of a target.

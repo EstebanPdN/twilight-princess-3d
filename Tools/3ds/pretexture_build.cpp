@@ -183,9 +183,9 @@ int main(int argc, char** argv) {
     }
     if (!opt.threads) opt.threads = std::max(1u, std::thread::hardware_concurrency());
     const auto start = std::chrono::steady_clock::now();
-    Disc disc;
-    if (const auto s = disc.open(opt.disc.c_str()); s != DiscStatus::ready) {
-        std::fprintf(stderr, "disc: %s\n", discStatusText(s)); return 3;
+    DiscImage disc;
+    if (const auto s = disc.open(opt.disc.c_str()); s != DiscImageStatus::ready) {
+        std::fprintf(stderr, "disc: %s\n", discImageStatusText(s)); return 3;
     }
     std::FILE* data = std::fopen((opt.section + ".data.partial").c_str(), "w+b");
     if (!data) { std::perror("data"); return 4; }

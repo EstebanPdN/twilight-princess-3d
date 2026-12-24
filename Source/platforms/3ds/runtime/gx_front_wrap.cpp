@@ -29,13 +29,17 @@
 // (GXGetTexObjWidth...): the objects change only on the game thread (their
 // setters are takes below), so the game reads them in program order.
 #include "gx_front.hpp"
+#include <3ds/svc.h>
 #include "gx_profile.hpp"
+#include "ordon_render.hpp"
 #include "helpers/native_paint_label.h"
 #include "gx_stream.hpp"
 #include "gx_state.hpp"
 #include <dolphin/gx.h>
 #include <dolphin/os.h>
+#include <array>
 #include <bit>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 
@@ -76,9 +80,38 @@ struct Bytes {
 [[gnu::always_inline]] inline void notWritten(std::uintptr_t site){front::theFront.take(front::EndCause::full,site);}
 }
 
+// The GX call census: every GX entry point the game reaches (the wrappers
+// below whose name starts with GX) counts its call; with the SD switch
+// gx-census.txt the game thread's calls are also counted by call site, and
+// reportGxCensus names the busiest sites (symbolize with addr2line). The
+// goal of the native renderer is zero on every route.
+namespace dusk::native::gxcensus {
+std::atomic<unsigned> calls{};
+bool sites{};
+const void* thread{};
+struct Site {std::uintptr_t pc;unsigned calls;};
+std::array<Site,1024> table{};
+unsigned lost{};
+[[gnu::noinline]] void site(const void* pc){
+    if(getThreadLocalStorage()!=thread)return;
+    const auto a=reinterpret_cast<std::uintptr_t>(pc);
+    unsigned i=unsigned(a>>2)*2654435761u>>22;
+    for(unsigned n=0;n<table.size();++n,i=(i+1)&(table.size()-1)){
+        auto& e=table[i];
+        if(e.pc==a){++e.calls;return;}
+        if(!e.pc){e.pc=a;e.calls=1;return;}
+    }
+    ++lost;
+}
+}
+#define GX_CENSUS_IF(gx) do{ if(gx){ dusk::native::gxcensus::calls.fetch_add(1,std::memory_order_relaxed); \
+    if(dusk::native::gxcensus::sites)[[unlikely]] dusk::native::gxcensus::site(__builtin_return_address(0)); } }while(0)
+#define GX_CENSUS() GX_CENSUS_IF(true)
+constexpr bool gxName(const char* n){return n[0]=='G'&&n[1]=='X';}
 #define FRONT_CALL(name,params,args) \
     extern "C" void __real_##name params; \
     extern "C" void __wrap_##name params { \
+        GX_CENSUS_IF(gxName(#name)); \
         const auto site=callerSite(__builtin_return_address(0)); \
         if(writing(site)){if(front::defer<&__real_##name> args)return;notWritten(site);} \
         __real_##name args; \
@@ -93,6 +126,7 @@ struct Bytes {
 #define FRONT_MIRROR(name,params,args,mirror) \
     extern "C" void __real_##name params; \
     extern "C" void __wrap_##name params { \
+        GX_CENSUS_IF(gxName(#name)); \
         const auto site=callerSite(__builtin_return_address(0)); \
         if(writing(site)){if(front::defer<&__real_##name> args){mirror;return;}notWritten(site);} \
         __real_##name args; \
@@ -100,12 +134,14 @@ struct Bytes {
 #define FRONT_BYTES(name,params,args,encode) \
     extern "C" void __real_##name params; \
     extern "C" void __wrap_##name params { \
+        GX_CENSUS_IF(gxName(#name)); \
         if(writing(callerSite(__builtin_return_address(0)))){Bytes o;encode;front::theFront.bytes(o.b,o.n);return;} \
         __real_##name args; \
     }
 #define FRONT_TAKE(name,result,params,args) \
     extern "C" result __real_##name params; \
     extern "C" result __wrap_##name params { \
+        GX_CENSUS_IF(gxName(#name)); \
         if(front::gameSide&&front::theFront.owns())[[unlikely]] \
             front::theFront.take(front::EndCause::claim,callerSite(__builtin_return_address(0))); \
         return __real_##name args; \
@@ -310,11 +346,13 @@ struct Light {std::uint8_t bytes[64];};
 void loadLight(Light l,GXLightID id){GXLightObj object;std::memcpy(&object,l.bytes,sizeof(object));__real_GXLoadLightObjImm(&object,id);}
 }
 extern "C" void __wrap_GXLoadPosMtxImm(const void* matrix,u32 id){
+    GX_CENSUS();
     const auto site=callerSite(__builtin_return_address(0));
     if(matrix&&writing(site)){M34 v;std::memcpy(v.m,matrix,sizeof(v.m));if(front::defer<&loadPosMtx>(v,id))return;notWritten(site);}
     __real_GXLoadPosMtxImm(matrix,id);
 }
 extern "C" void __wrap_GXLoadNrmMtxImm(const void* matrix,u32 id){
+    GX_CENSUS();
     // gx_transform_commands.cpp reads the first eleven values (3x4, the
     // translation column left out).
     const auto site=callerSite(__builtin_return_address(0));
@@ -322,6 +360,7 @@ extern "C" void __wrap_GXLoadNrmMtxImm(const void* matrix,u32 id){
     __real_GXLoadNrmMtxImm(matrix,id);
 }
 extern "C" void __wrap_GXLoadTexMtxImm(const void* matrix,u32 id,GXTexMtxType type){
+    GX_CENSUS();
     const auto site=callerSite(__builtin_return_address(0));
     if(matrix&&writing(site)){
         TexMtx v{};v.count=type==GX_MTX2x4?8:12;std::memcpy(v.m,matrix,v.count*sizeof(float));
@@ -330,21 +369,25 @@ extern "C" void __wrap_GXLoadTexMtxImm(const void* matrix,u32 id,GXTexMtxType ty
     __real_GXLoadTexMtxImm(matrix,id,type);
 }
 extern "C" void __wrap_GXSetProjection(const void* matrix,GXProjectionType type){
+    GX_CENSUS();
     const auto site=callerSite(__builtin_return_address(0));
     if(matrix&&writing(site)){M44 v;std::memcpy(v.m,matrix,sizeof(v.m));if(front::defer<&setProjection>(v,type))return;notWritten(site);}
     __real_GXSetProjection(matrix,type);
 }
 extern "C" void __wrap_GXSetProjectionv(const f32* input){
+    GX_CENSUS();
     const auto site=callerSite(__builtin_return_address(0));
     if(input&&writing(site)){F7 v;std::memcpy(v.m,input,sizeof(v.m));if(front::defer<&setProjectionv>(v))return;notWritten(site);}
     __real_GXSetProjectionv(input);
 }
 extern "C" void __wrap_GXSetIndTexMtx(GXIndTexMtxID matrix,const void* data,s8 exponent){
+    GX_CENSUS();
     const auto site=callerSite(__builtin_return_address(0));
     if(data&&writing(site)){F6 v;std::memcpy(v.m,data,sizeof(v.m));if(front::defer<&setIndTexMtx>(matrix,v,exponent))return;notWritten(site);}
     __real_GXSetIndTexMtx(matrix,data,exponent);
 }
 extern "C" void __wrap_GXSetFogRangeAdj(GXBool enable,u16 center,GXFogAdjTable* table){
+    GX_CENSUS();
     const auto site=callerSite(__builtin_return_address(0));
     if(writing(site)){
         FogTable t{};t.present=table!=nullptr;if(table)t.table=*table;
@@ -353,6 +396,7 @@ extern "C" void __wrap_GXSetFogRangeAdj(GXBool enable,u16 center,GXFogAdjTable* 
     __real_GXSetFogRangeAdj(enable,center,table);
 }
 extern "C" void __wrap_GXSetCopyFilter(GXBool aa,u8 pattern[12][2],GXBool vertical,u8 filter[7]){
+    GX_CENSUS();
     const auto site=callerSite(__builtin_return_address(0));
     if(writing(site)){
         CopyFilter c{};c.pattern_=pattern!=nullptr;c.filter_=filter!=nullptr;
@@ -363,6 +407,7 @@ extern "C" void __wrap_GXSetCopyFilter(GXBool aa,u8 pattern[12][2],GXBool vertic
     __real_GXSetCopyFilter(aa,pattern,vertical,filter);
 }
 extern "C" void __wrap_GXLoadLightObjImm(GXLightObj* object,GXLightID id){
+    GX_CENSUS();
     const auto site=callerSite(__builtin_return_address(0));
     if(object&&writing(site)){Light l;std::memcpy(l.bytes,object,sizeof(l.bytes));if(front::defer<&loadLight>(l,id))return;notWritten(site);}
     __real_GXLoadLightObjImm(object,id);
@@ -377,6 +422,7 @@ void setDescList(DescList l){__real_GXSetVtxDescv(l.entries);}
 void setFormatList(GXVtxFmt format,FormatList l){__real_GXSetVtxAttrFmtv(format,l.entries);}
 }
 extern "C" void __wrap_GXSetVtxDescv(GXVtxDescList* list){
+    GX_CENSUS();
     const auto site=callerSite(__builtin_return_address(0));
     if(list&&writing(site)){
         DescList l{};unsigned n=0;
@@ -389,6 +435,7 @@ extern "C" void __wrap_GXSetVtxDescv(GXVtxDescList* list){
     __real_GXSetVtxDescv(list);
 }
 extern "C" void __wrap_GXSetVtxAttrFmtv(GXVtxFmt format,const GXVtxAttrFmtList* list){
+    GX_CENSUS();
     const auto site=callerSite(__builtin_return_address(0));
     if(list&&writing(site)){
         FormatList l{};unsigned n=0;
@@ -408,6 +455,7 @@ void beginIndexed(const std::uint32_t* words,std::uint32_t){
 }
 }
 extern "C" void __wrap_GXBeginIndexed(GXVtxFmt format,u16 count,const u16* indices,u32 indexCount){
+    GX_CENSUS();
     const auto site=callerSite(__builtin_return_address(0));
     if(indices&&indexCount&&writing(site)){
         auto& f=front::theFront;
@@ -425,6 +473,7 @@ namespace {
 void loadXf(const std::uint32_t* words,std::uint32_t){__real_GXNativeLoadXf(u16(words[0]),words+2,words[1]);}
 }
 extern "C" void __wrap_GXNativeLoadXf(u16 address,const u32* values,u32 count){
+    GX_CENSUS();
     const auto site=callerSite(__builtin_return_address(0));
     if(values&&count&&writing(site)){
         auto& f=front::theFront;
@@ -441,6 +490,7 @@ extern "C" void __wrap_GXNativeLoadXf(u16 address,const u32* values,u32 count){
 FRONT_CUSTOM(GXCopyTex,void,(void* identity,GXBool doClear))
 namespace dusk::native {void copyTexFor(void* identity,GXBool doClear,const void* caller);}
 extern "C" void __wrap_GXCopyTex(void* identity,GXBool doClear){
+    GX_CENSUS();
     const void* const caller=__builtin_extract_return_addr(__builtin_return_address(0));
     const auto site=callerSite(__builtin_return_address(0));
     if(writing(site)){if(front::defer<&dusk::native::copyTexFor>(identity,doClear,caller))return;notWritten(site);}
@@ -468,8 +518,8 @@ void drawDone(void (*real)(),std::uintptr_t site){
     real();
 }
 }
-extern "C" void __wrap_GXDrawDone(){drawDone(&__real_GXDrawDone,callerSite(__builtin_return_address(0)));}
-extern "C" void __wrap_GXSetDrawDone(){drawDone(&__real_GXSetDrawDone,callerSite(__builtin_return_address(0)));}
+extern "C" void __wrap_GXDrawDone(){GX_CENSUS();drawDone(&__real_GXDrawDone,callerSite(__builtin_return_address(0)));}
+extern "C" void __wrap_GXSetDrawDone(){GX_CENSUS();drawDone(&__real_GXSetDrawDone,callerSite(__builtin_return_address(0)));}
 // ---- pointers kept by address (stack rule) ----
 // Display lists: game resources and J3D's double-buffered lists. Verify mode
 // sums the list's bytes when the call is written and when it is made.
@@ -491,6 +541,7 @@ void callListChecked(const void* data,u32 size,std::uint32_t sum){
 }
 }
 extern "C" void __wrap_GXCallDisplayList(const void* data,u32 size){
+    GX_CENSUS();
     const auto site=callerSite(__builtin_return_address(0));
     if(writing(site)&&keepable(data,site)){
         const bool written=front::verifying()?front::defer<&callListChecked>(data,size,data?bytesSum(data,size):0u):
@@ -503,6 +554,7 @@ extern "C" void __wrap_GXCallDisplayList(const void* data,u32 size){
 #define FRONT_KEPT(name,params,args,pointer) \
     extern "C" void __real_##name params; \
     extern "C" void __wrap_##name params { \
+        GX_CENSUS_IF(gxName(#name)); \
         const auto site=callerSite(__builtin_return_address(0)); \
         if(writing(site)&&keepable(pointer,site)){if(front::defer<&__real_##name> args)return;notWritten(site);} \
         __real_##name args; \
@@ -510,6 +562,7 @@ extern "C" void __wrap_GXCallDisplayList(const void* data,u32 size){
 #define FRONT_KEPT2(name,params,args,a,b) \
     extern "C" void __real_##name params; \
     extern "C" void __wrap_##name params { \
+        GX_CENSUS_IF(gxName(#name)); \
         const auto site=callerSite(__builtin_return_address(0)); \
         if(writing(site)&&keepable(a,site)&&keepable(b,site)){if(front::defer<&__real_##name> args)return;notWritten(site);} \
         __real_##name args; \
@@ -531,6 +584,7 @@ FRONT_KEPT(GXInitTexCacheRegion,(GXTexRegion* region,GXBool mipmap32,u32 evenAdd
 #define FRONT_OBJECT(name,params,args,note) \
     extern "C" void __real_##name params; \
     extern "C" void __wrap_##name params { \
+        GX_CENSUS_IF(gxName(#name)); \
         const auto site=callerSite(__builtin_return_address(0)); \
         if(writing(site)&&keepable(object,site)){ \
             if(note&&front::defer<&__real_##name> args)return; \
@@ -553,6 +607,7 @@ FRONT_OBJECT(GXInitTexObjLOD,(GXTexObj* object,GXTexFilter min,GXTexFilter mag,f
 #define FRONT_OBJECTKEY(name,params,args,note) \
     extern "C" void __real_##name params; \
     extern "C" void __wrap_##name params { \
+        GX_CENSUS_IF(gxName(#name)); \
         const auto site=callerSite(__builtin_return_address(0)); \
         if(writing(site)){ \
             if(note&&front::defer<&__real_##name> args)return; \
@@ -592,6 +647,9 @@ namespace {void setPaintOwner(std::uint32_t owner){dusk::native::gxPaintOwner=st
 static_assert(duskPaintLabelGrass==dusk::native::gxUnownedBase+dusk::native::gxUnownedGrass&&
               duskPaintLabelCloth==dusk::native::gxUnownedBase+dusk::native::gxUnownedCloth,"helpers/native_paint_label.h follows GxUnowned");
 extern "C" void duskNativePaintOwner(unsigned owner){
+    // Carry non-model sky effects through the deferred queue even outside profiling.
+    if(dusk::native::ordon::paintingLate && (!owner||owner>=dusk::native::gxUnownedBase))owner=801;
+    else
     // No model: the label of the painter pass (gx_profile.hpp GxUnowned).
     if(owner>=dusk::native::gxUnownedBase && !dusk::native::gxUnownedNow)return;
     if(!owner)owner=dusk::native::gxUnownedNow;
@@ -665,4 +723,40 @@ FRONT_CUSTOM(_ZN4dusk6native14screenTapeModeEv,dusk::native::ScreenTapeMode,())
 extern "C" dusk::native::ScreenTapeMode __wrap__ZN4dusk6native14screenTapeModeEv(){
     if(retainedScreensLeftOut())return dusk::native::ScreenTapeMode::off;
     return __real__ZN4dusk6native14screenTapeModeEv();
+}
+
+namespace dusk::native {
+// Once a picture on the game thread (game_startup.cpp).
+void reportGxCensus(){
+    namespace c=gxcensus;
+    static unsigned pictures;static bool read;
+    if(!read){
+        read=true;c::thread=getThreadLocalStorage();
+        if(FILE* f=std::fopen("sdmc:/3ds/zeldatp/gx-census.txt","rb")){std::fclose(f);c::sites=true;}
+        OSReport("Native GX call census: totals%s (SD switch gx-census.txt)\n",c::sites?" and call sites":" only");
+    }
+    if(++pictures<300)return;
+    const unsigned n=pictures;pictures=0;
+    const unsigned total=c::calls.exchange(0,std::memory_order_relaxed);
+    OSReport("Native GX API calls, last %u pictures: %u (%.1f a picture)\n",n,total,double(total)/n);
+    if(!c::sites)return;
+    std::array<c::Site,16> top{};
+    // Every site of these pictures, for the offline symbolization.
+    if(FILE* f=std::fopen("sdmc:/3ds/zeldatp/gx-census.csv","wb")){
+        std::fprintf(f,"pc,calls,pictures\n");
+        for(const auto& e:c::table)if(e.pc&&e.calls)std::fprintf(f,"%08x,%u,%u\n",unsigned(e.pc),e.calls,n);
+        std::fclose(f);
+    }
+    for(auto& e:c::table){
+        if(!e.pc||!e.calls)continue;
+        for(unsigned i=0;i<top.size();++i)if(e.calls>top[i].calls){
+            for(unsigned j=top.size()-1;j>i;--j)top[j]=top[j-1];
+            top[i]=e;break;
+        }
+        e.calls=0;
+    }
+    char line[400];int at=std::snprintf(line,sizeof line,"Native GX call sites (pc:calls):");
+    for(const auto& e:top)if(e.pc&&at<int(sizeof line)-24)at+=std::snprintf(line+at,sizeof line-at," %08x:%u",unsigned(e.pc),e.calls);
+    OSReport("%s lost %u\n",line,c::lost);
+}
 }

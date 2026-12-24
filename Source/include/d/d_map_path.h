@@ -265,4 +265,27 @@ struct dMpath_n {
 
 STATIC_ASSERT(sizeof(dMpath_n::dTexObjAggregate_c) == 28);
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// Native PICA build: the map's offscreen render (GX drew it into the EFB and
+// copied the palette indices into the C8 image) is painted on the CPU into an
+// index plane per image and published as a native flat image keyed by the
+// image's ResTIMG (d_map_path.cpp). Game thread only.
+namespace dMapNative {
+// makeResTIMG: `image` becomes a painted map image published under `header`.
+void registerImage(ResTIMG* header, const u8* image, u16 width, u16 height);
+// The image buffer is going away (replaces GXDestroyCopyTex).
+void forgetImage(const u8* image);
+// Re-publishes the last painting with the image's current palette when an
+// entry it uses changed (the frames the map is not re-rendered).
+void refreshPalette(const u8* image);
+// Inside renderingMap: the position matrix GX had loaded (GX_PNMTX0).
+void setView(const Mtx view);
+// Untextured triangle of palette index `index` (map coordinates x, y).
+void triangle(const f32 xy[3][2], u8 index);
+// setTevSettingIntensityTextureToCI quad: icon texture `texture` (the
+// dTexObjAggregate_c number), texcoords uv[2*i], uv[2*i+1] per corner.
+void texturedQuad(const f32 xy[4][2], const u8 uv[8], int texture, u8 c1, u8 c2);
+}
+#endif
+
 #endif /* D_MAP_D_MAP_PATH_H */

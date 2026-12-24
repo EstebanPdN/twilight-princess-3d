@@ -60,7 +60,7 @@ def main():
     sdkFiles+=[sdk/'libctru/lib/libcitro3d.a',sdk/'libctru/lib/libctru.a',sdk/'tools/bin/picasso']
     receipt={'status':'pass','boundary':'Native module and artifact compilation only. Source game model packets dispatch natively; asset/input migration, UI/effects and graphical acceptance remain incomplete.',
              'source_sha256':{str(p.relative_to(ROOT)):sha(p) for p in files},
-             'artifacts_sha256':{str(p.relative_to(ROOT)):sha(p) for p in [archive,*[build/('native_'+p.name.removesuffix('.v.pica')+'.shbin') for p in (ROOT/'Source/platforms/3ds/native').glob('*.v.pica')]]},
+             'artifacts_sha256':{str(p.relative_to(build)):sha(p) for p in [archive,*[build/('native_'+p.name.removesuffix('.v.pica')+'.shbin') for p in (ROOT/'Source/platforms/3ds/native').glob('*.v.pica')]]},
              'sdk_sha256':{str(p):sha(p) for p in sdkFiles},'compile_commands':commands,
              'max_individual_engine_stack_bytes':max(x['bytes'] for x in stacks),
              'stack_limits':'Compiler local engine frames only, excluding call-chain totals, SDK, caller and interrupts.',

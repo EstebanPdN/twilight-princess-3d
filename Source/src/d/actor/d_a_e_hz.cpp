@@ -10,6 +10,7 @@
 #include "res/Object/E_hz.h"
 #include "d/d_camera.h"
 #include "f_op/f_op_actor_enemy.h"
+#include "f_pc/f_pc_named_search.h"
 #include "d/d_debug_viewer.h"
 
 enum daE_HZ_Action {
@@ -239,7 +240,7 @@ bool daE_HZ_c::checkHideStart() {
 
     m_near_bomb = m_near_carry = m_near_weapon = NULL;
 
-    fpcM_Search(s_obj_sub, this);
+    fpcM_SearchNamed(s_obj_sub, this, fpcNm_Obj_Carry_e, fpcNm_NBOMB_e, fpcNm_BOOMERANG_e, fpcNm_ARROW_e);
 
     if (m_near_bomb != NULL || m_near_carry != NULL || m_near_weapon != NULL) {
         return 1;
@@ -274,7 +275,7 @@ bool daE_HZ_c::checkAttackStart() {
 
     m_near_bomb = m_near_carry = m_near_weapon = NULL;
 
-    fpcM_Search(s_obj_sub, this);
+    fpcM_SearchNamed(s_obj_sub, this, fpcNm_Obj_Carry_e, fpcNm_NBOMB_e, fpcNm_BOOMERANG_e, fpcNm_ARROW_e);
     cXyz unused;
 
     if (m_near_bomb != NULL && !((daNbomb_c*)m_near_bomb)->checkStateExplode()) {

@@ -10,6 +10,9 @@
 #include "d/actor/d_a_player.h"
 #include "d/d_com_inf_game.h"
 #include <cstring>
+#if TARGET_PC
+#include "dusk/game_clock.h"
+#endif
 
 static int daKytag04_Draw(kytag04_class* i_this) {
     dScnKy_env_light_c* kankyo = dKy_getEnvlight();
@@ -48,7 +51,7 @@ static int daKytag04_Draw(kytag04_class* i_this) {
             }
         }
 
-        if (var_r30 != 0) {
+        DUSK_EACH_TICK if (var_r30 != 0) {
             if (i_this->field_0x5c8 <= 0.0f || i_this->field_0x5c8 >= 999.0f) {
                 if (i_this->field_0x5c8 <= 0.0f) {
                     i_this->field_0x5a4 = dComIfGp_particle_set(0x84A5, &sp68, NULL, &sp5C);
@@ -88,6 +91,12 @@ static int daKytag04_Draw(kytag04_class* i_this) {
 
             i_this->mpModel->setBaseScale(sp50);
             i_this->mpModel->setBaseTRMtx(sp40);
+
+            DUSK_EACH_UNDRAWN_TICK if (i_this->field_0x5cc >= 15) {
+                i_this->mBtk.play();
+                i_this->mBrk.play();
+            }
+
             i_this->mBtk.entry(i_this->mpModel->getModelData());
             i_this->mBrk.entry(i_this->mpModel->getModelData());
 

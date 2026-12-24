@@ -7,6 +7,7 @@
 
 #include "d/actor/d_a_obj_mirror_chain.h"
 #include "d/d_com_inf_game.h"
+#include "helpers/native_gx_free.h"
 
 static char const* l_arcName = "MR-Chain";
 
@@ -16,8 +17,19 @@ static u32 l_scissor[4];
 static u8 l_begin;
 #endif
 
+#if defined(DUSK_PICA_GAME_DRAW)
+// The scissor of the portal, drawn between the two packets. The portal is a
+// tunnel that reaches far behind the black stone: without it the tunnel stood
+// out beside the stone. An empty scissor leaves the portal out.
+static void setPortalScissor(u32 x, u32 y, u32 width, u32 height) {
+    const dusk::pica::CameraRegion region{f32(FB_WIDTH), f32(FB_HEIGHT), f32(x), f32(y),
+                                          f32(width), f32(height), 0.0f, 1.0f};
+    dusk::pica::game::setShapeScissor(&region);
+}
+#endif
+
 void dScissorBegin_packet_c::draw() {
-    GXGetScissor(&l_scissor[0], &l_scissor[1], &l_scissor[2], &l_scissor[3]);
+    DUSK_GX_PORT(GXGetScissor, dnport::getScissor)(&l_scissor[0], &l_scissor[1], &l_scissor[2], &l_scissor[3]);
 
     #if DEBUG
     JUT_ASSERT(76, !l_begin);
@@ -59,7 +71,7 @@ void dScissorBegin_packet_c::draw() {
     }
 
     if (sp50 >= 4) {
-        GXSetScissor(FB_WIDTH + 1, FB_HEIGHT + 1, 0, 0);
+        DUSK_GX_PORT(GXSetScissor, setPortalScissor)(FB_WIDTH + 1, FB_HEIGHT + 1, 0, 0);
         return;
     }
 
@@ -170,13 +182,13 @@ void dScissorBegin_packet_c::draw() {
     }
 
     if (spBC.z < 0.0f || var_f31 > sp6C || sp7C < sp70 || var_f30 > sp64 || sp78 < sp68) {
-        GXSetScissor(FB_WIDTH + 1, FB_HEIGHT + 1, 0, 0);
+        DUSK_GX_PORT(GXSetScissor, setPortalScissor)(FB_WIDTH + 1, FB_HEIGHT + 1, 0, 0);
     } else {
         var_f31 = cLib_minLimit<f32>(var_f31, sp70);
         sp7C = cLib_maxLimit<f32>(sp7C, sp6C);
         var_f30 = cLib_minLimit<f32>(var_f30, sp68);
         sp78 = cLib_maxLimit<f32>(sp78, sp64);
-        GXSetScissor((u32)var_f31, (u32)var_f30, (u32)(sp7C - var_f31), (u32)(sp78 - var_f30));
+        DUSK_GX_PORT(GXSetScissor, setPortalScissor)((u32)var_f31, (u32)var_f30, (u32)(sp7C - var_f31), (u32)(sp78 - var_f30));
     }
 }
 
@@ -186,7 +198,11 @@ void dScissorEnd_packet_c::draw() {
     l_begin = FALSE;
     #endif
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    dusk::pica::game::setShapeScissor(NULL);
+#else
     GXSetScissor(l_scissor[0], l_scissor[1], l_scissor[2], l_scissor[3]);
+#endif
 }
 
 static int createSolidHeap(fopAc_ac_c* i_this) {

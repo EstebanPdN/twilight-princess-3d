@@ -29,12 +29,12 @@ bool validRegion(const Region& r,std::uint32_t cursor) {
 }
 bool Trigger::update(std::uint32_t keys,std::uint64_t ms,bool busy) {
     const auto held=keys&chord;
-    // L+R alone is ordinary play (L-targeting held while R raises the shield
-    // or starts the shield attack): only the complete chord takes the pad.
+    // L+R (and L+R+A) is ordinary play (L-targeting held while R raises the
+    // shield or starts the shield attack): only L+R+SELECT takes the pad.
     if (!held && !busy) {ready_=true;timing_=suppress_=false;return false;}
     if (busy) {ready_=timing_=false;suppress_=true;return false;}
     // Instant: the frame the third button joins the other two (owner's
-    // request, 2026-11-13). The buttons must all be released to rearm.
+    // request). The buttons must all be released to rearm.
     (void)ms;
     if (held==chord) {
         suppress_=true;
@@ -214,7 +214,7 @@ Result run(const char* root,const Metadata& m,Services& s,Workspace& w,char (&ou
         "file=extras.txt bytes=%llu fnv1a32=%08x\nsupplement_bytes=%llu\ndisplay_source=GSP-presented-LCD-frontbuffers\n",
         (unsigned long long)supplement.inventoryBytes,unsigned(supplement.inventoryHash),(unsigned long long)supplement.payloadBytes);
     const int n=std::snprintf(w.text,sizeof(w.text),
-        "format=DUSKLIGHT_APPLICATION_DUMP_1\nmode=full-readable-allowlisted-application\nchord=L+R+A instant\n"
+        "format=DUSKLIGHT_APPLICATION_DUMP_1\nmode=full-readable-allowlisted-application\nchord=L+R+SELECT instant\n"
         "coherence=chunked-live-non-atomic\nworkers=running-not-suspended\nregisters=unsupported\n"
         "kernel=not-captured\nforeign-processes=not-captured\nmap-stability=best-effort-query-before-copy-not-pinned\n"
         "build=%.127s\nframe=%llu\ntimestamp_ms_2000=%llu\nscene=%.15s\nroom=%d\n"

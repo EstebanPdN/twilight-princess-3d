@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import random
 import struct
-from j3d_native_materials import convert,compile_material,alpha_test,Unsupported
+from j3d_native_materials import convert,compile_material,alpha_test,Unsupported,konst
 from j3d_material_source import materials
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -106,6 +106,20 @@ def main():
     for _ in range(1024):
         samples={(0,0):[rng.randrange(256)/255 for _ in range(4)],(1,1):[rng.randrange(256)/255 for _ in range(4)]};primary=[rng.randrange(256)/255 for _ in range(4)]
         a,b=source_eval(original,samples,primary),native_eval(record,bindings,samples,primary);assert max(abs(x-y) for x,y in zip(a,b))<1e-12;pixels+=1
+    for selector,byte in enumerate([255,223,191,159,128,96,64,32]):
+        for scalar in (True,False):
+            kind,values=konst(original,selector,scalar,True)
+            assert kind=='const' and len(values)==(1 if scalar else 3)
+            assert all(v*255==byte for v in values)
+    for source_cull,native_cull in enumerate(['none','back','front']):
+        target=copy.deepcopy(original);target['states']['cull']=source_cull
+        assert compile_material(target,allow_normalized_arithmetic=True,specialize_initial_constants=True)[0]['cull']==native_cull
+    # GXSetZMode: no depth update without the compare (vrbox_sora: compare
+    # off, update on); the PICA write mask would write without the test.
+    for zmode,test,write in [((0,3,1,255),False,False),((1,3,1,255),True,True),((1,3,0,255),True,False),((0,3,0,255),False,False)]:
+        target=copy.deepcopy(original);target['states']['depth']=zmode;target['states']['early_depth']=0
+        converted=compile_material(target,allow_normalized_arithmetic=True,specialize_initial_constants=True)[0]
+        assert converted['depth_test']==test and converted['depth_write']==write,(zmode,converted['depth_test'],converted['depth_write'])
     contextual=copy.deepcopy(original);contextual['states']['blend']=(1,2,3,3)
     converted,_=compile_material(contextual,allow_normalized_arithmetic=True,specialize_initial_constants=True)
     assert converted['custom_blend']['color_source']=='destinationColor' and converted['custom_blend']['color_destination']=='oneMinusSourceColor'
@@ -113,11 +127,30 @@ def main():
     contextual['states']['blend']=(3,1,1,3);converted,_=compile_material(contextual,allow_normalized_arithmetic=True,specialize_initial_constants=True)
     assert converted['custom_blend']['color']=='reverseSubtract' and converted['custom_blend']['alpha']=='reverseSubtract'
     refused=0
-    for field,values in [('alpha_op',(0,0,1,0,0)),('rgb_op',(0,1,0,1,0)),('rgb_op',(8,0,0,1,0))]:
+    # Texgen sources the native vertex programs generate: MTX3x4 from the
+    # normal through TEXMTXn (projective, q = row 2), SRTG from COLOR0 (lit
+    # color ramp). Normal without a matrix, COLOR1 and TEX3+ stay refused.
+    texgen=0
+    for coordinate,generator,projective in [(1,(0,1,33,255),True),(0,(10,19,60,255),False),(1,(0,1,60,255),None),(0,(10,20,60,255),None),(0,(1,7,60,255),None)]:
+        target=copy.deepcopy(original);target['generators']=list(target['generators']);target['generators'][coordinate]=generator
+        try:_,row=compile_material(target,allow_normalized_arithmetic=True,specialize_initial_constants=True)
+        except Unsupported as error:
+            assert projective is None and 'texgen' in str(error),error;refused+=1
+        else:
+            assert projective is not None,generator
+            binding=[b for b in row['bindings'] if b['coordinate']==coordinate][0]
+            assert binding['projective']==projective and tuple(binding['source_generator'])==generator
+        texgen+=1
+    # Unclamped intermediates are reported approximations; bias and compare
+    # ops (GX selects compare mode from ops 8-15 whatever the bias field)
+    # are exact lowerings; ops 2-7 do not exist and stay refused.
+    for field,values,approximation in [('alpha_op',(0,0,1,0,0),'Unclamped TEV intermediate clamped'),('rgb_op',(0,1,0,1,0),''),('rgb_op',(8,0,0,1,0),''),('rgb_op',(2,0,0,1,0),None)]:
         bad=copy.deepcopy(original);bad['stages'][2][field]=values
-        try:compile_material(bad,allow_normalized_arithmetic=True,specialize_initial_constants=True)
-        except Unsupported:refused+=1
-        else:raise AssertionError('Unsupported source arithmetic accepted')
+        try:_,row=compile_material(bad,allow_normalized_arithmetic=True,specialize_initial_constants=True,allow_native_temporaries=True)
+        except Unsupported:
+            assert approximation is None;refused+=1
+        else:
+            if approximation is None or (approximation and approximation not in row['approximations']) or (not approximation and row['approximations']):raise AssertionError('Unsupported source arithmetic accepted')
     available=set()
     for code in range(8):
         for ref in range(256):available.add(sum(int(compare(code,v,ref))<<v for v in range(256)))
@@ -127,17 +160,19 @@ def main():
         mask=0
         for v in range(256):
             x,y=compare(a,v,ra),compare(b,v,rb);answer=(x and y) if op==0 else (x or y) if op==1 else (x!=y) if op==2 else (x==y);mask|=int(answer)<<v
-        try:name,ref=alpha_test((a,ra,op,b,rb))
-        except Unsupported:assert mask not in available
-        else:
-            names=['never','less','equal','lessEqual','greater','notEqual','greaterEqual','always'];assert sum(int(compare(names.index(name),v,ref))<<v for v in range(256))==mask
+        name,ref=alpha_test((a,ra,op,b,rb))
+        names=['never','less','equal','lessEqual','greater','notEqual','greaterEqual','always'];got=sum(int(compare(names.index(name),v,ref))<<v for v in range(256))
+        # Exact whenever one comparison can express the predicate; otherwise the
+        # closest single comparison (no other differs on fewer alpha values).
+        if mask in available:assert got==mask
+        else:assert all(bin(got^mask).count('1')<=bin(other^mask).count('1') for other in available)
         predicates+=1
     for n in range(len(source)):
         try:convert(source[:n],allow_normalized_arithmetic=True,specialize_initial_constants=True)
         except ValueError:refused+=1
         else:raise AssertionError('Truncated source accepted')
     files=[ROOT/'Tools/3ds'/name for name in ['j3d_material_source.py','j3d_native_materials.py','native_material_pack.py','j3d_native_geometry.py','test_j3d_native_materials.py']]
-    (out/'receipt.json').write_text(json.dumps({'status':'pass','normalized_equation_samples':pixels,'alpha_truth_predicates':predicates,'refusals':refused,
+    (out/'receipt.json').write_text(json.dumps({'status':'pass','normalized_equation_samples':pixels,'alpha_truth_predicates':predicates,'texgen_cases':texgen,'refusals':refused,
         'source_sha256':{str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in files},
         'scope':'Normalized fragment equations and alpha predicate classification; no source integer precision, GPU sampling or visual acceptance.'},indent=2)+'\n')
     print(f'PASS {pixels} normalized fragment equations, {predicates} alpha predicate classifications and {refused} source refusals')

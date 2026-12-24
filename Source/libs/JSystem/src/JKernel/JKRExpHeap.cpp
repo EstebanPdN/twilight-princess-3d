@@ -10,6 +10,10 @@
 #include "JSystem/JUtility/JUTConsole.h"
 #include "JSystem/JUtility/JUTException.h"
 #include <cstdlib>
+#if defined(DUSK_TARGET_3DS)
+#include "../../../../platforms/3ds/runtime/gx_heap_overlap.hpp"
+#include "../../../../platforms/3ds/runtime/game_heap_requests.hpp"
+#endif
 
 namespace {
 #if defined(DUSK_TARGET_3DS)
@@ -90,6 +94,9 @@ JKRExpHeap* JKRExpHeap::create(u32 size, JKRHeap* parent, bool errorFlag) {
     u32 expHeapSize = ALIGN_NEXT(sizeof(JKRExpHeap), 0x10);
     u32 blockSize = sizeof(CMemBlock);
 
+#if defined(DUSK_TARGET_3DS) && defined(DUSK_GAME_DIAGNOSTICS)
+    const bool adaptive=size==0xffffffffu;
+#endif
     if (size == 0xffffffff) {
         size = parent->getMaxAllocatableSize(0x10);
     }
@@ -99,13 +106,23 @@ JKRExpHeap* JKRExpHeap::create(u32 size, JKRHeap* parent, bool errorFlag) {
     if (alignedSize < expHeapSize + blockSize)
         return NULL;
 
+#if defined(DUSK_TARGET_3DS) && defined(DUSK_GAME_DIAGNOSTICS)
+    dusk::native::gameRequests.child(parent,alignedSize,adaptive);
+#endif
     u8* memory = (u8*)JKRAllocFromHeap(parent, alignedSize, 0x10);
     if (!memory) {
         return NULL;
     }
     u8* dataPtr = (memory + expHeapSize);
 
+#if defined(DUSK_TARGET_3DS)
+    // This allocation is new. Nothing already queued can reference a live
+    // block of the child heap. Publish only after its allocator is initialized.
+    const bool deferPublication = dusk::native::publishFreshHeapWithoutGxDrain();
+    newHeap = JKR_NEW_ARGS (memory) JKRExpHeap(dataPtr, alignedSize - expHeapSize, parent, errorFlag, deferPublication);
+#else
     newHeap = JKR_NEW_ARGS (memory) JKRExpHeap(dataPtr, alignedSize - expHeapSize, parent, errorFlag);
+#endif
 
     if (newHeap == NULL) {
         JKRFree(memory);
@@ -121,6 +138,9 @@ JKRExpHeap* JKRExpHeap::create(u32 size, JKRHeap* parent, bool errorFlag) {
     }
 #endif
     newHeap->field_0x6e = false;
+#if defined(DUSK_TARGET_3DS)
+    if (deferPublication) newHeap->publishChildHeap(parent);
+#endif
     return newHeap;
 }
 
@@ -180,7 +200,14 @@ void JKRExpHeap::do_destroy() {
 }
 
 JKRExpHeap::JKRExpHeap(void* data, u32 size, JKRHeap* parent, bool errorFlag)
+#if defined(DUSK_TARGET_3DS)
+    : JKRExpHeap(data, size, parent, errorFlag, false) {}
+
+JKRExpHeap::JKRExpHeap(void* data, u32 size, JKRHeap* parent, bool errorFlag, bool deferPublication)
+    : JKRHeap(data, size, parent, errorFlag, deferPublication) {
+#else
     : JKRHeap(data, size, parent, errorFlag) {
+#endif
     mAllocMode = 0;
     mCurrentGroupId = 0xff;
     mHeadFreeList = (CMemBlock*)data;
@@ -195,6 +222,9 @@ JKRExpHeap::~JKRExpHeap() {
 }
 
 void* JKRExpHeap::do_alloc(u32 size, int alignment) {
+#if defined(DUSK_TARGET_3DS) && defined(DUSK_GAME_DIAGNOSTICS)
+    dusk::native::gameRequests.observe(this,size,false);
+#endif
 #if defined(DUSK_TARGET_3DS)
     // Validate before alignment arithmetic can wrap on the 32-bit target.
     const u64 alignMagnitude = alignment < 0 ? u64(-s64(alignment)) : u64(alignment);
@@ -601,6 +631,9 @@ s32 JKRExpHeap::do_changeGroupID(u8 param_0) {
 }
 
 s32 JKRExpHeap::do_resize(void* ptr, u32 size) {
+#if defined(DUSK_TARGET_3DS) && defined(DUSK_GAME_DIAGNOSTICS)
+    dusk::native::gameRequests.observe(this,size,true);
+#endif
 #if defined(DUSK_TARGET_3DS)
     if (size > mSize) return -1;
 #endif

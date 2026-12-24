@@ -16,27 +16,30 @@
 .entry texRamp
 .proc texRamp
     mov r15, k.xxxx
-    mov r14, v0
-    mov r14.w, k.y
+    ; Both compact MT layouts supply XYZ position and ST for TEX0.
+    ; The missing W input is one, including in the wide layout.
     mova a0.xy, v4.xy
-    dp4 r0.x, u[a0.x+0], r14
-    dp4 r0.y, u[a0.x+1], r14
-    dp4 r0.z, u[a0.x+2], r14
+    dp4 r0.x, u[a0.x+0], v0
+    dp4 r0.y, u[a0.x+1], v0
+    dp4 r0.z, u[a0.x+2], v0
     mov r0.w, k.y
     dp4 r2.x, u[6], r0
     dp4 r2.y, u[7], r0
     dp4 r2.z, u[8], r0
     dp4 r2.w, u[9], r0
     call litColour
-    mov r12.xy, v2.xy
-    mov r12.zw, k.yy
-    mov r13, v5
-    dp4 r4.x, u[89], r12
-    dp4 r4.y, u[90], r13
-    add r5.x, r4.x, r4.y
-    dp4 r4.x, u[91], r12
-    dp4 r4.y, u[92], r13
-    add r5.y, r4.x, r4.y
+    cmp u[15].w, ge, ge, r15.x
+    ifc cmp.x
+        mul r3.w, u[16].w, v3.w
+        mul r3.w, u[15].w, r3.w
+    .end
+    ; Compute both coordinates in parallel. Each lane still adds
+    ; the transformed UV and the warp in that order.
+    dp4 r4.x, u[89], v2.xyww
+    dp4 r4.z, u[90], v5
+    dp4 r4.y, u[91], v2.xyww
+    dp4 r4.w, u[92], v5
+    add r5.xy, r4.xy, r4.zw
     mov r5.zw, k.xxyx
     call fogRange
     mul r9.y, epsilon.z, r9.y

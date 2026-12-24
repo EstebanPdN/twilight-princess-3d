@@ -1,6 +1,6 @@
 #include "dvd_provider.hpp"
-#include "boot_options.hpp"
 #include "bootstrap.hpp"
+#include "thread_backend.hpp"
 #include "tour_load_cost.hpp"
 #include <dolphin/dvd.h>
 #include <dolphin/os.h>
@@ -19,36 +19,24 @@ namespace {
 std::atomic_flag providerClaim = ATOMIC_FLAG_INIT;
 thread_local dusk::native::DvdProvider* activeProvider = nullptr;
 std::atomic<dusk::native::DvdProvider*> sharedProvider{};
-struct ServiceMutex {OSMutex value;ServiceMutex(){OSInitMutex(&value);}};
-OSMutex* serviceMutex(){static ServiceMutex value;return &value.value;}
-// The registry lock covers handles, names and directory cursors in the cached
-// FST. The I/O lock serializes file position, commands, callbacks and close.
-// A command may take the registry lock briefly. Registry operations never
-// acquire the I/O lock or perform a payload read.
+// Covers handles, names and directory cursors, always briefly. A read holds
+// no lock: a sound stream is served while an archive loads.
 struct RegistryAccess {
     OSMutex* mutex{};
-    RegistryAccess(){
-        if(sharedProvider.load(std::memory_order_acquire)){
-            static ServiceMutex registry;
-            mutex=&registry.value;
-            OSLockMutex(mutex);
-        }
-    }
-    ~RegistryAccess(){if(mutex)OSUnlockMutex(mutex);}
-};
-struct DvdCall {
-    bool shared = sharedProvider.load(std::memory_order_acquire) != nullptr;
-    DvdCall([[maybe_unused]] const char* operation=__builtin_FUNCTION()){
-        if(!shared)return;
+    RegistryAccess([[maybe_unused]] const char* operation=__builtin_FUNCTION()){
+        if(!sharedProvider.load(std::memory_order_acquire))return;
+        struct Registry {OSMutex value;Registry(){OSInitMutex(&value);}};
+        static Registry registry;
+        mutex=&registry.value;
 #if defined(__3DS__)
         const auto start=dusk::native::tourGameLoadStart();
 #endif
-        OSLockMutex(serviceMutex());
+        OSLockMutex(mutex);
 #if defined(__3DS__)
         dusk::native::finishTourDvdLock(start,operation);
 #endif
     }
-    ~DvdCall(){if(shared)OSUnlockMutex(serviceMutex());}
+    ~RegistryAccess(){if(mutex)OSUnlockMutex(mutex);}
 };
 dusk::native::DvdProvider* currentProvider(){auto* shared=sharedProvider.load(std::memory_order_acquire);return shared?shared:activeProvider;}
 std::atomic<s32> driveStatus{DVD_STATE_NO_DISK};
@@ -61,9 +49,8 @@ void publishDrive(dusk::native::DiscStatus status){
 }
 #if defined(__3DS__)
 // Who reads the disc: the game code that asked (the return address of the DVD
-// call) on the thread it ran on, per report interval. Written under the
-// service lock, one reader at a time; the game thread's report takes the
-// counts with exchanges and never waits for that lock.
+// call) on the thread it ran on, per report interval. Any thread counts; the
+// game thread's report takes the counts with exchanges.
 constexpr unsigned readerSlots=24,readSizeClasses=7; // <=64 B, <=1 KiB, <=8 KiB, <=16 KiB, <=32 KiB, <=128 KiB, larger
 struct Reader {
     std::atomic<std::uintptr_t> caller{},thread{};
@@ -77,51 +64,16 @@ void noteReader(const void* caller,std::uint32_t bytes,bool sequential,std::uint
     const auto thread=reinterpret_cast<std::uintptr_t>(OSGetCurrentThread());
     Reader* slot=&readers[readerSlots-1]; // whatever finds no slot of its own
     for(unsigned i=0;i+1<readerSlots;++i){
-        const auto seen=readers[i].caller.load(std::memory_order_relaxed);
-        if(!seen){readers[i].thread.store(thread,std::memory_order_relaxed);readers[i].caller.store(key,std::memory_order_release);slot=&readers[i];break;}
-        if(seen==key&&readers[i].thread.load(std::memory_order_relaxed)==thread){slot=&readers[i];break;}
+        auto owner=readers[i].thread.load(std::memory_order_relaxed);
+        if(!owner&&readers[i].thread.compare_exchange_strong(owner,thread,std::memory_order_relaxed)){
+            readers[i].caller.store(key,std::memory_order_release);slot=&readers[i];break;
+        }
+        if(owner==thread&&readers[i].caller.load(std::memory_order_relaxed)==key){slot=&readers[i];break;}
     }
     slot->reads.fetch_add(1,std::memory_order_relaxed);slot->bytes.fetch_add(bytes,std::memory_order_relaxed);
     if(sequential)slot->sequential.fetch_add(1,std::memory_order_relaxed);
     slot->sourceCalls.fetch_add(sourceCalls,std::memory_order_relaxed);
     slot->sizes[readSizeClass(bytes)].fetch_add(1,std::memory_order_relaxed);
-}
-// disc-trace.txt: every delivered read with a checksum of its bytes, appended
-// to disc-trace.bin at each report, so two sessions (read-ahead on and off)
-// can be compared read by read and the windows replayed on the Mac
-// (Tools/3ds/test_disc_read_ahead.py --trace). Emulator use: it writes the SD.
-struct TraceRecord {
-    // interval: the report the read was written out with, the log's N-th
-    // "Native disc reads" interval (scene changes are logged between them).
-    std::uint32_t milliseconds,interval,caller,thread,entry,fileStart,fileBytes,offset,bytes,checksum;
-    std::uint16_t sourceCalls;std::uint8_t gameThread,flags;
-};
-static_assert(sizeof(TraceRecord)==44);
-constexpr unsigned traceCapacity=16384;
-TraceRecord* traceRecords{};      // written under the service lock
-TraceRecord* traceStaging{};      // the report's copy
-std::uint32_t traceCount{},traceDropped{},traceInterval{};
-bool traceStarted{};
-std::uint32_t checksum(const unsigned char* p,std::size_t n){
-    std::uint32_t h=2166136261u;
-    std::size_t i=0;
-    for(;i+4<=n;i+=4){std::uint32_t w;std::memcpy(&w,p+i,4);h=(h^w)*16777619u;h^=h>>15;}
-    for(;i<n;++i)h=(h^p[i])*16777619u;
-    return h;
-}
-void traceRead(const void* caller,std::int32_t entry,const dusk::native::DiscFile& file,std::uint32_t offset,
-               const void* output,std::uint32_t bytes,std::uint32_t sourceCalls){
-    if(!traceRecords)return;
-    if(traceCount==traceCapacity){++traceDropped;return;}
-    auto& r=traceRecords[traceCount++];
-    r.milliseconds=static_cast<std::uint32_t>(svcGetSystemTick()/(SYSCLOCK_ARM11/1000));
-    r.interval=traceInterval;
-    r.caller=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(caller));
-    r.thread=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(OSGetCurrentThread()));
-    r.entry=static_cast<std::uint32_t>(entry);r.fileStart=file.discOffset();r.fileBytes=file.size();
-    r.offset=offset;r.bytes=bytes;r.checksum=checksum(static_cast<const unsigned char*>(output),bytes);
-    r.sourceCalls=static_cast<std::uint16_t>(sourceCalls>0xffff?0xffff:sourceCalls);
-    r.gameThread=threadGetCurrent()?0:1;r.flags=0;
 }
 #endif
 }
@@ -137,7 +89,7 @@ DvdProvider::DvdProvider(Disc& input) : disc(input) {
     disc.observeState(publishDrive);
 }
 bool DvdProvider::bound() const { return owner && ((owner == OSGetCurrentThread() && activeProvider == this)||sharedProvider.load(std::memory_order_acquire)==this); }
-bool DvdProvider::shareWithGameWorkers(){if(!bound())return false;dusk::native::DvdProvider* empty=nullptr;(void)serviceMutex();return sharedProvider.compare_exchange_strong(empty,this,std::memory_order_release);}
+bool DvdProvider::shareWithGameWorkers(){if(!bound())return false;dusk::native::DvdProvider* empty=nullptr;return sharedProvider.compare_exchange_strong(empty,this,std::memory_order_release);}
 bool DvdProvider::found(DiscFileStatus status) {
     result = status == DiscFileStatus::ready ? DvdStatus::ready :
              status == DiscFileStatus::notFound ? DvdStatus::notFound :
@@ -195,20 +147,30 @@ bool DvdProvider::open(const char* path, DVDFileInfo* info) {
     }
     slot->file = file; slot->info = info;
     std::strcpy(slot->path.data(), resolved.data());
-    *info = {}; info->length = file.size(); info->startAddr=file.discOffset(); info->cb.state = DVD_STATE_END;
+    *info = {}; info->length = file.size(); info->startAddr=file.entryIndex(); info->cb.state = DVD_STATE_END;
     result = DvdStatus::ready;
     return true;
 }
 bool DvdProvider::close(DVDFileInfo* info) {
-    RegistryAccess access;
     if (!bound()) return false;
     result = DvdStatus::invalidArgument;
     if (!info) return false;
-    for (auto& slot : slots) if (slot.info == info) {
-        slot.info = nullptr; *info = {}; info->cb.state = DVD_STATE_END;
+    for (;; platformThreadSleep(1'000'000)) {
+        RegistryAccess access;
+        const auto slot = std::find_if(slots.begin(), slots.end(), [info](const Slot& value) { return value.info == info; });
+        if (slot == slots.end()) return false;
+        if (slot->reading) continue;
+        slot->info = nullptr; *info = {}; info->cb.state = DVD_STATE_END;
         result = DvdStatus::ready; return true;
     }
-    return false;
+}
+bool DvdProvider::settle(const DVDCommandBlock* block) const {
+    for (;; platformThreadSleep(1'000'000)) {
+        RegistryAccess access;
+        const auto slot = std::find_if(slots.begin(), slots.end(), [block](const Slot& value) { return value.info && &value.info->cb == block; });
+        if (slot == slots.end()) return false;
+        if (!slot->reading) return true;
+    }
 }
 bool DvdProvider::openEntry(std::int32_t entry,DVDFileInfo* info) {
     RegistryAccess access;
@@ -230,7 +192,7 @@ bool DvdProvider::openEntry(std::int32_t entry,DVDFileInfo* info) {
         return false;
     }
     slot->file=file;slot->info=info;slot->path.fill(0);
-    *info={};info->length=file.size();info->startAddr=file.discOffset();info->cb.state=DVD_STATE_END;
+    *info={};info->length=file.size();info->startAddr=file.entryIndex();info->cb.state=DVD_STATE_END;
     result=DvdStatus::ready;return true;
 }
 std::int32_t DvdProvider::fileStatus(const DVDFileInfo* info) const {
@@ -263,6 +225,7 @@ std::int32_t DvdProvider::read(DVDFileInfo* info, void* output, std::int32_t len
         count = std::min(std::uint32_t(length), file.size() - std::uint32_t(offset));
         sequential = slot->nextOffset == std::uint32_t(offset);
         slot->nextOffset = std::uint32_t(offset) + count;
+        ++slot->reading;
         info->cb.state = DVD_STATE_BUSY;
         info->cb.command=DVD_COMMAND_READ;
         info->cb.offset = offset; info->cb.length = length; info->cb.addr = output;
@@ -271,13 +234,11 @@ std::int32_t DvdProvider::read(DVDFileInfo* info, void* output, std::int32_t len
     [[maybe_unused]] const auto sourceBefore = disc.sourceReads();
     const bool success = disc.readFile(file, offset, output, count);
 #if defined(__3DS__)
-    if (success && count) {
-        const auto sourceCalls = static_cast<std::uint32_t>(disc.sourceReads() - sourceBefore);
-        noteReader(caller, count, sequential, sourceCalls);
-        traceRead(caller, static_cast<std::int32_t>(file.entryIndex()), file, std::uint32_t(offset), output, count, sourceCalls);
-    }
+    // Two threads reading at once may count each other's requests.
+    if (success && count) noteReader(caller, count, sequential, disc.sourceReads() - sourceBefore);
 #endif
     RegistryAccess completed;
+    --std::find_if(slots.begin(), slots.end(), [info](const Slot& value) { return value.info == info; })->reading;
     if (!success) {
         info->cb.state = DVD_STATE_FATAL_ERROR; result = DvdStatus::ioError;
         return DVD_RESULT_FATAL_ERROR;
@@ -398,9 +359,7 @@ bool DvdProvider::closeDirectory(DVDDir* info) {
 bool DvdProvider::diskID(DVDDiskID* output) {
     static_assert(sizeof(DVDDiskID)==32);
     if(!bound())return false;
-    DVDDiskID actual{};
-    if(!disc.read(0,&actual,sizeof(actual))){result=DvdStatus::ioError;return false;}
-    if(output)*output=actual;
+    if(output)std::memcpy(output,data::discHeader().data(),sizeof(DVDDiskID));
     result=DvdStatus::ready;return true;
 }
 }
@@ -412,7 +371,7 @@ bool DvdProvider::diskID(DVDDiskID* output) {
 // the mixer busy as long as the game's update, 9.5 ms of each 16.7 ms block).
 extern "C" s32 DVDGetDriveStatus(){ return driveStatus.load(std::memory_order_acquire);}
 extern "C" BOOL DVDCheckDisk(){ return DVDGetDriveStatus()==DVD_STATE_END;}
-extern "C" BOOL DVDLowReadDiskID(DVDDiskID* output,DVDLowCallback callback) { DvdCall call;
+extern "C" BOOL DVDLowReadDiskID(DVDDiskID* output,DVDLowCallback callback) {
     if(!currentProvider() || !currentProvider()->diskID(output))return false;
     if(callback)callback(0); // Same successful completion code as pinned Aurora.
     return true;
@@ -456,18 +415,19 @@ extern "C" s32 DVDGetFileInfoStatus(const DVDFileInfo* info) {
 extern "C" s32 DVDGetCommandBlockStatus(const DVDCommandBlock* block) {
     return currentProvider()?currentProvider()->commandStatus(block):DVD_STATE_FATAL_ERROR;
 }
-extern "C" s32 DVDCancel(volatile DVDCommandBlock* block){ DvdCall call;
-    // This provider finishes reads before returning/invoking callbacks. A
-    // registered completed command has nothing in flight to cancel. Invalid
-    // or another thread's records must not be reported as cancelled.
-    if(!currentProvider()||currentProvider()->commandStatus(const_cast<const DVDCommandBlock*>(block))!=DVD_STATE_END)return DVD_RESULT_FATAL_ERROR;
+extern "C" s32 DVDCancel(volatile DVDCommandBlock* block){
+    // A read is never cut short: this returns once none of this record's is
+    // still writing into its caller's memory.
+    const auto* command=const_cast<const DVDCommandBlock*>(block);
+    auto* provider=currentProvider();
+    if(!provider||!provider->settle(command)||provider->commandStatus(command)!=DVD_STATE_END)return DVD_RESULT_FATAL_ERROR;
     return DVD_RESULT_GOOD;
 }
-extern "C" BOOL DVDClose(DVDFileInfo* info) { DvdCall call;
+extern "C" BOOL DVDClose(DVDFileInfo* info) {
     return currentProvider() && currentProvider()->close(info);
 }
 namespace {
-s32 readFor(const void* caller, DVDFileInfo* info, void* output, s32 length, s32 offset) { DvdCall call("DVDReadPrio");
+s32 readFor(const void* caller, DVDFileInfo* info, void* output, s32 length, s32 offset) {
     if (!currentProvider() || length < 0 || offset < 0 ||
         std::uint64_t(length) > INT32_MAX || std::uint64_t(offset) > INT32_MAX) return DVD_RESULT_FATAL_ERROR;
     return currentProvider()->read(info, output, static_cast<std::int32_t>(length), static_cast<std::int32_t>(offset), caller);
@@ -476,7 +436,7 @@ s32 readFor(const void* caller, DVDFileInfo* info, void* output, s32 length, s32
 extern "C" s32 DVDReadPrio(DVDFileInfo* info, void* output, s32 length, s32 offset, s32) {
     return readFor(__builtin_return_address(0), info, output, length, offset);
 }
-extern "C" BOOL DVDReadAsyncPrio(DVDFileInfo* info,void* output,s32 length,s32 offset,DVDCallback callback,s32) { DvdCall call;
+extern "C" BOOL DVDReadAsyncPrio(DVDFileInfo* info,void* output,s32 length,s32 offset,DVDCallback callback,s32) {
     // Finish registry/state updates before invoking user code. The callback may
     // read another file or close this record; nothing touches info afterward.
     const auto count=readFor(__builtin_return_address(0),info,output,length,offset);
@@ -491,61 +451,28 @@ extern "C" BOOL DVDConvertEntrynumToPath(s32 entry, char* output, u32 capacity) 
 }
 
 namespace dusk::native {
-namespace {
-// Chosen by replaying two emulator sessions (title and twelve zones, 8,446
-// game reads) through the windows: 2 x 256 KiB with a first fill of 128 KiB
-// made 749 SD calls where the game made 8,446 reads, for 1 % fewer bytes than
-// it asked (no fill passes a file's end); a third or fourth window changed
-// nothing there, the second is for music streamed while an archive loads.
-struct ReadAheadChoice { unsigned windows=2; unsigned windowKiB=256; unsigned firstKiB=128; bool on=true; bool trace=false; };
-ReadAheadChoice readAheadChoice(const BootOptions* options){
-    ReadAheadChoice choice;
-    if(!options)return choice;
-    if(options->present("disc-readahead-off.txt"))choice.on=false;
-    if(auto* file=options->open("disc-readahead.txt")){
-        // "windows=4 window=128 first=32" (KiB); anything else keeps the default.
-        char text[96]{};const auto n=std::fread(text,1,sizeof(text)-1,file);std::fclose(file);text[n]=0;
-        unsigned value;
-        if(const char* at=std::strstr(text,"windows=");at&&std::sscanf(at+8,"%u",&value)==1)choice.windows=value;
-        if(const char* at=std::strstr(text,"window=");at&&std::sscanf(at+7,"%u",&value)==1)choice.windowKiB=value;
-        if(const char* at=std::strstr(text,"first=");at&&std::sscanf(at+6,"%u",&value)==1)choice.firstKiB=value;
-    }
-    choice.trace=options->present("disc-trace.txt");
-    return choice;
-}
-}
-bool initializeOriginalDisc(const BootOptions* options){
-    // Retained through process exit: no FILE/FST destruction can race a worker.
+DiscStatus initializeOriginalDisc(){
+    // Retained through process exit: a loader still inside a read at exit can
+    // never copy from released memory.
     auto* disc=new Disc;
-    // The windows live as long as the Disc (never freed): a loader still
-    // inside a read at exit can never copy from released memory.
-    const auto choice=readAheadChoice(options);
-    if(choice.on){
-        const std::size_t window=std::size_t(choice.windowKiB)*1024,bytes=window*choice.windows;
+    // One window for the sound that streams while the other serves a loading
+    // archive's header. Whole blocks of data.twilight: a small archive is
+    // decoded once here and then copied.
+    constexpr unsigned windows=2;
+    constexpr std::size_t window=2*data::blockBytes;
 #if defined(__3DS__)
-        auto* storage=bytes&&bytes<=4u*1024*1024?static_cast<unsigned char*>(memalign(64,bytes)):nullptr;
+    auto* storage=static_cast<unsigned char*>(memalign(64,windows*window));
 #else
-        auto* storage=bytes&&bytes<=4u*1024*1024?static_cast<unsigned char*>(std::malloc(bytes)):nullptr;
+    auto* storage=static_cast<unsigned char*>(std::malloc(windows*window));
 #endif
-        const bool configured=storage&&disc->configureReadAhead(storage,bytes,choice.windows,window,std::size_t(choice.firstKiB)*1024);
-        if(!configured)std::free(storage);
-        unbufferedSdReads=configured;
-        OSReport(configured?"Native disc read-ahead: on, %u windows of %u KiB (first fill %u KiB), %u KiB of the process heap; disc-readahead-off.txt turns it off\n"
-                           :"Native disc read-ahead: off, %u windows of %u KiB (first fill %u KiB) refused or no memory\n",
-                 choice.windows,choice.windowKiB,choice.firstKiB,static_cast<unsigned>(bytes/1024));
-    }else OSReport("Native disc read-ahead: off (disc-readahead-off.txt)\n");
-#if defined(__3DS__)
-    if(choice.trace){
-        traceRecords=static_cast<TraceRecord*>(std::malloc(sizeof(TraceRecord)*traceCapacity));
-        traceStaging=static_cast<TraceRecord*>(std::malloc(sizeof(TraceRecord)*traceCapacity));
-        if(!traceRecords||!traceStaging){std::free(traceRecords);std::free(traceStaging);traceRecords=traceStaging=nullptr;}
-        OSReport("Native disc trace: %s (disc-trace.bin)\n",traceRecords?"on":"no memory");
+    auto status=storage&&disc->configureReadAhead(storage,windows*window,windows,window,data::blockBytes)?disc->open():DiscStatus::noMemory;
+    if(status==DiscStatus::ready){
+        auto* provider=new DvdProvider(*disc);
+        if(provider->bound()&&provider->shareWithGameWorkers())return status;
+        delete provider;status=DiscStatus::malformed; // no root folder in its table
     }
-#endif
-    if(disc->open(gameImagePath)!=DiscStatus::ready){delete disc;return false;}
-    auto* provider=new DvdProvider(*disc);
-    if(!provider->bound()||!provider->shareWithGameWorkers()){delete provider;delete disc;return false;}
-    return true;
+    delete disc;std::free(storage);
+    return status;
 }
 }
 #if defined(__3DS__)
@@ -579,19 +506,7 @@ void reportDiscReaders(unsigned pictures){
                 static_cast<unsigned long>(d[6]),static_cast<unsigned long>(d[7]/1024),static_cast<unsigned long>(d[8]));
         }
     }
-    if(traceRecords){
-        std::uint32_t taken,dropped;
-        OSLockMutex(serviceMutex());
-        taken=traceCount;dropped=traceDropped;
-        std::memcpy(traceStaging,traceRecords,sizeof(TraceRecord)*taken);traceCount=0;traceDropped=0;++traceInterval;
-        OSUnlockMutex(serviceMutex());
-        if(auto* out=std::fopen("sdmc:/3ds/DuskLight/disc-trace.bin",traceStarted?"ab":"wb")){
-            if(!traceStarted){std::fwrite("DLDTRC01",1,8,out);const std::uint32_t size=sizeof(TraceRecord);std::fwrite(&size,4,1,out);traceStarted=true;}
-            std::fwrite(traceStaging,sizeof(TraceRecord),taken,out);std::fclose(out);
-        }
-        if(dropped)OSReport("Native disc trace: %lu reads not recorded (the buffer was full)\n",static_cast<unsigned long>(dropped));
-    }
 }
 }
 #endif
-extern "C" void DVDInit(){DvdCall call;if(!currentProvider()||!currentProvider()->bound())OSPanic(__FILE__,__LINE__,"Original DVD startup requires validated native disc service");}
+extern "C" void DVDInit(){if(!currentProvider()||!currentProvider()->bound())OSPanic(__FILE__,__LINE__,"Original DVD startup requires validated native disc service");}

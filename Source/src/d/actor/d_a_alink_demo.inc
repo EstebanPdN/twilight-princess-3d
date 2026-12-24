@@ -2547,8 +2547,9 @@ int daAlink_c::procCoGetItem() {
                     } else if (mProcVar2.field_0x300c == 0x23 && checkStageName("D_MN11")) {
                         field_0x32cc = 0x5C0;
                     } else if (mProcVar2.field_0x300c == 0xE0) {
-#if TARGET_PC
+#if TARGET_PC && !defined(DUSK_TARGET_3DS)
                         // Dusklight increments the Poe count when the displayed item is granted.
+                        // On the 3DS the Poe actors count it, as in the original.
                         if (dComIfGs_getPohSpiritNum() + 1 == 20) {
                             field_0x32cc = 0x4CF;
                         } else if (dComIfGs_getPohSpiritNum() + 1 == 60) {
@@ -4244,7 +4245,7 @@ int daAlink_c::procDungeonWarpReadyInit() {
     }
 
     fpc_ProcID id;
-    if (checkItemSetButton(dItemNo_DUNGEON_EXIT_e) != 2) {
+    if (checkItemSetButton(dItemNo_DUNGEON_EXIT_e) != ITEM_BTN_COUNT) {
         id = fopAcM_create(fpcNm_OBJ_TKS_e, 0, &current.pos, fopAcM_GetRoomNo(this), &shape_angle,
                            NULL, -1);
     } else {

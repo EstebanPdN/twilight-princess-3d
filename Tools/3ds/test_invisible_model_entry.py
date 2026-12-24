@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Exercise the native model and dependent Z-sort packet entry with host draw-list substitutes."""
+"""Exercise the native model and dependent Z-sort packet entry with host draw-list substitutes.
+
+Both builds: the one with the GX worker chooses each entered model's levels of
+detail (zelda.lod), the one with the native draw has none and never does.
+"""
 import argparse
 import re
 import subprocess
@@ -23,8 +27,11 @@ def main():
                   r'void mDoExt_modelEntryDL\(', r'void mDoExt_invisibleModel::entryDL\(']
     if 'static bool enterModelDisplayList(' in source:
         signatures.insert(2, 'static bool enterModelDisplayList\\(')
+    signatures.insert(0, r'f32 lodColumnScale2\(')
     compiled = '\n'.join(body(source, re.search(signature, source)[0]) for signature in signatures)
     fixture = r"""
+#include <algorithm>
+#include <cmath>
 #include <cassert>
 #include <cstddef>
 #include <cstdio>
@@ -32,10 +39,22 @@ def main():
 #define DUSK_TARGET_3DS 1
 using u16 = unsigned short;
 using u8 = unsigned char;
+using f32=float;
+using Mtx=float[3][4];
+struct Vec {float x,y,z;};
 struct cXyz {};
+constexpr int fpcNm_NPC_ZRA_e=1;
+bool lodOwnerEligible(){return true;}
+struct {float unitPixels=1;} l_lodPicture;
+namespace dusk::native::features {
+enum class Id { modelLod };
+bool on(Id){return true;}
+}
 struct J3DDrawBuffer {};
 J3DDrawBuffer original[2], zxlu;
 struct {
+    Mtx view{{1,0,0,0},{0,1,0,0},{0,0,1,0}};
+    auto getViewMtx(){return view;}
     J3DDrawBuffer* b[2]{&original[0],&original[1]};
     J3DDrawBuffer* getDrawBuffer(int i) { return b[i]; }
     void setDrawBuffer(J3DDrawBuffer* p,int i) { b[i]=p; }
@@ -43,6 +62,7 @@ struct {
 void dComIfGd_setListZxlu() { j3dSys.b[0]=j3dSys.b[1]=&zxlu; }
 namespace dusk::game_clock { bool sim; bool is_sim_frame(){return sim;} }
 namespace dNativeLod {
+int drawOwnerName;
 bool drawOwnerTiny;
 unsigned char drawOwnerFade=255;
 unsigned drawPhase=1;
@@ -64,6 +84,12 @@ struct J3DModelData {
 };
 struct J3DModel {
     J3DModelData data; bool packetLocked{true};
+    Mtx base{{1,0,0,0},{0,1,0,0},{0,0,1,0}};
+    Vec scale{1,1,1};
+    bool mNativeFarSheen{};
+    u8 mNativeShadowSlot{};
+    auto getBaseTRMtx(){return base;}
+    Vec* getBaseScale(){return &scale;}
     u8 mNativeFade{255}; unsigned mNativeFadePhase{};
     unsigned entries{},materials{},diffs{},views{},listSize{};
     J3DModelData* getModelData(){return &data;}
@@ -85,6 +111,12 @@ int lodHideParts(J3DModel*,u16*,int){return 0;}
 void lodCountEntered(J3DModel*,bool){}
 unsigned lodChoices;
 void lodChooseLevels(J3DModel*){++lodChoices;}
+#if defined(DUSK_PICA_GAME_DRAW)
+constexpr bool nativeDraw=true;
+namespace dusk::pica { struct {void enter(J3DModel*){}} solidShapes; constexpr u8 shadowOnly=0x80; } // native/contracts.hpp
+#else
+constexpr bool nativeDraw=false;
+#endif
 struct mDoExt_invisibleModel {
     J3DModel* mModel; unsigned depth{},orphan{},lastEntry{};
     void entryJoint(cXyz*) {
@@ -107,7 +139,8 @@ int main(){
             const unsigned e=model.entries, d=invisible.depth, v=model.views, m=model.materials, c=lodChoices;
             invisible.entryDL(nullptr);
             assert(model.entries-e==unsigned(sim&&!tiny));
-            assert(lodChoices-c==model.entries-e); // levels of detail chosen once per entered model, never for a tiny one
+            // Levels of detail chosen once per entered model, never for a tiny one, never in the native draw's build.
+            assert(lodChoices-c==(nativeDraw?0:model.entries-e));
             assert(invisible.depth-d==model.entries-e && !invisible.orphan);
             assert(model.packetLocked && model.views-v==unsigned(sim));
             assert(model.materials-m==unsigned(!sim||(shared&&!locked)));
@@ -131,7 +164,23 @@ int main(){
         assert(j3dSys.b[0]==&original[0] && j3dSys.b[1]==&original[1]);
         previous=model.mNativeFade;
     }
-    expectedOpaque=nullptr; dNativeLod::drawOwnerFade=255;
+    dNativeLod::drawOwnerFade=255;
+    dNativeLod::drawOwnerName=fpcNm_NPC_ZRA_e;
+    expectedOpaque=&original[0];
+    J3DModel zora;
+    auto checkSheen=[&](float depth,bool far){
+        zora.base[2][3]=-depth;
+        ++dNativeLod::drawPhase;
+        mDoExt_modelEntryDL(&zora);
+        assert(zora.mNativeFarSheen==far);
+    };
+    checkSheen(339,false);
+    checkSheen(342,true);
+    checkSheen(339,true);
+    checkSheen(338,false);
+    dNativeLod::drawOwnerName=0;
+    checkSheen(342,false);
+    expectedOpaque=nullptr;
     std::puts("PASS faded models enter the translucent list with hysteresis and the lists come back");
     std::puts("PASS paired color/depth entry on first use, after a populated packet, on re-entry and presentation-only updates; private/shared and locked/unlocked models, draw-buffer restoration");
 }
@@ -140,9 +189,11 @@ int main(){
         path = Path(temp)
         cpp = path / 'entry.cpp'
         cpp.write_text('#include <initializer_list>\n' + fixture + compiled + test)
-        subprocess.run(['clang++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
-                        str(cpp), '-o', str(path / 'entry')], check=True)
-        subprocess.run([str(path / 'entry')], check=True)
+        for build, defines in (('GX worker', []), ('native draw', ['-DDUSK_PICA_GAME_DRAW=1'])):
+            print(build, flush=True)
+            subprocess.run(['clang++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
+                            *defines, str(cpp), '-o', str(path / 'entry')], check=True)
+            subprocess.run([str(path / 'entry')], check=True)
 
 
 if __name__ == '__main__':

@@ -1,9 +1,9 @@
 {
-  "dusklight": {
-    "name": "DuskLight", "system": "GameCube", "input": "ISO", "extensions": ["iso"],
-    "support": "Twilight Princess · USA or PAL, revision 0",
-    "output": "zelda.twilight", "sd": "/3ds/DuskLight/",
-    "logo": "logo.png", "art": "art/dusklight-art.jpg"
+  "zeldatp": {
+    "name": "Twilight Princess 3D", "system": "GameCube", "input": "ISO", "extensions": ["iso"],
+    "support": "Twilight Princess · USA (tested) or PAL, revision 0",
+    "output": "data.twilight", "sd": "/3ds/zeldatp/", "hint": "This takes 10 to 40 minutes · Saved beside your ISO",
+    "logo": "art/zeldatp-logo.png", "art": "art/zeldatp-art.jpg"
   },
   "mk64": {
     "name": "Mario Kart 64", "system": "Nintendo 64", "input": "ROM", "extensions": ["z64", "n64", "v64"],

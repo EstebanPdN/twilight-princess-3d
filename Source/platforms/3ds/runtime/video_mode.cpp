@@ -9,7 +9,14 @@ void* nextFramebuffer{};
 }
 extern "C" {
 // Pinned original default descriptor; VI maps this logical EFB to the LCD.
-GXRenderModeObj GXNtsc480IntDf={VI_TVMODE_NTSC_INT,640,480,480,40,0,640,480,VI_XFBMODE_DF,0,0,
+// The native build names it without the GX prefix (no GX symbol is linked;
+// JFWSystem.cpp takes it under this name there).
+#if defined(DUSK_PICA_GAME_DRAW)
+GXRenderModeObj duskNativeVideoMode={
+#else
+GXRenderModeObj GXNtsc480IntDf={
+#endif
+    VI_TVMODE_NTSC_INT,640,480,480,40,0,640,480,VI_XFBMODE_DF,0,0,
     {{6,6},{6,6},{6,6},{6,6},{6,6},{6,6},{6,6},{6,6},{6,6},{6,6},{6,6},{6,6}},
     {8,8,10,12,10,8,8}};
 void VIInit(){configured=false;black=false;nextFramebuffer=nullptr;}

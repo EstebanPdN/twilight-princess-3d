@@ -73,7 +73,7 @@ int main(){
     {   // Address registers written in part, cube faces, other command buffers.
         Run partial;partial.add(0x085,{0x18200000u>>3},false,0x3);assert(!partial.scan().imagesComplete&&partial.scan().buffersComplete);
         Run partialBase;partialBase.add(0x200,{vram>>3},false,0x1);partialBase.add(0x22e,{1});assert(!partialBase.scan().buffersComplete);
-        // Alpha 26: a cube face's address is listed (a 2D texture does not
+        // A cube face's address is listed (a 2D texture does not
         // read it; the list only grows stricter).
         Run cube;cube.add(0x086,{0x18200000u>>3});
         assert(cube.scan().imagesComplete&&cube.scan().images.mayRead(0x18200000)&&!cube.scan().images.mayRead(0x18300000));
@@ -88,7 +88,7 @@ int main(){
         assert(!s.images.listed);
         for(std::uint32_t n=0;n<90;++n)assert(s.images.mayRead(0x18200000u+n*0x800));
     }
-    {   // Alpha 26: the listed addresses answer exactly. An address that
+    {   // The listed addresses answer exactly. An address that
         // shares a mask bit with a listed one is not "read".
         Run r;r.add(0x085,{0x18200000u>>3});r.add(0x095,{0x18400000u>>3});
         const auto s=r.scan();
@@ -101,7 +101,7 @@ int main(){
         Run again;again.add(0x085,{0x18200000u>>3});again.add(0x085,{0x18200000u>>3});
         assert(again.scan().images.count==1&&again.scan().imageWrites==2);
     }
-    {   // Alpha 26: every buffer start inside the named regions.
+    {   // Every buffer start inside the named regions.
         const std::uint32_t vram=0x18000000;
         Run r;r.add(0x200,{vram>>3});r.add(0x203,{0x100});r.add(0x227,{0x200});r.add(0x22f,{1});
         const TapeRegion inside[1]{{vram,vram+0x1000}},outside[1]{{vram,vram+0x180}};

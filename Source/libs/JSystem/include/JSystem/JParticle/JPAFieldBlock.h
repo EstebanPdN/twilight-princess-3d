@@ -148,6 +148,13 @@ public:
     }
     void prepare(JPAEmitterWorkData* work) { pFld->prepare(work, this); }
     void calc(JPAEmitterWorkData* work, JPABaseParticle* ptcl) { pFld->calc(work, this, ptcl); }
+#if defined(DUSK_TARGET_3DS)
+    // Fields JPAResource::nativeCalcParticles works out itself: those with one acceleration for
+    // every particle of a tick, once prepared, and those with a random one.
+    bool isNativeSteady() const { return getType() == FIELD_GRAVITY || (getType() == FIELD_AIR && !(getSttFlag() & 4)); }
+    bool isNativeRandom() const { return getType() == FIELD_RANDOM; }
+    const JGeometry::TVec3<f32>& getNativeAccel() const { return pFld->mAccel; }
+#endif
 
 private:
     /* 0x00 */ const JPAFieldBlockData* mpData;

@@ -7,7 +7,13 @@
 #include "d/d_native_lod.h"
 #if defined(DUSK_TARGET_3DS)
 #include "d/d_hylia_tunnel.h"
+#include <cstdio>
+#include "d/d_native_room_seams.h"
 #include "f_op/f_op_camera_mng.h"
+#if defined(DUSK_GAME_DIAGNOSTICS)
+#include "../../../platforms/3ds/runtime/environment_sample.hpp"
+extern "C" void duskNoteBackgroundEntry(const char* stage, int room);
+#endif
 #endif
 
 #include "d/actor/d_a_bg.h"
@@ -151,7 +157,9 @@ static int checkCreateHeap(fopAc_ac_c* i_this) {
     return rt;
 }
 
-#if defined(DUSK_TARGET_3DS)
+// The scenery mip policy and the packet worker belong to the GX translator;
+// the native engine reads room images itself.
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
 extern "C" void duskNativeSceneryTexture(const void* image, bool add);
 extern "C" void duskNativePacketsConfigure(void);
 static void dusk_bg_scenery_textures(J3DModelData* data, bool add) {
@@ -230,6 +238,21 @@ int daBg_c::createHeap() {
         }
 
         if (modelData != NULL) {
+#if defined(DUSK_TARGET_3DS)
+            // Fix the main static visual mesh before any display list draws it.
+            // Collision data and animated room models remain independent.
+            auto& vertices = modelData->getVertexData();
+            if (i == 0 && modelData->getJointNum() == 1 &&
+                vertices.getVtxPosType() == GX_F32 && vertices.getVtxArrStride(GX_VA_POS) == 12 &&
+                vertices.getVtxNum() <= vertices.getVtxArrNum(GX_VA_POS)) {
+                const unsigned joined = dNativeRoom::closeSeams(vertices.getVtxPosArray(), vertices.getVtxNum());
+#if defined(DUSK_GAME_DIAGNOSTICS)
+                OSReport("Room seams: %u of %u positions aligned in %s\n", joined, vertices.getVtxNum(), arcName);
+#else
+                (void)joined;
+#endif
+            }
+#endif
             mDoExt_setupStageTexture(modelData);
             u32 modelFlags = 0x11000084;
 
@@ -289,17 +312,30 @@ int daBg_c::createHeap() {
             }
 
 #if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
-            if (i == 0 && (roomNo == 0 || roomNo == 1) && strcmp(dComIfGp_getStartStageName(), "F_SP114") == 0)
+            // gx-snowpeak-original.txt (test only): the GX reference keeps the
+            // original Snowpeak materials, for the native A/B.
+            static int snowpeakOriginal = -1;
+            if (snowpeakOriginal < 0) {
+                FILE* file = fopen("sdmc:/3ds/zeldatp/gx-snowpeak-original.txt", "rb");
+                snowpeakOriginal = file != NULL;
+                if (file != NULL) fclose(file);
+            }
+            if (!snowpeakOriginal && i == 0 && (roomNo == 0 || roomNo == 1) &&
+                strcmp(dComIfGp_getStartStageName(), "F_SP114") == 0)
                 simplifySnowpeakTerrain(modelData, roomNo);
 #endif
             bgPart->model = mDoExt_J3DModel__create(modelData, 0, modelFlags);
 #if defined(DUSK_TARGET_3DS)
+#if !defined(DUSK_PICA_GAME_DRAW)
             // Native texture policy: room scenery samples its mip 1 (50% per axis).
             if (bgPart->model != NULL) dusk_bg_scenery_textures(modelData, true);
+#endif
             // Native packets: the material packets of a room model may leave
             // their register work to the second core (runtime/native_packets.hpp).
             if (bgPart->model != NULL) {
+#if !defined(DUSK_PICA_GAME_DRAW)
                 duskNativePacketsConfigure();
+#endif
                 for (u16 m = 0; m < modelData->getMaterialNum(); m++) {
                     bgPart->model->getMatPacket(m)->mNativeFlags |= J3DDrawPacket::NATIVE_ROOM_MODEL;
                 }
@@ -365,7 +401,7 @@ static void dummy() {
 
 daBg_c::~daBg_c() {
     int roomNo = fopAcM_GetParam(this);
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
     for (int i = 0; i < 6; i++) {
         if (mBgParts[i].model != NULL) dusk_bg_scenery_textures(mBgParts[i].model->getModelData(), false);
     }
@@ -465,18 +501,21 @@ int daBg_c::draw() {
                     const auto& eye = sp30->view.lookat.eye;
                     const auto& lo = *shape->getMin();
                     const auto& hi = *shape->getMax();
-                    const float distance = dNativeLod::roomDetailDistance(eye, lo, hi);
+                    const float distance = dNativeLod::roomDetailDistance(eye, lo, hi) * dNativeLod::nearer;
                     if (packet->mRoomDetail == J3DShapePacket::distantDecoration) {
                         const float band = dNativeLod::config().actorFade;
                         const bool enabled = band > 0 && dusk::native::features::on(dusk::native::features::Id::fade);
                         packet->mRoomOpacity = enabled ? u8(255.f * dNativeLod::fadeRamp(distance, 5000.f, band) + .5f) : 255;
-                    } else {
+                    }
+#if !defined(DUSK_PICA_GAME_DRAW)
+                    else {
                         // The store marks levels which keep the upper faces and open boundary.
                         // Admit progressively more foothill simplification towards the far end.
                         float detail = 3.f * (1.f - dNativeLod::fadeRamp(distance, 8500.f, .4f));
                         if (dNativeLod::config().levelPixels <= 0.f) packet->mRoomProxyLevel = 0;
                         else if (std::fabs(detail - packet->mRoomProxyLevel) > .6f) packet->mRoomProxyLevel = u8(detail + .5f);
                     }
+#endif
                 }
 #endif
                 if (mDoLib_clipper::clip(j3dSys.getViewMtx(), (Vec*)shape->getMin(),
@@ -619,7 +658,15 @@ int daBg_c::draw() {
                 }
             }
 
+#if defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
+            if (dusk::native::traceEnvironment)
+                dusk::native::sampleRoomModel(roomNo,i,modelData,*bgPart->tevstr,
+                    [](const char* fmt,auto... args){OSReport(fmt,args...);});
+#endif
             mDoExt_modelEntryDL(bg_model);
+#if defined(DUSK_TARGET_3DS) && defined(DUSK_GAME_DIAGNOSTICS)
+            duskNoteBackgroundEntry(dComIfGp_getStartStageName(), roomNo);
+#endif
             dComIfGd_setListBG();
         }
 
@@ -636,6 +683,26 @@ int daBg_c::draw() {
 
     return 1;
 }
+
+#if defined(DUSK_TARGET_3DS)
+// logic.txt nodrawtick: what daBg_c::draw leaves in the clipper for
+// the actors drawn after a room (fopAc_LogicOnlyNotDrawn, f_op_actor.cpp):
+// its far plane moved to 1000000 and not put back, unless the room's
+// background parts draw (dBgp_c::draw: changeFar(100000), then resetFar).
+// Only the clipper copy of the not-drawn pass is written; nothing is drawn.
+void daBg_LogicOnlyClipper(fopAc_ac_c* i_this, mDoLib_logicClipper& i_clipper) {
+    int roomNo = fopAcM_GetParam(i_this);
+    i_clipper.changeFar(1000000.0f);
+    dBgp_c* bgp = dStage_roomControl_c::getBgp(roomNo);
+    if (bgp != NULL) {
+        if (bgp->mPointer == NULL || bgp->field_0x130 != ((dBgp_c::stage_map_unit_class*)bgp->mPointer)->num) {
+            return;
+        }
+        i_clipper.changeFar(100000.0f);
+        i_clipper.resetFar();
+    }
+}
+#endif
 
 int daBg_c::execute() {
     daBg_Part* bgPart = mBgParts;

@@ -117,11 +117,15 @@ void renderingFmap_c::preDrawPath() {
     mUp.z = 0.0f;
     mDoMtx_lookAt(mViewMtx, &mEye, &mCenter, &mUp, 0);
     
+#if defined(DUSK_PICA_GAME_DRAW)
+    dMapNative::setView(mViewMtx);
+#else
     GXLoadPosMtxImm(mViewMtx, GX_PNMTX0);
     GXClearVtxDesc();
     GXSetVtxDesc(GX_VA_POS, GX_INDEX16);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGB, GX_F32, 0);
     GXSetMisc(GX_MT_XF_FLUSH, 8);
+#endif
 }
 
 bool renderingFmap_c::isDrawPath() {
@@ -135,9 +139,14 @@ bool renderingFmap_c::isDrawRoom() {
 }
 
 void renderingFmap_c::postDrawPath() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    mDoMtx_lookAt(mViewMtx, &mEye, &mCenter, &mUp, 0);
+    dMapNative::setView(mViewMtx);
+#else
     GXSetMisc(GX_MT_XF_FLUSH, 0);
     mDoMtx_lookAt(mViewMtx, &mEye, &mCenter, &mUp, 0);
     GXLoadPosMtxImm(mViewMtx, GX_PNMTX0);
+#endif
 }
 
 void renderingFmap_c::postRenderingMap() {
@@ -162,7 +171,11 @@ void renderingFmap_c::roomSetteing() {
 
     Mtx viewMtx;
     mDoMtx_lookAt(viewMtx, &eye, &center, &mUp, 0);
+#if defined(DUSK_PICA_GAME_DRAW)
+    dMapNative::setView(viewMtx);
+#else
     GXLoadPosMtxImm(viewMtx, GX_PNMTX0);
+#endif
 }
 
 dDrawPath_c::room_class* renderingFmap_c::getFirstRoomPointer() {
@@ -502,7 +515,9 @@ void dMenu_FmapMap_c::_delete() {
         mResTIMG = NULL;
     }
     if (mMapImage_p != NULL) {
-#if TARGET_PC
+#if defined(DUSK_PICA_GAME_DRAW)
+        dMapNative::forgetImage(mMapImage_p);
+#elif TARGET_PC
         GXDestroyCopyTex(mMapImage_p);
 #endif
         JKR_DELETE_ARRAY(mMapImage_p);

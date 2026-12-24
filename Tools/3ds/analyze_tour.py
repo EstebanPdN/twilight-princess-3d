@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summarize an automatic-test folder (sdmc:/3ds/DuskLight/tour/NNN).
+"""Summarize an automatic-test folder (sdmc:/3ds/zeldatp/tour/NNN).
 
 Reads summary.csv and each zone's report.txt. Prints the zones ordered from
 slowest to fastest, the failures, and how many zones meet 30 and 25 FPS.

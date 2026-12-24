@@ -13,7 +13,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'Source'
-OUT = ROOT / 'Diagnostics/implementation-05/picture'
+OUT = ROOT / 'Diagnostics/host/picture'
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -21,7 +21,7 @@ def sha(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build-only', action='store_true')
-    parser.add_argument('--private-disc', type=Path)
+    parser.add_argument('--private-disc', type=Path, help='a real data.twilight')
     args = parser.parse_args()
     out = OUT / ('private' if args.private_disc else 'synthetic')
     build = out / 'build'; build.mkdir(parents=True, exist_ok=True)
@@ -40,9 +40,10 @@ def main():
     if args.private_disc: game += ['-DDUSK_TEST_PRIVATE_DISC=1']
     cpp = ['platforms/3ds/tests/native_picture_test.cpp', 'platforms/3ds/tests/host_primitives.cpp',
            'platforms/3ds/runtime/bootstrap.cpp', 'platforms/3ds/runtime/os_sync.cpp',
-           'platforms/3ds/runtime/os_arena.cpp', 'platforms/3ds/runtime/os_time.cpp',
+           'platforms/3ds/runtime/os_system.cpp', 'platforms/3ds/runtime/os_arena.cpp', 'platforms/3ds/runtime/os_time.cpp',
            'platforms/3ds/runtime/resource_archive.cpp', 'platforms/3ds/runtime/gx_state.cpp',
            'platforms/3ds/runtime/gx_tev_commands.cpp', 'platforms/3ds/gx_api.cpp', 'src/helpers/string.cpp', 'libs/JSystem/src/JSupport/JSUList.cpp']
+    cpp += ['platforms/3ds/runtime/texture_resources.cpp', 'platforms/3ds/runtime/texture_gx.cpp']
     cpp += ['platforms/3ds/runtime/gx_transform_commands.cpp','platforms/3ds/runtime/gx_vertex_commands.cpp','platforms/3ds/runtime/gx_lighting_commands.cpp', 'platforms/3ds/runtime/gx_stream.cpp', 'platforms/3ds/runtime/gx_commands.cpp', 'platforms/3ds/runtime/gx_vertex_decode.cpp', 'platforms/3ds/gx_command_api.cpp', 'extern/aurora/lib/gx/dl.cpp', 'extern/aurora/lib/gx/attr_fmt.cpp']
     cpp += ['libs/JSystem/src/JKernel/' + name + '.cpp' for name in
             ['JKRHeap', 'JKRExpHeap', 'JKRSolidHeap', 'JKRDisposer', 'JKRFileLoader']]
@@ -51,7 +52,8 @@ def main():
     cpp += ['libs/JSystem/src/JUtility/' + name + '.cpp' for name in ['JUTTexture', 'JUTPalette']]
     if args.private_disc:
         cpp += ['platforms/3ds/runtime/archive_bootstrap.cpp', 'platforms/3ds/runtime/dvd_provider.cpp',
-                'platforms/3ds/runtime/disc.cpp']
+                'platforms/3ds/runtime/disc.cpp', 'platforms/3ds/runtime/data_file.cpp',
+            'platforms/3ds/tests/host_thread_backend.cpp']
         cpp += ['libs/JSystem/src/JKernel/' + name + '.cpp' for name in
                 ['JKRArchivePri', 'JKRArchivePub', 'JKRMemArchive', 'JKRFileFinder', 'JKRDecomp']]
     math = json.loads((SOURCE / 'platforms/3ds/compile/math_sources.json').read_text())['sources']

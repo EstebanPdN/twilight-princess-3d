@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <string_view>
 #include "shadow_gpu_tags.h"
 struct OSThread;
 
@@ -16,12 +17,40 @@ GpuCompletion platformCompleteGpuFor(GpuCompleteReason reason,std::uint64_t time
 // Queue waits are bounded; FrameSync retains the SDK's VBlank synchronization.
 bool platformBeginGpuFrame(std::uint8_t flags);
 bool platformEndGpuFrame(std::uint8_t flags);
-// Raw replay bypasses the SDK's framebuffer dirty bit. Render owner only.
+struct PicturePace;
+bool platformEndGpuFramePaced(std::uint8_t flags,PicturePace& pace);
+// The refresh lock (refresh_lock.hpp), game thread only. Settle: the swap of
+// the picture before has taken effect, so gfxGetFramebuffer(GFX_TOP) names the
+// buffer the next one goes to (platformEndGpuFrame settles by itself; ask first
+// where that address is used). Hold: from the next close on, a picture stays on
+// show for at least this many refreshes; 0 shows each at once. Kept: the last
+// picture is finished, still in that buffer and not asked for yet.
+void platformSettleTopScreen();
+void platformHoldTopPictures(unsigned refreshes);
+bool platformTopPictureKept();
+void platformSetRefreshLock(bool on); // A/B "refreshlock"
+// Since the start: pictures by the refreshes they were on show (1, 2, 3, 4 or
+// more), finished with the lock on, kept for their refresh, swaps that had not
+// taken effect at the refresh after they were asked for; closes that waited, and
+// for how long. Each reader keeps the totals it saw last and takes the
+// difference, which holds past 32 bits.
+struct TopScreenCounts {
+    std::uint32_t shown[4]{},locked{},kept{},late{},waits{},waitMicros{};
+    TopScreenCounts since(const TopScreenCounts& before) const {
+        return {{shown[0]-before.shown[0],shown[1]-before.shown[1],shown[2]-before.shown[2],shown[3]-before.shown[3]},
+            locked-before.locked,kept-before.kept,late-before.late,waits-before.waits,waitMicros-before.waitMicros};
+    }
+};
+TopScreenCounts platformTopScreenCounts();
+// Raw replay must mark the current list as drawn before a split. Render owner only.
 void platformMarkGpuRawDraws();
 // Capture the public GPU command span immediately after C3D_FrameBegin.
 bool platformBeginGpuCommands();
 // Keep a conservative complete-draw reserve. Reclaim only after real completion.
 bool platformPrepareGpuDraw();
+// At least `words` command words left in the frame's arena (a raw tape
+// replay), after the same reclaim when needed. Render owner only.
+bool platformEnsureGpuWords(std::uint32_t words);
 // Reserve consecutive public GX entries before a compound SDK operation. This
 // drains/reclaims completed queue entries only; CPU command/geometry storage is
 // retained. Main render owner only; no submission may intervene before use.
@@ -31,12 +60,36 @@ GpuCompletion platformReserveGpuEntries(unsigned count,std::uint64_t timeoutNano
 // is unchanged (one queue). Geometry written so far is published first.
 // Returns false only for a real queue/flush failure.
 bool platformSubmitGpu();
+// The same for the last part of a picture (the painter ended and its draws are
+// all assembled): sent whatever the PICA still has queued. `false`: it waits
+// for the picture's close behind two lists, as before (A/B "lastpart"). The
+// count: last parts sent behind two lists or more since the previous call.
+bool platformSubmitGpuLastPart();
+void platformSetGpuLastPart(bool atOnce);
+std::uint32_t platformTakeGpuLastParts();
+// Waits for the queue end with its last job (true, every build) or at the next
+// step of the wait's clock, 100 us and then 1 ms (A/B "lastpart").
+void platformSetGpuWakeOnIdle(bool on);
+// Runs first whenever a command list goes to the GPU queue (the
+// GX_ProcessCommandList wrapper), on the thread that hands it over: the
+// native renderer publishes the transient bytes its deferred draws wrote
+// (Renderer::publishPending). Set once at start-up.
+using GpuListPublish=void(*)();
+void setGpuListPublish(GpuListPublish hook);
 // SD opt-in. On the render owner, delimit and tag atlas lists using the
 // normal asynchronous GPU queue. A zero tag restores the painter phase.
 enum class GpuShadowProfileMode : std::uint8_t { off, pass, runs };
 inline GpuShadowProfileMode gpuShadowProfileMode{};
 bool platformSubmitGpuShadowBoundary();
 void platformSetGpuShadowTag(unsigned tag);
+// Test harness only (ab=nofill, novert, bare): what the PICA is given less of
+// from the next command list on. Bit 0: every scissor rectangle becomes the
+// one pixel at the origin (no fill). Bit 1: every draw keeps three vertices
+// (no vertex work). Bit 2: every index reads vertex 0 (the vertex program
+// runs as often, no triangle is set up). The picture is lost while a bit is set; the CPU side and
+// the state words of each draw are unchanged, so the GPU time that remains is
+// what the commands themselves cost. Any thread.
+void platformSetGpuAblation(unsigned mask);
 // Submit automatically every N prepared draws (0 disables). Render owner only.
 void platformSetGpuChunkDraws(unsigned draws);
 // While held, prepared draws do not start an automatic submission, so the
@@ -60,10 +113,16 @@ struct GpuFrameTelemetry {
     // queued; turnaround while the next job waited for the event handler;
     // the longest single command list; jobs and command lists completed.
     std::uint64_t gpuListTicks{},gpuCopyTicks{},gpuFillTicks{},gpuIdleTicks{},gpuTurnTicks{},gpuLongestListTicks{};
+    // Parts of gpuIdleTicks: before the picture's first job, and before its
+    // closing jobs (what was left to draw and the display transfers).
+    std::uint64_t gpuIdleFirstTicks{},gpuIdleLastTicks{};
+    // From platformBeginGpuFrame to the picture's first prepared draw and to
+    // its first list handed to the PICA (0: none).
+    std::uint64_t firstDrawTicks{},firstListTicks{};
     std::uint32_t gpuJobs{},gpuLists{};
 };
 GpuFrameTelemetry platformTakeGpuTelemetry();
-// GPU time per painter phase (sdmc:/3ds/DuskLight/gpu-phases.txt). The
+// GPU time per painter phase (sdmc:/3ds/zeldatp/gpu-phases.txt). The
 // painter marks each pass (m_Do_graphic.cpp GX_DEBUG_GROUP); with phases on,
 // a mark takes the GPU (the owner check syncs the second-core worker), splits
 // the command list there whatever the PICA has queued, and tags the lists
@@ -72,9 +131,23 @@ GpuFrameTelemetry platformTakeGpuTelemetry();
 enum GpuPhase : unsigned {gpuPhaseFrame,gpuPhaseSky,gpuPhaseWorld,gpuPhaseShadows,gpuPhaseActors,gpuPhaseTranslucent,
                           gpuPhaseParticles,gpuPhaseEffects,gpuPhase2D,gpuPhaseCount,gpuPhaseNone=~0u};
 inline bool gpuPhasesOn{};
-// The phase of a painter call by its name (once per call site); gpuPhaseNone
-// leaves the current phase.
-unsigned gpuPhaseForPainterCall(const char* name);
+// Classify literal painter names at compile time. Screen effects take
+// precedence over the generic 2D and particle labels.
+constexpr unsigned gpuPhaseForPainterCall(const char* name){
+    if(!name)return gpuPhaseNone;
+    const std::string_view call(name);
+    const auto has=[call](const char* word){return call.find(word)!=std::string_view::npos;};
+    for(const char* word:{"2DScreen","IndScreen","Zxlu","Filter","motionBlure","drawDepth2","Bloom","3Dlast","Invisible"})
+        if(has(word))return gpuPhaseEffects;
+    if(has("2D")||has("Item3D")||has("item3d")||has("Cursor"))return gpuPhase2D;
+    if(has("particle"))return gpuPhaseParticles;
+    if(has("Sky"))return gpuPhaseSky;
+    if(has("Shadow"))return gpuPhaseShadows;
+    if(has("Xlu"))return gpuPhaseTranslucent;
+    if(has("OpaListBG")||has("DarkBG")||has("Middle"))return gpuPhaseWorld;
+    if(has("OpaList"))return gpuPhaseActors;
+    return gpuPhaseNone;
+}
 void markGpuPhaseSlow(unsigned phase);
 inline void markGpuPhase(unsigned phase){if(gpuPhasesOn)[[unlikely]]markGpuPhaseSlow(phase);}
 // Diagnostic and submission switches, set once at start (game_startup.cpp):
@@ -83,10 +156,17 @@ inline void markGpuPhase(unsigned phase){if(gpuPhasesOn)[[unlikely]]markGpuPhase
 // job ring keeps (a dump holds the last 512: Tools/3ds/gpu_jobs_report.py);
 // firstPart: the first automatic split of a picture comes after this many
 // draws and each next one after twice as many, up to the chunk size (0: the
-// chunk size from the start, Alpha 15). The PICA starts on the clear and the
+// chunk size from the start). The PICA starts on the clear and the
 // sky while the CPU prepares the rest instead of waiting for a whole chunk.
 void platformSetGpuDiagnostics(bool phases,bool drawTimes);
 void platformSetGpuFirstPart(unsigned draws);
+// An automatic part is held back while two jobs are ahead of the PICA. With
+// `start`, a queue that holds them without executing (stopped since
+// C3D_FrameBegin) is started there, so they are not left for FrameEnd.
+// The counts are totals since boot: parts held behind a queue that was not
+// executing, and the starts made (0 while `start` is off). Render owner only.
+void platformSetGpuStoppedStart(bool start);
+void platformGpuStoppedStarts(bool& mode,std::uint32_t& held,std::uint32_t& started);
 // Nonblocking observation of the real queue and pending CPU command buffer.
 GpuCompletion platformQueryGpu();
 // Sticky failure state: fatal containment must bypass APT/UI/GPU teardown.

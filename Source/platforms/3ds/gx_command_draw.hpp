@@ -1,5 +1,6 @@
 #pragma once
 #include "runtime/gx_alpha_interval.hpp"
+#include "runtime/gx_sun_mask.hpp"
 #include <array>
 #include <cstdint>
 #include <span>
@@ -82,8 +83,8 @@ struct CommandDrawContext {
     std::uint32_t rasterCarrierFirstVertex=UINT32_MAX; // no vertex failure yet
     bool allowRigidGpu{};
     // gx_rigid.v.pica (single texture): the console PICA stopped on every
-    // draw of it (gpu-hang 2026-11-13, CIA g, h and i). Off by default since
-    // 2026-11-14: the multi-texture shader, which always completed on the
+    // draw of it (gpu-hang 2026-11-13, CIA g, h and i). Off by default:
+    // The multi-texture shader, which always completed on the
     // console, plans the same draws (projected unit included). SD file
     // rigid-single-on.txt turns it on for an A/B test of its repair.
     bool allowSingleRigidShader{};
@@ -167,6 +168,17 @@ struct CommandDrawContext {
     // rejected. No unsupported draw is silently skipped. By default only
     // perspective draws qualify, protecting orthographic UI/text passes.
     bool allowDegradedDraws{};
+    bool traceMaterialLimits{}; // optional diagnostic runs only
+    bool testSaturatedProjections{};
+    gx::sunmask::Scan projectionScan{};
+    std::uint64_t projectionCandidates{},saturatedProjections{};
+    bool testSpiritMasks{};
+    std::uint64_t spiritCandidates{},spiritBoxes{},spiritSamples{},spiritDraws{};
+    bool testDepthAlpha{};
+    std::uint64_t depthAlphaDraws{};
+    bool testProjectorGpu{};
+    std::uint64_t projectorGpuDraws{},projectorGpuVertices{},projectorCpuDraws{},projectorEyeCrossings{};
+    bool testProjectorCasters{}; // opt-in paired-mask and original pose check
     // Two further approximations, each opted into separately on top of the
     // master switch and the per-pass policy; off keeps the strict rejection.
     // Divisor: a visible triangle with a nonpositive projected-texture divisor
@@ -223,6 +235,10 @@ struct CommandDrawContext {
 // context. Requires an open indexed GPU frame and registered typed GX map
 // bindings. Raw BP image-address resources remain explicit rejection.
 bool drawGxCommand(const gx::CommandDraw&,void* context);
+// Native Link PICA (link-pica.txt): every report line, the verify verdict
+// among them, after draining the worker; at the finished test's end and at
+// shutdown (game_startup.cpp reportNativeLink).
+void reportLinkPicaTotals();
 void preparedDrawStatistics(std::uint64_t& hits,std::uint64_t& misses,std::uint64_t& stores,std::uint64_t& fallbacks);
 void nativeShapeStatistics(std::uint64_t& hits,std::uint64_t& misses,std::uint64_t& records,std::uint64_t& keyMisses);
 // Constant refreshes/refusals of recorded materials and, for key misses on
@@ -282,9 +298,17 @@ void setNativeFallbackRecords(bool enabled);
 gxworker::Adapter nativeWorkerAdapter();
 // The processor queued display lists run on (its own batch scratch; the game
 // processor's memory registry, array resolver, topology cache and sink).
+// Bind the game's long-lived sink before enabling the drawing worker.
+void setNativeDrawContext(CommandDrawContext& context);
 void setNativeListProcessor(gx::CommandProcessor* processor);
 // gxWorkerJobHook (runtime/gx_worker_sync.hpp).
 bool queueNativeJob(unsigned job,const void* arguments,std::size_t bytes);
+// Queued native PICA shapes (gxJobNativeDraw, gx_worker_sync.hpp): on with a
+// runner installed and the worker started (game_startup.cpp).
+void setNativeDrawQueue(bool on);
+bool queueNativeDrawRecord(const void* record,std::size_t bytes);
+void runNativeDrawJob(const void* record,std::size_t bytes);
+void endNativeRunSynced(); // syncGxWorker(), then invalidatePicaCommandState().
 // gxWorkerSectionHook (runtime/gx_worker_sync.hpp), its SD switch
 // (gx-sections-off.txt) and its counts: sections queued, sections whose
 // condition failed and the shapes and runs left out with them.
@@ -309,6 +333,15 @@ bool deferNativeRun(std::span<const std::uint8_t> run,bool arraysFixed,void* con
 // Primitive runs queued, and runs kept on the game thread because their
 // arrays could change.
 void nativeRunStatistics(std::uint64_t& queued,std::uint64_t& refusedForArrays);
+// Why deferNativeRun kept the producer's last primitive run (it is then drawn
+// right there, behind the draw barrier): not deferring now (outside the
+// painter's 3D lists, a retained screen recording, the queue resting), arrays
+// in writable memory without duskNativeArraysStable, a J3D shape's own list
+// (its shape was not queued), or the queue refused the record (too large).
+enum class RunRefusal : unsigned {none,notDeferred,writableArrays,shapeList,queue,count};
+// The cause of the last refusal (a RunRefusal), cleared: the draw barrier
+// reads it to name what made a draw sync (gx_worker_ctru.cpp).
+unsigned takeNativeRunRefusal();
 // Palette split: lit multi-texture draws whose matrices overflow the palette
 // are drawn as consecutive runs of their triangles, each with its own
 // palette, instead of on the CPU vertex route. On by default (SD file

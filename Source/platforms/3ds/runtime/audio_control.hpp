@@ -12,6 +12,8 @@ struct AudioRuntimeStatus {
     std::uint32_t submitted{},completed{}; // queue calls / observed NDSP DONE transitions
 };
 AudioRuntimeStatus nativeAudioStatus();
+// Single consumer, serialized by the log writer.
+void drainAudioReports();
 // The core the audio mixer was made on (audio-core.txt): 1, 2 or 3; -2 the
 // title's core; -3 before Initialize or after Shutdown.
 int nativeAudioWorkerCore();
@@ -30,9 +32,9 @@ inline std::int16_t nativePcm16Scaled(float scaled) {
     const int value=static_cast<int>(scaled);
     return static_cast<std::int16_t>(value<-32768?-32768:value>32767?32767:value);
 }
-inline constexpr char audioPcmConfigPath[]="sdmc:/3ds/dusklight/audio-pcm.txt";
-inline constexpr char audioPcmWavePath[]="sdmc:/3ds/dusklight/audio-pcm.wav";
-inline constexpr char audioPcmJsonPath[]="sdmc:/3ds/dusklight/audio-pcm.json";
+inline constexpr char audioPcmConfigPath[]="sdmc:/3ds/zeldatp/audio-pcm.txt";
+inline constexpr char audioPcmWavePath[]="sdmc:/3ds/zeldatp/audio-pcm.wav";
+inline constexpr char audioPcmJsonPath[]="sdmc:/3ds/zeldatp/audio-pcm.json";
 inline constexpr std::size_t audioPcmMaxBytes=1024*1024; // includes WAV header
 struct AudioPcmConfig { std::uint32_t startBlock{},blockCount{}; };
 // Two decimal integers: zero-based start block and positive count, ASCII whitespace only.

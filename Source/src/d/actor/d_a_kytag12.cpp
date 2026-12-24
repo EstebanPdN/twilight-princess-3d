@@ -15,6 +15,9 @@
 
 #if defined(DUSK_TARGET_3DS)
 #include "d/d_native_logic.h"
+#if defined(__ARM_FEATURE_SIMD32)
+#include <arm_acle.h>
+#endif
 
 // Native New 3DS (logic.txt kytag12): one particle loop walks up to 2000
 // particles per tick. For each it scanned the 10 dark-mist slots and the 30
@@ -133,6 +136,426 @@ BOOL kytagEventRun() {
     }
     return l_kytag.eventRun;
 }
+
+// Native New 3DS (logic.txt mistlane): on most ticks nearly every particle of
+// _standard and _R00 only sways and falls. Its status is 1, nothing has blown it
+// away (field_0x40), it is fully grown (field_0x24), and the player, the lights
+// and the dark mists are out of its reach: then all that a loop's body changes
+// is its phases, offset, size and height. mistLane takes such particles, in
+// order, and leaves every other one to the body. It tests the floats as
+// integers, against boxes a little larger than the bodies' distances; the values
+// it writes are the bodies' own (Tools/3ds/test_repeated_work.py mist).
+// Verify (mistlane=2) takes each run both ways and keeps the bodies' result.
+
+// A float's bits, and the same made to sort as the floats do.
+inline u32 floatBits(const f32& i_value) {
+    u32 bits;
+    std::memcpy(&bits, &i_value, sizeof(bits));
+    return bits;
+}
+inline s32 ordered(const f32& i_value) {
+    const s32 bits = floatBits(i_value);
+    return bits ^ s32(u32(bits >> 31) >> 1);
+}
+
+struct MistRange {
+    s32 low;
+    u32 span;
+    void set(f32 i_low, f32 i_high) {
+        low = ordered(i_low);
+        span = u32(ordered(i_high)) - u32(low);
+    }
+    bool has(s32 i_ordered) const { return u32(i_ordered) - u32(low) <= span; }
+};
+
+enum MistFall { MIST_STILL, MIST_STRAIGHT, MIST_RANDOM, MIST_COLUMN, MIST_LEFT, MIST_RIGHT };
+
+// The particles below `end` that fall one way. One that could end up below the
+// height at which the body sends it back to the top is left to the body.
+struct MistPart {
+    int end;
+    MistFall fall;
+    f32 lowest;
+};
+
+struct MistSway {
+    const u32* step;  // what the phases gain, one word for both
+    int each;         // 1: a step for each i & 63; 0: one for each (i >> 4) & 15
+    f32 x, y, z, size;
+};
+
+struct MistLane {
+    unsigned mode;  // for this tick
+    EF_EVIL_EFF* effects;
+    int count;
+    bool grows;  // a growing particle may be taken (_R00)
+    const MistPart* parts;
+    MistSway sway;
+    MistRange height;  // over all the boxes
+    int boxCount;
+    MistRange box[1 + 10 + 30][3];
+    int taken[5];  // of each part
+    f32 sine;      // the first sine of the last one taken
+};
+MistLane l_mist;
+
+constexpr int kMistRun = 16;  // particles taken in one go, all with one (i >> 4) & 15
+
+// field_0x3c gains the low half and field_0x3e the high one: the bodies' float
+// sums, which are whole steps for every phase.
+struct MistSteps {
+    u32 each[64], sixteen[16];
+    constexpr MistSteps() : each(), sixteen() {
+        for (int i = 0; i < 64; i++) {
+            each[i] = u32(((f32)(i & 31) * 6.8f) + 630.0f) | u32(((f32)(i & 51) * 4.8) + 562.0) << 16;
+        }
+        for (int i = 0; i < 16; i++) {
+            sixteen[i] = u32((f32)(i << 4) * 4.8f) | u32((f32)(i << 4) * 3.8) << 16;
+        }
+    }
+};
+constexpr MistSteps l_mistSteps;
+
+inline u32 addPhases(u32 i_phases, u32 i_steps) {
+#if defined(__ARM_FEATURE_SIMD32)
+    return __uadd16(i_phases, i_steps);
+#else
+    return ((i_phases + i_steps) & 0xFFFF) | ((i_phases + (i_steps & 0xFFFF0000)) & 0xFFFF0000);
+#endif
+}
+
+DUSK_NOINLINE bool mistNear(const EF_EVIL_EFF* i_effect, s32 i_y) {
+    const s32 x = ordered(i_effect->mBasePos.x);
+    const s32 z = ordered(i_effect->mBasePos.z);
+    for (int i = 0; i < l_mist.boxCount; i++) {
+        const MistRange* box = l_mist.box[i];
+        if (box[1].has(i_y) && box[0].has(x) && box[2].has(z)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The body's step for a particle that is still growing (_R00).
+DUSK_NOINLINE void mistGrow(EF_EVIL_EFF* i_effect) {
+    cLib_addCalc(&i_effect->field_0x24, 1.0f, 0.25f, 0.1f, 0.0001f);
+}
+
+// How many of the i_num particles from effect_p on come before one that only
+// the body can take.
+DUSK_NOINLINE int mistResting(EF_EVIL_EFF* effect_p, int i_num, s32 i_lowest) {
+    const MistRange height = l_mist.height;
+    EF_EVIL_EFF* const first = effect_p;
+    for (EF_EVIL_EFF* const end = effect_p + i_num; effect_p != end; effect_p++) {
+        const int moved = (effect_p->mStatus ^ 1) | effect_p->field_0x40;
+        const s32 y = ordered(effect_p->mBasePos.y);
+        const u32 size = floatBits(effect_p->field_0x38);
+        const u32 grown = floatBits(effect_p->field_0x24);
+        if (moved != 0 || y < i_lowest || size >= 0x460CA000 /* 9000.0f */ || (height.has(y) && mistNear(effect_p, y))) {
+            break;
+        }
+        if (grown != 0x3F800000 /* 1.0f */) {
+            if (!l_mist.grows) {
+                break;
+            }
+            mistGrow(effect_p);
+        }
+    }
+    return effect_p - first;
+}
+
+// _R00's slanted falls: along the piece of the slope a particle has fallen to.
+struct MistSlope {
+    f32 below;
+    f64 share;  // 1 / the body's divisor: in double the product is the quotient
+    f32 slope, offset, rise;
+};
+const MistSlope l_mistSlopes[2][3] = {
+    {{-680.0f, 1.0 / 1000.0, -20.0f, -2250.0f, 0.0f},
+     {0.0f, 1.0 / 1000.0, -1160.0f, -3000.0f, 10.0f},
+     {0.0f, 1.0 / 1000.0, -200.0f, -3000.0f, 0.0f}},
+    {{-380.0f, 1.0 / 1000.0, -20.0f, 2700.0f, 0.0f},
+     {200.0f, 1.0 / -800.0, -1060.0f, 3200.0f, 10.0f},
+     {0.0f, 1.0 / 1000.0, 200.0f, 3400.0f, 0.0f}},
+};
+
+// N particles at a time, so that one's sums fill the others' waits.
+template <int N>
+inline void mistLower(EF_EVIL_EFF* effect_p, const f32* i_fall, const MistSlope* i_slopes) {
+    f32 y[N], x[N];
+    const MistSlope* slope[N];
+#pragma GCC unroll 4
+    for (int k = 0; k < N; k++) {
+        y[k] = effect_p[k].mBasePos.y + i_fall[k];
+    }
+    if (i_slopes != NULL) {
+#pragma GCC unroll 4
+        for (int k = 0; k < N; k++) {
+            slope[k] = &i_slopes[y[k] < i_slopes[0].below ? 0 : y[k] < i_slopes[1].below ? 1 : 2];
+            x[k] = (f32)((f64)y[k] * slope[k]->share);
+        }
+#pragma GCC unroll 4
+        for (int k = 0; k < N; k++) {
+            effect_p[k].mBasePos.x = x[k] * slope[k]->slope + slope[k]->offset;
+            y[k] += slope[k]->rise;
+        }
+    }
+#pragma GCC unroll 4
+    for (int k = 0; k < N; k++) {
+        effect_p[k].mBasePos.y = y[k];
+    }
+}
+
+DUSK_NOINLINE void mistFall(EF_EVIL_EFF* effect_p, int i, int i_num, MistFall i_kind) {
+    f32 falls[kMistRun];
+    const f32* fall = falls;
+    switch (i_kind) {
+    case MIST_STILL:
+        return;
+    case MIST_STRAIGHT:
+        for (int j = 0; j < i_num; j++) {
+            falls[j] = -8.0f;
+        }
+        break;
+    case MIST_RANDOM:
+        cM_rndFList(falls, i_num, -5.0f, -10.0f);
+        break;
+    default:
+        // _R00: -((f32)i / 2000.0f * 10.0f + 15.0f)
+        for (int j = 0; j < i_num; j += 4) {
+#pragma GCC unroll 4
+            for (int k = j; k < j + 4; k++) {
+                falls[k] = (f32)((f64)(i + k) * (1.0 / 2000.0)) * -10.0f + -15.0f;
+            }
+        }
+        break;
+    }
+
+    const MistSlope* slopes = i_kind >= MIST_LEFT ? l_mistSlopes[i_kind - MIST_LEFT] : NULL;
+    for (; i_num >= 4; i_num -= 4, effect_p += 4, fall += 4) {
+        mistLower<4>(effect_p, fall, slopes);
+    }
+    for (; i_num > 0; i_num--, effect_p++, fall++) {
+        mistLower<1>(effect_p, fall, slopes);
+    }
+}
+
+// The first sine of the last one is returned.
+template <int N>
+inline f32 mistSwaySome(EF_EVIL_EFF* effect_p, MistSway& io_sway) {
+    const char* sines = (const char*)JMath::sincosTable_.table;
+    static_assert(sizeof(JMath::sincosTable_.table) == 0x10000, "a phase without its low bits is its sine's offset");
+    f32 first[N], second[N];
+#pragma GCC unroll 4
+    for (int k = 0; k < N; k++) {
+        u32 phases;
+        std::memcpy(&phases, &effect_p[k].field_0x3c, sizeof(phases));
+        first[k] = *(const f32*)(sines + (phases & 0xFFF8));
+        second[k] = *(const f32*)(sines + (phases >> 16 & 0xFFF8));
+        phases = addPhases(phases, *io_sway.step);
+        io_sway.step += io_sway.each;
+        std::memcpy(&effect_p[k].field_0x3c, &phases, sizeof(phases));
+        // The next run's records, one after another.
+        __builtin_prefetch((const char*)&effect_p[k + kMistRun]);
+        __builtin_prefetch((const char*)&effect_p[k + kMistRun] + 32);
+    }
+#pragma GCC unroll 4
+    for (int k = 0; k < N; k++) {
+        effect_p[k].mPosition.x = second[k] * io_sway.x;
+        effect_p[k].mPosition.y = (first[k] + 1.0f) * io_sway.y;
+        effect_p[k].mPosition.z = second[k] * io_sway.z;
+        effect_p[k].field_0x38 = (second[k] * 10.0f + 85.0f) * io_sway.size;
+    }
+    return first[N - 1];
+}
+
+DUSK_NOINLINE f32 mistSway(EF_EVIL_EFF* effect_p, int i, int i_num) {
+    MistSway sway = l_mist.sway;
+    sway.step += sway.each ? i & 63 : (i >> 4) & 15;
+    f32 first = 0.0f;
+    for (; i_num >= 2; i_num -= 2, effect_p += 2) {
+        first = mistSwaySome<2>(effect_p, sway);
+    }
+    if (i_num > 0) {
+        first = mistSwaySome<1>(effect_p, sway);
+    }
+    return first;
+}
+
+// Takes the particles from i on until one is the body's, and returns that one.
+int mistTake(int i, int i_end) {
+    int part = 0;
+    while (i >= l_mist.parts[part].end) {
+        part++;
+    }
+    while (i < i_end) {
+        if (i == l_mist.parts[part].end) {
+            part++;
+        }
+        int stop = (i | (kMistRun - 1)) + 1;
+        stop = stop < l_mist.parts[part].end ? stop : l_mist.parts[part].end;
+        stop = stop < i_end ? stop : i_end;
+        EF_EVIL_EFF* effect_p = &l_mist.effects[i];
+        const int num = mistResting(effect_p, stop - i, ordered(l_mist.parts[part].lowest));
+        if (num != 0) {
+            mistFall(effect_p, i, num, l_mist.parts[part].fall);
+            l_mist.sine = mistSway(effect_p, i, num);
+            l_mist.taken[part] += num;
+            dNativeLogic::census.mistTaken += num;
+        }
+        i += num;
+        if (i != stop) {
+            break;
+        }
+    }
+    return i;
+}
+
+// A box around the base positions whose particle, swaying and having fallen,
+// can be within i_side of i_at sideways and between i_low and i_high of it.
+void mistBox(const cXyz& i_at, f32 i_side, f32 i_low, f32 i_high, f32 i_fall, f32 i_slide) {
+    if (i_side <= 0.0f) {
+        return;
+    }
+    // The margin of 1 covers the rounding of any sum of numbers below this.
+    if (!(fabsf(i_at.x) < 1.0e6f && fabsf(i_at.y) < 1.0e6f && fabsf(i_at.z) < 1.0e6f && i_side < 1.0e6f)) {
+        l_mist.mode = dNativeLogic::Off;
+        return;
+    }
+    const f32 x = i_side + l_mist.sway.x + i_slide + 1.0f;
+    const f32 z = i_side + l_mist.sway.z + 1.0f;
+    MistRange* box = l_mist.box[l_mist.boxCount];
+    box[0].set(i_at.x - x, i_at.x + x);
+    box[1].set(i_at.y + i_low - 2.0f * l_mist.sway.y - 1.0f, i_at.y + i_high + i_fall + 1.0f);
+    box[2].set(i_at.z - z, i_at.z + z);
+
+    MistRange& all = l_mist.height;
+    const s32 low = box[1].low, high = s32(u32(low) + box[1].span);
+    const s32 allHigh = s32(u32(all.low) + all.span);
+    if (l_mist.boxCount++ == 0) {
+        all = box[1];
+    } else {
+        all.low = low < all.low ? low : all.low;
+        all.span = u32(high > allHigh ? high : allHigh) - u32(all.low);
+    }
+}
+
+// Verify: the run the bodies go through now, as mistTake left it.
+struct MistTrial {
+    int first, end;
+    u8 effects[kMistRun][sizeof(EF_EVIL_EFF)];
+    int rnd[6];
+    f32 sine;
+    int counted;
+};
+MistTrial l_mistTrial;
+
+// i_usable: nothing in this tick changes a particle at rest in another way.
+void mistBegin(bool i_r00, bool i_usable, bool i_inMN08, int i_room, EF_EVIL_EFF* i_effects, const cXyz& i_player) {
+    static const MistPart still[] = {{2000, MIST_STILL, -FLT_MAX}};
+    static const MistPart room1[] = {{400, MIST_STRAIGHT, -780.0f + 9.0f}, {800, MIST_STRAIGHT, -780.0f + 9.0f},
+                                     {1200, MIST_STRAIGHT, -1200.0f + 9.0f}, {1600, MIST_STRAIGHT, -1200.0f + 9.0f},
+                                     {2000, MIST_STILL, -FLT_MAX}};
+    static const MistPart room11[] = {{2000, MIST_RANDOM, -500.0f + 16.0f}};
+    static const MistPart room0[] = {{500, MIST_COLUMN, -3000.0f + 26.0f}, {1000, MIST_COLUMN, 2951.0f + 26.0f},
+                                     {1500, MIST_LEFT, -3800.0f + 26.0f}, {2000, MIST_RIGHT, -3800.0f + 26.0f}};
+
+    MistLane& t = l_mist;
+    std::memset(t.taken, 0, sizeof(t.taken));
+    l_mistTrial.first = l_mistTrial.end = 0;
+    t.mode = i_usable && l_kytag.mode != dNativeLogic::Off ? dNativeLogic::config().mistLane : dNativeLogic::Off;
+    if (t.mode == dNativeLogic::Off) {
+        return;
+    }
+    t.effects = i_effects;
+    t.count = g_env_light.field_0x1054;
+    t.grows = i_r00;
+    if (i_r00) {
+        t.sway = {l_mistSteps.sixteen, 0, 20.0f, 20.0f, 20.0f, 1.5f};
+        t.parts = room0;
+    } else {
+        t.sway = {l_mistSteps.each, 1, 10.0f, 13.0f, 9.0f, t.count <= 500 ? 1.0f : i_room == 11 ? 1.5f : 0.6f};
+        t.parts = i_inMN08 && i_room == 1 ? room1 : i_room == 11 ? room11 : still;
+    }
+    // The most a particle falls in a tick, and slides along _R00's slopes.
+    const f32 fall = i_r00 ? 25.0f : 15.0f;
+    const f32 slide = i_r00 ? 60.0f : 0.0f;
+
+    t.boxCount = 0;
+    t.height.low = 0x7FFFFFFF;
+    t.height.span = 0;
+    if (!i_r00) {
+        mistBox(i_player, 190.0f, -100.0f, 250.0f, fall, slide);
+    }
+    for (int i = 0; i < l_kytag.mistCount; i++) {
+        const f32 reach = l_kytag.mist[i]->field_0xc + 100.0f;
+        mistBox(l_kytag.mist[i]->mPos, reach, -reach, reach, fall, slide);
+    }
+    for (int i = 0; i < l_kytag.lightCount && !l_kytag.nowWolf; i++) {
+        const WIND_INFLUENCE* light = l_kytag.light[i];
+        if (light->mStrength > 0.0f) {
+            // The bodies ask at 100 below the particle.
+            mistBox(light->position, light->mRadius, 100.0f - light->mRadius, 100.0f + light->mRadius, fall, slide);
+        }
+    }
+}
+
+// Takes the run at i, keeps what became of it and puts everything back.
+void mistTry(int i, int i_counted) {
+    MistTrial& v = l_mistTrial;
+    const f32 sine = l_mist.sine;
+    u8 before[sizeof(v.effects)];
+    int rnd[6];
+    const int stop = (i | (kMistRun - 1)) + 1 < l_mist.count ? (i | (kMistRun - 1)) + 1 : l_mist.count;
+    const int size = (stop - i) * sizeof(EF_EVIL_EFF);
+    void* effects = &l_mist.effects[i];
+    std::memcpy(before, effects, size);
+    cM_rndState(rnd);
+    v.counted = i_counted;
+    v.first = i;
+    v.end = mistTake(i, stop);
+    v.sine = l_mist.sine;
+    std::memcpy(v.effects, effects, size);
+    cM_rndState(v.rnd);
+    std::memcpy(effects, before, size);
+    cM_initRnd(rnd[0], rnd[1], rnd[2]);
+    l_mist.sine = sine;
+    std::memset(l_mist.taken, 0, sizeof(l_mist.taken));
+}
+
+// After the body: particle i as the run left it, and what goes on from a run.
+void mistCheck(int i, f32 i_sine, int i_counted) {
+    const MistTrial& v = l_mistTrial;
+    if (i < v.first || i >= v.end) {
+        return;
+    }
+    int rnd[6];
+    cM_rndState(rnd);
+    dNativeLogic::census.mistChecks++;
+    if (std::memcmp(v.effects[i - v.first], &l_mist.effects[i], sizeof(EF_EVIL_EFF)) != 0 || v.counted != i_counted ||
+        (i == v.end - 1 &&
+         (std::memcmp(v.rnd, rnd, sizeof(rnd)) != 0 || std::memcmp(&v.sine, &i_sine, sizeof(f32)) != 0)))
+    {
+        dNativeLogic::census.mistMismatches++;
+    }
+}
+
+inline bool mistMayTake(int i) {
+    return l_mist.mode != dNativeLogic::Off && l_mist.effects[i].mStatus == 1 && l_mist.effects[i].field_0x40 == 0;
+}
+
+// The next particle for the loop's body, from i on. A particle born later in
+// the loop takes its size from the sine of the last one before it.
+DUSK_NOINLINE int mistLane(int i, f32 i_sine, int i_counted) {
+    l_mist.sine = i_sine;
+    if (l_mist.mode != dNativeLogic::Verify) {
+        return mistTake(i, l_mist.count);
+    }
+    if (i >= l_mistTrial.end) {
+        mistTry(i, i_counted);
+    }
+    return i;
+}
 }  // namespace
 
 #define KY12_BEGIN() kytagBegin()
@@ -142,6 +565,18 @@ BOOL kytagEventRun() {
 #define KY12_PNTLIGHT(pos, dir, power) kytagPntLight(pos, dir, power)
 #define KY12_NOW_WOLF() kytagNowWolf()
 #define KY12_EVENT_RUN() kytagEventRun()
+#define KY12_MIST_BEGIN(r00, usable, inMN08) \
+    mistBegin(r00, usable, inMN08, a_this->home.roomNo, temp_r25->mEffect, player->current.pos)
+#define KY12_MIST_LANE(i, io_sine, counted) \
+    if (mistMayTake(i)) { \
+        i = mistLane(i, io_sine, counted); \
+        io_sine = l_mist.sine; \
+        if (i >= g_env_light.field_0x1054) break; \
+    }
+// Since the lane moves i, GCC would work a particle's address out at every use.
+#define KY12_MIST_HOLD(effect_p) asm("" : "+r"(effect_p))
+#define KY12_MIST_CHECK(i, i_sine, counted) \
+    if (l_mist.mode == dNativeLogic::Verify) mistCheck(i, i_sine, counted)
 #else
 #define KY12_BEGIN()
 #define KY12_MIST_LIST() g_env_light.dalkmist_influence
@@ -150,6 +585,10 @@ BOOL kytagEventRun() {
 #define KY12_PNTLIGHT(pos, dir, power) dKyw_pntlight_collision_get_info(pos, dir, power)
 #define KY12_NOW_WOLF() daPy_py_c::checkNowWolf()
 #define KY12_EVENT_RUN() dComIfGp_event_runCheck()
+#define KY12_MIST_BEGIN(r00, usable, inMN08)
+#define KY12_MIST_LANE(i, io_sine, counted)
+#define KY12_MIST_HOLD(effect_p)
+#define KY12_MIST_CHECK(i, i_sine, counted)
 #endif
 
 static BOOL d_kytag12_cut_turn_check() {
@@ -246,8 +685,11 @@ static int daKytag12_Execute_standard(kytag12_class* i_this) {
     cXyz spA8;
 
     KY12_BEGIN();
+    KY12_MIST_BEGIN(false, temp_r25->mEffect[0].field_0x42 == 0, inMN08);
     for (int i = 0; i < g_env_light.field_0x1054; i++) {
+        KY12_MIST_LANE(i, var_f30, var_r22 + var_r23 + var_r24);
         EF_EVIL_EFF* effect_p = &temp_r25->mEffect[i];
+        KY12_MIST_HOLD(effect_p);
         var_f29 = 1.0f;
 
         switch (effect_p->mStatus) {
@@ -523,7 +965,21 @@ static int daKytag12_Execute_standard(kytag12_class* i_this) {
                 var_r21++;
             }
         }
+        KY12_MIST_CHECK(i, var_f30, var_r22 + var_r23 + var_r24);
     }
+
+#if defined(DUSK_TARGET_3DS)
+    // Every particle taken is fully grown.
+    if (inMN08 && a_this->home.roomNo == 1) {
+        var_r20 += l_mist.taken[0];
+        var_r19 += l_mist.taken[1];
+        spEC += l_mist.taken[2];
+        spE8 += l_mist.taken[3];
+        var_r21 += l_mist.taken[4];
+    } else {
+        var_r21 += l_mist.taken[0];
+    }
+#endif
 
     if (var_r24 != 0 && i_this->field_0x578 == 0) {
         if (dComIfGp_roomControl_getStayNo() == 11 || dComIfGp_roomControl_getStayNo() == 1) {
@@ -876,8 +1332,21 @@ static int daKytag12_Execute_R00(kytag12_class* i_this) {
     cXyz sp98;
 
     KY12_BEGIN();
+    KY12_MIST_BEGIN(true,
+                    g_env_light.field_0x1054 == 2000 && i_this->field_0x575 != 1 &&
+                        !(dComIfGs_getSelectEquipSword() == dItemNo_LIGHT_SWORD_e &&
+                          player->getCutType() != daPy_py_c::CUT_TYPE_NONE && d_kytag12_cut_turn_check()),
+                    false);
     for (int i = 0; i < g_env_light.field_0x1054; i++) {
+#if defined(DUSK_TARGET_3DS)
+        // The next particle holds the player here (below), taken or not.
+        if (i_this->field_0x575 == 0 && player->current.pos.z < 2700.0f && player->current.pos.z > 2600.0f) {
+            player->current.pos.z = 2650.0f;
+        }
+#endif
+        KY12_MIST_LANE(i, var_f26, var_r24);
         EF_EVIL_EFF* effect_p = &temp_r25->mEffect[i];
+        KY12_MIST_HOLD(effect_p);
         var_f25 = 1.0f;
 
         f32 f31;
@@ -1101,6 +1570,7 @@ static int daKytag12_Execute_R00(kytag12_class* i_this) {
                 i_this->field_0x575 = 0;
             }
         }
+        KY12_MIST_CHECK(i, var_f26, var_r24);
     }
 
     i_this->field_0x578 = 0;

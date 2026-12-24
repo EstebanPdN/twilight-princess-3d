@@ -24,6 +24,7 @@
 #include "d/actor/d_a_npc_tk.h"
 #include "Z2AudioLib/Z2Instances.h"
 #include "f_op/f_op_actor_enemy.h"
+#include "f_pc/f_pc_named_search.h"
 #include <cstring>
 #if defined(DUSK_TARGET_3DS)
 #include "d/d_native_logic.h"
@@ -485,6 +486,7 @@ static int nodeCallBack_bow(J3DJoint* i_joint, int param_2) {
 }
 
 #if defined(DUSK_TARGET_3DS)
+void dNativeJoints_BeforeCalc(J3DModel* model);  // m_Do_ext.cpp
 namespace {
 // logic.txt rdjoints (include/d/d_native_logic.h). Every reader of an ordinary
 // Bulblin's joint matrices (actor_set NONE, model BMDR_RD; the debug registers
@@ -639,7 +641,9 @@ static void daE_RD_NativeModelCalc(e_rd_class* i_this) {
     mDoExt_McaMorfSO* morf = i_this->anm_p;
     e_rd_class::NativeJoints& nj = i_this->mNativeJoints;
     dNativeLogic::Census& census = dNativeLogic::census;
-    const unsigned mode = dNativeLogic::config().rdJoints;
+    // While culljoints is on, that rule takes every Bulblin, on ticks that draw too (m_Do_ext.cpp cullFields).
+    const bool general = dNativeLogic::config().cullJoints != dNativeLogic::Off;
+    const unsigned mode = general ? unsigned(dNativeLogic::Off) : dNativeLogic::config().rdJoints;
     J3DModelData* data = morf->getModel()->getModelData();
     const bool eligible = mode != dNativeLogic::Off && J3DModel::sNativeTickNoDraw &&
                           i_this->actor_set == ACTOR_SET_NONE && data->getJointNum() <= 64 &&
@@ -647,6 +651,9 @@ static void daE_RD_NativeModelCalc(e_rd_class* i_this) {
                           morf->getAnm() != NULL && morf->getMorfRatio() >= 1.0f && !morf->nativeHasCallbacks() &&
                           !dComIfGp_event_runCheck();
     if (eligible) {
+        if (morf->getModel()->mNativeJointState != 0) {
+            dNativeJoints_BeforeCalc(morf->getModel());  // culljoints was on at the last calc
+        }
         const unsigned long long visit = rdVisit(data);
         if (mode == dNativeLogic::Verify) {
             rdVerify(i_this, visit);
@@ -668,7 +675,7 @@ static void daE_RD_NativeModelCalc(e_rd_class* i_this) {
     }
     morf->modelCalc();
     nj.pending = 0;
-    if (J3DModel::sNativeTickNoDraw && i_this->actor_set == ACTOR_SET_NONE) {
+    if (!general && J3DModel::sNativeTickNoDraw && i_this->actor_set == ACTOR_SET_NONE) {
         census.rdWhole++;
     }
 }
@@ -697,6 +704,12 @@ static int daE_RD_Draw(e_rd_class* i_this) {
     }
 
 #if defined(DUSK_TARGET_3DS)
+    // The castle demo can reveal both actors after their execute tick.
+    // The initial zero-scale model has no pose yet. Do not submit its
+    // uninitialized joint palette or attempt to invert its normal rows.
+    if (i_this->mNativeJoints.waitingForPose) {
+        return 1;
+    }
     daE_RD_NativeJointsForDraw(i_this);
 #endif
     model = i_this->anm_p->getModel();
@@ -4768,7 +4781,7 @@ static s8 e_rd_yagura(e_rd_class* i_this) {
     s8 rt = 1;
     s8 bVar1 = 0;
 
-    fpcM_Search(s_b_sub, i_this);
+    fpcM_SearchNamed(s_b_sub, i_this, fpcNm_NBOMB_e);
 
     switch (i_this->mode) {
         case 0:
@@ -6787,6 +6800,7 @@ static int daE_RD_Execute(e_rd_class* i_this) {
 
 #if defined(DUSK_TARGET_3DS)
         daE_RD_NativeModelCalc(i_this);
+        i_this->mNativeJoints.waitingForPose = 0;
 #else
         i_this->anm_p->modelCalc();
 #endif
@@ -7023,6 +7037,13 @@ static int daE_RD_Execute(e_rd_class* i_this) {
         i_this->field_0x9a8 = i_this->bow_shake_timer * cM_ssin(i_this->bow_shake_timer * (TREG_S(9) + 0x7800)) * (TREG_F(5) + 100.0f);
 
         model = i_this->bow_anm->getModel();
+#if defined(DUSK_TARGET_3DS)
+        if (i_this->mNativeJoints.waitingForPose) {
+            // Keep the hidden model's original collapsed transform while
+            // its animation advances. The hand joint does not exist yet.
+            model->setBaseTRMtx(i_this->anm_p->getModel()->getBaseTRMtx());
+        } else
+#endif
         if (i_this->armament_flag == 0) {
             model->setBaseTRMtx(i_this->anm_p->getModel()->getAnmMtx(19));
         } else {
@@ -7694,6 +7715,9 @@ static cPhs_Step daE_RD_Create(fopAc_ac_c* actor) {
         }
 
         if (i_this->arg0 == 13 || i_this->arg0 == 14) {
+#if defined(DUSK_TARGET_3DS)
+            i_this->mNativeJoints.waitingForPose = 1;
+#endif
             i_this->action = ACTION_REG;
             i_this->mode = 0;
             i_this->field_0xafb = 1;

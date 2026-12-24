@@ -232,16 +232,28 @@ public:
         reset();
     }
 
+#if defined(DUSK_TARGET_3DS)
+    void reset() { mCount = mSlanting = 0; }
+
+    int set(const cBgD_Vtx_t*, int, int, int, const cXyz& i_lift, bool i_slanting);
+    void close();
+#else
     void reset() { mCount = 0; }
 
     int set(cBgD_Vtx_t*, u16, u16, u16, cM3dGPla*);
+#endif
     void draw();
 
     virtual dDlst_shadowTri_c* getTri() = 0;
     virtual s32 getTriMax() = 0;
 
     /* 0x4 */ u16 mCount;
+#if defined(DUSK_TARGET_3DS)
+    // Triangles the light only grazes, at the end of the array while a search runs.
+    /* 0x6 */ u16 mSlanting;
+#else
     /* 0x6 */ u8 field_0x6[2];
+#endif
 };
 
 class dDlst_shadowRealPoly_c : public dDlst_shadowPoly_c {

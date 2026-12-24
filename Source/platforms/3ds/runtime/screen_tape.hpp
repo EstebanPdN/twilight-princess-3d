@@ -1,11 +1,11 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
-// Retained 2D screens (Alpha 8). A menu or HUD screen is a J2DScreen: a tree
+// Retained 2D screens. A menu or HUD screen is a J2DScreen: a tree
 // of panes drawn one quad at a time through the whole GX path (material
 // setters, register bank, state key, record lookup, vertex decode, Citro3D).
 // The file select screen draws about 600 quads that way: 112-116 ms of a
-// picture in Azahar, 5 pictures a second on the console (Alpha 7), with the
+// picture in Azahar, 5 pictures a second on the console, with the
 // time spread over every layer (PC profile, 940 samples: register writes
 // 13 %, texture retention 10 %, memory copies and fills 14 %, GPU guard 5 %,
 // vertex decode 5 %, Citro3D 9 %). Most pictures of a menu draw the same
@@ -26,10 +26,26 @@
 // first draw and after a replay, and its vertices live in a buffer frame
 // begins do not reset.
 //
-// What a replay does not reproduce: bank words a pane wrote with the value
-// they already had at the recording, when they hold another value now. Draws
-// that follow a screen and rely on such a word are not known; the screen's
-// own closing state (J2DScreen::draw) is always executed for real.
+// I-HUD-6: a replay leaves the bank a fresh draw would leave. A
+// recording is kept under gx::screenBankKey of the bank before it (the state
+// hash plus every other register word; not the XF matrix memory) and found
+// only under the key of the bank as it is now; the XF words its draw wrote
+// (whole words, matrix memory included) are tracked and replayed even when
+// they kept their value.
+// Before the fix a replay over another bank missed: words a pane wrote with the
+// value they already had; the bits a pane did not write of a word it changed
+// in part (a masked BP write, a read-modify-write of a CP word); and the
+// matrix index, which a replay always set to the recording's
+// (tests/hud_rows_bank_test.cpp). The screen's own closing state
+// (J2DScreen::draw) is always executed for real.
+//
+// I-HUD-16: a recording's first draw sends every Citro3D group whole,
+// so its words also held state no pane reads and no key covers: the normal
+// rows of the multi-texture route (the 3D scene's last normal matrix) and the
+// blend constant (the last faded actor's opacity). Both are fixed at the
+// source: zero normal rows for draws that read no normal
+// (gx_rigid_vertex.hpp), the constant zero at each recording's start
+// (gx_pica.cpp resetPicaBlendConstant). Neither ever reached a pixel.
 //
 // A recording is not kept (the screen is simply drawn every picture) when a
 // texture it binds can be rewritten by the game and its content is not part
@@ -46,7 +62,7 @@
 // drawn in every picture (J2DScreen.cpp). A pane with no children that keeps
 // changing rests: it is drawn without recording for a while.
 //
-// Alpha 25, with the painter's draws queued for the second-core worker
+// With the painter's draws queued for the second-core worker
 // (gx-overlap.txt 2): a recording no longer syncs with the worker first (the
 // game thread then drew every shape still queued, 5.9 ms a picture in the
 // owner's dialogue zone). The screen is drawn as queued runs between two jobs
@@ -59,7 +75,7 @@
 // screenKeep). Screens whose fingerprint holds a rewritable image keep the
 // synced recording.
 //
-// Alpha 26: no screen is left out of a picture for a storage event that does
+// No screen is left out of a picture for a storage event that does
 // not touch it. A queued replay refused on the drawing side left its screen
 // out of that picture (the game thread had skipped the panes): story step 018
 // in the emulator, 10 refusals in one cutscene, and the HUD tape refused 4.
@@ -76,7 +92,7 @@
 // up/pools/room/words ...)" and "Native HUD tape replays refused by ..." say
 // why, if one still happens.
 //
-// SD switch screen-tape.txt (developer_script.cpp): 0 off (Alpha 7), 1 on
+// SD switch screen-tape.txt (developer_script.cpp): 0 off, 1 on
 // (default), v verify: a screen that could be replayed is drawn as well, and
 // the two command runs are compared word for word (counts in the report).
 // In verify mode every recording starts from zeroed Citro3D uniforms, one

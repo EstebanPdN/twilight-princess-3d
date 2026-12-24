@@ -10,6 +10,7 @@
 #include "JSystem/J2DGraph/J2DScreen.h"
 #include "d/d_camera.h"
 #include "d/d_msg_object.h"
+#include "d/d_msg_scrn_keep.h"
 #include "d/d_msg_scrn_place.h"
 #include "d/d_pane_class.h"
 #include "dusk/version.hpp"
@@ -33,19 +34,7 @@ dMsgScrnPlace_c::dMsgScrnPlace_c() {
         mScaleX = 0.0f;
     }
 
-    mpScreen = JKR_NEW J2DScreen();
-#if TARGET_PC
-    if (dusk::version::isRegionJpn()) {
-        mpScreen->setPriority("zelda_stage_title.blo", 0x20000, dComIfGp_getMsgArchive(4));
-    } else {
-        mpScreen->setPriority("zelda_stage_title_foreign.blo", 0x20000, dComIfGp_getMsgArchive(4));
-    }
-#elif VERSION == VERSION_GCN_JPN
-    mpScreen->setPriority("zelda_stage_title.blo", 0x20000, dComIfGp_getMsgArchive(4));
-#else
-    mpScreen->setPriority("zelda_stage_title_foreign.blo", 0x20000, dComIfGp_getMsgArchive(4));
-#endif
-    dPaneClass_showNullPane(mpScreen);
+    mpScreen = dMsgScrnKeep_newScreen(MSG_KEEP_PLACE_e);
 
     mpPmP_c = JKR_NEW CPaneMgr(mpScreen, MULTI_CHAR('n_all'), 2, NULL);
     mpPmP_c->scale(g_MsgObject_HIO_c.mStageTitleScaleX, g_MsgObject_HIO_c.mStageTitleScaleY);
@@ -90,7 +79,7 @@ dMsgScrnPlace_c::dMsgScrnPlace_c() {
 }
 
 dMsgScrnPlace_c::~dMsgScrnPlace_c() {
-    JKR_DELETE(mpScreen);
+    dMsgScrnKeep_delete(mpScreen);
     mpScreen = NULL;
 
     JKR_DELETE(mpPmP_c);

@@ -4,7 +4,13 @@
 #include <string_view>
 #include <span>
 namespace dusk::native {
+#if defined(DUSK_PICA_GAME_DRAW)
+struct TargetExtent;                 // native_framebuffer.hpp
+using DeveloperTargetExtent=TargetExtent;
+#else
 namespace gx {struct TargetExtent;}
+using DeveloperTargetExtent=gx::TargetExtent;
+#endif
 struct FramebufferDepthQuery;
 // Private development automation, read once from the SD card like
 // boot-stage.txt. Absent files keep ordinary input, presentation and exit.
@@ -16,7 +22,7 @@ struct ScriptedInput {std::uint64_t first{},last{};std::uint32_t keys{};bool cir
 bool parseInputScriptLine(std::string_view line,ScriptedInput& out);
 void loadDeveloperScripts();
 // True for developer runs (any script file, a profiling switch, or an explicit
-// sdmc:/3ds/dusklight/diagnostics.txt). Ordinary play keeps detailed profiling,
+// sdmc:/3ds/zeldatp/diagnostics.txt). Ordinary play keeps detailed profiling,
 // the periodic report and per-frame SD writes off: they hitch on hardware.
 bool developerDiagnosticsRequested();
 // calibrate.txt: report guest ticks for loops of known instruction counts.
@@ -27,6 +33,8 @@ void applyScriptedInput(std::uint32_t& keys,std::int16_t& circleX,std::int16_t& 
 // The C-stick of the same lines (a camera turn at fixed picture numbers).
 void applyScriptedCstick(std::int16_t& cstickX,std::int16_t& cstickY);
 bool developerCaptureRequested(std::uint64_t frame);
+// Start of picture `frame`'s work (developer switches that flip mid-run).
+void developerPictureBegins(std::uint64_t frame);
 bool developerDumpRequested(std::uint64_t frame);
 // Optional private depth-order evidence; absent frame list performs no readback.
 bool developerDepthAuditRequested(std::uint64_t frame);
@@ -37,7 +45,7 @@ enum class RetainedDepthStage {afterColor,afterFrameEnd,beforeConsole,afterConso
 void observeDeveloperRetainedDepth(RetainedDepthStage);
 void finishDeveloperRetainedDepth(bool afterNextBegin);
 bool developerRetainedDepthDiagnosticFrame(std::uint64_t frame);
-void captureDeveloperDepthQueries(const gx::TargetExtent&,std::span<const std::byte>,
+void captureDeveloperDepthQueries(const DeveloperTargetExtent&,std::span<const std::byte>,
                                  std::span<const FramebufferDepthQuery>);
 bool developerExitRequested(std::uint64_t frame);
 bool dumpDeveloperMemory(std::uint64_t frame);

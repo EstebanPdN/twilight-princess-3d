@@ -6,6 +6,7 @@
 #include "JSystem/JKernel/JKRExpHeap.h"
 #include "d/d_msg_object.h"
 #include "d/d_msg_out_font.h"
+#include "d/d_msg_scrn_keep.h"
 #include "d/d_msg_scrn_tree.h"
 #include "d/d_pane_class.h"
 
@@ -33,9 +34,7 @@ dMsgScrnTree_c::dMsgScrnTree_c(JUTFont* param_0, JKRExpHeap* param_1) {
         field_0x54 = param_0;
     }
 
-    mpScreen = JKR_NEW J2DScreen();
-    mpScreen->setPriority("zelda_kanban_wood_a.blo", 0x1020000, dComIfGp_getMsgArchive(2));
-    dPaneClass_showNullPane(mpScreen);
+    mpScreen = dMsgScrnKeep_newScreen(MSG_KEEP_WOOD_e);
 
     OSInitFastCast();
 
@@ -185,7 +184,7 @@ dMsgScrnTree_c::dMsgScrnTree_c(JUTFont* param_0, JKRExpHeap* param_1) {
 }
 
 dMsgScrnTree_c::~dMsgScrnTree_c() {
-    JKR_DELETE(mpScreen);
+    dMsgScrnKeep_delete(mpScreen);
     mpScreen = NULL;
 
     JKR_DELETE(field_0xcc);

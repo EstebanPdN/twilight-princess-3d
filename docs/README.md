@@ -1,31 +1,44 @@
 # Documentation
 
-The root [README](../README.md) describes the project, its status and the current public beta.
-The guides below describe the New3DS adaptation, not a supported consumer release.
+The [README](../README.md) describes the game and how to install it. These guides describe
+the port.
 
-## Start here
+## Playing
 
-| Task | Read |
+| Guide | For |
 | --- | --- |
-| Understand what works and what is pending | [Compatibility](COMPATIBILITY.md), [Verification status](STATUS.md) |
-| Work on the new PICA200 renderer | [Native renderer and ten-step roadmap](NATIVE_RENDERER.md), [Architecture decision](decisions/0001-native-renderer.md) |
-| Understand the SDK enum boundary and GPU read-backs | [ADR 0002](decisions/0002-int-sized-enums.md), [ADR 0003](decisions/0003-cpu-readbacks-and-transfer-stops.md) |
-| Build a clean checkout | [Building](BUILDING.md), [Configuration](CONFIGURATION.md) |
-| Find the owner of a subsystem | [Repository map](REPOSITORY.md), [Architecture](ARCHITECTURE.md) |
-| Prepare your own local runtime inputs | [Game data and controls](GAME_DATA.md), [Desktop converter](../Tools/converter/README.md) |
-| Run tests or investigate a defect | [Testing](TESTING.md), [Diagnostics](DIAGNOSTICS.md) |
-| Measure where a picture's time goes | [Measurements](DIAGNOSTICS.md#measurements), [Verification status](STATUS.md) |
-| Contribute a change | [Contributing](../CONTRIBUTING.md), [Changelog](../CHANGELOG.md) |
-| Check attribution and redistribution scope | [Upstream](UPSTREAM.md), [Third-party notices](legal/THIRD_PARTY_NOTICES.md) |
+| [Game data and controls](GAME_DATA.md) | Compatible discs, `data.twilight`, saves, buttons |
+| [Compatibility](COMPATIBILITY.md) | Consoles, what was checked, known limitations |
+| [Known differences](KNOWN_DIFFERENCES.md) | Where the picture differs from the original, and why |
+| [Status and measurements](STATUS.md) | Speed of each version and how it was measured |
+| [Changelog](../CHANGELOG.md) | What changed in each version |
 
-[Complete native tool index](TOOL_REFERENCE.md) lists the retained development commands.
+## Understanding the port
 
-## Upstream documentation
+| Guide | For |
+| --- | --- |
+| [Architecture](ARCHITECTURE.md) | What happens in a picture, cores, memory, loading |
+| [Native renderer](NATIVE_RENDERER.md) | From the models of the disc to the PICA200 |
+| [PICA200 notes](PICA200_NOTES.md) | What the GPU of the 3DS does and does not do, learned here |
+| [Invariants](INVARIANTS.md) | The rules the code relies on, each with its test |
+| [GX renderer](GX_RENDERER.md) | The renderer of the betas, kept for comparisons |
+| [Decisions](decisions/0001-native-renderer.md) | [Native renderer](decisions/0001-native-renderer.md), [size of enums](decisions/0002-int-sized-enums.md), [reading the picture back](decisions/0003-cpu-readbacks-and-transfer-stops.md) |
+| [Test builds](history/TEST_BUILDS.md) | What was tried between the versions |
 
-The original Dusklight documentation describes the desktop port and stays in
-the [pinned upstream repository](UPSTREAM.md). The New3DS entry point is
-`Source/platforms/3ds/CMakeLists.txt`.
+## Working on it
 
-Documentation changes belong in the same commit as the behavior they describe.
-Keep status claims dated and distinguish a compilation result from a runtime,
-progression or physical hardware result.
+| Guide | For |
+| --- | --- |
+| [Building](BUILDING.md) | Toolchain and commands |
+| [Configuration](CONFIGURATION.md) | Options of the build |
+| [Repository map](REPOSITORY.md) | Where everything is |
+| [Testing](TESTING.md) | Tests on a computer, and what only a console shows |
+| [Diagnostics](DIAGNOSTICS.md) | Dumps, measurements, guards; [files and switches](DIAGNOSTICS_REFERENCE.md) |
+| [Tools](TOOL_REFERENCE.md) | Every script, by task |
+| [Desktop converter](../Tools/converter/README.md) | Forge 3DS Converter |
+| [Contributing](../CONTRIBUTING.md) | How to propose a change |
+
+## Origin
+
+[Upstream](UPSTREAM.md) lists the pinned sources, and
+[Third-party notices](legal/THIRD_PARTY_NOTICES.md) their licenses.

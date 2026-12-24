@@ -22,7 +22,7 @@ FIXTURE = SOURCE / 'platforms/3ds/tests/memcard_permission_test.cpp'
 CARD = SOURCE / 'platforms/3ds/runtime/card.cpp'
 
 
-def controller_methods(source):
+def controller_methods(source, more=()):
     # Preserve original method bodies, constants and the selected CARD_OPEN definition.
     constants = '\n'.join(line for line in source.splitlines()
                           if line.startswith('#define CHECKSPACE_RESULT_'))
@@ -30,7 +30,8 @@ def controller_methods(source):
                      source.index('#if PLATFORM_WII\n#define NAND_OPEN')]
     work = source[source.index('ATTRIBUTE_ALIGN(32) static u8 MemCardWorkArea0'):
                   source.index('s32 mDoMemCd_Ctrl_c::mount()')]
-    signatures = ['mDoMemCd_Ctrl_c::mDoMemCd_Ctrl_c()',
+    lock = 'static BOOL lockCommand(OSMutex* i_mutex)'  # not in the controllers --baseline takes
+    signatures = [*([lock] if lock in source else []), *more, 'mDoMemCd_Ctrl_c::mDoMemCd_Ctrl_c()',
                   'void mDoMemCd_Ctrl_c::main()', 'void mDoMemCd_Ctrl_c::load()',
                   'u32 mDoMemCd_Ctrl_c::getStatus(u32)',
                   'void mDoMemCd_Ctrl_c::attach()', 'void mDoMemCd_Ctrl_c::command_attach()',
@@ -51,8 +52,8 @@ def main():
     if not compiler:
         parser.error('A C++20 host compiler is required')
     output = args.output.expanduser().resolve()
-    if not output.is_relative_to(ROOT / 'Build'):
-        parser.error('Synthetic storage and generated fixtures must stay under Build/')
+    if not any(output.is_relative_to(ROOT / folder) for folder in ('Build', 'Diagnostics')):
+        parser.error('Generated files must stay in Build/ or Diagnostics/, which Git ignores')
     output.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix='run-', dir=output))
     env = {**os.environ, 'ASAN_OPTIONS': 'halt_on_error=1:abort_on_error=1',

@@ -92,6 +92,12 @@ bool daObjIce_s_c::Check_RideOn(cXyz param_1) {
     f32 sinangle = dVar11 * cM_ssin(sVar7 - shape_angle.y);
     f32 fVar1;
     // !@bug fVar1 might be uninitialized
+
+    #if AVOID_UB
+    // The original's register holds the square of this tick's step, little beside the 1024.
+    fVar1 = 0.0f;
+    #endif
+
     if (field_0x5c5 == 0xff) {
         fVar1 = l_HIO.mSlopeMagnitude;
     }

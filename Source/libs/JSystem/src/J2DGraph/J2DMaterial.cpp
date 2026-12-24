@@ -6,7 +6,8 @@
 #include "JSystem/JUtility/JUTPalette.h"
 #include "JSystem/JUtility/JUTTexture.h"
 #include "os_report.h"
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
+#define DUSK_J2D_MATERIAL_MEMO 1
 #include <cstdio>
 #include "../../../../platforms/3ds/runtime/gx_profile.hpp"
 #include "../../../../platforms/3ds/runtime/gx_stream.hpp"
@@ -24,7 +25,7 @@ J2DMaterial::J2DMaterial() {
 }
 
 J2DMaterial::~J2DMaterial() {
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_J2D_MATERIAL_MEMO)
     // Only the render thread (the one with the native stream) owns the memo.
     if (dusk::native::gx::commandStream() != NULL) {
         dusk::native::gx::materialMemoForget(this);
@@ -35,7 +36,7 @@ J2DMaterial::~J2DMaterial() {
     JKR_DELETE(mAnmPointer);
 }
 
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_J2D_MATERIAL_MEMO)
 // Native PICA engine: the typed GX setters of a HUD material cost about 40
 // stream round trips per pane (Alpha 6 console: 65-77 us per drawn pane with
 // the texture loads and vertex writes). The native stream memoizes them as
@@ -66,7 +67,7 @@ bool nativeTevShape(J2DTevBlock* block, u32& size, u32& textures, u32& stages) {
     return stages <= 16;
 }
 
-// Development switch sdmc:/3ds/DuskLight/material-memo.txt, read at boot
+// Development switch sdmc:/3ds/zeldatp/material-memo.txt, read at boot
 // (developer_script.cpp): '0' keeps every material on the original setters
 // (A/B), 'v' checks each replay and recording against them (register bank
 // and recorded writes, like compiled-lists 'v'). Reported on the first call.
@@ -301,8 +302,12 @@ bool nativeMaterialSetGX(J2DMaterial& material) {
 #endif
 
 void J2DMaterial::setGX() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native draws read the material's blocks (j2dnative::fromMaterial).
+    return;
+#else
     if (mVisible) {
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_J2D_MATERIAL_MEMO)
         static const auto profileIndex = dusk::native::registerGxNamedProfile("j2d.material");
         dusk::native::GxNamedProfileScope profile(profileIndex);
         if (nativeMaterialSetGX(*this)) {
@@ -326,6 +331,7 @@ void J2DMaterial::setGX() {
 
         getPEBlock()->setGX();
     }
+#endif
 }
 
 J2DTevBlock* J2DMaterial::createTevBlock(int block_type, bool noAlign) {

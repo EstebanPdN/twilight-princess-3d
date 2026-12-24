@@ -11,6 +11,8 @@ class CPaneMgr;
 class dMsgScrnLight_c {
 public:
     dMsgScrnLight_c(u8, u8);
+    void open(u8, u8);    // what the window that asks for it decides: the rest is the same in all
+    static void close();  // (d_msg_scrn_keep.cpp)
     void draw(f32*, f32, f32, f32, f32, f32, u8);
     void draw(f32*, f32, f32, f32, f32, f32, f32, JUtility::TColor,
                              JUtility::TColor);

@@ -4,11 +4,84 @@
 #include "JSystem/J3DGraphBase/J3DDrawBuffer.h"
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
 #include "d/d_com_inf_game.h"
+#include "d/d_kankyo.h"
 
 #if TARGET_PC
 #include "dusk/interp/frame_interpolation.h"
 #endif
 
+#if defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
+#include "../../platforms/3ds/native/chain_draw.hpp"
+#include "../../platforms/3ds/native/game_draw_api.hpp"
+#include "../../platforms/3ds/runtime/stereo.hpp"
+#include <cstring>
+#endif
+#if defined(DUSK_PICA_GAME_DRAW)
+// The GX draw below as native loose shapes (J3DModel.h): the material's own
+// combiners and textures, the tevstr ambient over a white material colour,
+// the scene lights dKy_setLight_again loads and the tevstr fog.
+void dMdl_c::draw() {
+    J3DShape* shape = mpModelData->getMaterialNodePointer(mMaterialId)->getShape();
+    dKy_setLight_nowroom_actor(mpTevstr);
+    dKy_setLight_again();
+
+    static dKy_nativeLight lights[8];
+    J3DNativeLooseShape& loose = J3DNativeLoose();
+    loose.data = mpModelData;
+    loose.material = NULL;
+    // GXSetChanAmbColor of the u8 channels.
+    loose.ambient[0] = u8(mpTevstr->AmbCol.r) / 255.0f;
+    loose.ambient[1] = u8(mpTevstr->AmbCol.g) / 255.0f;
+    loose.ambient[2] = u8(mpTevstr->AmbCol.b) / 255.0f;
+    loose.lights = lights;
+    loose.lightCount = dKy_nativeGlobalLights(lights, 8, 0xff);
+    dKy_nativeTevstrFog(mpTevstr, loose.fog);
+
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    // The loose lock-chain pass has one material, light set and fog. A
+    // group preserves drawing order and carries four model-view matrices.
+    // If the mesh is still loading, the original one-at-a-time path owns it.
+    namespace chain = dusk::pica::chain;
+    if (chain::enabled && !dusk::native::stereo::frameActive() &&
+        chain::resident(mpModelData->getNativeSource())) {
+        dusk::pica::DrawUniforms test;
+        if (dusk::pica::game::applyCamera(test)) {
+            chain::Transform views[chain::copies];
+            unsigned count = 0;
+            for (dMdl_obj_c* obj = mpModelObj; obj != NULL; obj = obj->mpObj) {
+                MTXConcat(j3dSys.getViewMtx(), obj->getMtx(), views[count]);
+                // This enclosing cube is checked against every bank vertex
+                // when building the grouped mesh. Retain all grazing links.
+                std::memcpy(test.palette.position.data(), views[count], sizeof(views[count]));
+                if (dusk::pica::visibility::Frustum(test).outside({{-16,-16,-16},{16,16,16}}))
+                    continue;
+                if (++count == chain::copies) {
+                    std::memcpy(loose.viewModel, views[0], sizeof(views[0]));
+                    chain::group = views;
+                    J3DNativeLooseDraw(shape->getIndex());
+                    chain::group = nullptr;
+                    count = 0;
+                }
+            }
+            for (unsigned i=0;i<count;++i) {
+                std::memcpy(loose.viewModel, views[i], sizeof(views[i]));
+                J3DNativeLooseDraw(shape->getIndex());
+            }
+            J3DNativeLooseFinish();
+            field_0x1a = false;
+            return;
+        }
+    }
+#endif
+    for (dMdl_obj_c* obj = mpModelObj; obj != NULL; obj = obj->mpObj) {
+        MTXConcat(j3dSys.getViewMtx(), obj->getMtx(), loose.viewModel);
+        J3DNativeLooseDraw(shape->getIndex());
+    }
+    J3DNativeLooseFinish();
+
+    field_0x1a = false;
+}
+#else
 void dMdl_c::draw() {
     j3dSys.setVtxPos(mpModelData->getVtxPosArray(), mpModelData->getVtxNum());
     j3dSys.setVtxNrm(mpModelData->getVtxNrmArray(), mpModelData->getNrmNum());
@@ -40,6 +113,7 @@ void dMdl_c::draw() {
 
     field_0x1a = false;
 }
+#endif
 
 void dMdl_c::create(J3DModelData* i_modelData, u16 i_materialId, dKy_tevstr_c* i_tevstr) {
     mpModelData = i_modelData;

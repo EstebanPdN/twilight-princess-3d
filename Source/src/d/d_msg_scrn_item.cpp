@@ -4,8 +4,12 @@
 
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "helpers/platform_features.h"
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/perf_features.hpp"
+#endif
 
 #include "d/d_msg_scrn_item.h"
+#include "d/d_msg_scrn_keep.h"
 #include "d/d_msg_scrn_light.h"
 #include "d/d_msg_scrn_arrow.h"
 #include "d/d_msg_scrn_3select.h"
@@ -135,16 +139,8 @@ dMsgScrnItem_c::dMsgScrnItem_c(u8 param_1, u8 param_2, JKRExpHeap* param_3) {
         }
         #endif
     }
-    mpScreen = JKR_NEW J2DScreen();
-    JUT_ASSERT(188, mpScreen != NULL);
-    bool fg = mpScreen->setPriority("zelda_item_get_window.blo", 0x1020000, dComIfGp_getMsgArchive(3));
-    JUT_ASSERT(195, fg != false);
-    dPaneClass_showNullPane(mpScreen);
-    mpTxScreen = JKR_NEW J2DScreen();
-    JUT_ASSERT(199, mpTxScreen != NULL);
-    fg = mpTxScreen->setPriority("zelda_item_get_window_text.blo", 0x20000, dComIfGp_getMsgArchive(3));
-    JUT_ASSERT(206, fg != false);
-    dPaneClass_showNullPane(mpTxScreen);
+    mpScreen = dMsgScrnKeep_newScreen(MSG_KEEP_ITEM_e);
+    mpTxScreen = dMsgScrnKeep_newScreen(MSG_KEEP_ITEM_TEXT_e);
     f32 dVar18;
     if (g_drawHIO.mItemScaleAdjustON == 1) {
         dVar18 = g_drawHIO.mItemScalePercent / 100.0f;
@@ -163,11 +159,11 @@ dMsgScrnItem_c::dMsgScrnItem_c(u8 param_1, u8 param_2, JKRExpHeap* param_3) {
             mpItemPane[i]->setBasePosition(J2DBasePosition_4);
         }
     }
-    mpArrow_c = JKR_NEW dMsgScrnArrow_c();
+    mpArrow_c = dMsgScrnKeep_newArrow();
     JUT_ASSERT(280, mpArrow_c != NULL);
-    mpSelect_c = JKR_NEW dMsgScrn3Select_c();
+    mpSelect_c = dMsgScrnKeep_newSelect();
     JUT_ASSERT(284, mpSelect_c != NULL);
-    mpLight_c = JKR_NEW dMsgScrnLight_c(3, param_2);
+    mpLight_c = dMsgScrnKeep_newLight(3, param_2);
     JUT_ASSERT(288, mpLight_c != NULL);
     void* mpBuf = field_0x138->alloc(0x106a, 0x20);
     JUT_ASSERT(291, mpBuf != NULL);
@@ -355,15 +351,15 @@ dMsgScrnItem_c::~dMsgScrnItem_c() {
             mpItemPane[i] = NULL;
         }
     }
-    JKR_DELETE(mpScreen);
+    dMsgScrnKeep_delete(mpScreen);
     mpScreen = NULL;
-    JKR_DELETE(mpTxScreen);
+    dMsgScrnKeep_delete(mpTxScreen);
     mpTxScreen = NULL;
-    JKR_DELETE(mpArrow_c);
+    dMsgScrnKeep_delete(mpArrow_c);
     mpArrow_c = NULL;
-    JKR_DELETE(mpSelect_c);
+    dMsgScrnKeep_delete(mpSelect_c);
     mpSelect_c = NULL;
-    JKR_DELETE(mpLight_c);
+    dMsgScrnKeep_delete(mpLight_c);
     mpLight_c = NULL;
     if (mCharInfoPtr != 0) {
         field_0x138->free(mCharInfoPtr);
@@ -482,7 +478,11 @@ void dMsgScrnItem_c::drawSelf() {
 #if defined(DUSK_TARGET_3DS)
             GlyphPass pass = GlyphPass::standalone;
             if (groupHalos) {
-                pass = i + 1 == *pLen ? GlyphPass::finishRun : GlyphPass::continueRun;
+                // glowLineEnd: the last letter as the original draws it
+                // (setup2D, then the whole screen), whatever came before.
+                pass = i + 1 != *pLen ? GlyphPass::continueRun
+                     : dusk::native::features::on(dusk::native::features::Id::glowLineEnd) ? GlyphPass::standalone
+                                                                                           : GlyphPass::finishRun;
             }
             mpLight_c->drawGlyph(&mCharInfoPtr[i].field_0x14, mCharInfoPtr[i].field_0x00,
                                  mCharInfoPtr[i].field_0x04, mCharInfoPtr[i].field_0x08,

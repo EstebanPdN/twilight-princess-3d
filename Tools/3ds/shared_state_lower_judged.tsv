@@ -1,0 +1,16 @@
+# Verdicts of the lower-screen painter's audit (audit_shared_state.py --roots shared_state_lower_roots.tsv).
+# The same rule as in shared_state_judged.tsv: read both call chains before adding a line.
+^dusk::companion::\(anonymous namespace\)::gStore$	the lower map (companion_map_list.hpp, I-THR-30): the list, its view, the spare picture and the outline plane belong to whoever has the turn. MapTurn's one atomic word names the owner (0 the game thread, DRAWING the painter, else a finished list nobody writes), given with release and taken with acquire. shown is the painter's alone, stage and count the game thread's
+^dusk::companion::mapTrial$	diagnostic counts: onGameThread, byPainter and byGame are the game thread's (mapListGive, dev_console.cpp), again and different std::atomic, counted by the painter
+^dusk::companion::\(anonymous namespace\)::(gPatterns|gPatternH|gPatternW)$	each pattern written once by the game thread (mapSetPattern refuses a second); its width is a std::atomic stored last with release, and the painter reads the rest only after it loads one that is not 0
+^dusk::companion::\(anonymous namespace\)::(gPublished|gPending)$	written under gLock, and copied by the painter under it. The game thread, the only writer, compares gPublished without it
+^dusk::companion::\(anonymous namespace\)::(gLock|gPresentLock|gWake)$	the locks and the event themselves
+^dusk::companion::\(anonymous namespace\)::(gLevel|gOwns)$	std::atomic
+^dusk::companion::\(anonymous namespace\)::gShownLevel$	under gPresentLock on both sides (releaseLowerScreen has held it since holdLowerScreen)
+^dusk::companion::\(anonymous namespace\)::gAssets$	filled once (loadAssets) from archives the logo scene mounted, in the first picture with a HUD and before its snapshot: the painter draws nothing until gLock gives it one. Item icons are published one by one (CachedIcon::ready, release and acquire)
+^dusk::native::lower::\(anonymous namespace\)::font$	as gAssets: captureFont fills it once, inside loadAssets
+^dusk::native::lower::\(anonymous namespace\)::k$	the canvas scale: drawDashboard stores the same value every time. The game thread only measures text with it (collectWrapBody), for a page the painter has already drawn
+^dusk::companion::tileTrial$	requested and mode are set before the painter exists (developer_script.cpp); the counts are std::atomic
+::logHead$|::logRing$|::flushChunk$|::logLock$	the log ring: every access under logLock (main.cpp logText), from any thread
+^dusk::native::overlap::(callers|others)$	atomics of a diagnostic build: memcpys back to front, noted by whichever thread makes one and printed at the end of the run (memory_overlap.cpp)
+^dusk::native::words::language$	one byte. The game thread stores the language of the console, read once at the start: in the title, and in loadAssets before the first snapshot. The painter draws nothing until gLock gives it that snapshot, and a later title stores the same value

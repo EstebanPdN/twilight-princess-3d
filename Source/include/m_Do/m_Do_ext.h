@@ -405,6 +405,9 @@ public:
 
     virtual ~mDoExt_McaMorf();
     virtual void calc();
+#if defined(DUSK_TARGET_3DS)
+    void calcOriginal();
+#endif
 
     J3DModel* getModel() { return mpModel; }
 
@@ -417,6 +420,22 @@ private:
     /* 0x51 */ bool field_0x51;
     /* 0x52 */ bool field_0x52;
 };
+
+#if defined(DUSK_TARGET_3DS)
+// logic.txt culljoints and hiddenmidna (m_Do_ext.cpp): fields of an actor that the joint callbacks of
+// its model (and its morph's own) read, from `at` on; the functions that name them write up to kNativeJointSpans and return how many.
+struct NativeJointSpan {
+    void* at;
+    u32 size;
+};
+enum { kNativeJointSpans = 6 };
+typedef int (*NativeJointFields)(void* actor, NativeJointSpan* spans);
+// The span from `first` to the end of `last`, in the order they are declared.
+template <class First, class Last>
+NativeJointSpan nativeJointSpan(First& first, Last& last) {
+    return {&first, u32((u8*)(&last + 1) - (u8*)&first)};
+}
+#endif
 
 class mDoExt_McaMorfSO : public mDoExt_morf_c {
 public:
@@ -436,13 +455,21 @@ public:
 
     virtual ~mDoExt_McaMorfSO();
     virtual void calc();
+#if defined(DUSK_TARGET_3DS)
+    void calcOriginal();
+#endif
 
     J3DModel* getModel() { return mpModel; }
     void offMorfNone() { mMorfNone = false; }
     void onMorfNone() { mMorfNone = true; }
     inline void setTranslateScale(cXyz& i_scale) { mTranslateScale = i_scale; }
     J3DTransformInfo* getOldTransInfo() { return mpTransformInfo; }
+#if defined(DUSK_TARGET_3DS)
+    // Those the last calcs owe (logic.txt posework) are made first.
+    Quaternion* getOldQuaternion();
+#else
     Quaternion* getOldQuaternion() { return mpQuat; }
+#endif
     void offTranslate() { mTranslate = true; }
     void setTranslateScale(const cXyz& scale) { mTranslateScale = scale; }
 #if defined(DUSK_TARGET_3DS)
@@ -455,7 +482,8 @@ public:
     bool nativeHasCallbacks() const { return mpCallback1 != NULL || mpCallback2 != NULL; }
     // logic.txt rdjoints (d_a_e_rd.cpp): modelCalc for the joints of `visit`
     // only, outside a blend (false, nothing done, when one runs or the morph
-    // or model cannot take it: the caller makes the whole calc).
+    // or model cannot take it: the caller makes the whole calc). The morph's
+    // own callbacks, which only Midna has, run for these joints.
     bool nativeModelCalcPartial(unsigned long long visit);
     // The whole calc the original made where the rule made a partial one: with
     // `anm` at `frame` outside a blend; the animation, frame and morph state
@@ -465,6 +493,15 @@ public:
     // joints of `mask` (those a partial calc did not make).
     void nativeKeepPose(J3DAnmTransform* anm, f32 frame, unsigned long long mask);
     f32 nativeFrame() { return mFrameCtrl.getFrame(); }
+    // logic.txt jointmask (m_Do_ext.cpp): true when the rule made this tick's
+    // calc (learned, verified or partial); false: the original modelCalc.
+    bool nativeJointRule();
+    // modelCalc of the executing actor's own model, whose joint callbacks (and the morph's own)
+    // were reviewed for logic.txt culljoints or hiddenmidna: `fields` names all they read of it.
+    void nativeModelCalc(NativeJointFields fields);
+    // For an actor that makes its pose in its draw (cutscene actors), after
+    // each play(): whether this tick is one that is not drawn.
+    void nativePoseSkipped(bool skipped) { mNativePoseSkipped = skipped; }
 #endif
 
 private:
@@ -475,6 +512,9 @@ private:
     /* 0x50 */ void* mpBas;
     /* 0x54 */ bool mTranslate;
     /* 0x55 */ bool mMorfNone;
+#if defined(DUSK_TARGET_3DS)
+    bool mNativePoseSkipped = false;
+#endif
 };
 
 class mDoExt_McaMorf2 : public mDoExt_morf_c {
@@ -574,6 +614,16 @@ public:
     virtual int getMaterialID() = 0;
     virtual void setMaterial() = 0;
     virtual void draw() = 0;
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native PICA lines: drawn by mDoExt_3DlineMatSortPacket::draw after
+    // nativeLines::begin(getMaterialID()). The default is draw(), for line
+    // materials whose own draw() is native (mDoExt_nativeLine0 below).
+    // False: refused (counted).
+    virtual bool nativePicaDraw() {
+        draw();
+        return true;
+    }
+#endif
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
     virtual void captureInterpPoints() {}
     virtual void refreshGeometryForPresentation() {}
@@ -586,6 +636,18 @@ protected:
     u8 mInterpKind;
     f32 mInterpWidth;
     u16 mInterpTaper;
+#endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    // logic.txt lines (I-LOGIC-39): update() notes what the strips are made from besides the points and
+    // what mInterp* holds. True: the thread that draws makes them, not this update().
+    bool nativeNote(int lines, int points, f32 scale);
+    // The packet's draw sends the points of the lines nativeNote noted. uvScale: the extent of the texture in
+    // its storage (NULL: no texture). False: the strips are to be drawn.
+    bool nativeDrawPoints(const mDoExt_3Dline_c* lines, int count, int points, const f32* uvScale);
+
+    cXyz mNativeEye;
+    f32 mNativeScale;
+    u8 mNativeForm = 0;
 #endif
 };
 
@@ -615,6 +677,10 @@ public:
 
     cXyz* getPos(int param_0) { return field_0x18[param_0].field_0x0; }
     f32* getSize(int param_0) { return field_0x18[param_0].field_0x4; }
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native PICA lines (m_Do_ext.cpp nativeLines): draw() without GX.
+    bool nativePicaDraw() override;
+#endif
 
 private:
     /* 0x08 */ GXColor field_0x8;
@@ -649,6 +715,9 @@ public:
     mDoExt_3DlineMat_c* nativeDrawRun();
     bool nativeSameDraw(const mDoExt_3DlineMat1_c& other) const;
 #endif
+#if defined(DUSK_PICA_GAME_DRAW)
+    bool nativePicaDraw() override;
+#endif
 
 private:
     /* 0x08 */ TGXTexObj mTextureObject;
@@ -671,6 +740,60 @@ public:
     int getMaterialID() { return 2; }
     void setMaterial();
 };
+
+#if defined(DUSK_PICA_GAME_DRAW)
+// Hand-made strips in the look of line material 0 (colour register 2 times
+// the lit channel, the world fog), for line materials of material ID 0 with
+// a draw() of their own: inside their draw() (the sort packet has begun
+// material 0), set the colour and ambient, add strips, flush.
+void mDoExt_nativeLine0(const GXColor& color, dKy_tevstr_c* tevstr);
+void mDoExt_nativeLineStrip(const cXyz* pos, const mDoExt_3Dline_field_0x10_c* nrm, int count);
+void mDoExt_nativeLineFlush();
+
+// The lit cloth of the flag actors (d_a_obj_flag2, d_a_obj_flag3): a display
+// list of 8-bit position, normal and texture indices; channel 0 lit per
+// vertex (GX_DF_CLAMP, GX_AF_SPOT, material white, ambient
+// dKy_Global_amb_color, the tevstr light in GX_LIGHT0 when tevstrLight0 and
+// the global lights), one stage clamp(4 * (lerp(K0, TEXC, RASC) + C0)) with
+// alpha K3.a * TEXA, alpha GREATER 0, depth LEQUAL with update, no blend, the
+// tevstr fog. mDoExt_nativeClothState takes the tevstr light and fog where
+// the GX code loads them (dKy_GxFog_tevstr_set, dKy_setLight_mine: before
+// settingTevStruct); the draw takes the ambient and the global lights.
+// False: a draw was refused (counted by the 2D statistics).
+struct mDoExt_nativeCloth {
+    const GXTexObj* image;  // a dtexobj record
+    dKy_tevstr_c* tevstr;
+    bool tevstrLight0;
+    J3DLightInfo light0;            // dKy_setLight_mine (when tevstrLight0)
+    f32 fogStart, fogEnd;           // dKy_GxFog_tevstr_set
+    GXColorS10 fogColor;
+    const f32 (*matrix)[4];        // position matrix (model to view)
+    const f32 (*normalMatrix)[4];  // null: the position matrix
+    const cXyz* pos;
+    const cXyz* nrm;
+    const f32* uv;  // s, t pairs
+    const u8* displayList;
+    u32 displayListSize;
+    GXColor reg0, konst0;
+    u8 cull;  // GX_CULL_*
+    // The palette of an indexed image (the GXLoadTlut record; null: none).
+    const GXTlutObj* palette = NULL;
+    // The previous draw's positions, normals, coordinates, matrices, lights
+    // and list (the cape's underside): its lit corners are drawn again.
+    bool sameCorners = false;
+};
+void mDoExt_nativeClothState(mDoExt_nativeCloth& cloth, dKy_tevstr_c* tevstr, bool tevstrLight0);
+bool mDoExt_nativeClothDraw(const mDoExt_nativeCloth& cloth);
+// The list drawn indexed (native/cloth_list.hpp), each corner lit once: every
+// build unless cloth-corners.txt (main.cpp); the diagnostic
+// A/B `clothcorners` draws corner by corner in B.
+extern bool mDoExt_nativeClothIndexed;
+#if defined(DUSK_GAME_DIAGNOSTICS)
+// Since the last call: cloth draws, corners lit, ticks in mDoExt_nativeClothDraw,
+// of them in its flat draws, and the queue drains inside those with their ticks.
+void mDoExt_nativeClothTake(u32& draws, u32& lit, u64& ticks, u64& drawTicks, u32& drains, u64& drainTicks);
+#endif
+#endif
 
 class mDoExt_3DlineMatSortPacket : public J3DPacket {
 public:
@@ -885,9 +1008,14 @@ void mDoExt_removeMesgFont();
 
 void mDoExt_modelUpdate(J3DModel* i_model);
 void mDoExt_modelUpdateDL(J3DModel* i_model);
+#if defined(DUSK_PICA_GAME_DRAW)
+// The same for a model that shows nothing but the shadow asked for it: the
+// PICA casts the shadow of what the scene's lists draw.
+void mDoExt_modelShadowDL(J3DModel* i_model);
+#endif
 #if defined(DUSK_TARGET_3DS)
 struct J3DNativeInstances;
-// Instance batches (sdmc:/3ds/DuskLight/batch-instances.txt: 0 off, v verify;
+// Instance batches (sdmc:/3ds/zeldatp/batch-instances.txt: 0 off, v verify;
 // JSystem/J3DGraphBase/J3DNativeInstances.h). In place of, for i = 0 to
 // count - 1, in the current draw lists:
 //     g_env_light.setLightTevColorType_MAJI(models[i], tevStr);
@@ -896,6 +1024,7 @@ struct J3DNativeInstances;
 // is entered; its shapes draw them all where the original entries would have
 // been drawn. `batch` (the actor's) and `models` stay valid until the
 // picture is painted. False: nothing was done; the caller runs that code.
+// The native build has the SD switch in its diagnostic builds only.
 bool mDoExt_nativeInstancesUpdateDL(J3DModel* const* models, int count, dKy_tevstr_c* tevStr,
                                     J3DNativeInstances* batch);
 #endif

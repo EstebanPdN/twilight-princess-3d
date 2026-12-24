@@ -110,6 +110,9 @@ void J3DSys::setTexCacheRegion(GXTexCacheSize size) {
     const u32 kRegionNum[] = {8, 4, 1, 0};
 
     mTexCacheRegionNum = kRegionNum[size];
+#if defined(DUSK_PICA_GAME_DRAW)
+    return; // Native PICA build: no GX texture cache.
+#else
 
     if (checkFlag(0x80000000)) {
         for (u32 i = 0; i < kRegionNum[size]; i++) {
@@ -133,9 +136,15 @@ void J3DSys::setTexCacheRegion(GXTexCacheSize size) {
                                  size);
         }
     }
+#endif
 }
 
 void J3DSys::drawInit() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Native PICA build: every register below only served GX draws.
+    OSInitFastCast();
+    return;
+#else
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
@@ -242,9 +251,13 @@ void J3DSys::drawInit() {
 
     OSInitFastCast();
     setTexCacheRegion(GX_TEXCACHE_32K);
+#endif
 }
 
 void J3DSys::reinitGX() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    return; // Native PICA build: GX state only, no GX draw reads it.
+#else
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
@@ -256,18 +269,26 @@ void J3DSys::reinitGX() {
     reinitIndStages();
     reinitPixelProc();
     GXFlush();
+#endif
 }
 
 void J3DSys::reinitGenMode() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    return; // Native PICA build: GX state only, no GX draw reads it.
+#else
     GXSetNumChans(0);
     GXSetNumTexGens(1);
     GXSetNumTevStages(1);
     GXSetNumIndStages(0);
     GXSetCullMode(GX_CULL_BACK);
     GXSetCoPlanar(GX_FALSE);
+#endif
 }
 
 void J3DSys::reinitLighting() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    return; // Native PICA build: GX state only, no GX draw reads it.
+#else
     GXSetChanCtrl(GX_COLOR0A0, GX_FALSE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHT_NULL, GX_DF_NONE,
                   GX_AF_NONE);
     GXSetChanCtrl(GX_COLOR1A1, GX_FALSE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHT_NULL, GX_DF_NONE,
@@ -276,9 +297,13 @@ void J3DSys::reinitLighting() {
     GXSetChanAmbColor(GX_COLOR1A1, ColorBlack);
     GXSetChanMatColor(GX_COLOR0A0, ColorWhite);
     GXSetChanMatColor(GX_COLOR1A1, ColorWhite);
+#endif
 }
 
 void J3DSys::reinitTransform() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    return; // Native PICA build: GX state only, no GX draw reads it.
+#else
     GXSetCurrentMtx(GX_PNMTX0);
     GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
     GXSetTexCoordGen(GX_TEXCOORD1, GX_TG_MTX2x4, GX_TG_TEX1, GX_IDENTITY);
@@ -288,9 +313,13 @@ void J3DSys::reinitTransform() {
     GXSetTexCoordGen(GX_TEXCOORD5, GX_TG_MTX2x4, GX_TG_TEX5, GX_IDENTITY);
     GXSetTexCoordGen(GX_TEXCOORD6, GX_TG_MTX2x4, GX_TG_TEX6, GX_IDENTITY);
     GXSetTexCoordGen(GX_TEXCOORD7, GX_TG_MTX2x4, GX_TG_TEX7, GX_IDENTITY);
+#endif
 }
 
 void J3DSys::reinitTexture() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    return; // Native PICA build: GX state only, no GX draw reads it.
+#else
 #if TARGET_PC
     static TGXTexObj texObj;
     static bool initialized = false;
@@ -319,9 +348,13 @@ void J3DSys::reinitTexture() {
     GXLoadTexObj(&texObj, GX_TEXMAP5);
     GXLoadTexObj(&texObj, GX_TEXMAP6);
     GXLoadTexObj(&texObj, GX_TEXMAP7);
+#endif
 }
 
 void J3DSys::reinitTevStages() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    return; // Native PICA build: GX state only, no GX draw reads it.
+#else
     GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR_NULL);
     GXSetTevOrder(GX_TEVSTAGE1, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR_NULL);
     GXSetTevOrder(GX_TEVSTAGE2, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR_NULL);
@@ -366,9 +399,13 @@ void J3DSys::reinitTevStages() {
     GXSetTevSwapModeTable(GX_TEV_SWAP2, GX_CH_GREEN, GX_CH_GREEN, GX_CH_GREEN, GX_CH_ALPHA);
     GXSetTevSwapModeTable(GX_TEV_SWAP3, GX_CH_BLUE, GX_CH_BLUE, GX_CH_BLUE, GX_CH_ALPHA);
     GXSetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
+#endif
 }
 
 void J3DSys::reinitIndStages() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    return; // Native PICA build: GX state only, no GX draw reads it.
+#else
     u32 i;
     for (i = 0; i < GX_MAX_TEVSTAGE; i++) {
         GXSetTevDirect((GXTevStageID)i);
@@ -385,9 +422,13 @@ void J3DSys::reinitIndStages() {
     GXSetIndTexMtx(GX_ITM_0, IndMtx, 1);
     GXSetIndTexMtx(GX_ITM_1, IndMtx, 1);
     GXSetIndTexMtx(GX_ITM_2, IndMtx, 1);
+#endif
 }
 
 void J3DSys::reinitPixelProc() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    return; // Native PICA build: GX state only, no GX draw reads it.
+#else
     GXSetBlendMode(GX_BM_NONE, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
     GXSetColorUpdate(GX_TRUE);
     GXSetAlphaUpdate(GX_FALSE);
@@ -396,6 +437,7 @@ void J3DSys::reinitPixelProc() {
     GXSetFogRangeAdj(GX_FALSE, 0, NULL);
     GXSetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
     GXSetZCompLoc(GX_TRUE);
+#endif
 }
 
 #if TARGET_PC

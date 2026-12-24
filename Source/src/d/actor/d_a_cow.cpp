@@ -19,6 +19,7 @@
 #include <cstring>
 #include "f_op/f_op_actor_mng.h"
 #include "f_op/f_op_camera_mng.h"
+#include "f_pc/f_pc_named_search.h"
 #include "m_Do/m_Do_ext.h"
 #include "m_Do/m_Do_lib.h"
 #include "m_Do/m_Do_mtx.h"
@@ -502,7 +503,7 @@ bool daCow_c::checkNearCowRun() {
     }
 
     m_angry_cow = false;
-    fpcM_Search(&s_angry_cow, this);
+    fpcM_SearchNamed(&s_angry_cow, this, fpcNm_COW_e);
 
     if (m_angry_cow) {
         return true;
@@ -1217,7 +1218,7 @@ void daCow_c::action_run() {
             m_near_dist = 200.0f;
             m_view_angle = -0x8000;
             m_view_angle_wide = 0x2000;
-            fpcM_Search(s_near_cow, this);
+            fpcM_SearchNamed(s_near_cow, this, fpcNm_COW_e);
             if (m_near_dist < 200.0f) {
                 targetSpeed = mSpeed * (mBoostSpeed / 1000.0f);
             }
@@ -1225,7 +1226,7 @@ void daCow_c::action_run() {
             m_near_dist = 200.0f;
             m_view_angle = 0;
             m_view_angle_wide = 0x2000;
-            fpcM_Search(s_near_cow, this);
+            fpcM_SearchNamed(s_near_cow, this, fpcNm_COW_e);
             if (m_near_dist < 200.0f) {
                 targetSpeed = mSpeed * (mBoostSpeed / 1000.0f) / 2.0f;
             }
@@ -1512,7 +1513,7 @@ void daCow_c::action_enter() {
             m_near_dist = 200.0f;
             m_view_angle = 0;
             m_view_angle_wide = 0x2000;
-            fpcM_Search(s_near_cow, this);
+            fpcM_SearchNamed(s_near_cow, this, fpcNm_COW_e);
 
             if (m_near_dist < 200.0f) {
                 fVar2 = 2.0f;

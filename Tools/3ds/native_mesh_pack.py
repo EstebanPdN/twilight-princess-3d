@@ -12,6 +12,10 @@ import zlib
 MAGIC=b'DUSKPN01'
 VERTEX=struct.Struct('<12f12B')
 MAX_FILE=64<<20
+# Parts (mesh chunks, plan parts, uniform slots) one model may have: the
+# runtime's maxModelParts (contracts.hpp), 16-bit part and slot indices.
+MAX_MODEL_PARTS=1024
+MOTION_PHASES=1024
 
 def align16(n):return (n+15)&~15
 
@@ -32,7 +36,7 @@ def mesh_bytes(mesh):
     identifier=integer(mesh['id'],1,0xffffffff);vertices=mesh['vertices'];indices=mesh['indices']
     if not isinstance(vertices,list) or not 1<=len(vertices)<=65536:raise ValueError('Native vertex count')
     if not isinstance(indices,list) or not 1<=len(indices)<=65535 or len(indices)%3:raise ValueError('Native triangle index count')
-    vertex_data=bytearray()
+    vertex_data=bytearray();highest=0;blended=False
     for v in vertices:
         if not isinstance(v,dict) or set(v)-{'position','normal','uv','color','bones','weights'}:raise ValueError('Unknown native vertex field')
         position=vector(v['position'],3,1<<20,'position');normal=vector(v.get('normal',[0,0,1]),3,2,'normal')
@@ -41,25 +45,36 @@ def mesh_bytes(mesh):
         coordinates=[x for pair in uv for x in vector(pair,2,32768,'UV')]
         color=v.get('color',[255]*4);bones=v.get('bones',[0]*4);weights=v.get('weights',[255,0,0,0])
         if any(not isinstance(a,list) or len(a)!=4 for a in [color,bones,weights]):raise ValueError('Native color/influence length')
-        color=[integer(x,0,255) for x in color];rows=[3*integer(x,0,7) for x in bones];weights=[integer(x,0,255) for x in weights]
+        color=[integer(x,0,255) for x in color];rows=[3*integer(x,0,15) for x in bones];weights=[integer(x,0,255) for x in weights]
         if sum(weights)!=255:raise ValueError('Native weights must sum to255')
+        highest=max(highest,*(b for b,w in zip(bones,weights) if w));blended|=weights[0]!=255
         vertex_data.extend(VERTEX.pack(*position,*normal,*coordinates,*color,*rows,*weights))
+    # Past eight matrices a draw has no normal rows, and only the program of
+    # one matrix a vertex does without them (contracts.hpp NormalForm).
+    if blended and highest>7:raise ValueError('Blended vertices reach past eight matrices')
     index_data=struct.pack('<'+'H'*len(indices),*[integer(i,0,len(vertices)-1) for i in indices])
     return identifier,len(vertices),len(indices),bytes(vertex_data),index_data
 
-def compile_pack(document):
+def compile_pack(document,*,tracks=None):
+    tracks=tracks or {}
     if not isinstance(document,dict) or set(document)!={'schema','meshes'} or document['schema']!='dusklight-native-mesh/1':raise ValueError('Native input schema')
     meshes=document['meshes']
-    if not isinstance(meshes,list) or not 1<=len(meshes)<=64:raise ValueError('Native pack mesh count')
+    if not isinstance(meshes,list) or not 1<=len(meshes)<=MAX_MODEL_PARTS:raise ValueError('Native pack mesh count')
     compiled=sorted(mesh_bytes(m) for m in meshes);ids=[m[0] for m in compiled]
     if len(set(ids))!=len(ids):raise ValueError('Duplicate native mesh ID')
+    if not set(tracks)<=set(ids):raise ValueError('Unknown motion mesh')
     cursor=32+len(meshes)*32;table=bytearray();payload=bytearray()
     for identifier,nv,ni,vertices,indices in compiled:
         vo=cursor;io=align16(vo+len(vertices));end=align16(io+len(indices))
-        if end>MAX_FILE:raise ValueError('Native pack exceeds64MiB')
-        table.extend(struct.pack('<8I',identifier,nv,ni,vo,io,len(vertices),len(indices),zlib.crc32(vertices+indices)))
-        payload.extend(vertices);payload.extend(bytes(io-vo-len(vertices)));payload.extend(indices);payload.extend(bytes(end-io-len(indices)));cursor=end
-    prefix=struct.pack('<8s5I',MAGIC,1,cursor,len(meshes),32,len(table))
+        width,track=tracks.get(identifier,(0,b''))
+        if width not in (0,32,64,128,256) or len(track)!=(128 if width==32 else MOTION_PHASES if width else 0)*align16(nv*4):raise ValueError('Invalid motion stream')
+        if end+len(track)>MAX_FILE:raise ValueError('Native pack exceeds64MiB')
+        pad=bytes(end-io-len(indices))
+        crc=zlib.crc32(vertices+indices+(pad+track if track else b''))
+        table.extend(struct.pack('<8I',identifier,nv,ni|((3 if width==32 else 4 if width==64 else width//128)<<16),vo,io,len(vertices),len(indices),crc))
+        payload.extend(vertices);payload.extend(bytes(io-vo-len(vertices)));payload.extend(indices);payload.extend(pad);payload.extend(track)
+        cursor=end+len(track)
+    prefix=struct.pack('<8s5I',MAGIC,2 if tracks else 1,cursor,len(meshes),32,len(table))
     result=prefix+struct.pack('<I',zlib.crc32(prefix+table))+table+payload
     assert len(result)==cursor
     return result

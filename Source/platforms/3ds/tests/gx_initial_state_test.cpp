@@ -1,3 +1,4 @@
+#include "host_geometry_hint.hpp"
 #include "../runtime/gx_initial_state.hpp"
 #include "../runtime/gx_stream.hpp"
 #include "../runtime/gx_raster_plan.hpp"

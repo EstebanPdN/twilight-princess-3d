@@ -3,14 +3,14 @@
 
 // Native New 3DS level of detail: every rule and threshold in one place.
 //
-// The owner's ask (2026-11-18): far things drawn with less, things too small
+// The aim: far things drawn with less, things too small
 // on the 400x240 screen not drawn, the game complete and playable, the picture
 // changed only subtly; shadows and fog stay. Each rule is decided per picture
 // from what the camera sees and only changes what is drawn: no rule changes
 // game logic, collision or what an actor computes.
 //
 //   far    actors, grass and other clipper users stop at this camera distance
-//          (room geometry keeps the original one)                [Candidate 91]
+//          (room geometry and cutscenes keep the original one)   [Candidate 91]
 //   bg     room shapes whose box projects under N px are hidden  [Candidate 91]
 //          (switch `bgdist`, Alpha 25: measured by the distance to the box's
 //          near edge, hidden under N px, back above 1.25 N; without it by the
@@ -40,7 +40,7 @@
 //          that draws it, not on the logic ticks in between whose picture is
 //          never drawn: the picture is the same, the ticks cost less
 //   levels (switch `lod`, runtime/perf_features.hpp) a shape with levels of
-//          detail (sdmc:/3ds/DuskLight/zelda.lod, Tools/3ds/model_lod.py) is
+//          detail (sdmc:/3ds/zeldatp/zelda.lod, Tools/3ds/model_lod.py) is
 //          drawn with the coarsest level whose error (the largest distance
 //          of the shape's surface to the reduced one, model units) projects
 //          under N screen pixels at the near edge of the shape's bound;
@@ -49,17 +49,21 @@
 //          actor's during an event by default. Room models keep their levels.
 //          demolevels enables a separate subpixel limit for DEMO00 models.
 //          A model's record is read from the SD by a thread of its own
-//          (Alpha 25, runtime/model_lod.cpp): the model is drawn whole for the
+//          (runtime/model_lod.cpp): the model is drawn whole for the
 //          few pictures the read takes instead of stalling the picture.
 //   shadowlevels (switch `shadow`) every model shadow caster, Link and
 //          Epona too, is replayed with the coarsest level whose error stays
 //          under N pixels of the shadow image (its tile is 64 or 128 pixels
 //          for a box of 0.8 x the caster's shadow size)
+//          The levels are index lists over the draws the GX worker makes. The
+//          native draw (DUSK_PICA_GAME_DRAW) sends its own banks' lists, so
+//          its builds leave both rules out and never open zelda.lod: there
+//          the words levels, demolevels and shadowlevels change nothing.
 //   shadowpx (switch `shadow`) outside events, the model shadow of a caster
 //          other than Link and Epona whose half-width projects under N
 //          pixels at its near edge is a blob of the same darkness, as past
 //          the shadow depth
-//   fade   (switch `fade`, Alpha 24) an ordinary actor is not hidden in one
+//   fade   (switch `fade`) an ordinary actor is not hidden in one
 //          picture: over the last `fade` part of the distance where "actor"
 //          (its size) or "actorfar" (a hard distance) stops drawing it, its
 //          models are drawn with an opacity that follows the distance, and
@@ -68,7 +72,7 @@
 //          never changes it. Link, Epona, the locked-on actor and every actor
 //          during an event are exempt; game logic is untouched (the original
 //          "not drawn" condition still follows the frustum alone).
-//          (Alpha 25, switch `farfade`) The far plane of the clipper (the
+//          (switch `farfade`) The far plane of the clipper (the
 //          stage's own cull distance, at most "far") times the actor's own
 //          cull distance factor ends an ordinary actor the same way, over the
 //          last 15 % (farBand): it used to be cut there in one picture, by the
@@ -81,8 +85,25 @@
 //          picture. A model shadow that becomes a blob ("shadow", "shadowpx")
 //          is drawn as both over a band before the threshold, the blob
 //          growing as darkness moves to it from the model shadow.
+//          Everything that could pop in or out fades instead.
+//          In time too: the opacity shown moves at most fadeStepPerPicture a
+//          picture (timedOpacity), so what the rules switch at once (an event
+//          starting or ending, a lock-on, a camera cut) fades over about a
+//          third of a second; during an event and for the locked-on actor the
+//          far plane's band is kept (farOnlyConfig), as the clipper still cuts
+//          there. What an actor draws besides its models follows its opacity:
+//          the twilight citizens' spirit flames (emitter alpha), line material
+//          0 strands as material 1 (width), and the packets of flag cloth and
+//          the wall chain (entryFadedPacket: translucent list, opacity).
+//   zoom   the distances and sizes above were chosen with the
+//          camera of normal play, which sees 44 to 68 degrees from top to
+//          bottom. A narrower view (a scene's close shot, the hawkeye, the
+//          bow) shows far things as if they were nearer, so every rule takes
+//          a distance divided by viewZoom, and "far" is moved out by it.
+//          Before, the close shots of demo20_01 (17 to 30 degrees) lost 78 to
+//          100 % of the grass in front of the camera.
 //
-// sdmc:/3ds/DuskLight/lod.txt, read once at boot: words separated by spaces or
+// sdmc:/3ds/zeldatp/lod.txt, read once at boot: words separated by spaces or
 // lines. "none" turns every rule off (the original game), "alpha13" restores
 // Alpha 13 (the Candidate 91 rules and the 1400 shadow depth only); after them
 // "key=value" words change one value: far=6000 bg=6 actor=8 parts=1.5
@@ -90,7 +111,9 @@
 // shadowlevels=0.75 shadowpx=16 fade=0.3 actorfar=3500 (0 turns a rule off;
 // shadow=2000 never makes a blob). The older draw-distance.txt
 // ("FAR [BG [ACTOR]]") is read first and still works.
-// census=1 writes two log lines every 300 drawn pictures ("Native LOD ...").
+// census=1 writes the "Native LOD ..." lines with the native reports (below);
+// without the word it is on only in the diagnostics build
+// (DUSK_GAME_DIAGNOSTICS).
 
 #include <algorithm>
 #include <cmath>
@@ -99,7 +122,21 @@
 
 namespace dNativeLod {
 
-// Defaults (Alpha 14): the Alpha 13 picture (parts off, shadow blob past 1400,
+// Pictures between two of the native reports (LOD census, instance batches,
+// PICA shadows/warps/direct commands). 300 in the diagnostics build; none (0)
+// in a play build, where the picture that made them took 0.78 ms more (median
+// of 1,346 on the console). report-every.txt (developer_script.cpp,
+// set once before the first picture) asks for them in either, at a period that
+// gives a short room route reports of its own instead of the warm-up's.
+#if defined(DUSK_GAME_DIAGNOSTICS)
+inline unsigned reportPeriod = 300;
+#else
+inline unsigned reportPeriod = 0;
+#endif
+// Counts a picture and says whether its report is due.
+inline bool reportDue(unsigned& pictures) { return reportPeriod != 0 && ++pictures >= reportPeriod; }
+
+// Defaults: the Alpha 13 picture (parts off, shadow blob past 1400,
 // grass 600/1400/2800) plus the exact skin rule. Measured in Azahar, Ordon
 // village, one tick per picture: parts=1.5 shadow=1100 grass=500,1200,2400
 // saved 2 draws of 275 and no time (94.1 against 93.5 ms), so the picture
@@ -112,7 +149,11 @@ struct Config {
     float shadowDepth = 1400.0f;
     float grass[3] = {600.0f, 1400.0f, 2800.0f};
     bool skin = true;
+#if defined(DUSK_GAME_DIAGNOSTICS)
     bool census = true;
+#else
+    bool census = false;
+#endif
     // Behind their switches (perf_features.hpp lod, shadow): measured in the
     // emulator against the reference picture before they were turned on.
     float levelPixels = 0.75f;
@@ -125,7 +166,7 @@ struct Config {
     // Behind the switch `fade`: the part of the limit distance an actor
     // fades over, and the hard distance of ordinary actors up to
     // actorFarRadius. Alpha 24, chosen with pictures and counts in F_SP103
-    // and F_SP104 (Build/alpha24/ws-fade/evidence): a villager (cull radius
+    // and F_SP104: a villager (cull radius
     // 346) fades from 2450 units, about 10 pixels tall, and is gone at 3500,
     // about 7; the clipper's far plane (6000) no longer cuts one that is
     // still drawn.
@@ -134,13 +175,16 @@ struct Config {
     // Also behind `fade`: where an actor's size limit ends, as a part of the
     // distance where Alpha 23 hid it in one picture. 1.15 with a band of 0.3
     // puts the fade around that point (whole to 0.8 of it, gone at 1.15), so
-    // a thing is seen about as far as before and never goes at once. The
-    // owner asked (2026-11-21) to bring stones and grass nearer "to save
-    // more"; measured at 0.75 in the emulator it saved 8 to 10 draws of 250
+    // a thing is seen about as far as before and never goes at once.
+    // Bringing stones and grass nearer would save little:
+    // measured at 0.75 in the emulator it saved 8 to 10 draws of 250
     // in the village and none at the spring path's arrival (the size rule
     // already hides what is small there), and a stone 14 pixels wide beside
     // the path was not drawn: not worth it. lod.txt `reach=0.75` tries it.
     float reach = 1.15f;
+    // Rule "zoom": the distances count as much nearer as a narrow view shows
+    // them (viewZoom); off, every view counts as one of normal play.
+    bool zoom = true;
 };
 
 // The hard distance applies to actors whose cull volume has a radius up to
@@ -161,6 +205,7 @@ inline Config noneConfig() {
     c.actorFade = 0.0f;
     c.actorFar = 1.0e9f;
     c.reach = 1.0f;
+    c.zoom = false;
     return c;
 }
 
@@ -172,6 +217,7 @@ inline Config alpha13Config() {
     c.grass[1] = 1400.0f;
     c.grass[2] = 2800.0f;
     c.skin = false;
+    c.zoom = false;
     return c;
 }
 
@@ -265,6 +311,8 @@ inline int parseConfig(const char* text, Config& c) {
             c.actorFar = v == 0.0f ? 1.0e9f : v;
         } else if (!std::strcmp(word, "reach") && v >= 0.2f && v <= 1.5f) {
             c.reach = v;
+        } else if (!std::strcmp(word, "zoom") && (v == 0.0f || v == 1.0f)) {
+            c.zoom = v != 0.0f;
         } else {
             ++refused;
         }
@@ -280,6 +328,17 @@ inline float pixelsPerUnit(float cotFovy) {
         return 208.0f;
     }
     return 120.0f * (cotFovy + std::sqrt(1.0f + cotFovy * cotFovy));
+}
+
+// The same from the angle itself, in degrees (a view the clipper has not taken yet).
+inline float pixelsPerUnitAt(float fovy) { return 120.0f / std::tan(fovy * (3.14159265f / 360.0f)); }
+
+// Rule "zoom": how much nearer this view shows things than the narrowest view
+// of normal play (44 degrees: seven rooms on the console); 1 for
+// every view as wide as that one or wider.
+constexpr float playUnitPixels = 297.1f;
+inline float viewZoom(const Config& c, float unitPixels) {
+    return c.zoom && unitPixels > playUnitPixels && unitPixels < 1.0e5f ? unitPixels / playUnitPixels : 1.0f;
 }
 
 // A sphere of this radius at this depth (world units in front of the camera)
@@ -381,6 +440,15 @@ inline unsigned actorOpacity(float radius, float distance, const Config& c, floa
     return unsigned(opacity * 255.0f + 0.5f);
 }
 
+// The rules an actor keeps while it is exempt from "fade" (during an event, the locked-on actor):
+// only the far plane's band, because the clipper still cuts it there. Size and hard distance off.
+inline Config farOnlyConfig(const Config& c) {
+    Config only = c;
+    only.actorPixels = 0.0f;
+    only.actorFar = 1.0e9f;
+    return only;
+}
+
 // A model drawn opaque in its previous picture stays opaque until its
 // opacity falls under 255 - fadeHysteresis: an actor standing at the start
 // of its band does not move between the opaque and the faded path (two
@@ -388,6 +456,53 @@ inline unsigned actorOpacity(float radius, float distance, const Config& c, floa
 constexpr unsigned fadeHysteresis = 8;
 inline unsigned fadeWithHysteresis(unsigned opacity, unsigned previous) {
     return previous >= 255 && opacity + fadeHysteresis >= 255 ? 255u : opacity;
+}
+
+// Rule "fade" in time: an actor's opacity moves toward what the rules above give by
+// at most fadeStepPerPicture a picture. Some things switch the rules in one picture: an event
+// starting or ending (every actor is exempt while it runs), a lock-on (that actor is exempt), a
+// camera cut. Before, every faded or hidden walker of Castle Town appeared at once when a talk
+// began and vanished at once when it ended; now they fade over about a third of a second.
+// Walking and turning change the opacity far slower than the step, so they are followed exactly.
+// Keyed by the process id; an entry not used for staleFadePictures starts again from the rules'
+// value (an actor coming back into view, or a new one, is drawn as the rules say at once).
+constexpr unsigned fadeStepPerPicture = 24;
+constexpr unsigned staleFadePictures = 30;
+constexpr unsigned fadeSlots = 512;  // a power of two
+struct TimedFade {
+    unsigned id = 0, phase = 0;
+    unsigned char shown = 255;
+    bool used = false;
+};
+inline TimedFade timedFades[fadeSlots];
+inline unsigned timedOpacity(unsigned id, unsigned target, unsigned phase, TimedFade* table = timedFades) {
+    if (target > 255) target = 255;
+    const unsigned home = (id * 2654435761u) >> 23;
+    TimedFade* free = nullptr;
+    for (unsigned i = 0; i < 8; ++i) {
+        TimedFade& slot = table[(home + i) & (fadeSlots - 1)];
+        if (slot.used && slot.id == id) {
+            if (slot.phase != phase) {
+                const unsigned age = phase - slot.phase;
+                if (age > staleFadePictures) {
+                    slot.shown = static_cast<unsigned char>(target);
+                } else {
+                    const unsigned step = fadeStepPerPicture * age;
+                    const unsigned shown = slot.shown;
+                    slot.shown = static_cast<unsigned char>(
+                        target > shown ? (target - shown > step ? shown + step : target)
+                                       : (shown - target > step ? shown - step : target));
+                }
+                slot.phase = phase;
+            }
+            return slot.shown;
+        }
+        if (!free && (!slot.used || phase - slot.phase > staleFadePictures)) free = &slot;
+    }
+    if (free) {
+        *free = TimedFade{id, phase, static_cast<unsigned char>(target), true};
+    }
+    return target;  // a new actor, or no slot free: the rules' value, as before
 }
 
 // Rule "fade" for grass and flowers: the share of tufts kept at this
@@ -464,6 +579,21 @@ inline bool foliageHidden(const Config& c, float depth, int index) {
     return c.grass[0] > 0.0f && depth > c.grass[0] && (index & 1) != 0;
 }
 
+// Grass and flowers are drawn in runs of one fade opacity. The fade is a
+// ramp over the distance, so tufts in the fade band each had an opacity of
+// their own and broke the run (Faron Woods, console 2026-12-01: 107 grass
+// draws a picture, the CPU and the PICA past 33 ms). Their opacity is drawn
+// in eight steps (at most 16 of 255 apart from the ramp) and each step's
+// tufts in one run: kFoliageRunLevels[k], drawn from the most opaque down
+// (d_grass.inc, d_flower.inc; tests/foliage_runs_property_test.cpp).
+constexpr unsigned kFoliageRunLevelCount = 9;
+constexpr unsigned kFoliageRunLevels[kFoliageRunLevelCount] = {255, 240, 208, 176, 144, 112, 80, 48, 16};
+inline unsigned foliageRunLevelIndex(unsigned opacity) {
+    return opacity >= 248 ? 0u : 8u - (opacity >> 5);
+}
+inline unsigned foliageRunLevelMask(unsigned opacity) {
+    return opacity == 0 ? 0u : 1u << foliageRunLevelIndex(opacity);
+}
 
 }  // namespace dNativeLod
 
@@ -479,7 +609,7 @@ namespace dNativeLod {
 inline const Config& config() {
     static const Config value = [] {
         Config result;
-        if (FILE* file = std::fopen("sdmc:/3ds/DuskLight/draw-distance.txt", "rb")) {
+        if (FILE* file = std::fopen("sdmc:/3ds/zeldatp/draw-distance.txt", "rb")) {
             float drawFar = 0.0f, bgPixels = 0.0f, actorPixels = 0.0f;
             const int count = std::fscanf(file, "%f %f %f", &drawFar, &bgPixels, &actorPixels);
             std::fclose(file);
@@ -494,21 +624,24 @@ inline const Config& config() {
             }
         }
         int refused = 0;
-        if (FILE* file = std::fopen("sdmc:/3ds/DuskLight/lod.txt", "rb")) {
+        if (FILE* file = std::fopen("sdmc:/3ds/zeldatp/lod.txt", "rb")) {
             char text[512] = {};
             (void)std::fread(text, 1, sizeof(text) - 1, file);
             std::fclose(file);
             refused = parseConfig(text, result);
         }
         OSReport("Native LOD far=%.0f bg=%.1f actor=%.1f parts=%.1f px shadow=%.0f "
-                 "grass=%.0f,%.0f,%.0f skin=%s census=%s levels=%.2f shadowlevels=%.2f shadowpx=%.1f "
-                 "fade=%.2f actorfar=%.0f reach=%.2f%s (SD switch lod.txt: none, alpha13, key=value)\n",
+                 "grass=%.0f,%.0f,%.0f skin=%s census=%s shadowpx=%.1f "
+                 "fade=%.2f actorfar=%.0f reach=%.2f zoom=%s%s (SD switch lod.txt: none, alpha13, key=value)\n",
                  result.drawFar, result.bgPixels, result.actorPixels, result.partPixels,
                  result.shadowDepth, result.grass[0], result.grass[1], result.grass[2],
-                 result.skin ? "on" : "off", result.census ? "on" : "off", result.levelPixels,
-                 result.shadowLevelPixels, result.shadowPixels, result.actorFade,
-                 result.actorFar < 1.0e9f ? result.actorFar : 0.0f, result.reach,
+                 result.skin ? "on" : "off", result.census ? "on" : "off",
+                 result.shadowPixels, result.actorFade,
+                 result.actorFar < 1.0e9f ? result.actorFar : 0.0f, result.reach, result.zoom ? "on" : "off",
                  refused ? "; words refused in lod.txt" : "");
+#if !defined(DUSK_PICA_GAME_DRAW)
+        OSReport("Native LOD levels=%.2f shadowlevels=%.2f\n", result.levelPixels, result.shadowLevelPixels);
+#endif
         return result;
     }();
     return value;
@@ -532,10 +665,12 @@ struct Census {
     // Rule "farfade": actors whose opacity the far plane lowered (faded or
     // left out), and of them the ones it left out.
     unsigned farFaded, farHidden;
+#if !defined(DUSK_PICA_GAME_DRAW)
     // Rule "levels": indices of the entered shapes that have levels, by
     // owner (0 room, 1 ordinary actor, 2 Link or an event), and what the
     // coarsest level within 0.75, 1.5 and 3 pixels of error would save.
     unsigned levelIndices[3], levelSaved[3][3];
+#endif
 };
 inline Census census{};
 
@@ -555,6 +690,9 @@ void beginDrawPhase();
 inline unsigned drawPhase = 0;
 // Screen pixels per world unit at depth 1 of this draw phase (pixelsPerUnit).
 inline float unitPixels = 208.0f;
+// Rule "zoom": what a distance is multiplied by before a rule judges it in
+// this draw phase (1 / viewZoom).
+inline float nearer = 1.0f;
 
 // True when a sphere (local center/radius under mtx) projects smaller than the
 // pixel threshold (Candidate 91 measure: 240 x radius / depth).
@@ -566,7 +704,7 @@ inline bool tooSmall(const Mtx mtx, const Vec& center, f32 radius, f32 minPixels
                                 mtx[2][0] * mtx[2][0]);
     const f32 z = mtx[2][0] * center.x + mtx[2][1] * center.y + mtx[2][2] * center.z + mtx[2][3];
     const f32 r = radius * scale;
-    const f32 distance = -z - r;
+    const f32 distance = (-z - r) * nearer;
     if (distance <= 0.0f) {
         return false;
     }
@@ -608,15 +746,22 @@ inline bool roomShapeTooSmall(const Mtx mtx, const Vec& min, const Vec& max, f32
     }
     const Vec center = {(min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f, (min.z + max.z) * 0.5f};
     const f32 dx = max.x - min.x, dy = max.y - min.y, dz = max.z - min.z;
-    const f32 scale = std::sqrt(mtx[0][0] * mtx[0][0] + mtx[1][0] * mtx[1][0] + mtx[2][0] * mtx[2][0]);
-    const f32 r = 0.5f * std::sqrt(dx * dx + dy * dy + dz * dz) * scale;
-    const f32 x = mtx[0][0] * center.x + mtx[0][1] * center.y + mtx[0][2] * center.z + mtx[0][3];
-    const f32 y = mtx[1][0] * center.x + mtx[1][1] * center.y + mtx[1][2] * center.z + mtx[1][3];
-    const f32 z = mtx[2][0] * center.x + mtx[2][1] * center.y + mtx[2][2] * center.z + mtx[2][3];
-    const bool distanceSmall = roomShapeSmall(r, std::sqrt(x * x + y * y + z * z) - r, minPixels, wasHidden);
-    const bool depthSmall = tooSmall(mtx, center, 0.5f * std::sqrt(dx * dx + dy * dy + dz * dz), minPixels);
     const bool byDistance = dusk::native::features::on(dusk::native::features::Id::bgDistance);
-    if (config().census) {
+    // The census compares both measures; otherwise only the one in use is made.
+    const bool counted = config().census;
+    bool distanceSmall = false, depthSmall = false;
+    if (byDistance || counted) {
+        const f32 scale = std::sqrt(mtx[0][0] * mtx[0][0] + mtx[1][0] * mtx[1][0] + mtx[2][0] * mtx[2][0]);
+        const f32 r = 0.5f * std::sqrt(dx * dx + dy * dy + dz * dz) * scale;
+        const f32 x = mtx[0][0] * center.x + mtx[0][1] * center.y + mtx[0][2] * center.z + mtx[0][3];
+        const f32 y = mtx[1][0] * center.x + mtx[1][1] * center.y + mtx[1][2] * center.z + mtx[1][3];
+        const f32 z = mtx[2][0] * center.x + mtx[2][1] * center.y + mtx[2][2] * center.z + mtx[2][3];
+        distanceSmall = roomShapeSmall(r, (std::sqrt(x * x + y * y + z * z) - r) * nearer, minPixels, wasHidden);
+    }
+    if (!byDistance || counted) {
+        depthSmall = tooSmall(mtx, center, 0.5f * std::sqrt(dx * dx + dy * dy + dz * dz), minPixels);
+    }
+    if (counted) {
         ++census.bgTested;
         census.bgHidden += byDistance ? distanceSmall : depthSmall;
         census.bgOtherMeasure += byDistance ? (distanceSmall && !depthSmall) : (depthSmall && !distanceSmall);
@@ -627,7 +772,8 @@ inline bool roomShapeTooSmall(const Mtx mtx, const Vec& min, const Vec& max, f32
 // Rule "fade": the opacity of a sphere (local center/radius under mtx = view
 // x model) by actorOpacity, its distance measured from the camera (the view
 // space origin) to its near edge.
-inline unsigned sphereOpacity(const Mtx mtx, const Vec& center, f32 radius, f32 far = 1.0e9f, bool sphereClip = true) {
+inline unsigned sphereOpacity(const Mtx mtx, const Vec& center, f32 radius, f32 far = 1.0e9f, bool sphereClip = true,
+                              bool farOnly = false) {
     const f32 scale = std::sqrt(mtx[0][0] * mtx[0][0] + mtx[1][0] * mtx[1][0] +
                                 mtx[2][0] * mtx[2][0]);
     const f32 x = mtx[0][0] * center.x + mtx[0][1] * center.y + mtx[0][2] * center.z + mtx[0][3];
@@ -635,22 +781,24 @@ inline unsigned sphereOpacity(const Mtx mtx, const Vec& center, f32 radius, f32 
     const f32 z = mtx[2][0] * center.x + mtx[2][1] * center.y + mtx[2][2] * center.z + mtx[2][3];
     const f32 r = radius * scale;
     const f32 distance = std::sqrt(x * x + y * y + z * z) - r;
+    // Rule "zoom": size and hard distance by what the view shows; the far plane is moved out already (d_camera.cpp).
+    const f32 seen = distance * nearer, seenFar = far < 1.0e9f ? far * nearer : far;
     // J3DUClipper transforms the center but takes the sphere radius in world units.
-    const unsigned opacity = std::min(actorOpacity(r, distance, config(), far),
+    const unsigned opacity = std::min(actorOpacity(r, seen, farOnly ? farOnlyConfig(config()) : config(), seenFar),
         sphereClip && far < 1.0e9f && r > radius ? unsigned(255.f * fadeRamp(distance + r - radius,
             far, farBand(config())) + .5f) : 255u);
     if (far < 1.0e9f && config().census) {
-        const unsigned without = actorOpacity(r, distance, config());
+        const unsigned without = actorOpacity(r, seen, config());
         census.farFaded += opacity < without;
         census.farHidden += opacity == 0 && without != 0;
     }
     return opacity;
 }
 
-inline unsigned sphereOpacity(const Mtx mtx, const Vec& min, const Vec& max, f32 far = 1.0e9f) {
+inline unsigned sphereOpacity(const Mtx mtx, const Vec& min, const Vec& max, f32 far = 1.0e9f, bool farOnly = false) {
     const Vec center = {(min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f, (min.z + max.z) * 0.5f};
     const f32 dx = max.x - min.x, dy = max.y - min.y, dz = max.z - min.z;
-    return sphereOpacity(mtx, center, 0.5f * std::sqrt(dx * dx + dy * dy + dz * dz), far, false);
+    return sphereOpacity(mtx, center, 0.5f * std::sqrt(dx * dx + dy * dy + dz * dz), far, false, farOnly);
 }
 
 // Grass/flower level of detail in steps (see "grass" above).
@@ -663,33 +811,18 @@ inline unsigned foliageDrawOpacity(const Mtx view, const Vec& pos, int index, bo
         const f32 y = view[1][0] * pos.x + view[1][1] * pos.y + view[1][2] * pos.z + view[1][3];
         const f32 z = view[2][0] * pos.x + view[2][1] * pos.y + view[2][2] * pos.z + view[2][3];
         const float distance = std::sqrt(x * x + y * y + z * z);
-        const unsigned tuft = grassOpacity(config(), distance, index);
-        opacity = perTuft ? tuft : (foliageThinned(config(), distance, index) ? 0u : 255u);
+        const unsigned tuft = grassOpacity(config(), distance * nearer, index);
+        opacity = perTuft ? tuft : (foliageThinned(config(), distance * nearer, index) ? 0u : 255u);
         if (drawOpacity) *drawOpacity = u8(tuftVisualOpacity(config(), distance, tuft, clipEnd));
     } else {
         const f32 depth =
             -(view[2][0] * pos.x + view[2][1] * pos.y + view[2][2] * pos.z + view[2][3]);
-        opacity = foliageHidden(config(), depth, index) ? 0u : 255u;
+        opacity = foliageHidden(config(), depth * nearer, index) ? 0u : 255u;
         if (drawOpacity) *drawOpacity = u8(opacity);
     }
     ++census.foliageTested;
     census.foliageHidden += opacity == 0;
     return opacity;
-}
-
-// Grass and flowers are drawn in runs of one fade opacity. The fade is a
-// ramp over the distance, so tufts in the fade band each had an opacity of
-// their own and broke the run (Faron Woods, console 2026-12-01: 107 grass
-// draws a picture, the CPU and the PICA past 33 ms). Their opacity is drawn
-// in eight steps (at most 16 of 255 apart from the ramp) and each step's
-// tufts in one run: kFoliageRunLevels[k], drawn from the most opaque down.
-constexpr unsigned kFoliageRunLevelCount = 9;
-constexpr unsigned kFoliageRunLevels[kFoliageRunLevelCount] = {255, 240, 208, 176, 144, 112, 80, 48, 16};
-inline unsigned foliageRunLevelIndex(unsigned opacity) {
-    return opacity >= 248 ? 0u : 8u - (opacity >> 5);
-}
-inline unsigned foliageRunLevelMask(unsigned opacity) {
-    return opacity == 0 ? 0u : 1u << foliageRunLevelIndex(opacity);
 }
 
 inline bool hideFoliage(const Mtx view, const Vec& pos, int index) {

@@ -12,8 +12,12 @@
 #include "d/d_s_play.h"
 #include "m_Do/m_Do_audio.h"
 #include "m_Do/m_Do_graphic.h"
+#include "d/d_ovlp_fade_native.h"
 
 void dDlst_snapShot_c::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    dovlpnative::snapshot(true);
+#else
     GXSetTexCopySrc(0, 0, FB_WIDTH, FB_HEIGHT);
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
     GXSetTexCopyDst(FB_WIDTH, FB_HEIGHT, GX_TF_RGBA8, GX_FALSE);
@@ -22,9 +26,13 @@ void dDlst_snapShot_c::draw() {
 #endif
     GXCopyTex(mDoGph_gInf_c::getFrameBufferTex(), GX_FALSE);
     GXPixModeSync();
+#endif
 }
 
 void dOvlpFd3_dlst_c::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    dovlpnative::draw(mMtx);
+#else
     GXSetViewport(0.0f, 0.0f, FB_WIDTH, FB_HEIGHT, 0.0f, 1.0f);
     GXSetScissor(0, 0, FB_WIDTH, FB_HEIGHT);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGB, GX_RGBA4, 0);
@@ -120,6 +128,7 @@ void dOvlpFd3_dlst_c::draw() {
     GXTexCoord2s8(0, 1);
 
     GXEnd();
+#endif
 
     J2DOrthoGraph* graf_ctx = (J2DOrthoGraph*)dComIfGp_getCurrentGrafPort();
     graf_ctx->setOrtho(mDoGph_gInf_c::getMinXF(), mDoGph_gInf_c::getMinYF(),
@@ -138,16 +147,25 @@ dOvlpFd3_c::dOvlpFd3_c() {
     }
 
     dCam_getBody()->Stop();
+    // Native rendering starts its fade only once the old view is frozen.
+#if !defined(DUSK_PICA_GAME_DRAW)
     const int time = DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.fastTransitions.getValue() ? 0 : 90, 90);
     mDoGph_gInf_c::startFadeOut(XREG_S(3) + (field_0x11f >> 1) + time);
+#endif
 }
 
 void dOvlpFd3_c::execFirstSnap() {
     if (cLib_calcTimer(&field_0x11f) == 0 && field_0x11c != 0) {
         if (cLib_calcTimer(&mTimer) == 0) {
             setExecute(&dOvlpFd3_c::execFadeOut);
+#if defined(DUSK_PICA_GAME_DRAW)
+            // Do not let scene deletion or an SD read interrupt the fade.
+            mTimer = -1;
+            mDoAud_setFadeOutStart(0);
+#else
             fopOvlpM_Done(this);
             mTimer = 0xFF;
+#endif
         }
 
         dComIfGp_setWindowNum(0);
@@ -157,6 +175,25 @@ void dOvlpFd3_c::execFirstSnap() {
 void dOvlpFd3_c::execFadeOut() {
     dComIfGp_setWindowNum(0);
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    JUTFader* fader = JFWDisplay::getManager()->getFader();
+    if (mTimer < 0) {
+        if (fader->getStatus() == JUTFader::Wait) {
+            fader->startFadeOut(XREG_S(1) + 75);
+        }
+        if (fader->getStatus() != JUTFader::None) return;
+        // The opaque picture has been painted. Only now let the engine
+        // destroy the old scene. WaitOfFadeout will hold the new scene
+        // until the DVD and actor queues have settled.
+        fopOvlpM_Done(this);
+        mTimer = 0;
+    } else if (fopOvlpM_IsOutReq(this)) {
+        dComIfGp_setWindowNum(1);
+        fopOvlpM_SceneIsStart();
+        setExecute(&dOvlpFd3_c::execNextSnap);
+        mTimer = 1;
+    }
+#else
     if (mTimer == 0) {
         if (fopOvlpM_IsOutReq(this)) {
             fopOvlpM_SceneIsStart();
@@ -177,11 +214,17 @@ void dOvlpFd3_c::execFadeOut() {
     } else {
         cLib_calcTimer(&mTimer);
     }
+#endif
 }
 
 void dOvlpFd3_c::execNextSnap() {
     if (cLib_calcTimer(&mTimer) == 0) {
+#if defined(DUSK_PICA_GAME_DRAW)
+        // JUTFader::advance holds its timer at zero during warm-up.
+        if (JFWDisplay::getManager()->getFader()->startFadeIn(XREG_S(4) + 26)) {
+#else
         if (!JFWDisplay::getManager()->getFader()->startFadeIn(XREG_S(4) + 26)) {
+#endif
             mDoAud_setFadeInStart(0);
             field_0x110 += field_0x112;
 
@@ -210,7 +253,11 @@ void dOvlpFd3_c::draw() {
         if (field_0x11c == 0) {
             dComIfGd_set2DXlu(&mSnapshot_c);
             field_0x11c = 1;
-        } else if (dComIfGp_getWindowNum() == 0) {
+        } else if (dComIfGp_getWindowNum() == 0
+#if defined(DUSK_PICA_GAME_DRAW)
+                   && JFWDisplay::getManager()->getFader()->getStatus() != JUTFader::None
+#endif
+        ) {
             mDoMtx_stack_c::transS(0.0f, 0.0f, TREG_F(0) + -388.0f);
             mDoMtx_stack_c::scaleM(1.0f, 1.0f, 1.0f);
 

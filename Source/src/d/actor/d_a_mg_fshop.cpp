@@ -19,6 +19,11 @@
 #include "dusk/gyro.h"
 #endif
 
+#if defined(DUSK_TARGET_3DS)
+#include "d/d_native_logic.h"
+#include <cstring>
+#endif
+
 enum koro2_parts {
     KORO2_PART_BOX = 1,
     KORO2_PART_CURVE_A_U_L,
@@ -621,6 +626,190 @@ static void weed_control(fshop_class* i_this, fs_weed_s* i_weed) {
     }
 }
 
+#if defined(DUSK_TARGET_3DS)
+// Native New 3DS (logic.txt weeds): the 60 weeds of the tank sway on every tick, 14 links each, and
+// ask every fish whether it touches them. The same answers with less work
+// (Tools/3ds/test_repeated_work.py shop).
+//
+// weed_control turns a matrix by a about x and by b about y for every link, only to ask it where it
+// takes (0, 0, length): to (sin b, -sin a * cos b, cos a * cos b) * length. A link that stands less
+// than 45 degrees off gets each angle from one entry of cM_atan2s' table; any other asks the
+// functions. Two weeds go at a time: one's work fills the wait for the other's divisions.
+template <typename F>
+static inline __attribute__((always_inline)) void weed_both(F i_do) {
+    i_do(0);
+    i_do(1);
+}
+
+static inline s32 weed_bits(f32 i_value) {
+    s32 bits;
+    std::memcpy(&bits, &i_value, sizeof(bits));
+    return bits;
+}
+
+// The sine and cosine of an angle in the upper half of a word, where it wraps by itself.
+static inline const auto& weed_turn(u32 i_angle) {
+    return JMath::sincosTable_.table[i_angle >> 19];
+}
+
+// Both angles of a link as weed_control gets them: a in the upper half, b in the lower.
+static __attribute__((noinline)) u32 weed_lean(f32 i_x, f32 i_y, f32 i_z) {
+    dNativeLogic::census.weedLeans++;
+    const u32 a = -cM_atan2s(i_y, i_z);
+    return a << 16 | (u16)cM_atan2s(i_x, JMAFastSqrt(SQUARE(i_y) + SQUARE(i_z)));
+}
+
+// weed_control for two weeds; o_angles are those of the last link.
+static __attribute__((noinline)) void weed_pair(fs_weed_s* i_weeds, s16* o_angles) {
+    const u16* arcs = cM_atanTable();
+    cXyz* point[2];
+    f32 x[2], y[2], z[2], length[2], sway[2];
+    u32 turnX[2], turnZ[2];
+    s32 a[2], b[2];
+    weed_both([&](int n) {
+        fs_weed_s& weed = i_weeds[n];
+        point[n] = weed.field_0x00;
+        x[n] = point[n]->x, y[n] = point[n]->y, z[n] = point[n]->z;
+        length[n] = weed.field_0xb4 * 5.0f;
+        sway[n] = weed.field_0xb8 + 0.5f;
+        ANGLE_ADD(weed.field_0xbc, weed.field_0xb8 * 600.0f + 200.0f);
+        cLib_addCalc0(&weed.field_0xb8, 0.05f, 0.02f);
+        turnX[n] = (u32)(weed.field_0xbc - 5000) << 16;
+        turnZ[n] = (u32)(weed.field_0xbc - 5500) << 16;
+    });
+    for (int i = 1; i < 15; i++) {
+        f32 dx[2], dy[2], dz[2], flat[2], tilt[2], dist[2];
+        s32 row[2], column[2];
+        weed_both([&](int n) {
+            point[n]++;
+            dx[n] = sway[n] * weed_turn(turnX[n]).first + (point[n]->x - x[n]);
+            dy[n] = (point[n]->y - y[n]) + 3.0f;
+            dz[n] = sway[n] * weed_turn(turnZ[n]).first + (point[n]->z - z[n]);
+            flat[n] = SQUARE(dy[n]) + SQUARE(dz[n]);
+            tilt[n] = fabsf(dz[n]) / dy[n];
+            turnX[n] -= 5000 << 16;
+            turnZ[n] -= 5500 << 16;
+            __builtin_prefetch(&weed_turn(turnX[n]));
+            __builtin_prefetch(&weed_turn(turnZ[n]));
+        });
+        weed_both([&](int n) {
+            dist[n] = dusk_frsqrte_f32_fast(flat[n]) * flat[n];  // JMAFastSqrt
+            row[n] = tilt[n] * 1024.0f;
+            column[n] = fabsf(dx[n]) / dist[n] * 1024.0f;
+        });
+        // Entries 0 to 1023; and a dy from 2 to 32, whose bits begin with 0100000.
+        const u32 rest = ((weed_bits(dy[0]) ^ 0x40000000) | (weed_bits(dy[1]) ^ 0x40000000)) >> 15;
+        if (__builtin_expect((rest | row[0] | row[1] | column[0] | column[1]) < 1024, true)) {
+            weed_both([&](int n) {
+                const s32 behind = weed_bits(dz[n]) >> 31, left = weed_bits(dx[n]) >> 31;
+                a[n] = ((arcs[row[n]] ^ behind) - behind) - 0x4000;
+                b[n] = (arcs[column[n]] ^ left) - left;
+            });
+        } else {
+            weed_both([&](int n) {
+                const u32 angles = weed_lean(dx[n], dy[n], dz[n]);
+                a[n] = angles >> 16;
+                b[n] = angles;
+            });
+        }
+        weed_both([&](int n) {
+            const auto& turnA = weed_turn((u32)a[n] << 16);
+            const auto& turnB = weed_turn((u32)b[n] << 16);
+            x[n] += turnB.first * length[n];
+            y[n] += -turnA.first * turnB.second * length[n];
+            z[n] += turnA.second * turnB.second * length[n];
+            point[n]->set(x[n], y[n], z[n]);
+        });
+    }
+    o_angles[0] = a[1];
+    o_angles[1] = b[1];
+}
+
+// s_fish_sub touches a weed from 0.7 * 35 = 24.5 at most, by a root that is off by a part in 5,000.
+static const f32 l_weed_reach = 26.0f;
+
+struct weed_fish_s {
+    void* fish;
+    f32 x, z;
+};
+
+// Of the fish, in their order, those that move near the ground where these 30 weeds stand.
+static int weed_fish(const fs_weed_s* i_weeds, void* const* i_fish, int i_count, weed_fish_s* o_near) {
+    f32 x0 = i_weeds->field_0x00[0].x, x1 = x0, z0 = i_weeds->field_0x00[0].z, z1 = z0;
+    for (int i = 1; i < 30; i++) {
+        const cXyz& root = i_weeds[i].field_0x00[0];
+        x0 = root.x < x0 ? root.x : x0;
+        x1 = root.x > x1 ? root.x : x1;
+        z0 = root.z < z0 ? root.z : z0;
+        z1 = root.z > z1 ? root.z : z1;
+    }
+    int count = 0;
+    for (int i = 0; i < i_count; i++) {
+        const fopAc_ac_c& fish = ((mg_fish_class*)i_fish[i])->actor;
+        const f32 x = fish.current.pos.x, z = fish.current.pos.z;
+        if (fish.speedF > 0.1f && x > x0 - l_weed_reach && x < x1 + l_weed_reach && z > z0 - l_weed_reach &&
+            z < z1 + l_weed_reach) {
+            o_near[count++] = {i_fish[i], x, z};
+        }
+    }
+    return count;
+}
+
+static void weed_touch(fs_weed_s* i_weed, const weed_fish_s* i_near, int i_count) {
+    for (int i = 0; i < i_count; i++) {
+        const f32 x = i_near[i].x - i_weed->field_0x00[0].x, z = i_near[i].z - i_weed->field_0x00[0].z;
+        if (SQUARE(x) + SQUARE(z) < SQUARE(l_weed_reach) && s_fish_sub(i_near[i].fish, i_weed) != NULL) {
+            break;
+        }
+    }
+}
+
+// A tick of the weeds, of their lines and of the shared matrix. In verify mode the old way counts.
+static void weeds_tick(fshop_class* i_this, void* const* i_fish, int i_count) {
+    const bool verify = dNativeLogic::config().weeds == dNativeLogic::Verify;
+    weed_fish_s near[64];
+    int count = 0;
+    s16 angles[2];
+    dNativeLogic::census.weedTicks++;
+    for (int i = 0; i < 60; i += 2) {
+        fs_weed_s* weeds = &i_this->mWeed[i];
+        if (i % 30 == 0) {  // two clumps
+            count = weed_fish(weeds, i_fish, i_count, near);
+        }
+        u32 bytes[2 * sizeof(fs_weed_s) / sizeof(u32)];  // no constructors to run when unused
+        fs_weed_s* old = (fs_weed_s*)bytes;
+        for (int n = 0; verify && n < 2; n++) {
+            std::memcpy(&old[n], &weeds[n], sizeof(old[n]));
+            weed_control(i_this, &old[n]);
+            for (int k = 0; k < i_count && s_fish_sub(i_fish[k], &old[n]) == NULL; k++) {
+            }
+        }
+        weed_pair(weeds, angles);
+        for (int n = 0; n < 2; n++) {
+            weed_touch(&weeds[n], near, count);
+            if (verify) {
+                dNativeLogic::census.weedChecks++;
+                dNativeLogic::census.weedMismatches += std::memcmp(&weeds[n], &old[n], sizeof(old[n])) != 0;
+                std::memcpy(&weeds[n], &old[n], sizeof(old[n]));
+            }
+            const Vec* point = weeds[n].field_0x00;
+            Vec* line = i_this->field_0x3f88.getPos(i + n);
+            for (int k = 0; k < 15; k++) {
+                line[k] = point[k];
+            }
+        }
+    }
+    Mtx last;
+    cMtx_XrotS(last, angles[0]);
+    cMtx_YrotM(last, angles[1]);
+    if (verify) {
+        dNativeLogic::census.weedMismatches += std::memcmp(last, *calc_mtx, sizeof(last)) != 0;
+    } else {
+        MTXCopy(last, *calc_mtx);
+    }
+}
+#endif
+
 static void stage_copy(fshop_class* i_dst, fshop_class* i_src) {
     i_dst->field_0x4014 = i_src->field_0x4014;
     i_dst->field_0x4020 = i_src->field_0x4020;
@@ -692,6 +881,143 @@ static void koro2_mtx_set(fshop_class* i_this) {
         }
     }
 }
+
+#if defined(DUSK_TARGET_3DS)
+// Native New 3DS (logic.txt shoprest): three groups of the shop come out of nearly every tick as
+// they went in, bit for bit, and are left as they stand while they rest
+// (Tools/3ds/test_repeated_work.py shop).
+//
+// The 48 lures on the wall sway only after Link rolls into something, for 38 ticks at most. Without
+// a sway their models and hooks get the matrices they have; the angles of the next one run on.
+//
+// The three rods, their lines and their rings are placed from what Create gave them.
+//
+// Of the eight boards of the marble game seven lie below the world, and the one on the table keeps
+// still until the game tilts it. The collision meshes follow their matrices in two ticks
+// (cBgW::Move), so a board rests from the third tick with the same place, angle, size and state.
+// The models and the ball's two places are one set for all boards: the one in view rests only while
+// it was the last to write them. The checks clear a mesh's move flag on every tick, and a board at
+// rest sets it as before.
+
+// All that placing a group writes, summed up (shoprest=2).
+static u32 shop_sum(u32 i_sum, const void* i_data, size_t i_size) {
+    for (size_t i = 0; i < i_size / sizeof(u32); i++) {
+        i_sum = (i_sum ^ static_cast<const u32*>(i_data)[i]) * 16777619;
+    }
+    return i_sum;
+}
+
+static u32 lure_sum(const fshop_class* i_this) {
+    u32 sum = 0;
+    for (const fs_lure_s& lure : i_this->mLure) {
+        sum = shop_sum(sum, &lure.field_0x30, 2 * sizeof(s16));
+        sum = shop_sum(sum, &lure.field_0x38, 2 * sizeof(f32));
+        sum = shop_sum(sum, lure.model->getBaseTRMtx(), sizeof(Mtx));
+        for (int i = 0; i < 2 && lure.field_0x24 != 3; i++) {
+            sum = shop_sum(sum, lure.hookModel[i]->getBaseTRMtx(), sizeof(Mtx));
+        }
+    }
+    return sum;
+}
+
+static u32 rod_sum(const fshop_class* i_this) {
+    u32 sum = 0;
+    for (const fs_rod_s& rod : i_this->mRod) {
+        sum = shop_sum(sum, rod.model->getBaseTRMtx(), sizeof(Mtx));
+        sum = shop_sum(sum, const_cast<fs_rod_s&>(rod).line_mat.getPos(0), 8 * sizeof(cXyz));
+        for (J3DModel* ring : rod.ringModel) {
+            sum = shop_sum(sum, ring->getBaseTRMtx(), sizeof(Mtx));
+        }
+    }
+    return sum;
+}
+
+static u32 mesh_sum(u32 i_sum, const dBgW* i_bgw) {
+    i_sum = shop_sum(i_sum, i_bgw->m_inv_mtx, sizeof(Mtx));
+    i_sum = shop_sum(i_sum, i_bgw->m_mtx, sizeof(Mtx));
+    return (i_sum ^ i_bgw->mMoveCounter) * 16777619;  // counts the times its tables were made
+}
+
+static u32 board_sum(const fshop_class* i_this) {
+    u32 sum = shop_sum(0, i_this->mBoardStack, sizeof(Mtx));
+    sum = shop_sum(sum, &BallStartPos, sizeof(BallStartPos));
+    sum = shop_sum(sum, &BallEndPos, sizeof(BallEndPos));
+    sum = shop_sum(sum, i_this->mpA_crwaku_model->getBaseTRMtx(), sizeof(Mtx));
+    sum = shop_sum(sum, i_this->field_0x4030, sizeof(Mtx));
+    sum = mesh_sum(sum, i_this->koro2WakuBgw);
+    for (const fs_koro2_s& part : i_this->mKoro2) {
+        if (part.model != NULL) {
+            sum = shop_sum(sum, part.model->getBaseTRMtx(), sizeof(Mtx));
+            sum = shop_sum(sum, part.bgMtx, sizeof(Mtx));
+            sum = shop_sum(sum, &part.world_pos, sizeof(part.world_pos));
+            sum = mesh_sum(sum, part.bgw);
+        }
+    }
+    return sum;
+}
+
+// Places a group, or returns false: it rests and stays as it stands.
+static bool shop_place(fshop_class* i_this, bool i_rests, void (*i_place)(fshop_class*),
+                       u32 (*i_sum)(const fshop_class*)) {
+    const u8 mode = dNativeLogic::config().shopRest;
+    const bool rests = i_rests && mode != dNativeLogic::Off;
+    dNativeLogic::census.shopGroups++;
+    dNativeLogic::census.shopRests += rests;
+    if (rests && mode == dNativeLogic::On) {
+        return false;
+    }
+    const u32 before = rests ? i_sum(i_this) : 0;
+    i_place(i_this);
+    if (rests) {
+        dNativeLogic::census.shopChecks++;
+        dNativeLogic::census.shopMismatches += i_sum(i_this) != before;
+    }
+    return true;
+}
+
+static void lure_tick(fshop_class* i_this) {
+    const bool roll = daPy_getPlayerActorClass()->checkFrontRollCrash();
+    const bool rests = i_this->mLuresHang && !roll;
+    bool hang = !roll;
+    for (int i = 0; i < 48 && hang && !rests; i++) {
+        hang = i_this->mLure[i].field_0x38 == 0.0f && i_this->mLure[i].field_0x3c == 0.0f;
+    }
+    if (shop_place(i_this, rests, lure_set, lure_sum)) {
+        i_this->mLuresHang = hang;
+        return;
+    }
+    for (fs_lure_s& lure : i_this->mLure) {
+        ANGLE_ADD(lure.field_0x34, 4000);
+        ANGLE_ADD(lure.field_0x36, 4000);
+    }
+}
+
+static void board_place(fshop_class* i_this) {
+    koro2_mtx_set(i_this);
+    MTXCopy(mDoMtx_stack_c::get(), i_this->mBoardStack);
+}
+
+static void board_tick(fshop_class* i_this) {
+    static const fshop_class* shown;  // the last board to write the models and the ball's places
+    const fs_board_s given = {i_this->field_0x4014, i_this->actor.scale.x, i_this->field_0x4020,
+                              i_this->field_0x400d != 0};
+    if (std::memcmp(&given, &i_this->mBoardGiven, sizeof(given)) != 0) {
+        i_this->mBoardGiven = given;
+        i_this->mBoardTicks = 0;
+    }
+    const bool rests = i_this->mBoardTicks == 2 && (given.hidden || shown == i_this);
+    if (shop_place(i_this, rests, board_place, board_sum)) {
+        i_this->mBoardTicks += i_this->mBoardTicks < 2;
+        shown = given.hidden ? shown : i_this;
+        return;
+    }
+    MTXCopy(i_this->mBoardStack, mDoMtx_stack_c::get());
+    i_this->koro2WakuBgw->OnMoveFlag();
+    for (int i = 0; i < 100 && i_this->mKoro2[i].model != NULL; i++) {  // the parts come first
+        i_this->mKoro2[i].bgw->OnMoveFlag();
+    }
+}
+#endif
 
 static void* s_sel_sub(void* i_actor, void* i_data) {
     (void) i_data;
@@ -887,7 +1213,11 @@ static int daFshop_Execute(fshop_class* i_this) {
             i_this->field_0x428d--;
         }
 
+#if defined(DUSK_TARGET_3DS)
+        board_tick(i_this);
+#else
         koro2_mtx_set(i_this);
+#endif
         return 1;
     }
 
@@ -1088,8 +1418,13 @@ static int daFshop_Execute(fshop_class* i_this) {
         i_this->ballModel->setBaseTRMtx(mDoMtx_stack_c::get());
         return 1;
     } else {
+#if defined(DUSK_TARGET_3DS)
+        lure_tick(i_this);
+        i_this->mRodsStand |= shop_place(i_this, i_this->mRodsStand, rod_set, rod_sum);
+#else
         lure_set(i_this);
         rod_set(i_this);
+#endif
         tsubo_set(i_this);
 
         fs_weed_s* pWeed = i_this->mWeed;
@@ -1117,6 +1452,9 @@ static int daFshop_Execute(fshop_class* i_this) {
                 return NULL;
             },
             &fishList);
+        if (!fishList.full && dNativeLogic::config().weeds != dNativeLogic::Off) {
+            weeds_tick(i_this, fishList.fish, fishList.count);
+        } else
 #endif
         for (int i = 0; i < 60; i++, pWeed++) {
             weed_control(i_this, pWeed);

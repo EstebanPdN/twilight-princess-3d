@@ -19,16 +19,40 @@ int main(int argc,char** argv){
     unsigned cases=0;
     for(unsigned lane=0;lane<4;++lane)for(unsigned selector=0;selector<256;++selector){
         auto changed=data;changed[116+lane]=std::byte(selector);fix(changed);MaterialPack p;assert(MaterialPack::open(changed,p)==PackError::none);
-        if(selector<=32){assert(p.material(7,view)==PackError::none);assert(view.state.stages[0].constantBindings[lane]==selector);}
+        if(selector<=maxParameterBinding){assert(p.material(7,view)==PackError::none);assert(view.state.stages[0].constantBindings[lane]==selector);}
         else assert(p.material(7,view)==PackError::layout&&view.id==0);
         ++cases;
     }
     // v1 never admits v2 bytes; future versions and remaining reserved fields
     // must not become implicit bindings.
     {auto changed=data;put(changed,8,1);fix(changed);MaterialPack p;assert(MaterialPack::open(changed,p)==PackError::none&&p.material(7,view)==PackError::layout);}
-    {auto changed=data;put(changed,8,3);fix(changed);MaterialPack p;assert(MaterialPack::open(changed,p)==PackError::header);}
+    // Version 4 adds only the route byte (payload byte 10), version 5 only the
+    // direct pass flags (byte 11); version 6 does not exist.
+    for(unsigned version:{4u,5u}){auto changed=data;put(changed,8,version);fix(changed);MaterialPack p;assert(MaterialPack::open(changed,p)==PackError::none&&p.material(7,view)==PackError::none);}
+    {auto changed=data;put(changed,8,6);fix(changed);MaterialPack p;assert(MaterialPack::open(changed,p)==PackError::header);}
+    // Version 3 adds only the multipass fog-after flag (payload flags bit 6),
+    // which needs the per-draw fog requirement; versions 1-2 refuse the bit.
+    {auto changed=data;changed[70]|=std::byte(64);fix(changed);MaterialPack p;assert(MaterialPack::open(changed,p)==PackError::none&&p.material(7,view)==PackError::layout);}
+    {auto changed=data;put(changed,8,3);fix(changed);MaterialPack p;assert(MaterialPack::open(changed,p)==PackError::none&&p.material(7,view)==PackError::none&&!view.state.fogAfter);}
+    {auto changed=data;put(changed,8,3);changed[70]|=std::byte(64);fix(changed);MaterialPack p;assert(MaterialPack::open(changed,p)==PackError::none&&p.material(7,view)==PackError::layout);}
+    {auto changed=data;put(changed,8,3);changed[70]|=std::byte(64);put(changed,60,1);fix(changed);MaterialPack p;
+        assert(MaterialPack::open(changed,p)==PackError::none&&p.material(7,view)==PackError::none&&view.state.fogAfter&&view.requiresFog);
+        Material fogged;const FogParameters live{.perDraw=true};assert(instantiateMaterial(view,&live,fogged)&&fogged.fogAfter&&fogged.perDrawFog);
+        const FogParameters fixed{.enabled=true};assert(!instantiateMaterial(view,&fixed,fogged));}
     {auto changed=data;MaterialPack p;assert(MaterialPack::open(changed,p)==PackError::none);put(changed,8,1);
         assert(p.material(7,view)==PackError::none&&view.state.stages[0].constantBindings[3]==32);}
     for(unsigned at=120;at<128;++at){auto changed=data;changed[at]=std::byte(1);fix(changed);MaterialPack p;assert(MaterialPack::open(changed,p)==PackError::none&&p.material(7,view)==PackError::layout);}
-    std::printf("PASS %u native parameter-pack selector domains and version/reserved-field refusal\n",cases);
+    // Signed register forms: every s10 value, every register, channel and form.
+    for(unsigned selector=1;selector<=maxParameterBinding;++selector){
+        const unsigned vector=(selector-1)/4,channel=(selector-1)%4;
+        assert(parameterBit(selector)==(vector<8?vector:(vector-8)%3));
+        MaterialParameters m;m.colors.fill(0x87654321);m.registers.fill(-77);
+        if(vector<8){m.colors[vector]=0x04030201u*1;assert(parameterByte(m,selector)==channel+1);++cases;continue;}
+        for(int raw=-1024;raw<=1023;++raw){
+            m.registers[((vector-8)%3)*4+channel]=std::int16_t(raw);const unsigned form=(vector-8)/3;
+            const int wanted=form==0?(raw&255):form==1?(raw<0?0:raw>255?255:raw):(-raw<0?0:-raw>255?255:-raw);
+            assert(parameterByte(m,selector)==unsigned(wanted));++cases;
+        }
+    }
+    std::printf("PASS %u native parameter-pack selector domains, signed register forms and version/reserved-field refusal\n",cases);
 }

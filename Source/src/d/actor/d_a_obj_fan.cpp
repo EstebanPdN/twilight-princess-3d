@@ -176,7 +176,13 @@ int daObjFan_c::Execute(f32 (**param_1)[3][4]) {
         }
     }
     if (field_0x5ac != NULL) {
+#if defined(DUSK_TARGET_3DS)
+        // While the fan turns fast the checks meet the disc (mpBgW), and a
+        // small fan's blades never enter them: these tables turned for nobody.
+        field_0x5ac->MoveOrWait();
+#else
         field_0x5ac->Move();
+#endif
     }
     if (field_0xacc > l_max_rotspeed[field_0xad4] * 0.5f)
     {
@@ -211,6 +217,12 @@ void daObjFan_c::action() {
         cLib_addCalcAngleS(&field_0xacc, sVar8, 50, l_max_rotspeed[field_0xad4] * 0.02f, 10);
     } else {
         s16 unaff_r27;
+
+        #if AVOID_UB
+        // At -0x6000, where it rests, the original turns to the low half of an address.
+        unaff_r27 = -0x6000;
+        #endif
+
         cLib_addCalcAngleS(&field_0xacc, sVar8, 50, l_max_rotspeed[field_0xad4] * 0.02f, 10);
         if (field_0xace > -0x2000 && 0x2000 >= field_0xace) {
             unaff_r27 = 0x2000;

@@ -14,6 +14,10 @@
 #include "m_Do/m_Do_ext.h"
 #include "os_report.h"
 
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/card_batch.hpp"
+#endif
+
 #if PLATFORM_WII || PLATFORM_SHIELD
 #include <cstring>
 #include <revolution/nand.h>
@@ -63,6 +67,18 @@ s32 my_CARDOpen(s32 chan, const char* fileName, CARDFileInfo* fileInfo) {
 #define NAND_OPEN NANDSimpleSafeOpen
 #define NAND_CLOSE NANDSimpleSafeClose
 #endif
+
+// A request or a result must not be dropped when the other thread holds the mutex: whoever waits for
+// it never asks again. On the 3DS the card thread takes it every 25 ms to look for a command and the
+// game thread can preempt it there. It is never held during card I/O, so the wait is short.
+static BOOL lockCommand(OSMutex* i_mutex) {
+#if TARGET_PC
+    OSLockMutex(i_mutex);
+    return TRUE;
+#else
+    return OSTryLockMutex(i_mutex);
+#endif
+}
 
 mDoMemCd_Ctrl_c::mDoMemCd_Ctrl_c() {}
 
@@ -127,6 +143,10 @@ void mDoMemCd_Ctrl_c::main() {
             OSWaitCond(&mCond, &mMutex);
             shutdownThread = dusk::IsShuttingDown;
         }
+        // Take the command before it runs. Its result is visible before this thread is back here, and
+        // clearing the command then would also clear the one the game asked for on seeing the result.
+        mRunningCommand = mCardCommand;
+        mCardCommand = COMM_NONE_e;
         OSUnlockMutex(&mMutex);
 
         if (shutdownThread) {
@@ -139,7 +159,7 @@ void mDoMemCd_Ctrl_c::main() {
         OSUnlockMutex(&mMutex);
 #endif
 
-        switch (mCardCommand) {
+        switch (DUSK_IF_ELSE(mRunningCommand, mCardCommand)) {
 #if PLATFORM_GCN || PLATFORM_WII
         case COMM_RESTORE_e:
             restore();
@@ -179,7 +199,7 @@ void mDoMemCd_Ctrl_c::main() {
         }
 
         OSLockMutex(&mMutex);
-        mCardCommand = COMM_NONE_e;
+        DUSK_IF_ELSE(mRunningCommand, mCardCommand) = COMM_NONE_e;
         OSUnlockMutex(&mMutex);
     } while (true);
 }
@@ -213,7 +233,7 @@ void mDoMemCd_Ctrl_c::update() {
 }
 
 void mDoMemCd_Ctrl_c::load() {
-    if (OSTryLockMutex(&mMutex)) {
+    if (lockCommand(&mMutex)) {
         field_0x1fc8 = 0;
         mCardCommand = COMM_RESTORE_e;
         OSUnlockMutex(&mMutex);
@@ -280,7 +300,7 @@ s32 mDoMemCd_Ctrl_c::LoadSync(void* i_buffer, u32 i_size, u32 i_position) {
 }
 
 void mDoMemCd_Ctrl_c::save(void* i_buffer, u32 i_size, u32 i_position) {
-    if (OSTryLockMutex(&mMutex)) {
+    if (lockCommand(&mMutex)) {
         memcpy(&mData[i_position], i_buffer, i_size);
         field_0x1fc8 = 0;
         mCardCommand = COMM_STORE_e;
@@ -300,6 +320,11 @@ void mDoMemCd_Ctrl_c::store() {
         field_0x1fc8 = 1;
         return;
     }
+#endif
+
+#if defined(DUSK_TARGET_3DS)
+    // From the new file to the status, the card changes once, at the commit below.
+    dusk::native::CardBatch batch;
 #endif
 
 #ifdef TARGET_PC
@@ -334,6 +359,11 @@ void mDoMemCd_Ctrl_c::store() {
         ret = CARD_OPEN(mChannel, fileName, &file);
         if (ret == CARD_RESULT_READY) {
             ret = mDoMemCdRWm_Store(&file, this, sizeof(mData));
+#if defined(DUSK_TARGET_3DS)
+            if (ret == CARD_RESULT_READY) {
+                ret = batch.commit();
+            }
+#endif
             if (ret != CARD_RESULT_READY) {
                 setCardState(ret);
                 OS_REPORT("CARD Write ERR ret:%d\n", ret);
@@ -348,6 +378,13 @@ void mDoMemCd_Ctrl_c::store() {
     } else {
         setCardState(ret);
     }
+
+#if TARGET_PC
+    // A failure that setCardState() has no state for. SaveSync() takes READY as "not finished yet".
+    if (mCardState == CARD_STATE_READY_e) {
+        mCardState = CARD_STATE_FATAL_ERROR_e;
+    }
+#endif
 
     field_0x1fc8 = 1;
 }
@@ -432,7 +469,12 @@ u32 mDoMemCd_Ctrl_c::getStatus(u32) {
 }
 
 void mDoMemCd_Ctrl_c::command_format() {
-    if (OSTryLockMutex(&mMutex)) {
+    if (lockCommand(&mMutex)) {
+#if TARGET_PC
+        // As in load() and save(). Several ticks can run before the card thread does, and FormatSync()
+        // would report the result of the command before this one as a failed format.
+        field_0x1fc8 = 0;
+#endif
         mCardCommand = COMM_FORMAT_e;
         OSUnlockMutex(&mMutex);
         OSSignalCond(&mCond);
@@ -444,7 +486,7 @@ void mDoMemCd_Ctrl_c::format() {
     field_0x1fc8 = 0;
 
     s32 ret = CARDFormat(mChannel);
-    if (OSTryLockMutex(&mMutex)) {
+    if (lockCommand(&mMutex)) {
         if (ret == CARD_RESULT_READY) {
             mCardState = CARD_STATE_FORMAT_e;
         } else {
@@ -517,13 +559,24 @@ void mDoMemCd_Ctrl_c::attach() {
 }
 
 void mDoMemCd_Ctrl_c::command_attach() {
-    if (OSTryLockMutex(&mMutex)) {
+    if (lockCommand(&mMutex)) {
         mCardState = CARD_STATE_13_e;
         mCardCommand = COMM_ATTACH_e;
         OSUnlockMutex(&mMutex);
         OSSignalCond(&mCond);
     }
 }
+
+#if TARGET_PC
+// On the GameCube a card that failed gets a new chance when it is taken out and put back (update()).
+// Here nobody does that, so the menus ask while the player reads that a command failed. A full card is
+// still full, and has its own message.
+void mDoMemCd_Ctrl_c::command_retry() {
+    if (mCardState != CARD_STATE_INSSPACE_e) {
+        command_attach();
+    }
+}
+#endif
 
 void mDoMemCd_Ctrl_c::detach() {
     CARDUnmount(mChannel);
@@ -624,6 +677,11 @@ void mDoMemCd_Ctrl_c::setCardState(s32 i_result) {
     case CARD_RESULT_FATAL_ERROR:
         mCardState = CARD_STATE_FATAL_ERROR_e;
         break;
+#if defined(DUSK_TARGET_3DS)
+    case CARD_RESULT_INSSPACE:
+        mCardState = CARD_STATE_INSSPACE_e;
+        break;
+#endif
     case CARD_RESULT_NOCARD:
         mCardState = CARD_STATE_NO_CARD_e;
         break;

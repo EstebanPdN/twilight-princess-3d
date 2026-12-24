@@ -1,4 +1,6 @@
 #include "JSystem/JSystem.h" // IWYU pragma: keep
+#include "helpers/native_gx_free.h"
+#include "helpers/native_xfb.h"
 
 #include "JSystem/JUtility/JUTXfb.h"
 #include "JSystem/JKernel/JKRHeap.h"
@@ -26,8 +28,8 @@ JUTXfb::JUTXfb(GXRenderModeObj const* pObj, JKRHeap* pHeap, JUTXfb::EXfbNumber x
         u16 fbWidth = (u32)JUTVideo::getManager()->getRenderMode()->fbWidth;
         u16 xfbHeight = (u32)JUTVideo::getManager()->getRenderMode()->xfbHeight;
         u16 efbHeight = (u32)JUTVideo::getManager()->getRenderMode()->efbHeight;
-        f32 scale_factor = GXGetYScaleFactor(efbHeight, xfbHeight);
-        u16 xfb_lines = GXGetNumXfbLines(efbHeight, scale_factor);
+        f32 scale_factor = DUSK_GX_PORT(GXGetYScaleFactor(efbHeight, xfbHeight), dxfb::yScaleFactor(efbHeight, xfbHeight));
+        u16 xfb_lines = DUSK_GX_PORT(GXGetNumXfbLines(efbHeight, scale_factor), dxfb::numLines(efbHeight, scale_factor));
 
         initiate(fbWidth, xfb_lines, pHeap, xfbNum);
     }

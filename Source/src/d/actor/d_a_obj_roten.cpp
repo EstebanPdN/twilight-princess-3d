@@ -8,6 +8,9 @@
 #include "d/actor/d_a_obj_roten.h"
 #include "SSystem/SComponent/c_math.h"
 #include "d/d_com_inf_game.h"
+#if TARGET_PC
+#include "dusk/game_clock.h"
+#endif
 
 void daObj_Roten_c::initBaseMtx() {
     mModel->setBaseScale(scale);
@@ -114,9 +117,9 @@ int daObj_Roten_c::Execute(Mtx** ppMtx) {
 
 int daObj_Roten_c::Draw() {
     if (mWithinTime) {
-        cLib_addCalc(&mBossLightRefDist, 1.0f, 0.5f, 0.1f, 0.0001f);
+        DUSK_EACH_TICK cLib_addCalc(&mBossLightRefDist, 1.0f, 0.5f, 0.1f, 0.0001f);
     } else {
-        cLib_addCalc(&mBossLightRefDist, 0, 0.5f, 0.1f, 0.0001f);
+        DUSK_EACH_TICK cLib_addCalc(&mBossLightRefDist, 0, 0.5f, 0.1f, 0.0001f);
     }
     if (mBossLightRefDist >= 1e-6f) {
         GXColor bossLightColor = {0xbc, 0x66, 0x42, 0xff};

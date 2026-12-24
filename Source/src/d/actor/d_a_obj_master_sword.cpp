@@ -9,7 +9,6 @@
 #include "d/actor/d_a_player.h"
 #include "d/d_com_inf_game.h"
 #include "d/d_meter2_info.h"
-#include "d/d_item.h"
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "dusk/mods/item.hpp"
@@ -226,10 +225,6 @@ int daObjMasterSword_c::execute() {
         dComIfGs_setSelectEquipSword(dItemNo_MASTER_SWORD_e);
 
         dComIfGp_setItemLifeCount(dComIfGs_getMaxLife(), 0);
-#if defined(DUSK_TARGET_3DS)
-        // Preserve the PC grant correction without the optional item mod service.
-        execItemGet(dItemNo_SHADOW_CRYSTAL_e, 0, this);
-#endif
 #endif
         dComIfGs_onEventBit(dSv_event_flag_c::saveBitLabels[getFlagNo()]);
         fopAcM_delete(this);

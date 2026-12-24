@@ -79,6 +79,8 @@ float indirectConstantLimit=0;void setIndirectConstantLimit(float limit){indirec
 void setTriangleFogMeshPass(bool){}void setRigidTriangleFog(bool){}void setImmediateDrawRecords(bool){}
 void setAlphaUnionPasses(bool,bool){}void setImmediateDrawShortcuts(bool){}void setNativeLeanReplay(bool){}
 void setNativeFallbackRecords(bool){}void setPaletteSplit(bool){}void setCompactSingleAttribute(bool){}
+namespace hudchange {void configure(const char*){}}
+void invalidatePicaTargetState(){}
 unsigned hudTapeFixturePictures=2;
 void setHudTapePictures(unsigned pictures){hudTapeFixturePictures=pictures;}unsigned hudTapePictures(){return hudTapeFixturePictures;}
 }
@@ -88,7 +90,7 @@ void setHudTapePictures(unsigned pictures){hudTapeFixturePictures=pictures;}unsi
     inputs += [Path(__file__).resolve(), Path(__file__).with_name('depth_retained_probe_host.cpp')]
     hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}
     cmd = ['clang++', '-std=c++20', '-O1', '-g', '-Wall', '-Wextra', '-Werror',
-           '-Wno-unused-variable', '-Wno-unused-function', '-Wno-format-security', '-fsanitize=address,undefined',
+           '-Wno-unused-variable', '-Wno-unused-function', '-Wno-format-security', '-Wno-missing-field-initializers', '-fsanitize=address,undefined',
            '-fno-omit-frame-pointer', '-I' + str(stub), '-I' + str(RUNTIME), '-I' + str(ROOT / 'Source/include'),
            str(RUNTIME / 'gx_framebuffer_ctru.cpp'), str(RUNTIME / 'dump_io.cpp'),
            str(extracted), str(Path(__file__).with_name('depth_retained_probe_host.cpp')),
@@ -102,15 +104,15 @@ void setHudTapePictures(unsigned pictures){hudTapeFixturePictures=pictures;}unsi
                  'bad-config', 'not-audit', 'at-exit', 'overflow-config']
         for mode in modes:
             case = out / mode
-            (case / 'sdmc:/3ds/dusklight').mkdir(parents=True)
+            (case / 'sdmc:/3ds/zeldatp').mkdir(parents=True)
             # The fixture models transfer-engine depth copies; the game reads
             # with the CPU unless this SD switch selects the transfer engine.
-            (case / 'sdmc:/3ds/dusklight/readback-transfer.txt').write_text('')
+            (case / 'sdmc:/3ds/zeldatp/readback-transfer.txt').write_text('')
             p = subprocess.run([str(out / 'host-test'), mode], cwd=case, capture_output=True,
                                text=True, timeout=30, env={**os.environ, 'ASAN_OPTIONS': 'halt_on_error=1:abort_on_error=1', 'UBSAN_OPTIONS': 'halt_on_error=1:print_stacktrace=1'})
             (case / 'test.log').write_text(p.stdout + p.stderr)
             p.check_returncode()
-            ledger = case / 'sdmc:/3ds/dusklight/depth-retained/frame-000450-ledger.json'
+            ledger = case / 'sdmc:/3ds/zeldatp/depth-retained/frame-000450-ledger.json'
             record = dict(mode=mode, returncode=p.returncode)
             if ledger.exists():
                 data = json.loads(ledger.read_text())

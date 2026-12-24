@@ -3,7 +3,8 @@
 ; Native PICA vertex ABI from native/contracts.hpp; no source-platform state.
 ; u0..23 position palette,24..47 normal palette,48..51 viewProjection,
 ; u52 ambient RGB/lit, u53/55 light direction, u54/56 light RGB.
-; u57..62 native UV affine rows/source channels, u63 per-unit enable flags.
+; u57..62 native UV affine rows/source channels (w: 0..2 UV set, 4 lit color),
+; u63 per-unit enable flags.
 .fvec u[64]
 .in nativePosition v0
 .in nativeNormal v1
@@ -33,7 +34,7 @@
     mul r3.x, k.z, v7.x
     mul r2.xyz, r2, r3.x
     add r0.xyz, r0, r2
-    cmp u[52].w, gt, gt, r15.x
+    cmp u[52].w, ne, ne, r15.x
     ifc cmp.x
         dp3 r2.x, u[a0.x+24], v1
         dp3 r2.y, u[a0.x+25], v1
@@ -74,50 +75,104 @@
     mov r6.xy, v3
     mov r7, k.xxxx
     mov r7.xy, v4
+    ; A unit with u63 = 2 generates (S,T) from the normal (environment maps).
+    ; u63.w asks for it once, in r9: 1 posed by the palette's normal rows, 2
+    ; the vertex's own. As on the GameCube it is not normalized: a squashed
+    ; joint makes it long and it reaches the rim of the map.
+    cmp u[63].w, gt, gt, r15.x
+    ifc cmp.x
+        mov r9.xyz, v1
+        mov r9.w, k.y
+        cmp u[63].w, le, le, r9.w
+        ifc cmp.x
+            dp3 r9.x, u[a0.x+24], v1
+            dp3 r9.y, u[a0.x+25], v1
+            dp3 r9.z, u[a0.x+26], v1
+        .end
+    .end
     cmp u[63].x, gt, gt, r15.x
     ifc cmp.x
-        mov r14.xy, v2
         mov r14.z, k.y
-        cmp u[57].w, gt, gt, r15.x
+        cmp u[63].x, gt, gt, r14.z
         ifc cmp.x
-            mov r14.xy, v3
-            cmp u[57].w, gt, gt, r14.z
+            dp4 r5.x, u[57], r9
+            dp4 r5.y, u[58], r9
+        .else
+            mov r14.xy, v2
+            mov r14.z, k.y
+            cmp u[57].w, gt, gt, r15.x
             ifc cmp.x
-                mov r14.xy, v4
+                mov r14.xy, v3
+                cmp u[57].w, gt, gt, r14.z
+                ifc cmp.x
+                    mov r14.xy, v4
+                    ; Channel selector 4: (S,T) = lit color (R,G) (SRTG).
+                    add r14.w, r14.z, r14.z
+                    cmp u[57].w, gt, gt, r14.w
+                    ifc cmp.x
+                        mov r14.xy, r10
+                    .end
+                .end
             .end
+            dp3 r5.x, u[57], r14
+            dp3 r5.y, u[58], r14
         .end
-        dp3 r5.x, u[57], r14
-        dp3 r5.y, u[58], r14
     .end
     cmp u[63].y, gt, gt, r15.x
     ifc cmp.x
-        mov r14.xy, v2
         mov r14.z, k.y
-        cmp u[59].w, gt, gt, r15.x
+        cmp u[63].y, gt, gt, r14.z
         ifc cmp.x
-            mov r14.xy, v3
-            cmp u[59].w, gt, gt, r14.z
+            dp4 r6.x, u[59], r9
+            dp4 r6.y, u[60], r9
+        .else
+            mov r14.xy, v2
+            mov r14.z, k.y
+            cmp u[59].w, gt, gt, r15.x
             ifc cmp.x
-                mov r14.xy, v4
+                mov r14.xy, v3
+                cmp u[59].w, gt, gt, r14.z
+                ifc cmp.x
+                    mov r14.xy, v4
+                    ; Channel selector 4: (S,T) = lit color (R,G) (SRTG).
+                    add r14.w, r14.z, r14.z
+                    cmp u[59].w, gt, gt, r14.w
+                    ifc cmp.x
+                        mov r14.xy, r10
+                    .end
+                .end
             .end
+            dp3 r6.x, u[59], r14
+            dp3 r6.y, u[60], r14
         .end
-        dp3 r6.x, u[59], r14
-        dp3 r6.y, u[60], r14
     .end
     cmp u[63].z, gt, gt, r15.x
     ifc cmp.x
-        mov r14.xy, v2
         mov r14.z, k.y
-        cmp u[61].w, gt, gt, r15.x
+        cmp u[63].z, gt, gt, r14.z
         ifc cmp.x
-            mov r14.xy, v3
-            cmp u[61].w, gt, gt, r14.z
+            dp4 r7.x, u[61], r9
+            dp4 r7.y, u[62], r9
+        .else
+            mov r14.xy, v2
+            mov r14.z, k.y
+            cmp u[61].w, gt, gt, r15.x
             ifc cmp.x
-                mov r14.xy, v4
+                mov r14.xy, v3
+                cmp u[61].w, gt, gt, r14.z
+                ifc cmp.x
+                    mov r14.xy, v4
+                    ; Channel selector 4: (S,T) = lit color (R,G) (SRTG).
+                    add r14.w, r14.z, r14.z
+                    cmp u[61].w, gt, gt, r14.w
+                    ifc cmp.x
+                        mov r14.xy, r10
+                    .end
+                .end
             .end
+            dp3 r7.x, u[61], r14
+            dp3 r7.y, u[62], r14
         .end
-        dp3 r7.x, u[61], r14
-        dp3 r7.y, u[62], r14
     .end
     ; Outputs: the console PICA takes each component of each output register
     ; exactly once. One left unwritten stopped it on every vertex (gx_rigid,

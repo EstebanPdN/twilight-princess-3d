@@ -304,6 +304,9 @@ int daB_YO_c::draw() {
                     material->getBlend()->setType(1);
                 }
             }
+#if defined(DUSK_PICA_GAME_DRAW)
+            model->setNativePixels(material);
+#endif
         }
 
         mDoExt_modelUpdateDL(model);

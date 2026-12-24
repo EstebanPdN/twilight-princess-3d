@@ -151,13 +151,21 @@ struct J3DSys {
     void setModelDrawMtx(Mtx* pMtxArr, u32 count = 10) {
         J3D_ASSERT_NULLPTR(230, pMtxArr);
         mModelDrawMtx = pMtxArr;
+#if defined(DUSK_PICA_GAME_DRAW)
+        (void)count;  // native draws read the member; no GX array binding
+#else
         GXSETARRAY(GX_POS_MTX_ARRAY, mModelDrawMtx, count * sizeof(Mtx), sizeof(*mModelDrawMtx), true);
+#endif
     }
 
     void setModelNrmMtx(Mtx33* pMtxArr, u32 count = 10) {
         J3D_ASSERT_NULLPTR(241, pMtxArr);
         mModelNrmMtx = pMtxArr;
+#if defined(DUSK_PICA_GAME_DRAW)
+        (void)count;  // native draws read the member; no GX array binding
+#else
         GXSETARRAY(GX_NRM_MTX_ARRAY, mModelNrmMtx, count * sizeof(Mtx33), sizeof(*mModelNrmMtx), true);
+#endif
     }
 
     void* getVtxPos() { return mVtxPos; }

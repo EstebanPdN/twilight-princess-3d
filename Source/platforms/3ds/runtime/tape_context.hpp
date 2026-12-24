@@ -23,13 +23,14 @@ namespace dusk::native {
 // (gx_command_draw.cpp duskNativeDeferRuns): a recording made now would miss
 // their command words, so none is started.
 bool nativeRunsDeferred();
-// Alpha 15: a retained screen recorded while the painter's runs go to the
+// A retained screen recorded while the painter's runs go to the
 // queue draws its own runs on the game thread (gx_command_draw.cpp); calls nest.
 void suspendNativeRuns(bool on);
 // C3DiF_* (internal.h): Active; then every group the APT restore hook marks:
 // AttrInfo BufInfo Effect FrameBuf Viewport Scissor Program TexEnvBuf LightEnv
 // VshCode GshCode FogLut TexAll TexEnvAll.
 inline constexpr u32 tapeContextActive=BIT(0);
+inline constexpr u32 tapeContextDrawUsed=BIT(1);
 inline constexpr u32 tapeContextEverything=BIT(2)|BIT(3)|BIT(4)|BIT(5)|BIT(6)|BIT(7)|BIT(8)|BIT(9)|BIT(10)|BIT(11)|BIT(12)|BIT(17)|
     (7u<<23)|(0x3fu<<26);
 // The context symbol really is Citro3D's: its queue is the one bound to GSP,

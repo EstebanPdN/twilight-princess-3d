@@ -148,6 +148,13 @@ public:
     bool GroundCrossGrpRp(cBgS_GndChk*, int, int);
     void CopyOldMtx();
     void Move();
+#if defined(DUSK_TARGET_3DS)
+    // Move for a mesh without a slot, which no check can read (logic.txt
+    // bgwait): a turn takes the matrices and leaves the tables behind.
+    void MoveUnregistered();
+    // The tables of the matrix of the last turn, as its Move left them.
+    void CatchUpTables();
+#endif
     void RwgShdwDraw(int, cBgS_ShdwDraw*);
     void ShdwDrawRp(cBgS_ShdwDraw*, int);
     void ShdwDrawGrpRp(cBgS_ShdwDraw*, int);
@@ -247,6 +254,11 @@ public:
     /* 0x7C */ cXyz mTransVel;
     /* 0x88 */ u8 mFlags;
     /* 0x89 */ u8 mNeedsFullTransform;
+#if defined(DUSK_TARGET_3DS)
+    // In the padding. 1: vertices, planes, classes and boxes are older than
+    // m_mtx (MoveUnregistered).
+    /* 0x8A */ u8 mTablesBehind;
+#endif
     /* 0x8C */ u32 field_0x8c;
     /* 0x90 */ u8 mMoveCounter;
     /* 0x91 */ u8 field_0x91;
@@ -260,6 +272,12 @@ public:
     /* 0xAC */ cBgW_NodeTree* pm_node_tree;
 };
 
+#if defined(DUSK_TARGET_3DS)
+// The box of the root group was made or freed: the collision walks keep a copy
+// (d_bg_s.cpp; no effect when the object is not registered).
+void dBgS_NativeBoxChanged(const cBgW* i_dzb);
+#endif
+
 class dBgW;
 typedef void (*dBgW_RideCallback)(dBgW*, fopAc_ac_c*, fopAc_ac_c*);
 typedef void (*dBgW_ArrowStickCallback)(dBgW*, fopAc_ac_c*, fopAc_ac_c*, cXyz&);
@@ -269,6 +287,10 @@ class dBgW : public cBgW {
 public:
     dBgW();
     void Move();
+#if defined(DUSK_TARGET_3DS)
+    // Move for a mesh that is taken in and out of the checks (logic.txt bgwait).
+    void MoveOrWait();
+#endif
     void positionWallCorrect(dBgS_Acch*, f32, cM3dGPla&, cXyz* pupper_pos, f32);
     bool RwgWallCorrect(dBgS_Acch*, u16);
     bool WallCorrectRp(dBgS_Acch*, int);

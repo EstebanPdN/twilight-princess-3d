@@ -22,14 +22,16 @@ OSMutex* workerMutex;
 unsigned signals, idleStops;
 std::optional<s32> mountResult;
 struct PermissionStillBusy {};
-constexpr char containerPath[] = "sdmc:/3ds/dusklight/saves/native-card0.bin";
+constexpr char containerPath[] = "sdmc:/3ds/zeldatp/USA/Card A/01-GZ2E-gczelda2.gci";
+// Where the other two would have theirs. They find the first one's file there, under their own name.
+constexpr const char* foreignPaths[] = {"sdmc:/3ds/zeldatp/EUR/Card A/01-GZ2P-gczelda2.gci", "sdmc:/3ds/zeldatp/USA/Card A/02-GZ2E-gczelda2.gci"};
 
 s32 fixtureMount(s32 channel, void* work, CARDCallback callback) {
     if (mountResult) return *mountResult;
     return CARDMount(channel, work, callback);
 }
-std::vector<char> storedBytes() {
-    std::ifstream input(containerPath, std::ios::binary);
+std::vector<char> storedBytes(const char* path = containerPath) {
+    std::ifstream input(path, std::ios::binary);
     assert(input);
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
@@ -140,6 +142,11 @@ int exercise() {
     std::array<u8, SECTOR_SIZE> payload;
     for (std::size_t at = 0; at < payload.size(); ++at) payload[at] = static_cast<u8>(at * 17 + 3);
     assert(CARDWrite(&file, payload.data(), payload.size(), SECTOR_SIZE) == CARD_RESULT_READY);
+    // The game writes the status last; a file without one is no save.
+    CARDStat stat{};
+    assert(CARDGetStatus(0, 0, &stat) == CARD_RESULT_READY);
+    stat.commentAddr = 0x2400;
+    assert(CARDSetStatus(0, 0, &stat) == CARD_RESULT_READY);
     assert(CARDClose(&file) == CARD_RESULT_READY);
     const auto original = storedBytes();
 
@@ -149,6 +156,8 @@ int exercise() {
     OSInitMutex(&control.mMutex);
     OSInitCond(&control.mCond);
     workerMutex = &control.mMutex;
+    std::filesystem::create_directories("sdmc:/3ds/zeldatp/EUR/Card A");
+    for (const char* path : foreignPaths) std::filesystem::copy_file(containerPath, path);
     for (bool foreignMaker : {false, true}) {
         CARDInit(foreignMaker ? "GZ2E" : "GZ2P", foreignMaker ? "02" : "01");
         queueAttach();
@@ -163,6 +172,7 @@ int exercise() {
         denied();
         assert(storedBytes() == original);
 
+        assert(storedBytes(foreignPaths[foreignMaker]) == original);
         accepted(); // The original owner still reaches the real load dispatch.
         assert(storedBytes() == original);
     }

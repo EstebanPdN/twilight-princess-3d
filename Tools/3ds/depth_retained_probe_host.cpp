@@ -33,7 +33,7 @@ std::string mode;
 struct Pending {void* destination{};const void* source{};std::size_t bytes{};} pending;
 void mapRange(const void* p,std::size_t size){physical[p]={nextPhysical,size};nextPhysical+=0x100000;}
 void script(const char* name,const char* contents){
-    const auto path=std::string("sdmc:/3ds/dusklight/")+name;
+    const auto path=std::string("sdmc:/3ds/zeldatp/")+name;
     auto* f=std::fopen(path.c_str(),"wb");assert(f);assert(std::fputs(contents,f)>=0);assert(!std::fclose(f));
 }
 void pureObservation(RetainedDepthStage stage){

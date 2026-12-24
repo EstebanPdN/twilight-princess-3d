@@ -6,6 +6,13 @@
 #include "JSystem/JSupport/JSURandomInputStream.h"
 #include "JSystem/JUtility/JUTTexture.h"
 #include <types.h>
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/J2DGraph/J2DNative.h"
+namespace {
+// drawSelf asks drawTexCoord for a native draw (the material is not set up in GX).
+bool nativePending = false;
+}
+#endif
 
 void J2DPictureEx::initiate(ResTIMG const* param_0, ResTLUT const* param_1) {
     u32 texGenNum = mMaterial->getTexGenBlock()->getTexGenNum();
@@ -93,12 +100,21 @@ void J2DPictureEx::drawSelf(f32 param_0, f32 param_1, f32 (*param_2)[3][4]) {
         }
 #endif
 
+#if defined(DUSK_PICA_GAME_DRAW)
+        // The draw of the picture before, or drawTexCoord's: natively, with
+        // the material as data.
+        if (!j2dnative::repeatPicture(*this, *mMaterial, mKeptPlace, *param_2)) {
+            drawFullSet(param_0, param_1, getWidth(), getHeight(), param_2);
+            j2dnative::keepPicture(*this, *mMaterial, *param_2);
+        }
+#else
         mMaterial->setGX();
         GXClearVtxDesc();
         GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
         GXSetVtxDesc(GX_VA_CLR0, GX_DIRECT);
         GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
         drawFullSet(param_0, param_1, getWidth(), getHeight(), param_2);
+#endif
     }
 }
 
@@ -116,6 +132,14 @@ void J2DPictureEx::drawTexCoord(f32 param_0, f32 param_1, f32 param_2, f32 param
     f32 dVar11 = param_1 + param_3;
     Mtx auStack_88;
     MTXConcat(*param_12, mGlobalMtx, auStack_88);
+#if defined(DUSK_PICA_GAME_DRAW)
+    nativePending = false;
+    if (mMaterial == NULL || !mMaterial->isVisible()) {
+        return;
+    }
+    nativeDraw(param_0, param_1, dVar12, dVar11, param_4, param_5, param_6, param_7, param_8, param_9, param_10,
+               param_11, auStack_88);  // a refusal is counted (j2dnative::statistics)
+#else
     if (mMaterial && !mMaterial->isVisible()) {
         return;
     }
@@ -154,7 +178,86 @@ void J2DPictureEx::drawTexCoord(f32 param_0, f32 param_1, f32 param_2, f32 param
     GXEnd();
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_CLR_RGBA, GX_RGBX8, 0xf);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGBA, GX_RGBA4, 0);
+#endif
 }
+
+#if defined(DUSK_PICA_GAME_DRAW)
+bool J2DPictureEx::nativeDraw(f32 x0, f32 y0, f32 x1, f32 y1, s16 s0, s16 t0, s16 s1, s16 t1, s16 s2, s16 t2, s16 s3,
+                              s16 t3, const f32 (*position)[4]) {
+    j2dnative::Program program;
+    if (!j2dnative::fromMaterial(*mMaterial, program)) {
+        return false;
+    }
+    u32 color[4];
+    nativeColors(color, program.materialColor);
+    const f32 k = 1.0f / 256.0f;
+    const j2dnative::Corner corners[4] = {
+        {x0, y0, 0.0f, color[0], s0 * k, t0 * k},
+        {x1, y0, 0.0f, color[1], s1 * k, t1 * k},
+        {x1, y1, 0.0f, color[2], s3 * k, t3 * k},
+        {x0, y1, 0.0f, color[3], s2 * k, t2 * k},
+    };
+    if (!j2dnative::draw(program, position, corners, 4, j2dnative::Primitive::quads)) {
+        return false;
+    }
+    j2dnative::setPosition(position);
+    return true;
+}
+
+// Everything drawFullSet, drawTexCoord and nativeDraw read that is not the
+// material's: a member they come to read belongs here too.
+bool J2DPictureEx::drawnFrom(const f32 (*context)[4], j2dnative::KeptReads& reads) const {
+    static_assert(sizeof(mCornerColor) == 16 && sizeof(mGlobalMtx) == 48 && sizeof(mBounds) == 16 && sizeof(field_0x10a) == 16);
+    const u32 alpha = mColorAlpha | u32(mIsInfluencedAlpha) << 8;
+    return reads(&alpha, 1) && reads(mCornerColor, 4) && reads(mGlobalMtx, 12) && reads(&mBounds, 4) &&
+           reads(field_0x10a, 4) && reads(context, 12);
+}
+
+// The colours of the quad's corners, in its drawing order, and the channel's
+// material colour (`material`: colour 0 of the material on entry).
+void J2DPictureEx::nativeColors(u32 (&corner)[4], u32& material) {
+    JUtility::TColor color[4] = {mCornerColor[0], mCornerColor[1], mCornerColor[3], mCornerColor[2]};
+    if (mMaterial->getColorBlock()->getColorChan(1)->getMatSrc() == 1) {
+        if (mMaterial->getMaterialAlphaCalc() == 1) {
+            for (int i = 0; i < 4; i++) {
+                color[i].a = color[i].a * mColorAlpha / 255;
+            }
+        }
+    } else if (mIsInfluencedAlpha) {
+        // GXSetChanMatColor(GX_ALPHA0, mColorAlpha): the alpha only.
+        material = (material & 0xffffff00) | mColorAlpha;
+    }
+    for (int i = 0; i < 4; i++) {
+        corner[i] = color[i];
+    }
+}
+
+bool J2DPictureEx::drawRunQuad(const f32 (*port)[4]) {
+    if (!j2dnative::runHeld()) {
+        return false;
+    }
+    const J2DPane* const parent = getParentPane();
+    rewriteAlpha();
+    settleMtx();
+    MTXConcat(parent->mGlobalMtx, mPositionMtx, mGlobalMtx);
+    notePlace(markPlace | markRest);  // written past the walk
+    mColorAlpha = mIsInfluencedAlpha ? (mAlpha * parent->mColorAlpha) / 255 : mAlpha;
+    if (checkAlphaCull(this)) {
+        return true;
+    }
+    Mtx position;
+    MTXConcat(port, mGlobalMtx, position);
+    u32 color[4], material = *mMaterial->getColorBlock()->getMatColor(0);
+    nativeColors(color, material);
+    j2dnative::runQuad(position, color, material);
+    j2dnative::setPosition(position);
+    return true;
+}
+#elif defined(DUSK_TARGET_3DS)
+bool J2DPictureEx::nativeDraw(f32, f32, f32, f32, s16, s16, s16, s16, s16, s16, s16, s16, const f32 (*)[4]) {
+    return false;
+}
+#endif
 
 
 bool J2DPictureEx::append(ResTIMG const* param_0, JUTPalette* param_1, f32 param_2) {
@@ -410,6 +513,47 @@ void J2DPictureEx::draw(f32 param_0, f32 param_1, f32 width, f32 height, bool pa
         return;
     }
 
+#if defined(DUSK_PICA_GAME_DRAW)
+    makeMatrix(param_0, param_1, 0.0f, 0.0f);
+    if (!mMaterial->isVisible()) {
+        return;
+    }
+    {
+        mColorAlpha = mAlpha;
+        JUtility::TColor c[4];
+        for (int i = 0; i < 4; i++) {
+            c[i] = mCornerColor[i];
+            if (mMaterial->getMaterialAlphaCalc() == 1) {
+                c[i].a = (mColorAlpha * c[i].a) / 0xff;
+            }
+        }
+        // Texture coordinates as the original's 16-bit values (15 fraction bits).
+        const f32 lo = 0.0f, hi = 1.0f;
+        const f32 sA = param_4 ? hi : lo, sB = param_4 ? lo : hi;
+        const f32 tA = param_5 ? hi : lo, tB = param_5 ? lo : hi;
+        j2dnative::Corner corners[4];
+        if (!param_6) {
+            corners[0] = {0.0f, 0.0f, 0.0f, c[0], sA, tA};
+            corners[1] = {width, 0.0f, 0.0f, c[1], sB, tA};
+            corners[2] = {width, height, 0.0f, c[3], sB, tB};
+            corners[3] = {0.0f, height, 0.0f, c[2], sA, tB};
+        } else {
+            corners[0] = {0.0f, 0.0f, 0.0f, c[0], sA, tB};
+            corners[1] = {width, 0.0f, 0.0f, c[1], sA, tA};
+            corners[2] = {width, height, 0.0f, c[3], sB, tA};
+            corners[3] = {0.0f, height, 0.0f, c[2], sB, tB};
+        }
+        j2dnative::Program program;
+        if (j2dnative::fromMaterial(*mMaterial, program)) {
+            j2dnative::draw(program, mPositionMtx, corners, 4, j2dnative::Primitive::quads);
+        }
+        // What the original leaves: identity position matrix.
+        Mtx identity;
+        MTXIdentity(identity);
+        j2dnative::setPosition(identity);
+        return;
+    }
+#else
     mMaterial->setGX();
     makeMatrix(param_0, param_1, 0.0f, 0.0f);
     GXLoadPosMtxImm(mPositionMtx, GX_PNMTX0);
@@ -491,6 +635,7 @@ void J2DPictureEx::draw(f32 param_0, f32 param_1, f32 width, f32 height, bool pa
     GXLoadPosMtxImm(mtx, GX_PNMTX0);
     GXSetChanCtrl(GX_COLOR0A0, GX_FALSE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHT_NULL, GX_DF_NONE, GX_AF_NONE);
     GXSetVtxDesc(GX_VA_TEX0, GX_NONE);
+#endif
 }
 
 void J2DPictureEx::drawOut(f32 param_0, f32 param_1, f32 param_2, f32 param_3, f32 param_4,
@@ -529,11 +674,13 @@ void J2DPictureEx::drawOut(JGeometry::TBox2<f32> const& param_0,
         return;
     }
 
+#if !defined(DUSK_PICA_GAME_DRAW)
     mMaterial->setGX();
     GXClearVtxDesc();
     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
     GXSetVtxDesc(GX_VA_CLR0, GX_DIRECT);
     GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+#endif
 
     if (!mMaterial->isVisible()) {
         return;
@@ -554,7 +701,23 @@ void J2DPictureEx::drawOut(JGeometry::TBox2<f32> const& param_0,
     f32 x2 = (param_0.f.x - param_1.f.x) / param_1.getWidth() + 1.0f;
     f32 y1 = (param_0.i.y - param_1.i.y) / param_1.getHeight();
     f32 y2 = (param_0.f.y - param_1.f.y) / param_1.getHeight() + 1.0f;
-    
+
+#if defined(DUSK_PICA_GAME_DRAW)
+    {
+        const j2dnative::Corner corners[4] = {
+            {param_0.i.x, param_0.i.y, 0.0f, corner_color[0], x1, y1},
+            {param_0.f.x, param_0.i.y, 0.0f, corner_color[1], x2, y1},
+            {param_0.f.x, param_0.f.y, 0.0f, corner_color[3], x2, y2},
+            {param_0.i.x, param_0.f.y, 0.0f, corner_color[2], x1, y2},
+        };
+        j2dnative::Program program;
+        if (j2dnative::fromMaterial(*mMaterial, program)) {
+            // drawOut draws through the loaded position matrix.
+            j2dnative::draw(program, j2dnative::position(), corners, 4, j2dnative::Primitive::quads);
+        }
+        return;
+    }
+#else
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_CLR_RGBA, GX_F32, 0);
     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGBA, GX_F32, 0);
     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
@@ -588,6 +751,7 @@ void J2DPictureEx::drawOut(JGeometry::TBox2<f32> const& param_0,
     }
     GXSetChanCtrl(GX_COLOR0A0, GX_FALSE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHT_NULL, GX_DF_NONE, GX_AF_NONE);
     GXSetVtxDesc(GX_VA_TEX0, GX_NONE);
+#endif
 }
 
 void J2DPictureEx::load(GXTexMapID param_0, u8 param_1) {

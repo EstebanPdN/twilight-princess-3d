@@ -17,7 +17,7 @@ extern "C" void OSReport(const char* fmt,...){
 namespace dusk::native {
 bool configureGxTextureCache(std::size_t bytes,unsigned slots,bool reference,
     std::span<const NativeTextureFingerprint> policy,bool fused){
-    ++calls;assert(bytes==12*1024*1024&&slots==128&&reference&&policy.size()==2);
+    ++calls;assert(bytes==12*1024*1024&&slots==256&&reference&&policy.size()==2);
     assert(policy[0][0]==17&&policy[1][0]==23);assert(fused==expected);configured=fused;return !refuse;
 }
 const char* gxTextureFailure(){return "original configuration error";}
@@ -53,7 +53,7 @@ int main(int argc,char** argv){
     startup();assert(calls==1&&configured==expected&&reports==1&&fatals==0);
     assert(std::strstr(report,expected?"enabled (":"disabled ("));
     // Replace staged token: the same process must keep its first result and log once.
-    if(auto* file=std::fopen("sdmc:/3ds/dusklight/fused-color-copy.txt","wb")){
+    if(auto* file=std::fopen("sdmc:/3ds/zeldatp/fused-color-copy.txt","wb")){
         const char* other=expected?"enabled=0\n":"enabled=1\n";
         assert(std::fwrite(other,1,10,file)==10);assert(std::fclose(file)==0);
     }

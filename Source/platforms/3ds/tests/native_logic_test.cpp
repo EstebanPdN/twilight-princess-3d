@@ -468,7 +468,23 @@ void testEnvelope() {
 
 void testConfig() {
     dNativeLogic::Config c;
-    assert(c.procIndex == 1 && c.envelope == 1 && c.census);
+    assert(c.procIndex == 1 && c.envelope == 1);
+    // On unasked in the diagnostics build only; a play build is asked by the
+    // word, or by a verify mode, which reports through the census.
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    assert(c.census);
+#else
+    assert(!c.census);
+#endif
+    {
+        dNativeLogic::Config asked;
+        assert(dNativeLogic::parseConfig("census=1", asked) == 0 && asked.census);
+        dNativeLogic::Config on, one, all;
+        on.census = one.census = all.census = false;
+        assert(dNativeLogic::parseConfig("jointmask=1 math=0", on) == 0 && !on.census);
+        assert(dNativeLogic::parseConfig("jointmask=2", one) == 0 && one.census);
+        assert(dNativeLogic::parseConfig("verify", all) == 0 && all.census);
+    }
     assert(dNativeLogic::parseConfig("none", c) == 0);
     assert(c.procIndex == 0 && c.envelope == 0);
     assert(dNativeLogic::parseConfig("verify\nenvelope=1 census=0", c) == 0);
@@ -483,6 +499,96 @@ void testConfig() {
     assert(dNativeLogic::parseConfig("none fmaf=2 rnd=1 kytag12=1", c) == 0 && c.frsqrte == 0 &&
            c.fmaf == 2 && c.rnd == 1 && c.kytag12 == 1);
     assert(dNativeLogic::parseConfig("none ccpre=1", c) == 0 && c.ccPre == 1 && c.kytag12 == 0);
+    {
+        // mistlane: on by default, its own word, beside kytag12.
+        dNativeLogic::Config mist;
+        assert(mist.mistLane == 1);
+        assert(dNativeLogic::parseConfig("mistlane=0", mist) == 0 && mist.mistLane == 0 && mist.kytag12 == 1);
+        assert(dNativeLogic::parseConfig("verify", mist) == 0 && mist.mistLane == 2);
+        assert(dNativeLogic::parseConfig("none mistlane=1", mist) == 0 && mist.mistLane == 1 && mist.kytag12 == 0);
+        assert(dNativeLogic::parseConfig("mistlane=3", mist) == 1 && mist.mistLane == 1);
+    }
+    {
+        // ccbox: on by default, its own word, beside ccpre.
+        dNativeLogic::Config box;
+        assert(box.ccBox == 1);
+        assert(dNativeLogic::parseConfig("ccbox=0", box) == 0 && box.ccBox == 0 && box.ccPre == 1);
+        assert(dNativeLogic::parseConfig("verify", box) == 0 && box.ccBox == 2);
+        assert(dNativeLogic::parseConfig("none ccbox=1", box) == 0 && box.ccBox == 1 && box.ccPre == 0);
+        assert(dNativeLogic::parseConfig("ccbox=3", box) == 1 && box.ccBox == 1);
+    }
+    {
+        // chainrest: on by default, its own word.
+        dNativeLogic::Config chain;
+        assert(chain.chainRest == 1);
+        assert(dNativeLogic::parseConfig("chainrest=0", chain) == 0 && chain.chainRest == 0 && chain.ccBox == 1);
+        assert(dNativeLogic::parseConfig("verify", chain) == 0 && chain.chainRest == 2);
+        assert(dNativeLogic::parseConfig("none chainrest=1", chain) == 0 && chain.chainRest == 1 && chain.ccBox == 0);
+        assert(dNativeLogic::parseConfig("chainrest=3", chain) == 1 && chain.chainRest == 1);
+    }
+    {
+        // shoprest: on by default, its own word.
+        dNativeLogic::Config shop;
+        assert(shop.shopRest == 1);
+        assert(dNativeLogic::parseConfig("shoprest=0", shop) == 0 && shop.shopRest == 0 && shop.chainRest == 1);
+        assert(dNativeLogic::parseConfig("verify", shop) == 0 && shop.shopRest == 2);
+        assert(dNativeLogic::parseConfig("none shoprest=1", shop) == 0 && shop.shopRest == 1 && shop.chainRest == 0);
+        assert(dNativeLogic::parseConfig("shoprest=3", shop) == 1 && shop.shopRest == 1);
+    }
+    {
+        // weeds: on by default, its own word.
+        dNativeLogic::Config weed;
+        assert(weed.weeds == 1);
+        assert(dNativeLogic::parseConfig("weeds=0", weed) == 0 && weed.weeds == 0 && weed.shopRest == 1);
+        assert(dNativeLogic::parseConfig("verify", weed) == 0 && weed.weeds == 2);
+        assert(dNativeLogic::parseConfig("none weeds=1", weed) == 0 && weed.weeds == 1 && weed.shopRest == 0);
+        assert(dNativeLogic::parseConfig("weeds=3", weed) == 1 && weed.weeds == 1);
+    }
+    {
+        // lines: on by default, its own word.
+        dNativeLogic::Config line;
+        assert(line.lines == 1);
+        assert(dNativeLogic::parseConfig("lines=0", line) == 0 && line.lines == 0 && line.weeds == 1);
+        assert(dNativeLogic::parseConfig("verify", line) == 0 && line.lines == 2);
+        assert(dNativeLogic::parseConfig("none lines=1", line) == 0 && line.lines == 1 && line.weeds == 0);
+        assert(dNativeLogic::parseConfig("lines=3", line) == 1 && line.lines == 1);
+    }
+    {
+        // snowlane: on by default, its own word.
+        dNativeLogic::Config snow;
+        assert(snow.snowLane == 1);
+        assert(dNativeLogic::parseConfig("snowlane=0", snow) == 0 && snow.snowLane == 0 && snow.mistLane == 1);
+        assert(dNativeLogic::parseConfig("verify", snow) == 0 && snow.snowLane == 2);
+        assert(dNativeLogic::parseConfig("none snowlane=1", snow) == 0 && snow.snowLane == 1 && snow.mistLane == 0);
+        assert(dNativeLogic::parseConfig("snowlane=3", snow) == 1 && snow.snowLane == 1);
+    }
+    {
+        // snowdraw: on by default, its own word.
+        dNativeLogic::Config snow;
+        assert(snow.snowDraw == 1);
+        assert(dNativeLogic::parseConfig("snowdraw=0", snow) == 0 && snow.snowDraw == 0 && snow.snowLane == 1);
+        assert(dNativeLogic::parseConfig("verify", snow) == 0 && snow.snowDraw == 2);
+        assert(dNativeLogic::parseConfig("none snowdraw=1", snow) == 0 && snow.snowDraw == 1 && snow.snowLane == 0);
+        assert(dNativeLogic::parseConfig("snowdraw=3", snow) == 1 && snow.snowDraw == 1);
+    }
+    {
+        // fishhook: on by default, its own word.
+        dNativeLogic::Config fish;
+        assert(fish.fishHook == 1);
+        assert(dNativeLogic::parseConfig("fishhook=0", fish) == 0 && fish.fishHook == 0 && fish.snowDraw == 1);
+        assert(dNativeLogic::parseConfig("verify", fish) == 0 && fish.fishHook == 2);
+        assert(dNativeLogic::parseConfig("none fishhook=1", fish) == 0 && fish.fishHook == 1 && fish.snowDraw == 0);
+        assert(dNativeLogic::parseConfig("fishhook=3", fish) == 1 && fish.fishHook == 1);
+    }
+    {
+        // doorevents: on by default, its own word.
+        dNativeLogic::Config door;
+        assert(door.doorEvents == 1);
+        assert(dNativeLogic::parseConfig("doorevents=0", door) == 0 && door.doorEvents == 0 && door.fishHook == 1);
+        assert(dNativeLogic::parseConfig("verify", door) == 0 && door.doorEvents == 2);
+        assert(dNativeLogic::parseConfig("none doorevents=1", door) == 0 && door.doorEvents == 1 && door.fishHook == 0);
+        assert(dNativeLogic::parseConfig("doorevents=3", door) == 1 && door.doorEvents == 1);
+    }
     assert(dNativeLogic::parseConfig("verify", c) == 0 && c.ccPre == 2 && c.crrSkip == 2);
     {
         dNativeLogic::Config d;
@@ -522,6 +628,32 @@ void testConfig() {
         assert(h.rdJoints == 1);
         assert(dNativeLogic::parseConfig("rdjoints=2", h) == 0 && h.rdJoints == 2 && h.calcWait == 1);
         assert(dNativeLogic::parseConfig("none", h) == 0 && h.rdJoints == 0);
+        // nodrawtick: off by default, its own word, count only with verify.
+        dNativeLogic::Config k;
+        assert(k.noDrawTick == 0);
+        assert(dNativeLogic::parseConfig("nodrawtick=1", k) == 0 && k.noDrawTick == 1 && k.rdJoints == 1);
+        assert(dNativeLogic::parseConfig("none", k) == 0 && k.noDrawTick == 0);
+        assert(dNativeLogic::parseConfig("verify", k) == 0 && k.noDrawTick == 2);
+        assert(dNativeLogic::parseConfig("nodrawtick=3", k) == 1 && k.noDrawTick == 2);
+        // culljoints: off by default, its own word, verify with verify.
+        dNativeLogic::Config m;
+        assert(m.cullJoints == 0 && m.jointMask == 1);
+        assert(dNativeLogic::parseConfig("culljoints=1", m) == 0 && m.cullJoints == 1 && m.jointMask == 1);
+        assert(dNativeLogic::parseConfig("culljoints=2", m) == 0 && m.cullJoints == 2);
+        assert(dNativeLogic::parseConfig("none", m) == 0 && m.cullJoints == 0 && m.jointMask == 0);
+        assert(dNativeLogic::parseConfig("verify", m) == 0 && m.cullJoints == 2);
+        assert(dNativeLogic::parseConfig("culljoints=3", m) == 1 && m.cullJoints == 2);
+        // rodground: off by default.
+        dNativeLogic::Config r;
+        assert(r.rodGround == 0);
+        assert(dNativeLogic::parseConfig("rodground=1", r) == 0 && r.rodGround == 1 && r.cullJoints == 0);
+        assert(dNativeLogic::parseConfig("verify", r) == 0 && r.rodGround == 2);
+        assert(dNativeLogic::parseConfig("none", r) == 0 && r.rodGround == 0);
+        // farrest (not exact): off by default, 2 counts only.
+        dNativeLogic::Config fr;
+        assert(fr.farRest == 0);
+        assert(dNativeLogic::parseConfig("farrest=2", fr) == 0 && fr.farRest == 2 && fr.rodGround == 0);
+        assert(dNativeLogic::parseConfig("none farrest=1", fr) == 0 && fr.farRest == 1 && fr.jointMask == 0);
     }
     std::printf("logic.txt parser ok\n");
 }

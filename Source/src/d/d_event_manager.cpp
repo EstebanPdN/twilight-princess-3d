@@ -255,7 +255,14 @@ namespace {
 static char const DataFileName[] = "event_list.dat";
 };
 
+#if defined(DUSK_TARGET_3DS)
+u32 dEvent_listChanges;
+#endif
+
 int dEvent_manager_c::create() {
+#if defined(DUSK_TARGET_3DS)
+    dEvent_listChanges++;
+#endif
     mCameraPlay = 0;
     mException.init();
     mFlags.init();
@@ -333,6 +340,9 @@ int dEvent_manager_c::create() {
 }
 
 bool dEvent_manager_c::setObjectArchive(DUSK_CONST char* arcname) {
+#if defined(DUSK_TARGET_3DS)
+    dEvent_listChanges++;
+#endif
     void* rt = NULL;
 
     if (arcname != NULL) {
@@ -367,6 +377,9 @@ bool dEvent_manager_c::setObjectArchive(DUSK_CONST char* arcname) {
 }
 
 void dEvent_manager_c::demoInit() {
+#if defined(DUSK_TARGET_3DS)
+    dEvent_listChanges++;
+#endif
     if (!mDataLoaded) {
         // "event manager: init demo data!!"
         OS_REPORT("event manager: \x1b[31mデモデータ初期化！！\n\x1b[m");
@@ -395,6 +408,9 @@ void dEvent_manager_c::demoInit() {
 }
 
 void dEvent_manager_c::roomInit(int roomNo) {
+#if defined(DUSK_TARGET_3DS)
+    dEvent_listChanges++;
+#endif
     // "event manager: room data init!! (%d)"
     OS_REPORT("event manager: \x1b[31m部屋データ初期化！！(%d)\n\x1b[m", roomNo);
 
@@ -442,6 +458,9 @@ void dEvent_manager_c::roomInit(int roomNo) {
 }
 
 void dEvent_manager_c::roomFinish(int roomNo) {
+#if defined(DUSK_TARGET_3DS)
+    dEvent_listChanges++;
+#endif
     int i;
     for (i = BASE_ROOM0; i <= BASE_ROOM5; i++) {
         if (mEventList[i].getHeaderP() != NULL && roomNo == mEventList[i].roomNo()) {
@@ -492,6 +511,9 @@ int dEvent_manager_c::orderStartDemo() {
 }
 
 void dEvent_manager_c::remove() {
+#if defined(DUSK_TARGET_3DS)
+    dEvent_listChanges++;
+#endif
     int i;
     for (i = 0; i < BASE_MAX; i++) {
         mEventList[i].init();

@@ -161,10 +161,10 @@ void cCcS::ChkAtTg() {
         cCcD_ShapeAttr* pat_sa = (*pat_obj)->GetShapeAttr();
         JUT_ASSERT(338, pat_sa != NULL);
 
-        for (cCcD_Obj** ptg_obj = mpObjTg; ptg_obj < objTgEnd; ++ptg_obj) {
 #if defined(DUSK_TARGET_3DS)
-            dNativeLogic::census.ccAtTgPairs++;
+        dNativeLogic::census.ccAtTgPairs += objTgEnd - mpObjTg;
 #endif
+        for (cCcD_Obj** ptg_obj = mpObjTg; ptg_obj < objTgEnd; ++ptg_obj) {
             if (*ptg_obj == NULL || !(*ptg_obj)->ChkTgSet())
                 continue;
             if (!(*pat_obj)->GetPDivideInfo()->Chk(*(*ptg_obj)->GetPDivideInfo()))
@@ -323,7 +323,70 @@ inline int coPreCross(const CoShape& s1, const CoShape& s2) {
     }
     return -1;
 }
+
+// Native New 3DS (logic.txt ccbox): the room a push collider can touch, in
+// whole units. Most pairs of a room are far apart, and each of them had to read
+// both colliders to find it out: one collider put far away makes the area test
+// too coarse for all the others. The boxes lie side by side, and coNextTouching
+// passes over every collider whose box is apart from the first one's: two
+// cylinders or spheres with such boxes get a no from CrossCo, which has no
+// other effect (Tools/3ds/test_repeated_work.py pushes). Any other shape
+// touches everything, as does one very far out or not a number. A pair that
+// touches takes the path below, in the original order. Boxes are made again
+// when a push moves their colliders, and all of them when a hit has run an
+// actor's callback.
+struct CoBox {
+    s32 x0, x1, z0, z1, y0, y1;
+};
+CoBox l_coBox[ARRAY_SIZEU(l_coShape) + 1];  // the last one touches everything: a search ends there
+const CoBox kCoAnywhere = {-0x20000000, 0x20000000, -0x20000000, 0x20000000, -0x20000000, 0x20000000};
+
+void coBoxOf(const CoShape& s, CoBox& o_box) {
+    const cXyz* at;
+    f32 radius, bottom, top;
+    o_box = kCoAnywhere;
+    if (s.kind == kCoCyl) {
+        at = s.cyl->GetCP();
+        radius = fabsf(s.cyl->GetR());
+        bottom = at->y;
+        top = at->y + s.cyl->GetH();
+    } else if (s.kind == kCoSph) {
+        at = s.sph->GetCP();
+        radius = fabsf(s.sph->GetR());
+        bottom = at->y - radius;
+        top = at->y + radius;
+    } else {
+        return;
+    }
+    const f32 kFar = 262144.0f;
+    if (!(fabsf(at->x) < kFar && fabsf(at->z) < kFar && radius < kFar && fabsf(bottom) < kFar && fabsf(top) < kFar)) {
+        return;
+    }
+    // One unit more on every side: up to kFar the sums of CrossCo and of the
+    // box round away less than a third of a unit together.
+    radius += 1.0f;
+    o_box.x0 = (s32)(at->x - radius);
+    o_box.x1 = (s32)(at->x + radius);
+    o_box.z0 = (s32)(at->z - radius);
+    o_box.z1 = (s32)(at->z + radius);
+    o_box.y0 = (s32)(bottom - 1.0f);
+    o_box.y1 = (s32)(top + 1.0f);
+}
+
+// The next collider from i on whose box touches i_box.
+inline int coNextTouching(int i, const CoBox& i_box) {
+    const s32 x0 = i_box.x0, x1 = i_box.x1;
+    for (const CoBox* box = &l_coBox[i];; box++) {
+        if (((x1 - box->x0) | (box->x1 - x0)) >= 0 && ((i_box.z1 - box->z0) | (box->z1 - i_box.z0)) >= 0 &&
+            ((i_box.y1 - box->y0) | (box->y1 - i_box.y0)) >= 0)
+        {
+            return box - l_coBox;
+        }
+    }
+}
 }  // namespace
+
+bool cCcS::sNativeHitCallback;
 #endif
 
 void cCcS::ChkCo() {
@@ -332,10 +395,16 @@ void cCcS::ChkCo() {
         return;
 #if defined(DUSK_TARGET_3DS)
     const unsigned preMode = dNativeLogic::config().ccPre;
-    if (preMode != dNativeLogic::Off) {
+    const unsigned boxMode = dNativeLogic::config().ccBox;
+    const auto noteShape = [this](int i) {
+        coShapeOf(mpObjCo[i], l_coShape[i]);
+        coBoxOf(l_coShape[i], l_coBox[i]);
+    };
+    if (preMode != dNativeLogic::Off || boxMode != dNativeLogic::Off) {
         for (int i = 0; i < mObjCoCount; i++) {
-            coShapeOf(mpObjCo[i], l_coShape[i]);
+            noteShape(i);
         }
+        l_coBox[mObjCoCount] = kCoAnywhere;
     }
 #endif
 
@@ -347,9 +416,16 @@ void cCcS::ChkCo() {
         cCcD_ShapeAttr* pco1_sa = (*pco1_obj)->GetShapeAttr();
         JUT_ASSERT(444, pco1_sa != NULL);
 
+#if defined(DUSK_TARGET_3DS)
+        dNativeLogic::census.ccCoPairs += objCoEnd - (pco1_obj + 1);
+#endif
         for (cCcD_Obj** pco2_obj = pco1_obj + 1; pco2_obj < objCoEnd; ++pco2_obj) {
 #if defined(DUSK_TARGET_3DS)
-            dNativeLogic::census.ccCoPairs++;
+            if (boxMode == dNativeLogic::On) {
+                pco2_obj = mpObjCo + coNextTouching(pco2_obj - mpObjCo, l_coBox[pco1_obj - mpObjCo]);
+                if (pco2_obj >= objCoEnd)
+                    break;
+            }
 #endif
             if (*pco2_obj == NULL || !(*pco2_obj)->ChkCoSet())
                 continue;
@@ -394,8 +470,26 @@ void cCcS::ChkCo() {
             if (pco1_sa->CrossCo(*pco2_sa, &cross_len)) {
 #if defined(DUSK_TARGET_3DS)
                 dNativeLogic::census.ccCoHits++;
+                if (boxMode == dNativeLogic::Verify &&
+                    coNextTouching(pco2_obj - mpObjCo, l_coBox[pco1_obj - mpObjCo]) != pco2_obj - mpObjCo)
+                {
+                    dNativeLogic::census.ccBoxMismatches++;
+                }
+                sNativeHitCallback = false;
 #endif
                 SetCoCommonHitInf(*pco1_obj, &pco1_sa->GetCoCP(), *pco2_obj, &pco2_sa->GetCoCP(), cross_len);
+#if defined(DUSK_TARGET_3DS)
+                if (boxMode != dNativeLogic::Off) {
+                    if (sNativeHitCallback) {
+                        for (int i = pco1_obj - mpObjCo; i < objCoEnd - mpObjCo; i++) {
+                            noteShape(i);
+                        }
+                    } else {
+                        noteShape(pco1_obj - mpObjCo);
+                        noteShape(pco2_obj - mpObjCo);
+                    }
+                }
+#endif
             }
         }
     }

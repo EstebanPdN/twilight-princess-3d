@@ -10,6 +10,7 @@
 #include "d/actor/d_a_npc_yamis.h"
 #include "d/actor/d_a_npc_yamid.h"
 #include "d/actor/d_a_npc_yamit.h"
+#include "f_pc/f_pc_named_search.h"
 
 static DUSK_CONSTEXPR daNpc_GetParam2 l_bckGetParamList[9] = {
     {11, 2, 0},
@@ -487,17 +488,17 @@ void daNpcBlueNS_c::srchActor() {
 
 void daNpcBlueNS_c::srchHollyBall() {
     if (mpHolyBallY == NULL) {
-        mpHolyBallY = (daObjCarry_c*)fpcM_Search(_search_HollyBall_Y, this);
+        mpHolyBallY = (daObjCarry_c*)fpcM_SearchNamed(_search_HollyBall_Y, this, fpcNm_Obj_Carry_e);
     }
 
     if (mpHolyBallG == NULL) {
-        mpHolyBallG = (daObjCarry_c*)fpcM_Search(_search_HollyBall_G, this);
+        mpHolyBallG = (daObjCarry_c*)fpcM_SearchNamed(_search_HollyBall_G, this, fpcNm_Obj_Carry_e);
     }
 }
 
 void daNpcBlueNS_c::srchTagYami() {
     if (mpTagYami == NULL) {
-        mpTagYami = (daTagYami_c*)fpcM_Search(_search_Tag, this);
+        mpTagYami = (daTagYami_c*)fpcM_SearchNamed(_search_Tag, this, fpcNm_TAG_YAMI_e);
         if (mpTagYami != NULL) {
             mpTagYami->off_CoHit();
         }

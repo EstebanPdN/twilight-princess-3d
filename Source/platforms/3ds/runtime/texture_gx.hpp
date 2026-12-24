@@ -31,8 +31,10 @@ struct NativeTexturePlan {
     // Generated levels only (planGeneratedMips): the alpha test the levels
     // keep the coverage of, 0 for a plain average; and how many authored
     // levels are stored as authored (0: all of them), the levels after them
-    // made from the last one kept.
+    // made from the last one kept. mipAlphaWeight: a blend also multiplies
+    // by the alpha the test let through.
     std::uint8_t mipAlphaReference{},mipKept{};
+    bool mipAlphaWeight{};
     bool operator==(const NativeTexturePlan&) const = default;
 };
 // CI4/CI8/CI14 use bounded embedded IA8/RGB565/RGB5A3 palettes and RGBA8 output.
@@ -45,7 +47,7 @@ struct NativeTexturePlan {
 // Diagnostic A/B selection affects only direct GX RGB565 images. All other
 // formats and CPU source bytes retain the production path. Decode validates
 // either complete plan; callers must freeze the selection while images live.
-// compact (Alpha 12; immutable images only, the caller decides): formats that
+// compact (immutable images only, the caller decides): formats that
 // otherwise become RGBA8 use 16-bit PICA storage when it holds the same
 // picture. RGB5A3 with every texel opaque -> RGBA5551 (exact). Palettes:
 // IA8 -> LA8, RGB565 -> RGB565, all-opaque RGB5A3 -> RGBA5551 (exact; C4/C8
@@ -104,6 +106,10 @@ bool inspectNativeTextureBoxHalf(std::span<const std::uint8_t>,NativeTexturePlan
 // fraction passing stays that of the base level (alpha-to-coverage scaling);
 // reference 0 is a plain average (blended or untested images). The coverage
 // kept is that of the level the generated ones are made from.
+// The scale moves the alpha of the texels that pass down to the reference,
+// which an opaque draw never shows. A draw that both tests and blends does:
+// with `weight` the same texels pass, and their alpha is spread again so that
+// together they give the light of the base level's passing texels.
 // A chain the game reads only down to an earlier level (`keep` levels: no
 // mipmap filter, or a max LOD before its last level; gx_world_mip_use.hpp)
 // keeps those levels and has the ones after them made from its last kept
@@ -113,7 +119,7 @@ constexpr bool nativeTextureGeneratedMips(const NativeTexturePlan& p){return !p.
 // The level the generated levels of a plan are made from.
 constexpr unsigned nativeTextureLevelsFrom(const NativeTexturePlan& p){return (p.mipKept?p.mipKept:p.originalMipCount)-1u;}
 unsigned nativeTextureChainLevels(const NativeTexturePlan&); // the plan's own count when no level can be added
-bool planGeneratedMips(NativeTexturePlan&,std::uint8_t alphaReference,unsigned keep=0); // false: plan unchanged
+bool planGeneratedMips(NativeTexturePlan&,std::uint8_t alphaReference,unsigned keep=0,bool weight=false); // false: plan unchanged
 std::size_t nativeTextureGeneratedBytes(const NativeTexturePlan&); // bytes of the generated levels
 bool decodeNativeTexture(std::span<const std::uint8_t>,const NativeTexturePlan&,
                          std::span<std::uint8_t>,bool leanPadding=false);

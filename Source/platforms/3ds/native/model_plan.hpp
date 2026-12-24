@@ -18,9 +18,10 @@ public:
     bool entry(unsigned,PartBinding&,unsigned& pass)const;
     const UniformBinding* uniform(unsigned index)const{return index<uniformsCount?&uniforms[index]:nullptr;}
 private:
-    std::array<PartBinding,64> parts{};
-    std::array<UniformBinding,64> uniforms{};
-    std::array<std::uint8_t,64> passes{};
+    // Sized when the plan opens (up to maxModelParts each).
+    OwnedArray<PartBinding> parts;
+    OwnedArray<UniformBinding> uniforms;
+    OwnedArray<std::uint8_t> passes;
     unsigned count{},uniformsCount{};std::uint32_t requirements{};
 };
 }

@@ -1,6 +1,6 @@
-// Mac-only: levels of detail for every J3D model of the owner's disc
+// Mac-only: levels of detail for every J3D model of your disc
 // (Tools/3ds/model_lod.py builds and runs it). Writes the store the runtime
-// reads (runtime/model_lod_store.hpp, sdmc:/3ds/DuskLight/zelda.lod) and a
+// reads (runtime/model_lod_store.hpp, sdmc:/3ds/zeldatp/zelda.lod) and a
 // JSON report with, per stage, the triangles before and at each level.
 //
 // Per model: every display list is cut into the runtime's draws
@@ -623,14 +623,14 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "usage: model_lod_build --disc zelda.twilight --store zelda.lod --report report.json [--log shapes.txt]\n");
         return 2;
     }
-    dusk::native::Disc disc;
-    if (disc.open(discPath.c_str()) != dusk::native::DiscStatus::ready) { std::fprintf(stderr, "disc not readable\n"); return 1; }
+    dusk::native::DiscImage disc;
+    if (disc.open(discPath.c_str()) != dusk::native::DiscImageStatus::ready) { std::fprintf(stderr, "disc not readable\n"); return 1; }
     std::FILE* log = logPath.empty() ? nullptr : std::fopen(logPath.c_str(), "wb");
     std::map<std::uint64_t, Built> records;
     std::map<std::string, Totals> perStage;
     unsigned files = 0, unreadable = 0, duplicates = 0;
-    dusk::native::DiscDirectory root;
-    if (disc.findDirectory("/", root) != dusk::native::DiscFileStatus::ready) { std::fprintf(stderr, "disc root?\n"); return 1; }
+    dusk::native::DiscImageDirectory root;
+    if (disc.findDirectory("/", root) != dusk::native::DiscImageFileStatus::ready) { std::fprintf(stderr, "disc root?\n"); return 1; }
     const bool walked = walkAllModelsInFolders(disc, root, "", [&](const std::string& path, const Bytes& original, std::uint32_t folder) {
         ++files;
         if (!only.empty() && path.find(only) == std::string::npos) return;

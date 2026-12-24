@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
+#include <limits>
 
 namespace {
 // Error codes
@@ -66,6 +68,11 @@ struct HuffmanTable {
   std::array<u16, 17> firstCodes{};
   std::array<u16, 17> symbolOffsets{};
   std::array<u8, 256> symbols{};
+#if defined(DUSK_TARGET_3DS)
+  // Top eight bits -> code length and symbol. Longer codes, and the
+  // final partial byte, still use the canonical tables below.
+  std::array<u16, 256> shortCodes{};
+#endif
   bool valid = false;
 };
 
@@ -178,6 +185,15 @@ s32 parse_huffman_tables(const u8* data, size_t size, DecodeContext& context) no
       if (code + count > (u32{1} << length)) {
         return kBadSyntax;
       }
+#if defined(DUSK_TARGET_3DS)
+      if (length <= 8) {
+        const size_t repeat = 1u << (8 - length);
+        for (u32 n = 0; n < count; ++n) {
+          const u16 packed = static_cast<u16>((length << 8) | table.symbols[symbolOffset + n]);
+          std::fill_n(table.shortCodes.begin() + (code + n) * repeat, repeat, packed);
+        }
+      }
+#endif
       table.firstCodes[length] = static_cast<u16>(code);
       table.symbolOffsets[length] = symbolOffset;
       code = (code + count) << 1;
@@ -218,8 +234,7 @@ s32 parse_scan_header(const u8* data, size_t size, DecodeContext& context) noexc
   return 0;
 }
 
-s32 parse_headers(const void* file, DecodeContext& context) noexcept {
-  auto reader = aurora::ByteReader::unbounded(file);
+s32 parse_headers(aurora::ByteReader reader, DecodeContext& context) noexcept {
   while (true) {
     u8 prefix = 0;
     if (!reader.try_read(prefix) || prefix != 0xFF) {
@@ -299,6 +314,46 @@ s32 parse_headers(const void* file, DecodeContext& context) noexcept {
   }
 }
 
+#if defined(DUSK_TARGET_3DS)
+class BitReader {
+  const u8* data;
+  size_t cursor, length;
+  u32 bits = 0;
+  unsigned available = 0;
+  bool valid = true;
+
+  // An entropy field is at most 16 bits. At refill, at most 15 remain.
+  bool ensure(unsigned need) noexcept {
+    while (available < need) {
+      if (cursor >= length) return false;
+      bits = (bits << 8) | data[cursor++];
+      available += 8;
+    }
+    return true;
+  }
+
+public:
+  BitReader(const u8* bytes, size_t start, size_t end) noexcept : data(bytes), cursor(start), length(end) {}
+
+  bool prefix(u8& value) noexcept {
+    // The compatibility API has no size. Never prefetch in that mode.
+    if (length == std::numeric_limits<size_t>::max() || !ensure(8)) return false;
+    value = static_cast<u8>(bits >> (available - 8));
+    return true;
+  }
+  void consume(unsigned n) noexcept { available -= n; }
+  u32 read(u8 n) noexcept {
+    if (!ensure(n)) {
+      valid = false;
+      return 0;
+    }
+    consume(n);
+    return (bits >> available) & ((u32{1} << n) - 1);
+  }
+  void byte_align() noexcept { available &= ~7u; }
+  bool good() const noexcept { return valid; }
+};
+#else
 class BitReader {
 public:
   BitReader(const u8* data, size_t byteOffset) noexcept : mData{data}, mBitPosition{byteOffset * 8} {}
@@ -320,7 +375,20 @@ private:
   size_t mBitPosition;
 };
 
+#endif
+
 bool decode_huffman(BitReader& reader, const HuffmanTable& table, u8& symbol) noexcept {
+#if defined(DUSK_TARGET_3DS)
+  u8 prefix = 0;
+  if (reader.prefix(prefix)) {
+    const u16 hit = table.shortCodes[prefix];
+    if (hit) {
+      reader.consume(hit >> 8);
+      symbol = static_cast<u8>(hit);
+      return true;
+    }
+  }
+#endif
   u32 code = 0;
   for (size_t length = 1; length <= 16; ++length) {
     code = (code << 1) | reader.read(1);
@@ -342,7 +410,8 @@ s32 extend_value(u32 value, u8 bitCount) noexcept {
 }
 
 bool decode_block(BitReader& reader, DecodeContext& context, size_t componentIndex,
-                  std::array<s16, 64>& block) noexcept {
+                  std::array<s16, 64>& block, bool& hasAc) noexcept {
+  hasAc = false;
   block.fill(0);
   Component& component = context.components[componentIndex];
   const HuffmanTable& dcTable = context.huffmanTables[component.dcTable * 2];
@@ -354,6 +423,9 @@ bool decode_block(BitReader& reader, DecodeContext& context, size_t componentInd
   }
   const u32 encodedDifference = reader.read(bitCount);
   component.predictedDc += extend_value(encodedDifference, bitCount);
+#if defined(DUSK_TARGET_3DS)
+  if (component.predictedDc < -32768 || component.predictedDc > 32767) return false;
+#endif
   block[0] = static_cast<s16>(component.predictedDc);
 
   size_t coefficient = 1;
@@ -377,6 +449,7 @@ bool decode_block(BitReader& reader, DecodeContext& context, size_t componentInd
       return false;
     }
     const u32 encodedValue = reader.read(bitCount);
+    hasAc = true;
     block[kNaturalOrder[coefficient]] = static_cast<s16>(extend_value(encodedValue, bitCount));
     ++coefficient;
   }
@@ -393,17 +466,28 @@ struct OddHalf {
   float out7, out6, out5, out4;
 };
 
+inline float multiply_add(float a, float b, float c) noexcept {
+#if defined(DUSK_TARGET_3DS)
+  // The ARMv6K libm implementation promotes all three operands, uses
+  // VMLA.F64 and converts back. Let the compiler schedule the same
+  // operations together instead of spilling live IDCT rows for each call.
+  return static_cast<float>(static_cast<double>(a) * b + c);
+#else
+  return std::fma(a, b, c);
+#endif
+}
+
 EvenHalf aan_even(float sum04, float dif04, float sum26, float dif26) noexcept {
-  const float rotated = std::fma(dif26, kSqrt2, -sum26);
+  const float rotated = multiply_add(dif26, kSqrt2, -sum26);
   return {sum04 + sum26, dif04 + rotated, dif04 - rotated, sum04 - sum26};
 }
 
 OddHalf aan_odd(float z10, float z11, float z12, float z13) noexcept {
   const float out7 = z11 + z13;
   const float z5 = (z10 + z12) * kC2;
-  const float out6 = std::fma(-z10, kC2PlusC6, z5) - out7;
-  const float out5 = std::fma(z11 - z13, kSqrt2, -out6);
-  const float out4 = std::fma(-z12, kC2MinusC6, z5) - out5;
+  const float out6 = multiply_add(-z10, kC2PlusC6, z5) - out7;
+  const float out5 = multiply_add(z11 - z13, kSqrt2, -out6);
+  const float out4 = multiply_add(-z12, kC2MinusC6, z5) - out5;
   return {out7, out6, out5, out4};
 }
 
@@ -423,25 +507,25 @@ FloatRow transform_row(const s16* coefficients, const float* quant) noexcept {
   const auto c5 = static_cast<float>(coefficients[5]);
   const auto c6 = static_cast<float>(coefficients[6]);
   const auto c7 = static_cast<float>(coefficients[7]);
-  const EvenHalf even = aan_even(std::fma(c4, quant[4], x0), std::fma(-c4, quant[4], x0), std::fma(c6, quant[6], x2),
-                                 std::fma(-c6, quant[6], x2));
-  const OddHalf odd = aan_odd(std::fma(c5, quant[5], -x3), std::fma(c7, quant[7], x1), std::fma(-c7, quant[7], x1),
-                              std::fma(c5, quant[5], x3));
+  const EvenHalf even = aan_even(multiply_add(c4, quant[4], x0), multiply_add(-c4, quant[4], x0), multiply_add(c6, quant[6], x2),
+                                 multiply_add(-c6, quant[6], x2));
+  const OddHalf odd = aan_odd(multiply_add(c5, quant[5], -x3), multiply_add(c7, quant[7], x1), multiply_add(-c7, quant[7], x1),
+                              multiply_add(c5, quant[5], x3));
   return combine(even, odd);
 }
 
 FloatRow transform_row_low4(const FloatRow& x) noexcept {
   const float sum02 = x[0] + x[2];
   const float dif02 = x[0] - x[2];
-  const EvenHalf even{sum02, std::fma(x[2], kSqrt2, dif02), std::fma(-x[2], kSqrt2, sum02), dif02};
+  const EvenHalf even{sum02, multiply_add(x[2], kSqrt2, dif02), multiply_add(-x[2], kSqrt2, sum02), dif02};
   const OddHalf odd = aan_odd(-x[3], x[1], x[1], x[3]);
   return combine(even, odd);
 }
 
 FloatRow transform_row_dc_ac(float dc, float ac) noexcept {
-  const float a1 = std::fma(ac, kC2, -ac);
-  const float a2 = std::fma(ac, kSqrt2, -a1);
-  const float a3 = std::fma(-ac, kC6, a2);
+  const float a1 = multiply_add(ac, kC2, -ac);
+  const float a2 = multiply_add(ac, kSqrt2, -a1);
+  const float a3 = multiply_add(-ac, kC6, a2);
   if constexpr (kBuggyQuarterIdct) {
     return {dc + ac, dc + a1, dc + a2, dc + a3, dc - a3, dc - a2, dc - a1, dc - ac};
   }
@@ -511,6 +595,16 @@ std::array<u8, 64> inverse_dct(const std::array<s16, 64>& coefficients,
 
 void write_block(u8* output, u16 width, u16 height, u16 blockX, u16 blockY, const std::array<u8, 64>& pixels) noexcept {
   const size_t tilesPerRow = (width + 7) / 8;
+#if defined(DUSK_TARGET_3DS)
+  // A complete 8x8 block occupies two 8x4 GX I8 tiles. Partial edge
+  // blocks use the clipped writer, including the compatibility API.
+  if (blockX + 8 <= width && blockY + 8 <= height) {
+    const size_t offset = ((blockY / 4) * tilesPerRow + blockX / 8) * 32;
+    std::memcpy(output + offset, pixels.data(), 32);
+    std::memcpy(output + offset + tilesPerRow * 32, pixels.data() + 32, 32);
+    return;
+  }
+#endif
   for (u16 row = 0; row < 8 && blockY + row < height; ++row) {
     for (u16 column = 0; column < 8 && blockX + column < width; ++column) {
       const u16 x = blockX + column;
@@ -525,22 +619,31 @@ void write_block(u8* output, u16 width, u16 height, u16 blockX, u16 blockY, cons
 bool decode_and_write_block(BitReader& reader, DecodeContext& context, size_t component, u8* output, u16 width,
                             u16 height, u16 x, u16 y) noexcept {
   std::array<s16, 64> coefficients{};
-  if (!decode_block(reader, context, component, coefficients)) {
+  bool hasAc;
+  if (!decode_block(reader, context, component, coefficients, hasAc)) {
     return false;
   }
   const QuantizationTable& quantization = context.quantizationTables[context.components[component].quantizationTable];
   if (!quantization.valid) {
     return false;
   }
+#if defined(DUSK_TARGET_3DS)
+  if (!reader.good()) return false;
+  if (!hasAc) {
+    // For a DC-only block all rows of the second transform are identical.
+    const float scaled = (coefficients[0] * quantization.values[0] + kOutputBias) * 0.125f;
+    std::array<u8, 64> pixels;
+    pixels.fill(scaled <= 0.0f ? 0 : scaled >= 255.0f ? 255 : static_cast<u8>(scaled));
+    write_block(output, width, height, x, y, pixels);
+    return true;
+  }
+#endif
   write_block(output, width, height, x, y, inverse_dct(coefficients, quantization));
   return true;
 }
-} // namespace
 
-extern "C" {
-BOOL THPInit(void) { return TRUE; }
-
-s32 THPVideoDecode(const void* file, void* tileY, void* tileU, void* tileV, void*) {
+s32 decode_video(const void* file, void* tileY, void* tileU, void* tileV, size_t length, u16 expectedWidth,
+                 u16 expectedHeight) {
   if (file == nullptr) {
     return kNoInput;
   }
@@ -549,7 +652,12 @@ s32 THPVideoDecode(const void* file, void* tileY, void* tileU, void* tileV, void
   }
 
   DecodeContext context{};
-  const s32 headerResult = parse_headers(file, context);
+#if defined(DUSK_TARGET_3DS)
+  const s32 headerResult = parse_headers({static_cast<const u8*>(file), length}, context);
+#else
+  (void)length; (void)expectedWidth; (void)expectedHeight;
+  const s32 headerResult = parse_headers(aurora::ByteReader::unbounded(file), context);
+#endif
   if (headerResult != 0) {
     return headerResult;
   }
@@ -557,7 +665,14 @@ s32 THPVideoDecode(const void* file, void* tileY, void* tileU, void* tileV, void
   const u16 chromaWidth = static_cast<u16>((context.width + 1) / 2);
   const u16 chromaHeight = static_cast<u16>((context.height + 1) / 2);
 
+#if defined(DUSK_TARGET_3DS)
+  if (!context.width || !context.height || (expectedWidth && (expectedWidth != context.width || expectedHeight != context.height))) {
+    return kBadSyntax;
+  }
+  BitReader bits{static_cast<const u8*>(file), context.scanOffset, length};
+#else
   BitReader bits{static_cast<const uint8_t*>(file), context.scanOffset};
+#endif
   const u16 mcuColumns = static_cast<u16>((context.width + 15) / 16);
   const u16 mcuRows = static_cast<u16>((context.height + 15) / 16);
   u32 restartCount = 0;
@@ -591,4 +706,27 @@ s32 THPVideoDecode(const void* file, void* tileY, void* tileU, void* tileV, void
   }
   return 0;
 }
+} // namespace
+
+extern "C" {
+BOOL THPInit(void) { return TRUE; }
+
+s32 THPVideoDecode(const void* file, void* tileY, void* tileU, void* tileV, void*) {
+  return decode_video(file, tileY, tileU, tileV, std::numeric_limits<size_t>::max(), 0, 0);
+}
+
+#if defined(DUSK_TARGET_3DS)
+s32 THPVideoDecodeSized(const u8* file, u32 bytes, u8* planes, u32 capacity, u16 width, u16 height) {
+  if (!file || bytes < 4) return kNoInput;
+  if (!planes || !width || !height || (width & 15) || (height & 15)) return kNoOutput;
+  // MCU-aligned planes are already tile-aligned, with no padded storage.
+  const u32 y = static_cast<u32>(width) * height;
+  if (y > capacity || y / 2 > capacity - y) return kNoOutput;
+  // The frame directory includes the end marker and up to 3 alignment
+  // bytes. Neither can supply bits to a truncated final block.
+  for (unsigned i = 0; i < 3 && bytes > 2 && !file[bytes - 1]; ++i) --bytes;
+  if (file[0] != 0xff || file[1] != 0xd8 || file[bytes - 2] != 0xff || file[bytes - 1] != 0xd9) return kBadSyntax;
+  return decode_video(file, planes, planes + y, planes + y + y / 4, bytes - 2, width, height);
+}
+#endif
 }

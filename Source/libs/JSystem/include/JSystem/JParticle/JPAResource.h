@@ -41,6 +41,14 @@ public:
     void calcKey(JPAEmitterWorkData*);
     void calcWorkData_c(JPAEmitterWorkData*);
     void calcWorkData_d(JPAEmitterWorkData*);
+#if defined(DUSK_TARGET_3DS)
+    // The scale, alpha, colour and texture steps of a tick that draws nothing
+    // are left out (calc_p); nativeOwedSteps makes them up for an emitter that
+    // a picture draws without another calculation.
+    static bool sNativeNoDraw;
+    void nativeOwedSteps(JPAEmitterWorkData*, JPABaseEmitter*);
+    bool nativeCalcParticles(JPAEmitterWorkData*);
+#endif
 
     JPABaseShape* getBsp() const { return pBsp; }
     JPAExtraShape* getEsp() const { return pEsp; }
@@ -97,6 +105,20 @@ public:
         bool hasPtclColor;  // per-particle JPARegist* func is present
         bool hasPtclTexMtx; // JPALoadCalcTexCrdMtxAnm is present
         bool hasPtclTex;    // per-particle JPALoadTexAnm is present (native 3DS batch only)
+#if defined(DUSK_TARGET_3DS)
+        f32 radius; // sphere around the centre that holds the quad however it is turned, at scale 1
+        f32 grown; // the size of an emitter's particles at its fullest, against the scale they are born with
+        // Each template quad lies in one plane of the particle's space: the
+        // two axes it spans and its corners along them.
+        u8 axis[2][2];
+        f32 edge[8][2];
+        // The list's functions but the draw function and the callback, in
+        // running order: `look` sets the particle's colours and texture (what
+        // its group is found by), `other` the size or matrix the draw reads.
+        DrawParticleFunc look[2];
+        DrawParticleFunc other;
+        u8 lookCount;
+#endif
     };
     BatchInfo mBatchInfo;
     BatchInfo mChildBatchInfo; // child particles (native 3DS batch only)

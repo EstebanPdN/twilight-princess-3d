@@ -45,6 +45,8 @@ struct Mesh {
 struct Level {
     std::vector<Triangle> triangles;     // a subset of the input order, vertices remapped
     double error = 0;                    // largest distance of an input point to the reduced surface
+    std::vector<std::uint32_t> vertexMap; // optional native input record to surviving original record
+    std::vector<float> residual;
 };
 struct Options {
     std::vector<double> targets{0.5, 0.25, 0.125}; // fractions of the input triangles
@@ -59,6 +61,7 @@ struct Options {
     bool crossSkin = false;
     // Optional: why candidate collapses were refused (tool diagnostics).
     std::array<std::uint64_t, 8>* refusals = nullptr; // locked, skin, no edge, border, link, wedge, flip, done
+    bool trackVertices = false;
 };
 
 namespace detail {
@@ -129,6 +132,11 @@ inline std::vector<Level> simplify(const Mesh& mesh, const Options& options) {
     std::vector<Level> levels;
     const std::size_t vertexCount = mesh.position.size();
     if (mesh.triangles.size() < 2 || vertexCount < 4) return levels;
+    std::vector<std::uint32_t> vertexParent;
+    if (options.trackVertices) {
+        vertexParent.resize(vertexCount);
+        for (std::uint32_t i = 0; i < vertexCount; ++i) vertexParent[i] = i;
+    }
 
     // Points: records of one position following one matrix.
     std::vector<std::uint32_t> pointOf(vertexCount);
@@ -326,6 +334,12 @@ inline std::vector<Level> simplify(const Mesh& mesh, const Options& options) {
 
     auto snapshot = [&]() {
         Level level;
+        if (options.trackVertices) {
+            level.vertexMap = vertexParent;
+            level.residual.resize(vertexCount);
+            for (auto& v : level.vertexMap)
+                while (v != vertexParent[v]) v = vertexParent[v];
+        }
         for (std::uint32_t t = 0; t < tri.size(); ++t)
             if (alive[t]) level.triangles.push_back(tri[t]);
         // One-sided distance: every input point to the reduced surface near
@@ -352,6 +366,8 @@ inline std::vector<Level> simplify(const Mesh& mesh, const Options& options) {
                 best = std::min(best, pointTriangle(pointPos[i], mesh.position[tt[0]], mesh.position[tt[1]], mesh.position[tt[2]]));
             }
             if (best < 1e300) worst = std::max(worst, best);
+            if (options.trackVertices)
+                for (auto v : wedges[i]) level.residual[v] = float(std::min(best,1e30));
         }
         level.error = std::max(worst, skinError);
         return level;
@@ -370,6 +386,8 @@ inline std::vector<Level> simplify(const Mesh& mesh, const Options& options) {
             if (estimate(c.p, cost) > options.maxError) { heap = {}; break; }
             // Collapse p onto q.
             const auto p = c.p, q = c.q;
+            if (options.trackVertices)
+                for (auto [from, to] : mapping) vertexParent[from] = to;
             if (pointSkin[p] != pointSkin[q]) skinError = std::max(skinError, length(sub(pointPos[p], pointPos[q])));
             for (auto t : around[p]) {
                 if (!alive[t]) continue;

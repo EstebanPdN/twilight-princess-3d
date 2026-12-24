@@ -29,7 +29,9 @@ DEFINE_GRASS_ASSET(l_J_Ohana00_64TEX, u8, 0x800, {
 static MtxP get_model_mtx(Mtx modelMtx, Mtx storage);
 static void transform_positions(
     const batch::LeafTemplate& tpl, const Vec* posArray, const Mtx mtx, Vec* xfPos);
+#if !defined(DUSK_PICA_GAME_DRAW)
 static void split_batch(u32& emitted, u32 vtxCount);
+#endif
 #else
 #include "assets/l_J_Ohana00_64TEX.h"
 #endif
@@ -654,6 +656,7 @@ dFlower_packet_c::dFlower_packet_c() {
         unused += 0x2000;
     }
 
+#if !defined(DUSK_PICA_GAME_DRAW)
 #if TARGET_LITTLE_ENDIAN
     static bool initialized = false;
     if (!initialized) {
@@ -701,6 +704,7 @@ dFlower_packet_c::dFlower_packet_c() {
     batch::decode_leaf_template(l_J_hana01_c_01DL, 0x120, mTplHana01Cut);
 #endif
 
+#endif
     m_deleteRoom = &dFlower_packet_c::deleteRoom;
 
 #if AVOID_UB
@@ -709,6 +713,7 @@ dFlower_packet_c::dFlower_packet_c() {
 }
 
 #if TARGET_PC
+#if !defined(DUSK_PICA_GAME_DRAW)  // the GX batch set-up
 #if defined(DUSK_TARGET_3DS)
 // The batch on the 3DS, with one colour channel. The batch below needs two
 // (the lit colour, whose ambient is the flower's own and travels as a vertex
@@ -783,6 +788,7 @@ static void batch_setup_tev(u32 lightMask) {
     GXSetTevAlphaOp(GX_TEVSTAGE2, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
 }
 
+#endif  // !DUSK_PICA_GAME_DRAW
 static GXColor hana00_amb_color(const dFlower_data_c* flower, const dKy_tevstr_c* tevstr) {
     GXColor amb = {0, 0, 0, 0xFF};
     if (DEBUG && g_kankyoHIO.navy.grass_adjust_ON != 0) {
@@ -842,10 +848,12 @@ static GXColor hana01_amb_color(int idx, const dKy_tevstr_c* tevstr) {
 
     GXColor amb = {1, 1, 1, 1};
 
+    // Always below zero: through s32 as the original does, so that adding it takes light away.
+    // ARM turns a negative float into u8 0, and every flower had the full light.
     GXColor sub;
-    sub.r = -0.4f * tevstr->AmbCol.r * rRate;
-    sub.g = -0.4f * tevstr->AmbCol.g * gRate;
-    sub.b = -0.4f * tevstr->AmbCol.b * bRate;
+    sub.r = (u8)(s32)(-0.4f * tevstr->AmbCol.r * rRate);
+    sub.g = (u8)(s32)(-0.4f * tevstr->AmbCol.g * gRate);
+    sub.b = (u8)(s32)(-0.4f * tevstr->AmbCol.b * bRate);
 
     switch (idx & 7) {
     case 0:
@@ -902,6 +910,7 @@ static GXColor hana01_amb_color(int idx, const dKy_tevstr_c* tevstr) {
     return amb;
 }
 
+#if !defined(DUSK_PICA_GAME_DRAW)  // the GX batch (the native draw is dFlower_packet_c::draw below)
 // `oneChannel` (3DS, batch_one_channel): one direct colour, the ambient with
 // the vertex's entry of the two-colour table in its alpha.
 // The second painter (platforms/3ds/runtime/gx_front_wrap.cpp): raw
@@ -941,7 +950,82 @@ static void flower_emit(const batch::LeafTemplate& tpl, const Vec* xformedPos, G
         GXTexCoord1x8(v.tex);
     }
 }
+#endif  // !DUSK_PICA_GAME_DRAW
 
+#if defined(DUSK_PICA_GAME_DRAW)
+static unsigned flowerMesh(unsigned state) {
+    if (!(state & 0x40)) return (state & 8) ? 1 : 0;
+    return (state & 8) ? 4 : (state & 0x10) ? 3 : 2;
+}
+
+void dFlower_packet_c::draw() {
+    using namespace dusk::pica;
+    bool queuedPass = false;
+    if (!beginNativeWorldPass(&queuedPass)) {
+        game::leftOut("flower camera");
+        return;
+    }
+    // Preserve the texture, room, cut state and opacity ordering of the two
+    // species. The second species derives its ambient color from list order:
+    // the place in the room's list, of which only the last three bits count.
+    static u8 listPlace[ARRAY_SIZEU(m_data)];
+    for (unsigned species=0;species<2;++species) {
+        for (int room=0;room<64;++room) {
+            auto* first=m_room[room].getData();
+            if (!first || (!species && !dComIfGp_roomControl_checkStatusFlag(room,0x10))) continue;
+            auto& runs=l_plantRuns;
+            runs.clear();
+            bool visible=false;
+            unsigned place=0;
+            for (auto* f=first;f;f=f->mp_next,++place) {
+                if ((f->m_state&4) || !f->mDrawOpacity || unsigned(bool(f->m_state&0x40))!=species) continue;
+                const unsigned plant=unsigned(f-m_data);
+                listPlace[plant]=u8(place&7);
+                runs.add(flowerMesh(f->m_state)*PlantRuns::levels+dNativeLod::foliageRunLevelIndex(f->mDrawOpacity),plant);
+                visible=true;
+            }
+            if (!visible) continue;
+            auto* tev=dComIfGp_roomControl_getTevStr(room);
+            DrawUniforms u;
+            plantEnvironment(u,tev);
+            // COLOR1 of batch_setup_tev: the per-flower ambient plus the lights
+            // dKy_setLight_nowroom_grass(room, 1.0f) loads (full light, not the
+            // room's grass ratio), masked by the GX draw's light
+            // count rule (hana00 also counts the extra lights, hana01 does not).
+            {
+                int lightCount=6;
+                if(dComIfGp_roomControl_getStatusRoomDt(room)!=nullptr)
+                    lightCount=dComIfGp_roomControl_getStatusRoomDt(room)->getLightVecInfoNum();
+                if(dKy_SunMoon_Light_Check()==TRUE&&lightCount<2)lightCount=2;
+                if(!species)for(int j=0;j<6;++j)if(g_env_light.field_0x0c18[j].field_0x26==1)lightCount++;
+                dKy_nativeLight lights[8];
+                const int lightTotal=dKy_nativeGrassLights(tev->room_no,1.0f,lights,8,0xfe);
+                plantLights(u,lights,lightTotal,lightCount<=2?0x1eu:0xfeu);
+            }
+            for (unsigned mesh=species?2:0;mesh<(species?5u:2u);++mesh) {
+                for (unsigned pass=0;pass<dNativeLod::kFoliageRunLevelCount;++pass) {
+                    unsigned plant=runs.first[mesh*PlantRuns::levels+pass];
+                    if (!plant) continue;
+                    unsigned count=0;
+                    auto flush=[&] {
+                        if (count && !foliage::drawFlowers(mesh,count,dNativeLod::kFoliageRunLevels[pass],u))
+                            game::leftOut("flowers");
+                        count=0;
+                    };
+                    for (;plant;plant=runs.next[plant]) {
+                        auto* f=&m_data[plant-1];
+                        const auto ambient=species?hana01_amb_color(listPlace[plant-1],tev):hana00_amb_color(f,tev);
+                        plantTransform(u,count++,f->m_modelMtx,ambient);
+                        if (count==foliage::copies) flush();
+                    }
+                    flush();
+                }
+            }
+        }
+    }
+    endNativeWorldPass(queuedPass);
+}
+#else
 void dFlower_packet_c::draw() {
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
@@ -1244,6 +1328,7 @@ void dFlower_packet_c::draw() {
     GXSetNumChans(1);
     J3DShape::resetVcdVatCache();
 }
+#endif
 #else
 void dFlower_packet_c::draw() {
 #if !defined(DUSK_TARGET_3DS)
@@ -1597,6 +1682,9 @@ static f32 flowerCheckGroundY(cXyz& param_0) {
 void dFlower_packet_c::update() {
     dFlower_anm_c* var_r29 = getAnm();
 
+#if defined(DUSK_TARGET_3DS)
+    bool swayMade[ARRAY_SIZEU(m_anm)] = {};
+#else
     for (int i = 0; i < 72; i++) {
         mDoMtx_stack_c::YrotS(var_r29->m_angY);
         mDoMtx_stack_c::XrotM(var_r29->m_angX);
@@ -1604,6 +1692,7 @@ void dFlower_packet_c::update() {
         cMtx_copy(mDoMtx_stack_c::get(), var_r29->m_animMtx);
         var_r29++;
     }
+#endif
 
     dFlower_data_c* data_p = getData();
     var_r29 = getAnm();
@@ -1618,7 +1707,7 @@ void dFlower_packet_c::update() {
 
     for (int i = 0; i < 1000; i++) {
         if (cLib_checkBit<u8>(data_p->m_state, 2)) {
-            cLib_calcTimer<u8>(&data_p->field_0x03);
+            DUSK_EACH_TICK cLib_calcTimer<u8>(&data_p->field_0x03);
 
             if (cLib_checkBit<u8>(data_p->m_state, 0x20) && sp14 < 8) {
                 data_p->m_pos.y = flowerCheckGroundY(data_p->m_pos);
@@ -1639,6 +1728,9 @@ void dFlower_packet_c::update() {
             } else {
                 cLib_offBit<u8>(data_p->m_state, 4);
 
+#if defined(DUSK_TARGET_3DS)
+                makeSway(var_r29[data_p->field_0x01], swayMade[data_p->field_0x01]);
+#endif
                 MtxPtr temp_r28 = var_r29[data_p->field_0x01].m_animMtx;
                 temp_r28[0][3] = data_p->m_pos.x;
                 temp_r28[1][3] = data_p->m_pos.y;
@@ -1689,6 +1781,7 @@ void dFlower_packet_c::setData(dFlower_data_c* i_data, int i_dataNo, s8 param_2,
     i_data->mDrawOpacity = 255;
 #endif
 
+#if !defined(DUSK_PICA_GAME_DRAW)
     if (m_room[i_roomNo].mp_data == NULL) {
         mp_pos = (Vec*)l_flowerPos2;
         mp_colors = (GXColor*)l_flowerColor2;
@@ -1702,6 +1795,7 @@ void dFlower_packet_c::setData(dFlower_data_c* i_data, int i_dataNo, s8 param_2,
         mp_Jhana01_cDL = l_J_hana01_c_01DL;
         m_Jhana01_cDL_size = 0x120;
     }
+#endif
 
     m_room[i_roomNo].newData(i_data);
     m_dataNum = i_dataNo;

@@ -7,10 +7,18 @@
 #include "helpers/platform_features.h"
 
 #include "d/actor/d_a_player.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/J2DGraph/J2DNativeLook.h"
+#include "m_Do/m_Do_lib.h"
+#endif
 #if defined(DUSK_TARGET_3DS)
 #include "d/d_native_logic.h"
 #include "JSystem/JKernel/JKRExpHeap.h"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../../../platforms/3ds/runtime/native_queue_sync.hpp"
+#else
 #include "../../../platforms/3ds/runtime/gx_worker_sync.hpp"
+#endif
 #include "../../../platforms/3ds/runtime/logic_anm_cache.hpp"
 #include <cstring>
 #endif
@@ -317,7 +325,7 @@ namespace {
 // what a fight asks for (story 081: 70 files, 189 KiB, in the emulator). The
 // block comes from the zelda heap, which had
 // 20.3 to 20.9 MiB free (largest free block 20.2 MiB or more) in all 13 of
-// the owner's Alpha 24 console dumps; it is taken from the heap's tail only
+// the Alpha 24 console dumps; it is taken from the heap's tail only
 // with eight times its size free there, else the rule stays off.
 constexpr u32 anmCacheBytes = 1024 * 1024;
 dusk::native::AnmFileCache l_anmCache;
@@ -334,8 +342,10 @@ u32 readAnmFile(void* buffer, u32 bufferSize, u16 resId, JKRArchive* archive) {
         JKRExpHeap* heap = mDoExt_getZeldaHeap();
         if (heap != NULL && heap->getFreeSize() >= s32(anmCacheBytes * 8)) {
             // No shape of the last picture is drawn from memory the allocation
-            // touches; the worker is through before the heap's lists change.
+            // touches; the GX worker is through before the heap's lists change.
+#if !defined(DUSK_PICA_GAME_DRAW)
             dusk::native::syncGxOverlap(1);
+#endif
             // The tables of the cache are in this block too (56 KiB).
             if (void* arena = JKRAllocFromHeap(heap, anmCacheBytes, -32)) {
                 (void)l_anmCache.attach(static_cast<u8*>(arena), anmCacheBytes);
@@ -390,7 +400,9 @@ void daPy_anmHeap_c::primeNativeCache(u16 resId, u32 bufferSize) {
     if (archive == l_anmCacheArchive && l_anmCache.find(resId, bufferSize, &keptSize) != NULL) {
         return;
     }
+#if !defined(DUSK_PICA_GAME_DRAW)
     dusk::native::syncGxOverlap(1);
+#endif
     if (void* buffer = JKRAllocFromHeap(heap, bufferSize, -32)) {
         readAnmFile(buffer, bufferSize, resId, archive);
         JKRFreeToHeap(heap, buffer);
@@ -429,9 +441,14 @@ void* daPy_anmHeap_c::loadData(u16 i_resId) {
         drArcName,    msDemoArcName, lastGanonArcName, pigGanonArcName,
     };
 
+#if defined(DUSK_TARGET_3DS)
+    if (daMidna_c* midna = daPy_py_c::getMidnaActor()) {
+        midna->nativeBeforeLoad(this);
+    }
+#endif
     if (mArcNo == 0xFFFF) {
 #if defined(DUSK_TARGET_3DS)
-        const unsigned long long hot_start = dNativeLogic::hotClock();
+        const unsigned long long hot_start = dNativeLogic::hotStart();
 #endif
 #if defined(DUSK_TARGET_3DS)
         readAnmFile(mBuffer, mBufferSize, i_resId, dComIfGp_getAnmArchive());
@@ -442,7 +459,7 @@ void* daPy_anmHeap_c::loadData(u16 i_resId) {
         daPy_aramBufferCheck(mBuffer, mBufferSize);
         #endif
 #if defined(DUSK_TARGET_3DS)
-        dNativeLogic::noteHot("anm.read", 0, dNativeLogic::hotClock() - hot_start);
+        dNativeLogic::hotEnd("anm.read", 0, hot_start);
 #endif
 
 #if defined(DUSK_TARGET_3DS)
@@ -459,7 +476,7 @@ void* daPy_anmHeap_c::loadData(u16 i_resId) {
         void* data = J3DAnmLoaderDataBase::load(mBuffer, J3DLOADER_UNK_FLAG0);
         mDoExt_setCurrentHeap(heap);
 #if defined(DUSK_TARGET_3DS)
-        dNativeLogic::noteHot("anm.load", 0, dNativeLogic::hotClock() - hot_start);
+        dNativeLogic::hotEnd("anm.load", 0, hot_start);
 #endif
         return data;
     }
@@ -521,6 +538,50 @@ daPy_sightPacket_c::~daPy_sightPacket_c() {
 #endif
 
 void daPy_sightPacket_c::draw() {
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The aiming sight in the 2D list: a 2x2 quad (S8 corners at +-1, U8
+    // texture corners 0/1) through mProjMtx and the 2D port; colour
+    // lerp(REG1, REG0, texture colour), alpha REG0.a times texture alpha,
+    // blended, no depth, no fog (reinitGX), filters LINEAR.
+    if (mpImg == NULL) {
+        return;
+    }
+    if (mpCachedImg != mpImg) {
+        mDoLib_retainNativeTexture(mpImg, &mTexObj);
+        mpCachedImg = mpImg;
+    }
+    const GXColor reg0 = {255, 128, 0, 255};
+    const GXColor reg1 = {50, 20, 0, 255};
+    j2dnative::Look look;
+    look.noChannel();
+    look.texgens(1);
+    look.stages(1);
+    look.map(0, mpImg);
+    look.program.maps[0].minFilter = GX_LINEAR;
+    look.program.maps[0].magFilter = GX_LINEAR;
+    look.order(0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
+    look.color(GX_TEVREG0, reg0);
+    look.color(GX_TEVREG1, reg1);
+    look.colorIn(0, GX_CC_C1, GX_CC_C0, GX_CC_TEXC, GX_CC_ZERO);
+    look.alphaIn(0, GX_CA_ZERO, GX_CA_A0, GX_CA_TEXA, GX_CA_ZERO);
+    look.add(0);
+    look.program.pixel = dusk::pica::blendedPixel();
+    look.blend(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+    look.alphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
+    look.zmode(false, GX_LEQUAL, false);
+    look.cull(GX_CULL_NONE);
+    look.noFog();
+    j2dnative::Mesh<4> mesh;
+    mesh.pos(1.0f, 1.0f);
+    mesh.st(1.0f, 1.0f);
+    mesh.pos(-1.0f, 1.0f);
+    mesh.st(0.0f, 1.0f);
+    mesh.pos(1.0f, -1.0f);
+    mesh.st(1.0f, 0.0f);
+    mesh.pos(-1.0f, -1.0f);
+    mesh.st(0.0f, 0.0f);
+    mesh.draw(look, mProjMtx, j2dnative::Primitive::triangleStrip);
+#else
 #if !defined(DUSK_TARGET_3DS)
     ZoneScoped;
 #endif
@@ -592,6 +653,7 @@ void daPy_sightPacket_c::draw() {
     GXCallDisplayList(l_sightDL, 0x80);
 #endif
     J3DShape::resetVcdVatCache();
+#endif
 }
 
 void daPy_sightPacket_c::setSight(DUSK_DESKTOP_ONLY(bool registerPacket)) {

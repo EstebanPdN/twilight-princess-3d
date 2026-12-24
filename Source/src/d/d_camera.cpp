@@ -1,7 +1,17 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "d/d_native_lod.h"
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/camera_lens.hpp"
+#endif
 
 #include "d/d_camera.h"
+#if defined(DUSK_TARGET_3DS) && defined(DUSK_GAME_DIAGNOSTICS)
+#include "../../platforms/3ds/runtime/replay_pad.hpp"
+#include "../../platforms/3ds/runtime/environment_sample.hpp"
+#include "../../platforms/3ds/runtime/camera_timeline.hpp"
+#include "d/d_kankyo.h"
+#include "d/d_msg_object.h"
+#endif
 #include "d/d_tick_profile.h"
 #include "SSystem/SComponent/c_counter.h"
 #include "SSystem/SComponent/c_math.h"
@@ -23,6 +33,7 @@
 #include "m_Do/m_Do_graphic.h"
 #include "m_Do/m_Do_lib.h"
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #if defined(DUSK_TARGET_3DS)
 extern "C" bool duskNativeCameraLog __attribute__((weak));
@@ -11214,15 +11225,39 @@ static void view_setup(camera_process_class* i_this) {
         far_ = var_f30;
     }
 #if defined(DUSK_TARGET_3DS)
-    // Actors, grass and other clipper users stop at the native draw distance;
-    // room geometry keeps the original distance (see d_a_bg.cpp).
-    if (far_ > dNativeLod::config().drawFar) {
-        far_ = dNativeLod::config().drawFar;
+    // Actors, grass and other clipper users stop at the native draw distance,
+    // moved out by what a close shot or the hawkeye brings nearer; room
+    // geometry keeps the original distance (see d_a_bg.cpp). So does a
+    // cutscene: its camera shows a whole place from afar, with few actors
+    // near it (the ending's Lake Hylia stood without its rafts).
+    const f32 drawFar = dNativeLod::config().drawFar *
+                        dNativeLod::viewZoom(dNativeLod::config(), dNativeLod::pixelsPerUnitAt(view->fovy));
+    if (far_ > drawFar && dDemo_c::getMode() == 0) {
+        far_ = drawFar;
     }
 #endif
 
     mDoLib_clipper::setup(view->fovy, view->aspect, view->near_, far_);
 }
+
+#if defined(DUSK_TARGET_3DS)
+static void nativeLensRepair(const char* phase, float requested, float used, bool demo) {
+    static unsigned count;
+    if (++count <= 8 || !(count % 120)) {
+        OSReport("Native lens repair: %.8s room=%d tick=%u phase=%s demo=%d requested=%g used=%g count=%u\n",
+                 dComIfGp_getStartStageName(), int(dComIfGp_roomControl_getStayNo()),
+                 unsigned(g_Counter.mCounter0), phase, int(demo), double(requested), double(used), count);
+    }
+}
+static void validateNativeView(camera_process_class* process) {
+    auto& lens = process->view.fovy;
+    if (!dusk::native::lens::valid(lens)) {
+        const float repaired = dusk::native::lens::retain(lens, process->mCamera.Fovy());
+        nativeLensRepair("project", lens, repaired, dDemo_c::getCamera()!=NULL);
+        lens = repaired;
+    }
+}
+#endif
 
 static void store(camera_process_class* i_camera) {
     camera_process_class* process = (camera_process_class*)i_camera;
@@ -11284,10 +11319,20 @@ static void store(camera_process_class* i_camera) {
         error = true;
         OS_REPORT("camera: ERROR: bad direction !!\n");
     }
+#if defined(DUSK_TARGET_3DS)
+    // A field outside the perspective domain must never reach either the
+    // clipper or the projection. Preserve the live eye and target motion.
+    if (!dusk::native::lens::valid(fovy)) {
+        const float repaired = dusk::native::lens::retain(fovy, fopCamM_GetFovy(camera));
+        nativeLensRepair("store", fovy, repaired, demoCamera!=NULL);
+        fovy = repaired;
+    }
+#else
     if (fovy < 0.0f || std::isnan(fovy)) {
         error = true;
         OS_REPORT("camera: ERROR: bad fovy !!\n");
     }
+#endif
     if (std::isnan(eye.x) || std::isnan(eye.y) || std::isnan(eye.z)) {
         error = true;
         OS_REPORT("camera: ERROR: bad eye !!\n");
@@ -11474,6 +11519,73 @@ static int camera_execute(camera_process_class* i_this) {
     return 1;
 }
 
+#if defined(DUSK_TARGET_3DS)
+// Asked once, by the first camera (behind the curtain): the card takes ~40 ms
+// to say that a file does not exist.
+static bool compareViewAsked() {
+    static const bool asked = [] {
+        auto* f = std::fopen("sdmc:/3ds/zeldatp/compare-view.txt", "rb");
+        if (!f) return false;
+        std::fclose(f);
+        return true;
+    }();
+    return asked;
+}
+
+static void recordNativeCamera(const camera_process_class* process, int camera_id, bool drawing=true) {
+    // Test-only trajectory. Record the actual view submitted by the camera,
+    // including the post-zoom projection, before another tick moves Link.
+    if (camera_id == 0) {
+        if (compareViewAsked()) {
+            auto* link = dComIfGp_getPlayer(0);
+            const auto& v = process->view;
+            const auto& l = v.lookat;
+            int rnd[6];
+            extern void cM_rndState(int*);
+            cM_rndState(rnd);
+            if (link) {
+                const unsigned tick = unsigned(g_Counter.mCounter0);
+#if defined(DUSK_GAME_DIAGNOSTICS) && defined(DUSK_PICA_GAME_DRAW)
+                if (drawing) dusk::native::cameraTimeline.prepare(tick);
+#else
+                (void)drawing;
+#endif
+#if defined(DUSK_GAME_DIAGNOSTICS)
+                const auto& pad=dusk::native::replayPad;
+                if (dusk::native::traceEnvironment) {
+                    dusk::native::sampleEnvironment(tick, *dKy_getEnvlight(),
+                        [](const char* format, auto... values) { OSReport(format, values...); });
+                }
+                // Never follow a rendering processor while it is being built.
+                auto* message=dMsgObject_getMsgObjectClass();
+                OSReport("DLINPUT %u %d %d %d %d %u %u %u %u\n",tick,pad.x,pad.y,pad.cx,pad.cy,pad.buttons,
+                         unsigned(message && message->getScrnDrawPtrLocal()),
+                         message?unsigned(message->getMessageIDLocal()):0,unsigned(dComIfGs_getTransformStatus()));
+                // During target lock the effective control angle may differ
+                // from the view vector. Record the signed short used by play,
+                // and the independent post-JUT input, including no-draw ticks.
+                const auto yaw=const_cast<camera_process_class*>(process)->mCamera.U2();
+                OSReport("DLCTRL %u %d %d %.9g %u %u %u %u\n",tick,int(yaw),
+                         int(mDoCPd_c::getStickAngle3D(PAD_1)),mDoCPd_c::getStickValue(PAD_1),
+                         unsigned(mDoCPd_c::getHold(PAD_1)),unsigned(mDoCPd_c::getTrig(PAD_1)),
+                         unsigned(mDoCPd_c::getTrigLockL(PAD_1)),unsigned(mDoCPd_c::getTrigLockR(PAD_1)));
+#endif
+                OSReport("DLVIEW %u %.8s %d %d %d %u %.9g %.9g %.9g %.9g %d %d %d %d %d %d %d\n",
+                         tick, dComIfGp_getStartStageName(), int(dComIfGp_roomControl_getStayNo()),
+                         int(dComIfGp_getStartStagePoint()), int(dComIfGp_getStartStageLayer()), unsigned(dDemo_c::getFrame()),
+                         dComIfGs_getTime(), link->current.pos.x, link->current.pos.y, link->current.pos.z,
+                         int(link->shape_angle.y), rnd[0],rnd[1],rnd[2],rnd[3],rnd[4],rnd[5]);
+                OSReport("DLPOSE %u %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %d %.9g %.9g\n",
+                         tick, l.eye.x,l.eye.y,l.eye.z,l.center.x,l.center.y,l.center.z,l.up.x,l.up.y,l.up.z,
+                         v.fovy,v.aspect,int(v.bank),v.near_,v.far_);
+                OSReport("DLPROJ %u %.9g %.9g %.9g %.9g %.9g %.9g\n", tick, v.projMtx[0][0], v.projMtx[0][2],
+                         v.projMtx[1][1],v.projMtx[1][2],v.projMtx[2][2],v.projMtx[2][3]);
+            }
+        }
+    }
+}
+#endif
+
 static int camera_draw(camera_process_class* i_this) {
     camera_class* a_this = (camera_class*)i_this;
     dCamera_c* body = &i_this->mCamera;
@@ -11533,6 +11645,9 @@ static int camera_draw(camera_process_class* i_this) {
     window->setScissor(0.0f, trim_height, FB_WIDTH, FB_HEIGHT - trim_height * 2.0f);
 #endif
 
+#if defined(DUSK_TARGET_3DS)
+    validateNativeView(process);
+#endif
     C_MTXPerspective(process->view.projMtx, process->view.fovy, process->view.aspect, process->view.near_, process->view.far_);
     mDoMtx_lookAt(process->view.viewMtx, &process->view.lookat.eye, &process->view.lookat.center,
                   &process->view.lookat.up, process->view.bank);
@@ -11541,6 +11656,9 @@ static int camera_draw(camera_process_class* i_this) {
     mDoGph_gInf_c::setWideZoomProjection(process->view.projMtx);
 #endif
 
+#if defined(DUSK_TARGET_3DS)
+    recordNativeCamera(process, camera_id);
+#endif
     j3dSys.setViewMtx(process->view.viewMtx);
     cMtx_inverse(process->view.viewMtx, process->view.invViewMtx);
 
@@ -11580,6 +11698,69 @@ static int camera_draw(camera_process_class* i_this) {
     body->Draw();
     return 1;
 }
+
+#if defined(DUSK_TARGET_3DS)
+// The view matrices camera_draw makes, on a logic tick that enters no
+// draw lists (dScnPly_LogicOnlyDraw, d_s_play.cpp). The GameCube draws every
+// tick, so after each tick's execute camera_draw remakes the projection, the
+// inverse view and the projection x view matrices, and the next tick's logic
+// reads them: dCamera_c::pointInSight (lock-on and event cameras),
+// mDoLib_project and mDoLib_pos2camera (the view-area checks of E_SM, E_FS,
+// E_FK and E_DT, the boomerang's sight, the falling bridge parts). The 3DS
+// enters the draw lists only on a picture's last tick, so the other ticks of
+// a picture read the matrices of the previous picture, and the logic
+// depended on how the ticks were grouped into pictures. Here: the same
+// statements in the same order on the same view values, under the gates of
+// fpcDw_Execute, fpcLf_Draw and fopCam_Draw. Nothing is drawn; j3dSys, the
+// audio camera and the focus lines stay with the drawing tick.
+// Tools/3ds/test_camera_view_ticks.py checks these against camera_draw.
+void dCamera_LogicOnlyView(void* i_proc) {
+    const s16 name = fpcM_GetName(i_proc);
+    if (name != fpcNm_CAMERA_e && name != fpcNm_CAMERA2_e) {
+        return;
+    }
+    if (fpcM_IsPause(i_proc, 2) || ((leafdraw_class*)i_proc)->unk_0xBC != 0 || dComIfGp_isPauseFlag()) {
+        return;
+    }
+    camera_process_class* process = (camera_process_class*)i_proc;
+#if defined(DUSK_TARGET_3DS)
+    validateNativeView(process);
+#endif
+    C_MTXPerspective(process->view.projMtx, process->view.fovy, process->view.aspect, process->view.near_, process->view.far_);
+    mDoMtx_lookAt(process->view.viewMtx, &process->view.lookat.eye, &process->view.lookat.center,
+                  &process->view.lookat.up, process->view.bank);
+    cMtx_inverse(process->view.viewMtx, process->view.invViewMtx);
+    MTXCopy(process->view.viewMtx, process->view.viewMtxNoTrans);
+    process->view.viewMtxNoTrans[0][3] = 0.0f;
+    process->view.viewMtxNoTrans[1][3] = 0.0f;
+    process->view.viewMtxNoTrans[2][3] = 0.0f;
+    cMtx_concatProjView(process->view.projMtx, process->view.viewMtx, process->view.projViewMtx);
+#if defined(DUSK_GAME_DIAGNOSTICS) && defined(DUSK_PICA_GAME_DRAW)
+    // The extra tick advances controls and world state. It prepares no
+    // display list, so it cannot own a screen capture.
+    recordNativeCamera(process, get_camera_id((camera_class*)process), false);
+#endif
+}
+
+// logic.txt nodrawtick: the view matrix camera_draw hands to j3dSys
+// (j3dSys.setViewMtx), which fopAcM_cullingCheck reads for every actor drawn
+// after the camera, on a logic tick that enters no draw lists
+// (fopAc_LogicOnlyNotDrawn, f_op_actor.cpp). NULL when the draw chain would
+// not reach camera_draw: the gates of fpcDw_Execute, fpcLf_Draw and
+// fopCam_Draw. j3dSys itself is not written.
+MtxP dCamera_LogicOnlyCullView(void* i_proc) {
+    const s16 name = fpcM_GetName(i_proc);
+    if (name != fpcNm_CAMERA_e && name != fpcNm_CAMERA2_e) {
+        return NULL;
+    }
+    leafdraw_class* leaf = (leafdraw_class*)i_proc;
+    if (fpcM_IsPause(i_proc, 2) || (!leaf->draw_interp_frame && !dusk::game_clock::is_sim_frame()) ||
+        leaf->unk_0xBC != 0 || dComIfGp_isPauseFlag()) {
+        return NULL;
+    }
+    return ((camera_process_class*)i_proc)->view.viewMtx;
+}
+#endif
 
 static int init_phase1(camera_class* i_this) {
     camera_process_class* camera = (camera_process_class*)i_this;
@@ -11789,3 +11970,21 @@ DUSK_PROFILE camera_process_profile_definition DUSK_CONST g_profile_CAMERA2 = {
     /* Camera SubMtd      */ &method,
                              0,
 };
+
+#if defined(DUSK_TARGET_3DS)
+#include "SSystem/SComponent/c_math.h"
+#include <cstdio>
+// Loading, culling and other actors can consume different random numbers
+// before a creature decision. Record its inputs without changing gameplay.
+void duskCompareActorInput(int event) {
+    if (!compareViewAsked()) return;
+    const bool faron = event == 5 || event == 6;
+    const int room = dComIfGp_getStartStageRoomNo();
+    if (faron && room != 5 && room != 11) return;
+    if (std::strcmp(dComIfGp_getStartStageName(),faron?"F_SP108":event<2?"D_SB06":"D_MN01B")!=0) return;
+    int r[6]; cM_rndState(r);
+    OSReport("%s %d %d %d %d %d %d %d\n",faron?(room==5?"DLOC05":"DLOC11"):event<2?"DLSF":"DLOT",event,r[0],r[1],r[2],r[3],r[4],r[5]);
+}
+#else
+void duskCompareActorInput(int) {}
+#endif

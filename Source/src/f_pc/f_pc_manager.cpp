@@ -4,7 +4,9 @@
 extern "C" void duskNativePainterDone() __attribute__((weak));
 // The second painter (platforms/3ds/runtime/gx_front.hpp): the painter's GX
 // calls go to its front thread from here on.
+#if !defined(DUSK_PICA_GAME_DRAW)
 extern "C" void duskFrontPainterBegin() __attribute__((weak));
+#endif
 // Real-speed scheduling (game_startup.cpp): one picture can carry several
 // original logic ticks. Only the first tick paints (the lists of the previous
 // picture) and only the last one enters the draw lists; each phase runs with
@@ -20,12 +22,22 @@ extern "C" float duskNativeDrawTicks __attribute__((weak));
 // d_s_play.cpp). The SD switch tick-logic-off.txt restores Alpha 7, where it
 // ran once per picture.
 extern "C" bool duskNativeTickLogic __attribute__((weak));
+// d_meter2_draw.cpp: the HUD's draw-time counters advance once per
+// paint. A paint counts as one tick for them (picture_frames() 1, its
+// frame-scaled rest by the picture's ticks), and every tick that skips its
+// paint steps them as that paint would have.
+void dMeter2Draw_hudPaintBegin();
+void dMeter2Draw_hudTickStep();
 // Second-core worker overlap (platforms/3ds runtime/gx_worker.hpp): the worker
 // may still draw the painter's shapes during this tick. Deleting a process
 // frees what they read, creating one builds heaps and may set up shared model
 // data: both first have them drawn (2 deletion, 3 creation; only when one is
 // pending, a no-op when nothing is left to draw).
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../../platforms/3ds/runtime/native_queue_sync.hpp"
+#else
 #include "../../platforms/3ds/runtime/gx_worker_sync.hpp"
+#endif
 namespace {
 // Every 30th drawn picture (census=1): the state the logic carries from tick
 // to tick that a replay must reproduce. Two runs with the same input that
@@ -44,6 +56,7 @@ float nativeDrawTicks() { return &duskNativeDrawTicks ? duskNativeDrawTicks : 1.
 #if DUSK_GX_TRACE
 #include <aurora/gx_trace.h>
 #include <chrono>
+#include <cstdio>
 #endif
 /**
  * f_pc_manager.cpp
@@ -119,6 +132,9 @@ void fpcM_Management(fpcM_ManagementFunc i_preExecuteFn, fpcM_ManagementFunc i_p
 #endif
     MtxInit();
 #if defined(DUSK_TARGET_3DS)
+    // Census and section timers (d_native_logic.h): whether this tick draws
+    // and whether its picture is timed.
+    dNativeLogic::beginTick(nativeTickDraws(), dusk::native::gxSparseVertexProfiling);
     // Depth peeks (the sun/lens-flare visibility points) read the frame's
     // depth buffer. Only the tick that paints starts with no picture on the
     // GPU; on the later ticks of a picture the peek waited for the whole
@@ -140,7 +156,15 @@ void fpcM_Management(fpcM_ManagementFunc i_preExecuteFn, fpcM_ManagementFunc i_p
     if (!shutdownRet) {
         static bool l_dvdError = false;
 
+#if defined(DUSK_TARGET_3DS)
+        // The game stands still for whole pictures: the lists its last tick
+        // enters are what the next picture paints, and the actors in them live
+        // only that long.
+        static bool dvdErrRet = false;
+        if (nativeTickPaints()) dvdErrRet = dDvdErrorMsg_c::execute();
+#else
         bool dvdErrRet = dDvdErrorMsg_c::execute();
+#endif
         if (!dvdErrRet) {
             if (l_dvdError) {
                 dLib_time_c::startTime();
@@ -163,14 +187,19 @@ void fpcM_Management(fpcM_ManagementFunc i_preExecuteFn, fpcM_ManagementFunc i_p
             #if defined(DUSK_TARGET_3DS)
             if (nativeTickPaints()) {
                 dusk::game_clock::set_presentation_frames(nativePaintTicks());
+                dusk::game_clock::set_picture_frames(1.0f);
+                dMeter2Draw_hudPaintBegin();
                 // logic.txt calcwait (J3DModel::calc): calcs from here on are
                 // calcs after this picture's painter.
                 J3DModel::sNativePaintSerial++;
                 { dusk::native::GxProfileScope profile(dusk::native::GxProfilePart::gamePaint, true);
+#if !defined(DUSK_PICA_GAME_DRAW)
                 // Measured dump: the painter's time outside its passes has a
-                // label too (gx_profile.hpp GxPainterPassScope).
+                // label too (gx_profile.hpp GxPainterPassScope). Both are the
+                // GX translator's (paint owner label, front painter thread).
                 dusk::native::GxPainterPassScope painterScope(~0u);
                 if (duskFrontPainterBegin) duskFrontPainterBegin();
+#endif
 #endif
                 cAPIGph_Painter();
 #if defined(DUSK_TARGET_3DS)
@@ -183,6 +212,8 @@ void fpcM_Management(fpcM_ManagementFunc i_preExecuteFn, fpcM_ManagementFunc i_p
                 // The skipped paint would have advanced the screen fader once.
                 fader->advance();
             }
+            // And stepped the HUD's draw-time counters once.
+            if (!nativeTickPaints()) dMeter2Draw_hudTickStep();
 #endif
 #if !defined(DUSK_TARGET_3DS)
             IF_DUSK_BLOCK_END
@@ -190,9 +221,10 @@ void fpcM_Management(fpcM_ManagementFunc i_preExecuteFn, fpcM_ManagementFunc i_p
 
             if (!dPa_control_c::isStatus(1)) {
 #if defined(DUSK_TARGET_3DS)
-                if (g_fpcDtTg_Queue.mSize != 0) dusk::native::syncGxOverlap(2);
-#endif
+                fpcDt_HandleWithNativeGx();
+#else
                 fpcDt_Handler();
+#endif
             } else {
                 dPa_control_c::offStatus(1);
             }
@@ -201,7 +233,7 @@ void fpcM_Management(fpcM_ManagementFunc i_preExecuteFn, fpcM_ManagementFunc i_p
                 JUT_ASSERT(353, FALSE);
             }
 
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
             if (g_fpcCtTg_Queue.mSize != 0) dusk::native::syncGxOverlap(3);
 #endif
             if (!fpcCt_Handler()) {
@@ -307,9 +339,37 @@ void fpcM_Management(fpcM_ManagementFunc i_preExecuteFn, fpcM_ManagementFunc i_p
 }
 
 #if defined(DUSK_TARGET_3DS)
+extern bool dusk_rnd_trace_on;
+void cM_rndTraceFlush(unsigned picture);
 namespace {
+// Test only: rnd-trace.txt "from=N to=M" counts the random generator's callers
+// for pictures N..M (see cM_rndTraceFlush).
+void nativeRndTrace(unsigned picture) {
+    static int state = -1;
+    static unsigned from, to;
+    if (state < 0) {
+        state = 0;
+        if (FILE* file = fopen("sdmc:/3ds/zeldatp/rnd-trace.txt", "rb")) {
+            char text[64] = {};
+            fread(text, 1, sizeof(text) - 1, file);
+            fclose(file);
+            if (sscanf(text, "from=%u to=%u", &from, &to) == 2) {
+                state = 1;
+                OSReport("Native rnd trace: pictures %u-%u (test only)\n", from, to);
+            }
+        }
+    }
+    if (state == 0) {
+        return;
+    }
+    if (dusk_rnd_trace_on) {
+        cM_rndTraceFlush(picture - 1);
+    }
+    dusk_rnd_trace_on = picture >= from && picture <= to;
+}
 void nativeLogicStateProbe() {
     static unsigned picture;
+    nativeRndTrace(picture + 1);
     if (++picture % 30 != 0 || !dNativeLogic::config().census) {
         return;
     }

@@ -4,6 +4,7 @@
 
 #if defined(DUSK_TARGET_3DS)
 #include <cstdint>
+#include "../../../../platforms/3ds/runtime/game_heap_requests.hpp"
 #endif
 
 #include "JSystem/JKernel/JKRSolidHeap.h"
@@ -22,6 +23,9 @@ JKRSolidHeap* JKRSolidHeap::create(u32 size, JKRHeap* heap, bool useErrorHandler
     if (!heap) return nullptr;
 #endif
     u32 solidHeapSize = ALIGN_NEXT(sizeof(JKRSolidHeap), 0x10);
+#if defined(DUSK_TARGET_3DS) && defined(DUSK_GAME_DIAGNOSTICS)
+    const bool adaptive=size==0xffffffffu;
+#endif
 
     if (size == -1) {
         size = heap->getMaxAllocatableSize(0x10);
@@ -31,6 +35,9 @@ JKRSolidHeap* JKRSolidHeap::create(u32 size, JKRHeap* heap, bool useErrorHandler
     if (alignedSize < solidHeapSize)
         return NULL;
 
+#if defined(DUSK_TARGET_3DS) && defined(DUSK_GAME_DIAGNOSTICS)
+    dusk::native::gameRequests.child(heap,alignedSize,adaptive);
+#endif
     u8* mem = (u8*)JKRAllocFromHeap(heap, alignedSize, 0x10);
     if (!mem)
         return NULL;

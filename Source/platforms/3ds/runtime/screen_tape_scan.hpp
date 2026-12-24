@@ -1,6 +1,6 @@
 #pragma once
 #include <cstdint>
-// Alpha 25: what a recorded PICA command run (a retained 2D screen,
+// What a recorded PICA command run (a retained 2D screen,
 // screen_tape_ctru.cpp) makes the GPU read from memory: the images of its
 // texture units and the vertex and index buffers of its draws. A kept
 // recording was dropped whenever any texture anywhere was retired, moved to
@@ -20,7 +20,7 @@ namespace dusk::native {
 // start on 128-byte boundaries). Two addresses may share a bit: a mask only
 // ever says "may read it", never "does not".
 inline std::uint64_t tapeImageBit(std::uint32_t physical){return std::uint64_t(1)<<(((physical>>7)*0x9e3779b1u)>>26);}
-// Alpha 26: the distinct image addresses themselves, up to this many. With
+// The distinct image addresses themselves, up to this many. With
 // the mask alone, a storage freed anywhere refused a recording whose images
 // shared one of its 64 bits (a HUD screen binds 10 to 20 images: one event in
 // four to six), and a refused queued replay left that screen out of its
@@ -57,7 +57,7 @@ struct TapeReferences {
     unsigned imageWrites{};
     // False: a partial write of an address register, a jump to another
     // command buffer, or a command cut off at the end of the run (bits of
-    // unknownWhy: 1, 2, 4). Alpha 26: a cube face address is listed as an
+    // unknownWhy: 1, 2, 4). A cube face address is listed as an
     // image the run may read (a 2D texture does not read it; listing it only
     // makes the check stricter).
     bool imagesComplete{true};
@@ -67,7 +67,7 @@ struct TapeReferences {
     // the block).
     std::uint32_t lowestBuffer{0xffffffffu},highestBuffer{};
     unsigned draws{};
-    // Alpha 26: every buffer start lies in one of the regions the caller
+    // Every buffer start lies in one of the regions the caller
     // named (scanTapeReferences' last arguments); true with none named only
     // when there is no draw.
     bool buffersInRegions{true};

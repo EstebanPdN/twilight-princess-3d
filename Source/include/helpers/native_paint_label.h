@@ -6,6 +6,7 @@
 // core in every room of the Alpha 24 console run). Its draw method names
 // what it is; the label travels with what it issues to the thread that
 // draws and to the PICA's command lists. Never read by a draw.
+// The native PICA build has no translated draws to label: nothing.
 #if defined(DUSK_TARGET_3DS)
 enum {
     duskPaintLabelGrass = 821,
@@ -20,6 +21,8 @@ enum {
 extern "C"
 #endif
 void duskNativePaintOwner(unsigned owner);
+#endif
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
 #define DUSK_PAINT_LABEL(label) duskNativePaintOwner(label)
 #else
 #define DUSK_PAINT_LABEL(label) ((void)0)

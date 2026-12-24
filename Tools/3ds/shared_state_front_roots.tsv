@@ -18,6 +18,7 @@ include	shared_state_roots.tsv	barrier,stop
 game	^dusk::native::gxOverlapSync\(int\)$	game code calls it through gxOverlapSyncHook (JKRHeap.cpp, f_pc_manager.cpp, J3DModel.cpp)
 game	^dusk::native::nativeSection\(unsigned int\)$	game code calls it through gxWorkerSectionHook (JPAResource.cpp beginGxSection): the audit does not follow the pointer
 game	^dusk::native::\(anonymous namespace\)::queueNativeJob\(|^dusk::native::queueNativeJob\(	game code calls it through gxWorkerJobHook (queueGxJob: copies, bloom, shadow casters, tapes)
+game	^dusk::native::queueNativeDrawRecord\(	game code calls it through game::setDrawQueue's push (native/game_draw.cpp queueSourceShape, the queued native model shapes)
 barrier	^__wrap_	gx_front_wrap.cpp: while the front thread owns the front end (from the painter's first call until a take) the call is written and its body is not run here; otherwise the body runs with the game thread owning it
 barrier	^dusk::native::gx::commandStream\(\)$	front::claimFrontEnd first: the front end comes back (every written call made) before the stream is returned
 barrier	^dusk::native::gx::setCommandStream\(	front::claimFrontEnd first
@@ -31,7 +32,9 @@ barrier	^duskNativePaintOwner$	gx_front_wrap.cpp: the caller's own thread-local 
 barrier	^duskFrontPainterBegin$	gx_front_ctru.cpp: the game thread's painting flag only
 barrier	^duskNativePacket(Begin|End|sConfigure)$|^duskNativeDirect[A-Za-z]*$	native packets: the front thread owns the front end only with them off (nativeFrontAllowed), so these never run beside it
 barrier	^duskNativeTape(Begin|End|Verified|Differential)$	packet tapes (runtime/packet_tape.hpp): the front thread starts no run while the tapes are chosen (nativeFrontAllowed, gx_command_draw.cpp), and tape::begin takes no packet while the front thread owns the front end (its canQueue hook, the first thing it asks after the switch), so a packet's calls are noted and ended only with the game thread owning the front end
+barrier	^duskNativeLink(Mode|Begin|End|Fallback|TapeBegin|Shape|Texture)$	the native Link (runtime/link_native.hpp): the packet tapes' entry points for a packet's direct notes. tape::directBegin gives notes only under tape::begin's own conditions (the tapes chosen, the stream from commandStream(), the canQueue hook), so as for duskNativeTape*: the front thread starts no run while the tapes are chosen (nativeFrontAllowed) and no packet is taken while it owns the front end; duskNativeLinkTexture and duskNativeLinkShape run only between a directBegin that gave notes and its end, and duskNativeLinkTapeBegin is tape::begin
 barrier	^duskNativePainterDone$	game_startup.cpp: while the front thread owns the front end the painter's end (painterDoneBody) is written for it (front::defer) and the game thread only pauses; otherwise the front end is taken back first (front::endRun)
 barrier	^dusk::native::gx::CommandStream::	the game thread holds a stream only from commandStream() (which takes the front end back first) or, in the frame loop, after the picture's close took it back
 barrier	^dusk::native::(drawGxBloom|armGxShadowCasters|drawGxShadowCasters|activeFramebuffer|mainFramebuffer|refreshCopyImagePalette|registerCopyImage|queuedCopyTextures|platformCommitVideoMode)\(	front::claimFrontEnd first
 barrier	^dusk::native::gx::destroyTlutObject\(	front::claimFrontEnd first (gx_state.cpp)
+barrier	^(duskNativeQueuedPassBegin|duskNativeQueuedPassEnd)$|^dusk::native::queueNativeDrawRecord\(	front::claimFrontEnd first (gx_command_draw.cpp)

@@ -13,6 +13,9 @@
 #include "f_op/f_op_actor_enemy.h"
 #include "f_op/f_op_camera_mng.h"
 #include <cstring>
+#if TARGET_PC
+#include "dusk/game_clock.h"
+#endif
 
 class daB_GG_HIO_c : public JORReflexible {
 public:
@@ -493,6 +496,11 @@ static cXyz Hanekaeri(daB_GG_c* a_this, cXyz param_1, cXyz param_2, f32 param_3)
     cXyz ret;
     cXyz sp1C;
     cXyz sp10;
+
+    #if AVOID_UB
+    // The original reads its stack; 0 mirrors the speed at the plane.
+    sp1C = cXyz::Zero;
+    #endif
 
     sp1C -= param_1;
     sp28 *= 2.0f * sp1C.inprod(param_2);
@@ -4185,7 +4193,7 @@ int daB_GG_c::Draw() {
     }
 
     if (mAnm == BCK_GGA_SHOUT && mpModelMorf->getFrame() > 32.0f) {
-        cLib_chaseF(&field_0x5ac, 0.0f, 0.5f);
+        DUSK_EACH_TICK cLib_chaseF(&field_0x5ac, 0.0f, 0.5f);
         mDoGph_gInf_c::setBlureRate(field_0x5ac);
         mDoGph_gInf_c::onBlure();
     } else {

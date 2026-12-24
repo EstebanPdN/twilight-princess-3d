@@ -907,7 +907,7 @@ static bool planPass(const MaterialState& state,PicaMaterialPlan& out,MaterialPl
     if(reason)*reason=attemptReason;
     return false;
 }
-// Operation rules on the GX program (Alpha 12): rewrites of the TEV stages
+// Operation rules on the GX program: rewrites of the TEV stages
 // that keep every observed value (the last stage's RGB and alpha) equal, so
 // that any exact plan of the rewritten program is an exact plan of the
 // original. A register component is a bit (channel*4 + register; channel 0
@@ -1229,7 +1229,7 @@ bool materialOperationRules(){return operationRulesEnabled.load(std::memory_orde
 // The second pass runs only where the first refused, and keeps only plans
 // that used a sum rule: a route the first pass skipped after a different
 // error (the register routes follow operation errors only) is not new
-// coverage to take silently. The third pass (Alpha 12) runs where both
+// coverage to take silently. The third pass runs where both
 // refused, with the sum rules too, and keeps only plans that used an
 // operation rule. Refusals keep the first pass's error and reason, so the
 // stand-in and its counters see what they saw before.
@@ -1284,6 +1284,59 @@ static bool planWrappedWaterAlpha(const MaterialState& state, PicaMaterialPlan& 
     out.stageCount = 6;
     return true;
 }
+// R_SP107, Zelda's tower. The last GX instruction adds a colour
+// register only where the second image's red byte exceeds HALF. The
+// ordinary compare lowering runs out of temporary RGB registers. Keep
+// the base in the RGB buffer and form the mask in the independent alpha
+// combiner. The last alpha is recomputed from the original inputs.
+static bool planMaskedHighlight(const MaterialState& s,PicaMaterialPlan& out){
+    if(s.stageCount!=3||s.texgenCount!=2||!s.channelCount||s.channelCount>2||s.indirectCount||
+       (s.colorValid&6)!=6||(s.konstValid&9)!=9||!(s.swapValid&1)||
+       s.swaps[0]!=std::array<u8,4>{0,1,2,3})return false;
+    constexpr std::array<u8,4> rgb[]={{14,8,10,2},{15,4,8,15},{8,13,6,0}};
+    for(unsigned i=0;i<3;++i){
+        const auto& t=s.stages[i];const auto& c=t.colorOp;const auto& a=t.alphaOp;
+        const unsigned tex=i?1:0;
+        if(!t.textureEnabled||t.texture!=tex||t.coordinate!=tex||t.textureSwap||t.rasterSwap||t.indirect||
+           t.color!=rgb[i]||c.operation!=(i==2?8:0)||c.bias||!c.clamp||c.scale!=(i?0:2)||c.output!=(i==1?3:0)||
+           t.alpha!=(i?std::array<u8,4>{0,7,7,7}:std::array<u8,4>{7,6,4,7})||
+           a.operation||a.bias||a.scale||a.output||(i<2&&!a.clamp))return false;
+    }
+    const auto& head=s.stages[0];
+    if(head.raster!=0||head.konstColor!=12||head.konstAlpha!=31)return false;
+    for(unsigned k=0;k<3;++k)if(s.colors[1][k]<0||s.colors[1][k]>255||
+                                 s.colors[2][k]<0||s.colors[2][k]>255)return false;
+    const MaterialInput prev{MaterialSource::previous,MaterialOperand::color};
+    const MaterialInput mask{MaterialSource::previous,MaterialOperand::alpha};
+    const MaterialInput k{MaterialSource::constant,MaterialOperand::color};
+    const MaterialInput ka{MaterialSource::constant,MaterialOperand::alpha};
+    const MaterialInput base{MaterialSource::texture0,MaterialOperand::color};
+    const MaterialInput light{MaterialSource::texture1,MaterialOperand::color};
+    const MaterialInput test{MaterialSource::texture1,MaterialOperand::red};
+    const MaterialInput raster{MaterialSource::primary,MaterialOperand::color};
+    const MaterialInput saved{MaterialSource::buffer,MaterialOperand::color};
+    out={};out.stageCount=4;out.textureCount=2;
+    out.textures[0]={0,0};out.textures[1]={1,1};out.rasterReadMask[0]=1;
+    out.lowering=MaterialLowering::compare;
+    auto& a=out.stages[0];auto& b=out.stages[1];auto& c=out.stages[2];auto& d=out.stages[3];
+    a.constant=s.konst[0];a.constant[3]=128;
+    a.rgb={MaterialFunction::interpolate,{base,k,raster},2};
+    a.alpha={MaterialFunction::subtract,{test,ka,{}},2};
+    // The addend is nonnegative. Saturation before adding it cannot
+    // affect the final saturated result. Its 4x scaled byte is exact.
+    for(unsigned i=0;i<3;++i){
+        b.constant[i]=u8(std::min(255,4*s.colors[1][i]));
+        c.constant[i]=u8(s.colors[2][i]);
+    }
+    b.rgb={MaterialFunction::add,{prev,k,{}}};out.bufferUpdateRgb=1u<<1;
+    c.rgb={MaterialFunction::modulate,{light,k,{}}};
+    // 4 x 8 x 8 expands even a one-byte positive difference to one.
+    b.alpha=c.alpha={MaterialFunction::add,{mask,mask,{}},2};
+    d.rgb={MaterialFunction::multiplyAdd,{prev,mask,saved}};
+    d.constant[3]=s.konst[3][3];
+    d.alpha={MaterialFunction::modulate,{ka,{MaterialSource::texture0,MaterialOperand::alpha},{}}};
+    return true;
+}
 bool planPicaMaterial(const MaterialState& state,PicaMaterialPlan& out,MaterialPlanError* error,MaterialPolicy policy,MaterialOperationReason* reason){
     MaterialPlanError first;MaterialOperationReason firstReason;
     if(reason)*reason=MaterialOperationReason::none;
@@ -1298,6 +1351,10 @@ bool planPicaMaterial(const MaterialState& state,PicaMaterialPlan& out,MaterialP
         if(error)*error=MaterialPlanError::none;
         return true;
     }
+    if(first==MaterialPlanError::equation&&planMaskedHighlight(state,out)){
+        if(error)*error=MaterialPlanError::none;
+        return true;
+    }
     out={};if(error)*error=first;
     if(first==MaterialPlanError::operation){
         if(reason)*reason=firstReason;
@@ -1309,6 +1366,33 @@ bool planPicaMaterial(const MaterialState& state,PicaMaterialPlan& out,MaterialP
 bool planPicaMaterial(const MaterialState& state,PicaMaterialPlan& out,MaterialPlanError* error,MaterialPolicy policy){
     return planPicaMaterial(state,out,error,policy,nullptr);
 }
+bool planPairedIntensity(const MaterialState& state,PicaMaterialPlan& out,MaterialPolicy policy){
+    if(state.stageCount!=4||state.texgenCount!=4||state.indirectCount||!(state.swapValid&1)||
+       state.swaps[0]!=std::array<u8,4>{0,1,2,3})return false;
+    // Four direct RGB equations from znt_body_m. None reads PREV alpha or
+    // any alpha register. The second mask can use the first mask's alpha
+    // channel because each I4 texel expands to four identical components.
+    constexpr std::array<u8,4> rgb[]={{14,8,10,2},{14,0,8,15},{15,14,8,0},{15,6,8,0}};
+    for(unsigned i=0;i<4;++i){
+        const auto& t=state.stages[i];
+        if(t.color!=rgb[i]||!t.textureEnabled||t.texture!=i||t.coordinate!=i||t.textureSwap||
+           t.indirect||t.colorOp.operation||t.colorOp.bias||!t.colorOp.clamp||
+           t.colorOp.output||t.colorOp.scale!=(i?0:2))return false;
+    }
+    auto packed=state;
+    for(unsigned i=0;i<4;++i){
+        packed.stages[i].alpha={7,7,7,7};
+        packed.stages[i].alphaOp={0,0,0,1,0};
+    }
+    packed.stages[2].texture=packed.stages[2].coordinate=1;
+    packed.stages[2].color[2]=9; // TEXA
+    PicaMaterialPlan plan{};
+    if(!planPicaMaterial(packed,plan,nullptr,policy)||plan.textureCount!=3||plan.stageCount>5||
+       plan.textures[0]!=MaterialTextureBinding{0,0}||plan.textures[1]!=MaterialTextureBinding{1,1}||
+       plan.textures[2]!=MaterialTextureBinding{3,3})return false;
+    out=plan;return true;
+}
+
 bool planAdditiveTextureSplit(const MaterialState& state,PicaMaterialPlan& base,
                               PicaMaterialPlan& contribution,MaterialPolicy policy){
     if(state.stageCount<2||state.stageCount>state.stages.size())return false;
@@ -1460,7 +1544,9 @@ bool appendAlphaBand(PicaMaterialPlan& plan,std::uint8_t upper){
     const unsigned n=plan.stageCount;
     if(!n||n>3||upper==255||plan.rasterCarrier!=RasterCarrier::none)return false;
     const MaterialInput previous{MaterialSource::previous,MaterialOperand::alpha,false};
-    for(unsigned i=n;i<n+3;++i){
+    const bool exactTail=n==1&&upper==254;
+    const unsigned last=n+(exactTail?3u:2u);
+    for(unsigned i=n;i<=last;++i){
         plan.stages[i]={};
         plan.stages[i].rgb.inputs[0]={MaterialSource::previous,MaterialOperand::color,false};
     }
@@ -1470,9 +1556,13 @@ bool appendAlphaBand(PicaMaterialPlan& plan,std::uint8_t upper){
     // 8*t: one from eight levels below the upper bound downwards.
     plan.stages[n+1].alpha={MaterialFunction::add,{{previous,previous,{}}},2};
     // The original alpha, captured after its last stage, times that factor.
-    plan.stages[n+2].alpha={MaterialFunction::modulate,{{previous,{MaterialSource::buffer,MaterialOperand::alpha,false},{}}},0};
+    // A single original stage has room for one more 8x gain before
+    // the multiply, even with fog. For byte alpha a this produces
+    // min(255,256*(255-a)), exactly 255 below 255 and zero at 255.
+    if(exactTail)plan.stages[n+2].alpha=plan.stages[n+1].alpha;
+    plan.stages[last].alpha={MaterialFunction::modulate,{{previous,{MaterialSource::buffer,MaterialOperand::alpha,false},{}}},0};
     plan.bufferUpdateAlpha|=std::uint8_t(1u<<(n-1));
-    plan.stageCount=std::uint8_t(n+3);
+    plan.stageCount=std::uint8_t(last+1);
     return true;
 }
 bool routeProjectiveTexture(PicaMaterialPlan& plan,std::uint8_t projectiveCoordinates) {

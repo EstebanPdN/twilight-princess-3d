@@ -20,8 +20,31 @@ void threadLock(std::int32_t* lock);
 // failed first attempt to the acquisition, for the main thread and for managed
 // workers. Totals since boot; readers take differences.
 void watchLockWaits(const std::int32_t* lock);
-struct LockWaitTotals { std::uint64_t mainNanoseconds, workerNanoseconds; std::uint32_t mainWaits, workerWaits; };
+#if defined(DUSK_GAME_DIAGNOSTICS) || !defined(__3DS__)
+// Off (audio-checkpoint.txt 0): the former way. Every checkpoint takes
+// the state lock, every idle worker looks at its requests each 25 ms, and no
+// waiter lends a priority. The hits are the checkpoints that did not take it.
+void useCheckpointHint(bool enabled);
+std::uint32_t checkpointHintHits();
+// Waits of workers that nobody signalled for a second (an idle worker adds one
+// a second), and those after which there was something to do: a change that
+// forgot its signal. `late` should stay 0; a signal that arrives in the few
+// instructions after the second is over counts too.
+struct WaitNetTotals { std::uint32_t ended, late; };
+WaitNetTotals waitNetTotals();
+#endif
+struct LockWaitTotals { std::uint64_t mainNanoseconds, workerNanoseconds; std::uint32_t mainWaits, workerWaits, loans; };
 LockWaitTotals watchedLockWaits();
+// The game thread borrows priority for the watched lock (I-THR-26): a worker
+// that has waited a slice for it while the game thread is inside raises that
+// thread above the loaders of its core until it leaves. `loans` counts them.
+// allowPriorityLoan: the main thread, before anyone waits; false when the
+// kernel gives no handle of it, and then nobody lends.
+// The marks go around each section: enter before the lock is tried, leave after
+// it has been released. They nest, and only the main thread's count.
+bool allowPriorityLoan();
+void enterWatchedLock();
+void leaveWatchedLock();
 void threadConditionWait(std::int32_t* condition, std::int32_t* lock);
 void releaseTerminatedThread(OSThread* thread);
 struct ThreadStats { unsigned workers; std::uint32_t stackBytes; unsigned waitingQueues; };
@@ -34,8 +57,8 @@ struct WorkerShutdownResult {
     unsigned joining; // Outstanding claims, included in remaining.workers.
 };
 const char* workerShutdownStatusName(WorkerShutdownStatus status);
-// Main libctru thread only. Permanently closes creation, cancels every slot
-// before waiting, and kernel-joins/frees under ONE total budget (at most 2 s).
+// Main libctru thread only. Permanently closes creation and stops the
+// oldest worker first. All joins share a single budget (at most 5 s).
 // Idempotent; a timed-out call may be retried, without reopening admission.
 // Only complete permits shared storage/service teardown or runtime return.
 // Failure retains every unjoined handle/stack/record and never calls fatal/exit.

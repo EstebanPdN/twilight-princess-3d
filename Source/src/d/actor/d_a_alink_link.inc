@@ -123,7 +123,12 @@ BOOL daAlink_c::setBodyAngleToCamera() {
             }
 
             shape_angle.y = shape_angle.y + (var_f31 * cM_ssin(mStickAngle) IF_ALINK_DESKTOP(* (dusk::getSettings().game.invertFirstPersonXAxis ? -1.0f : 1.0f)));
+#if defined(DUSK_TARGET_3DS)
+            // Up and down of the Circle Pad are inverted in first person; the gyroscope below is not.
+            sp8 = mBodyAngle.x - (var_f31 * cM_scos(mStickAngle));
+#else
             sp8 = mBodyAngle.x + (var_f31 * cM_scos(mStickAngle) IF_ALINK_DESKTOP(* (dusk::getSettings().game.invertFirstPersonYAxis ? -1.0f : 1.0f)));
+#endif
 
             if (checkNotItemSinkLimit() && sp8 > 0 && sp8 > mBodyAngle.x) {
                 sp8 = mBodyAngle.x;
@@ -187,6 +192,31 @@ BOOL daAlink_c::setBodyAngleToCamera() {
                 shape_angle.y = shape_angle.y + cM_deg2s(yawDeg);
                 sp8 = sp8 + cM_deg2s(pitchDeg);
 
+                if (checkNotItemSinkLimit() && sp8 > 0 && sp8 > mBodyAngle.x) {
+                    sp8 = mBodyAngle.x;
+                }
+            }
+        }
+#endif
+
+#if defined(DUSK_TARGET_3DS)
+        // Gyroscope aiming (the PC port's hook above, fed by the console's
+        // own motion sensor): the rotation since the last tick turns the aim
+        // one to one, after the circle pad and before the shared limits. The
+        // aim follows the console: tilted up, it goes up.
+        {
+            f32 gyro_yaw = 0.f;
+            f32 gyro_pitch = 0.f;
+            if (dusk::native::gyroAimTake(gyro_yaw, gyro_pitch)) {
+                f32 gyro_scale = 1.0f;
+                if (checkWolfEyeUp()) {
+                    gyro_scale *= 0.6f;
+                }
+                if (dComIfGp_checkPlayerStatus0(0, 0x200000)) {
+                    gyro_scale /= dComIfGp_getCameraZoomScale(field_0x317c);
+                }
+                shape_angle.y = shape_angle.y + cM_rad2s(gyro_yaw * gyro_scale);
+                sp8 = sp8 + cM_rad2s(gyro_pitch * gyro_scale);
                 if (checkNotItemSinkLimit() && sp8 > 0 && sp8 > mBodyAngle.x) {
                     sp8 = mBodyAngle.x;
                 }

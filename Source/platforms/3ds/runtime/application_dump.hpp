@@ -3,7 +3,9 @@
 #include <cstdint>
 
 namespace dusk::native::appdump {
-constexpr std::uint32_t chord = (1u<<0)|(1u<<8)|(1u<<9); // A + R + L
+// L + R + SELECT. The game uses L+R and L+R+A (L-targeting held
+// with the shield, then A), never SELECT: only the three together take the pad.
+constexpr std::uint32_t chord = (1u<<2)|(1u<<8)|(1u<<9); // SELECT + R + L
 constexpr std::uint32_t addressLimit = 0x40000000;
 constexpr std::size_t chunkBytes = 64*1024, maxRegions = 1024;
 constexpr std::uint64_t maxPayload = 256ull*1024*1024;
@@ -20,6 +22,16 @@ public:
     bool suppress() const { return suppress_; }
     bool arming() const { return timing_; }
 };
+// The keys the chord trigger sees (updateApplicationDumpInput). Every build,
+// public ones included (with the companion on the lower screen), takes the full
+// dump from L+R+SELECT; the DUMP bar of Beta 02 is gone.
+constexpr std::uint32_t dumpChordKeys(std::uint32_t held) {
+    return held;
+}
+// While true the game's pad reads zero (pad_native.cpp, PADRead).
+constexpr bool dumpInputSuppressed(bool triggerSuppress, bool requested, bool active, bool resumeBlocked) {
+    return triggerSuppress || requested || active || resumeBlocked;
+}
 struct Blob { const void* data{}; std::size_t bytes{}; };
 struct Metadata {
     std::uint64_t frame{}, timestamp{};
