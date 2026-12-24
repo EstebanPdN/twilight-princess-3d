@@ -57,6 +57,10 @@ def yaz0(data):
     while len(out) < size:
         header = data[at]
         at += 1
+        if header == 255 and len(out) + 8 <= size:
+            out += data[at:at + 8]
+            at += 8
+            continue
         for bit in range(8):
             if len(out) >= size:
                 break
@@ -73,8 +77,11 @@ def yaz0(data):
                     at += 1
                 else:
                     count += 2
-                for _ in range(count):
-                    out.append(out[-distance])
+                start = len(out) - distance
+                if start < 0:
+                    raise IndexError('Damaged Yaz0 data')
+                piece = out[start:start + count]
+                out += piece if len(piece) == count else (piece * (count // distance + 1))[:count]
     return bytes(out)
 
 

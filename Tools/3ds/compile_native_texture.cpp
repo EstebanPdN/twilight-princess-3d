@@ -10,7 +10,9 @@
 #include <cstdint>
 #include <bit>
 #include <cstdlib>
+#include <fstream>
 #include <span>
+#include <sstream>
 #include <string>
 static_assert(std::endian::native==std::endian::little);
 namespace {
@@ -202,20 +204,21 @@ bool drawnLevels(const std::vector<std::uint8_t>& tiled,bool packed,unsigned wid
     }
     return levels>1&&total/(levels-1)>15.0;
 }
-}
-int main(int argc,char** argv){
+// One image; 0 or why not.
+int compile(const std::vector<std::string>& args){
+    const auto count=args.size();
     // Optional: generated world levels with the alpha reference ("-": not one
     // threshold), the number of levels the game reads and how they are made:
     // "weight" when a blend reads the tested alpha too, "plain", "spread" and
     // "ramp:FROM:TO" for shownTail (j3d_native_world_mips.py).
-    if(argc!=3&&argc!=5&&argc!=6)return 2;
-    const std::string way=argc==6?argv[5]:"";
+    if(count!=2&&count!=4&&count!=5)return 2;
+    const std::string way=count==5?args[4]:"";
     Ramp ramp;char rest=0;
     const bool ramped=way.starts_with("ramp:");
     if(ramped&&(std::sscanf(way.c_str(),"ramp:%lf:%lf%c",&ramp.from,&ramp.to,&rest)!=2||!(ramp.from>=0&&ramp.from<ramp.to&&ramp.to<=255)))return 2;
-    if(argc==6&&way!="weight"&&way!="plain"&&way!="spread"&&!ramped)return 2;
+    if(count==5&&way!="weight"&&way!="plain"&&way!="spread"&&!ramped)return 2;
     const bool weight=way=="weight",shown=way=="plain"||way=="spread"||ramped;
-    FILE* input=std::fopen(argv[1],"rb");if(!input)return 3;
+    FILE* input=std::fopen(args[0].c_str(),"rb");if(!input)return 3;
     std::fseek(input,0,SEEK_END);const auto size=std::ftell(input);std::rewind(input);
     if(size<32||size>16*1024*1024){std::fclose(input);return 4;}
     std::vector<std::uint8_t> source(size);
@@ -276,11 +279,11 @@ int main(int argc,char** argv){
         output=std::move(scaled);
         plan.width=tw;plan.height=th;
     }
-    if(argc>=5&&!resample){
-        const std::string ref=argv[3];
+    if(count>=4&&!resample){
+        const std::string& ref=args[2];
         int reference=-1;
-        if(ref!="-"){reference=std::atoi(argv[3]);if(reference<0||reference>255||std::to_string(reference)!=ref)return 2;}
-        const int keep=std::atoi(argv[4]);if(keep<1||keep>8)return 2;
+        if(ref!="-"){reference=std::atoi(ref.c_str());if(reference<0||reference>255||std::to_string(reference)!=ref)return 2;}
+        const int keep=std::atoi(args[3].c_str());if(keep<1||keep>8)return 2;
         std::vector<std::uint8_t> tail;unsigned levels=0;
         if(shown&&!packed&&shownTail(source,unsigned(keep),way=="spread",ramped?&ramp:nullptr,output,levels))plan.mipCount=std::uint8_t(levels);
         else if(generatedTail(source,shown?0:reference,unsigned(keep),weight,packed,tail,levels)){
@@ -289,7 +292,22 @@ int main(int argc,char** argv){
     }
     // Little-endian host is explicit, including this private intermediate.
     const std::uint32_t header[]={0x31474d49,plan.width,plan.height,(packed?1u:0u)|(drawn?2u:0u),plan.mipCount,std::uint32_t(output.size())};
-    FILE* target=std::fopen(argv[2],"wbx");if(!target)return 8;
+    FILE* target=std::fopen(args[1].c_str(),"wbx");if(!target)return 8;
     const bool written=std::fwrite(header,1,sizeof(header),target)==sizeof(header)&&std::fwrite(output.data(),1,output.size(),target)==output.size();
     return std::fclose(target)||!written?9:0;
+}
+}
+// SOURCE TARGET [REFERENCE LEVELS [WAY]] for one image, or "list" and a file
+// with the same for one image a line, a tab between two of them: to start a
+// program for each takes longer than its work. The line that fails is printed.
+int main(int argc,char** argv){
+    if(argc!=3||std::string(argv[1])!="list")return compile({argv+1,argv+argc});
+    std::ifstream list(argv[2]);if(!list)return 3;
+    std::string line;
+    for(unsigned number=0;std::getline(list,line);++number){
+        std::vector<std::string> args;std::istringstream words(line);
+        for(std::string word;std::getline(words,word,'\t');)args.push_back(word);
+        if(const int refused=compile(args)){std::printf("%u",number);return refused;}
+    }
+    return 0;
 }

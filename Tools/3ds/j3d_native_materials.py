@@ -6,6 +6,7 @@ source lighting/texgen/fog/animation bindings are not certified by this compiler
 """
 from fractions import Fraction as F
 from collections import deque
+from functools import lru_cache
 from itertools import permutations
 import hashlib
 from j3d_native_geometry import ALONE,Unsupported,need,vertex_alphas,vertex_colours
@@ -1460,7 +1461,13 @@ def compile_material(material,*,allow_normalized_arithmetic=False,specialize_ini
         'native_temporary_scheduling':allow_native_temporaries,'native_buffer_latency_gpu_validated':False,
         'arithmetic':'normalized native combiners','source_integer_equivalence':False,'lighting_texgen_sampler_animation_bindings_converted':False,'rendering_ready':False}
 
-def convert(data,*,allow_normalized_arithmetic=False,specialize_initial_constants=False,preserve_color_parameters=False,allow_native_temporaries=False,allow_multipass=False):
+def convert(data,**options):
+    """(material bank, receipt) of a model; for reading: a model is converted several times and gets the same."""
+    from native_indirect import deriving
+    return converted(bytes(data),deriving(),**options)
+
+@lru_cache(maxsize=4)
+def converted(data,deriving,*,allow_normalized_arithmetic=False,specialize_initial_constants=False,preserve_color_parameters=False,allow_native_temporaries=False,allow_multipass=False):
     from native_indirect import frame_copy_images
     from native_image_pairs import Pairs
     depths=frame_copy_images(data,{b'Zbuffer'});pairs=Pairs(data)
