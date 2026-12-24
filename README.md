@@ -116,7 +116,7 @@ You need:
 
 1. Download the CIA from the [latest release](https://github.com/EstebanPdN/twilight-princess-3d/releases/latest) and install it with FBI, or scan the QR code of the release with FBI.
 
-2. Make `data.twilight` from your disc image with [Forge 3DS Converter](https://github.com/EstebanPdN/forge-3ds-converter/releases/latest) 2.0, on a Mac with Apple silicon: choose Twilight Princess 3D and drop the ISO or RVZ on it. It takes 10 to 40 minutes. [Game data](docs/GAME_DATA.md) has the command for other setups.
+2. Make `data.twilight` from your disc image with [Forge 3DS Converter](https://github.com/EstebanPdN/forge-3ds-converter/releases/latest) 2.1 or later, on Windows, macOS or Linux: choose Twilight Princess 3D and drop the ISO or RVZ on it. It can take from 10 minutes to more than an hour, depending on your computer. [Game data](docs/GAME_DATA.md) has the command behind it.
 
 3. Copy it to this folder on your SD card:
 

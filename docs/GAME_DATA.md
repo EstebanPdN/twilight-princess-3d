@@ -17,7 +17,7 @@ The disc decides the languages. The European one has English, German, French,
 Spanish and Italian, and the game takes the language of the console, English if
 the console has another one. The USA disc has only English texts.
 
-On a Mac with Apple silicon, the desktop app Forge 3DS Converter does it with
+On Windows, macOS and Linux, the desktop app Forge 3DS Converter does it with
 nothing else installed: open it, choose Twilight Princess 3D and drop the ISO or
 RVZ on it ([Tools/converter](../Tools/converter/README.md)). The rest of this section is
 the command behind it.

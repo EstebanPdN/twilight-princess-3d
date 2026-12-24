@@ -109,7 +109,7 @@ def imported(name):
     return found
 
 
-def prepare_twilight(folder, arch):
+def prepare_twilight(folder, target):
     """Twilight Princess 3D: the converter's Python, the few sources of the game it reads, and its programs."""
     from twilight_tools import make
     for name in ('Tools/3ds', 'Source/platforms/3ds/native', 'Source/platforms/3ds/runtime', 'Source/src/d/actor'):
@@ -118,7 +118,9 @@ def prepare_twilight(folder, arch):
         shutil.copy2(source, folder / 'Tools/3ds')
     for name in ('Source/platforms/3ds/native/cooked_model.hpp', 'Source/src/d/actor/d_flower.inc', 'Source/src/d/actor/d_grass.inc'):
         shutil.copy2(ROOT / name, folder / name)
-    make(folder / 'programs', arch)
+    if 'LZ4_SOURCE' not in os.environ:
+        raise SystemExit('LZ4_SOURCE has to be the folder with the source of lz4 1.10 or later')
+    make(folder / 'programs', target, Path(os.environ['LZ4_SOURCE']).resolve())
 
 
 def build(target):
@@ -141,17 +143,12 @@ def build(target):
             members = (entry for entry in stream if '/share/terminfo/' not in entry.name)
             stream.extractall(backend, members=members, filter='data')
         shutil.copy2(ROOT / 'Tools/3ds/twilight_pack.py', backend)  # cartridge.py uses its events
-        if target == 'mac-arm64':
-            prepare_twilight(backend / 'twilight', arch)
+        prepare_twilight(backend / 'twilight', target)
         prepare_cartridges(backend, target)
         ui = work / 'app'
         shutil.copytree(SOURCE / 'ui', ui / 'ui')
         for entry in ('package.json', 'main.cjs', 'preload.cjs', 'ports.json'):
             shutil.copy2(SOURCE / entry, ui)
-        if target != 'mac-arm64':  # its programs are made for this kind of Mac only
-            ports = json.loads((ui / 'ports.json').read_text())
-            del ports['zeldatp']
-            (ui / 'ports.json').write_text(json.dumps(ports))
         run(SOURCE / 'node_modules/.bin/electron-packager', ui, NAME, '--electron-version=44.9.3',
             f'--platform={platform}', f'--arch={arch}', f'--out={work}', '--no-prune',
             '--app-bundle-id=org.estebansforge.romconverter', *icon(work, platform))
