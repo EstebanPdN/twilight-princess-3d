@@ -61,7 +61,7 @@ files are for debugging.
 
 | Option | Build | Lower screen |
 | --- | --- | --- |
-| `OFF` (default) | The public build (**v1.0** in this source) | Map, items and collection (`runtime/companion_view.cpp`), over the crest of the title (`runtime/beta_screen.cpp`). No automatic test. |
+| `OFF` (default) | The public build (**v1.1** in this source) | Map, items and collection (`runtime/companion_view.cpp`), over the crest of the title (`runtime/beta_screen.cpp`). No automatic test. |
 | `ON` | The test build | The developer console with the automatic test (START+SELECT) and its pages (`runtime/dev_console.cpp`). |
 
 ```sh

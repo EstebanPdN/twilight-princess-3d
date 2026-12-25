@@ -130,6 +130,40 @@ is not converted for the other.
 | START | START |
 
 The console has no rumble. L and R have no half press. In first person you can also aim by
-moving the console; an empty file `gyro-off.txt` in `/3ds/zeldatp/` turns that off.
+moving the console.
+
+With the fishing rod out, the Circle Pad works the rod as the C-Stick does: hold it down to
+raise the rod, let go to cast, and pull it down when a fish bites. In the canoe it still
+steers.
 
 L+R+SELECT writes a dump for a report ([Diagnostics](DIAGNOSTICS.md#dumps)).
+
+## Options
+
+Press START, choose Options and press A. L and R change the page, the Circle Pad or the
+D-pad chooses a row and changes it, and B saves and goes back.
+
+| Page | Option | Values | At first |
+| --- | --- | --- | --- |
+| Graphics | Aspect Ratio | 5:3, the whole top screen, or 4:3 with black bars | 5:3 |
+| | Frame Rate | 60 FPS or 30 FPS | 60 FPS |
+| | Shadows | Normal, Simple (a circle under Link and the characters) or Off | Normal |
+| | Show FPS | On or Off | On |
+| Sound | Volume | 0 to 200 % | 100 % |
+| | Output | Stereo or Mono | Stereo |
+| Controls | Gyro Aim | On or Off | On |
+| | Gyro Sensitivity | 10 to 200 % | 100 % |
+| | C Stick Sensitivity | 30 to 200 % | 100 % |
+| | Invert C Stick | Off, X, Y or X + Y | Off |
+| | Lock-on Type | Hold or Switch | As in the save |
+
+- **60 FPS** is for the 3D slider all the way down. The game still thinks 30 times a second,
+  like the original, and draws one more picture between two steps, with the models and the
+  camera halfway. The text, the movies and some effects keep the original rate. With the
+  slider up the game runs at 30.
+- **Volume** over 100 % can distort loud passages.
+
+The options are in `sdmc:/3ds/zeldatp/options.cfg`, with the previous ones in `options.bak`.
+The game writes the file at the first start; delete both to go back to the first values.
+Lock-on Type is kept in the save of the game. An empty file `gyro-off.txt` in the same
+folder makes Gyro Aim start switched off when there is no `options.cfg` yet.
