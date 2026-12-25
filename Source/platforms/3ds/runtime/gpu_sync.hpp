@@ -48,6 +48,8 @@ void platformMarkGpuRawDraws();
 bool platformBeginGpuCommands();
 // Keep a conservative complete-draw reserve. Reclaim only after real completion.
 bool platformPrepareGpuDraw();
+// The same for a draw that needs nothing of it (gpu_sync_ctru.cpp).
+bool platformCountGpuDraw();
 // At least `words` command words left in the frame's arena (a raw tape
 // replay), after the same reclaim when needed. Render owner only.
 bool platformEnsureGpuWords(std::uint32_t words);

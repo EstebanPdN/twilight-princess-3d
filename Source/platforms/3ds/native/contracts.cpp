@@ -1,5 +1,6 @@
 #include "fog_mode.hpp"
 #include "contracts.hpp"
+#include "packed_uniforms.hpp"
 #include <algorithm>
 #include <cmath>
 #include <bit>
@@ -118,16 +119,23 @@ bool validProjection(const std::array<Row,3>& rows){
     for(const auto& row:rows)if(!validRow(row))return false;
     return rows[2]!=Row{};
 }
+// The model queue restores omitted sections to these exact constant bytes.
+// A difference (including padding or negative zero) always takes the normal
+// validation path. No storage is shared across records or between cores.
+template<class T> static inline bool needsFieldCheck(const T& value,T DrawUniforms::*field){
+    return std::memcmp(&value,&(packed::defaultRecord.*field),sizeof(T))!=0;
+}
 unsigned uniformsRefusal(const DrawUniforms& u,unsigned requiredBone){
     if(u.samplerMask>7)return __LINE__;
-    for(const auto& sampler:u.samplers)if(!validateSampler(sampler,8))return __LINE__;
+    if(needsFieldCheck(u.samplers,&DrawUniforms::samplers))
+        for(const auto& sampler:u.samplers)if(!validateSampler(sampler,8))return __LINE__;
     if(requiredBone>=u.palette.count||!validPalette(u.palette))return __LINE__;
     for(const auto& row:u.viewProjection)if(!validRow(row))return __LINE__;
     if(u.viewProjection[3]==Row{})return __LINE__; // Every vertex would have W=0.
     // The program reads one normal per draw (u63.w), posed or the vertex's own.
     bool posedNormal=u.projective.enabled&&u.projective.source==PositionSource::normal;
     bool ownNormal=u.projective.enabled&&u.projective.source==PositionSource::ownNormal;
-    for(const auto& transform:u.uvTransforms){
+    if(needsFieldCheck(u.uvTransforms,&DrawUniforms::uvTransforms))for(const auto& transform:u.uvTransforms){
         if(transform.source>UvTransform::ownNormalSource)return __LINE__;
         posedNormal|=transform.source==UvTransform::normalSource;
         ownNormal|=transform.source==UvTransform::ownNormalSource;
@@ -138,7 +146,8 @@ unsigned uniformsRefusal(const DrawUniforms& u,unsigned requiredBone){
     // The posed one is a matrix of the game's, which only the rows hold.
     if(posedNormal&&u.palette.form!=NormalForm::rows)return __LINE__;
     if(!atMost(u.projective.source,PositionSource::ownNormal))return __LINE__;
-    for(const auto& row:u.projective.rows)for(unsigned c=0;c<4;++c)if(!bounded(row[c],c==3?0x1p20f:32768.f))return __LINE__;
+    if(std::memcmp(&u.projective.rows,&packed::defaultRecord.projective.rows,sizeof(u.projective.rows)))
+        for(const auto& row:u.projective.rows)for(unsigned c=0;c<4;++c)if(!bounded(row[c],c==3?0x1p20f:32768.f))return __LINE__;
     if(u.projective.enabled&&u.projective.rows[2]==Row{})return __LINE__;
     if(u.projective.ownUv&&(!u.projective.enabled||u.warpCount))return __LINE__;
     // The frame snapshot is read through unit 0's projection or its UV
@@ -183,7 +192,7 @@ unsigned uniformsRefusal(const DrawUniforms& u,unsigned requiredBone){
            !bounded(fog.viewportWidth,32768)||fog.viewportWidth<1)return __LINE__;
         for(float k:fog.radius)if(!bounded(k,64)||k<1.f/64)return __LINE__;
     }
-    for(const auto& light:u.lights){
+    if(needsFieldCheck(u.lights,&DrawUniforms::lights))for(const auto& light:u.lights){
         float n=0;for(float x:light.toward){if(!bounded(x,1))return __LINE__;n+=x*x;}
         if(n!=0&&std::abs(n-1)>0.001f)return __LINE__;
         for(float x:light.color)if(!bounded(x,1)||x<0)return __LINE__;

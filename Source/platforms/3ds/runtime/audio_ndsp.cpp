@@ -1,3 +1,4 @@
+#include "player_options.hpp"
 #include <cstdio>
 #include "dusk/audio/DuskAudioSystem.h"
 #include "dusk/audio/DuskDsp.hpp"
@@ -412,13 +413,19 @@ std::uint64_t fill(ndspWaveBuf& wave,FillTiming* timing=nullptr){
         // clamp and of a finiteness test per sample cost more than the mix
         // of a voice; a nonfinite sample still makes the subframe's sum
         // nonfinite and stops the game as before.
-        const float scale=dusk::native::nativeDspMixerLevel()*32768.0f;
+        const unsigned outputMix = dusk::native::prefs::mix.load(std::memory_order_relaxed);
+        const float scale=dusk::native::nativeDspMixerLevel()*32768.0f*((outputMix & 255)/100.f);
         float sum=0;
         auto* out=pcm+at*DSP_SUBFRAME_SIZE*2;
         for(unsigned i=0;i<DSP_SUBFRAME_SIZE;++i)for(unsigned c=0;c<2;++c){
             const float value=mixed.channels[c][i]+(extra.empty()?0:extra[i*2+c]);
             sum+=value;
-            out[i*2+c]=dusk::native::nativePcm16Scaled(value*scale);
+            float sample=value;
+            if(outputMix & 256) {
+                const float other=mixed.channels[1-c][i]+(extra.empty()?0:extra[i*2+1-c]);
+                sample=(sample+other)*0.5f;
+            }
+            out[i*2+c]=dusk::native::nativePcm16Scaled(sample*scale);
         }
         if(!std::isfinite(sum))dusk::native::fatal("Nonfinite original software DSP output");
         output+=svcGetSystemTick()-renderEnd;

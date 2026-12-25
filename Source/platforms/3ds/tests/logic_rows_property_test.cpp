@@ -264,6 +264,14 @@ void* fpcM_Search(Judge judge, void* data) {
         if (void* found = judge(&process, data)) return found;
     return NULL;
 }
+// f_pc_named_search.h: the judge is asked of the processes of that name alone, in the same order.
+void* fpcM_SearchNamed(Judge judge, void* data, s16 name) {
+    static Judge asked;
+    static s16 only;
+    asked = judge;
+    only = name;
+    return fpcM_Search([](void* p, void* d) -> void* { return fopAcM_GetName(p) == only ? asked(p, d) : nullptr; }, data);
+}
 f32 JMAFastSqrt(f32 v) { return std::sqrt(v); }
 void cLib_addCalc2(f32* pvalue, f32 target, f32 scale, f32 maxStep) {  // c_lib.cpp
     if (*pvalue != target) {

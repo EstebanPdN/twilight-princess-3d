@@ -14,6 +14,7 @@
 #include "d/actor/d_a_alink_platform.h"
 #if defined(DUSK_TARGET_3DS)
 #include "d/d_native_logic.h"
+#include "helpers/native_effects.h"
 #include "d/d_meter2.h"
 #include "../../../platforms/3ds/runtime/companion_bridge.hpp"
 #include "../../../platforms/3ds/runtime/companion_game_hooks.hpp"
@@ -19474,6 +19475,23 @@ bool daAlink_c::isShadowProfileEquipment(const J3DModel* model) const {
 #endif
 
 void daAlink_c::shadowDraw() {
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::native_effects::shadows < 2) {
+        // One radial mark on Link's actual ground plane. Do not pass the
+        // previous model key to equipment, Midna or the mount in this mode.
+        field_0x31a4 = 0;
+        if (dusk::native_effects::shadows == 1 && !checkBoarRide() && !checkHorseRide()) {
+            const f32 floorY = mLinkAcch.GetGroundH();
+            const f32 height = current.pos.y - floorY;
+            if (height > -80.f && height < 500.f && mWaterY <= floorY) {
+                const f32 opacity = 0.56f * (1.f - std::max(0.f, height) / 500.f);
+                dComIfGd_setSimpleShadow(&current.pos, floorY, checkWolf() ? 49.f : 40.f,
+                    mLinkAcch.m_gnd, 0, -opacity, dDlst_shadowControl_c::getSimpleTex());
+            }
+        }
+        return;
+    }
+#endif
     daMidna_c* midna = getMidnaActor();
     if (midna != NULL && ((midna->checkShadowModelDraw() && (field_0x2ff4 >= 0x3FF0 || !checkMidnaRide())) || midna->checkShadowModelDrawDemoForce())) {
         return;

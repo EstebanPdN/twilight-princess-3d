@@ -253,6 +253,28 @@ inline std::size_t unpack(const std::byte* in,std::size_t available,DrawUniforms
     detail::apply(h,in+sizeof h+rows,h.paletteCount,form,in+sizeof h,deriveNormals,u,dirty);
     return h.bytes;
 }
+// The same into a `u` that holds all of the record but its matrices and its
+// material's parameters already (QueuedDraw::rest: no section after those,
+// so they end the record; nativePlainRecord). 0: malformed, nothing written.
+inline std::size_t unpackSame(const std::byte* in,std::size_t available,DrawUniforms& u,Dirty& dirty){
+    std::array<std::uint32_t,3> head; // Head's bytes, sections and paletteCount.
+    std::uint8_t flags;
+    if(available<sizeof(Head)||dirty.everything)return 0;
+    std::memcpy(head.data(),in,sizeof head);std::memcpy(&flags,in+offsetof(Head,flags),1);
+    const auto [bytes,sections,count]=head;
+    const auto form=NormalForm(flags>>4);
+    // The coordinates are those of the record before, where it had any.
+    constexpr std::uint32_t same=viewProjection|fog|uv0*7u|projective;
+    if(flags>47||bytes>available||bytes%4||(sections&~std::uint32_t(same|material))||((sections^dirty.sections)&(uv0*7u|projective))||!count||count!=bonesOf(count,form)||
+       bytes<sizeof(Head)+paletteBytes(count,form)+(sections&material?sizeof(MaterialParameters):0))return 0;
+    takePalette(in+sizeof(Head),u.palette,count,form);
+    if(sections&material)std::memcpy(static_cast<void*>(&u.material),in+bytes-sizeof(MaterialParameters),sizeof(MaterialParameters));
+    else if(dirty.sections&material)detail::restore(u.material,defaults().material);
+    dirty.sections=sections;
+    dirty.paletteBones=std::max(dirty.paletteBones,std::uint8_t(count));
+    dirty.paletteNormals=std::max(dirty.paletteNormals,std::uint8_t(normalsOf(count,form)));
+    return bytes;
+}
 // A slot that repeats the material of the whole slot before it
 // (game_source.hpp repeatsMaterial): its matrix count (and its normals' form,
 // bits 8-9), position rows and normal rows.

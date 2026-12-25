@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_myna.h"
 #include "d/actor/d_a_player.h"
@@ -404,7 +405,7 @@ int daMyna_c::execute() {
     setItemInfo();
     int iVar1 = chkEvent();
     if (daMyna_LightActor == NULL) {
-        fpcM_Search(daMyna_searchLight, this);
+        fpcM_SearchNamed(daMyna_searchLight, this, fpcNm_TAG_MNLIGHT_e);
     }
 
     setRoomNo();
@@ -1384,7 +1385,7 @@ void daMyna_c::setItemInfo() {
         fpcM_Search(daMyna_searchSSItem, this);
     }
     if (daMyna_evtTagActor0 == NULL) {
-        fpcM_Search(daMyna_searchEvtTag, this);
+        fpcM_SearchNamed(daMyna_searchEvtTag, this, fpcNm_TAG_EVT_e);
     }
     if (daMyna_actor_count != -1 && mNumShopItems <= daMyna_actor_count) {
         for (int i = 0; i < mNumShopItems; i++) {

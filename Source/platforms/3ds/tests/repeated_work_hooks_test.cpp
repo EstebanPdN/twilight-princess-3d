@@ -6,12 +6,14 @@
 // get the original's answer.
 //   repeated_work_hooks_test RUNS
 #include "repeated_work.hpp"
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include "d/dolzel_rel.h"
 #include "d/actor/d_a_mg_fish.h"
 #include "SSystem/SComponent/c_counter.h"
 #include "d/d_native_logic.h"
+#include "f_pc/f_pc_named_search.h"
 
 namespace dNativeLogic {
 Census census;
@@ -43,6 +45,18 @@ base_process_class* fpcEx_Search(fpcLyIt_JudgeFunc i_judge, void* i_data) {
     }
     return NULL;
 }
+#if defined(DUSK_TARGET_3DS)
+// Only the processes of these names are asked, in the order of the whole walk (f_pc_layer_iter.cpp).
+base_process_class* fpcEx_SearchNamed(fpcLyIt_JudgeFunc i_judge, void* i_data, const s16* i_names, int i_count) {
+    l_walks++;
+    for (auto& body : l_order) {
+        if (body->process().layer_tag.layer == NULL) continue;
+        if (std::find(i_names, i_names + i_count, body->process().name) == i_names + i_count) continue;
+        if (void* found = i_judge(body->raw, i_data)) return static_cast<base_process_class*>(found);
+    }
+    return NULL;
+}
+#endif
 
 #define ACTION_MG_FISH_MF_HIT 52
 namespace console {

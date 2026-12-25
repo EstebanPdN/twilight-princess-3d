@@ -68,6 +68,7 @@ struct JPAEmitterWorkData {
     /* 0x216 */ u8 mDrawCount;
 #if defined(DUSK_TARGET_3DS)
     bool mNativeNoSteps; // a tick that draws nothing (JPAResource::calc_p)
+    bool mNativeMatricesOwed; // not made yet on this tick (JPAResource::nativeWorkMatrices)
 #endif
 };
 

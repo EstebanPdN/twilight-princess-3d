@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_e_zm.h"
 #include "f_op/f_op_actor_enemy.h"
@@ -310,7 +311,7 @@ static void* s_PointSearch(void* i_actor, void* i_data) {
 void daE_ZM_c::executeSearchPoint() {
     if (mTimer == 0) {
         field_0x6e5 = 0;
-        fpcM_Search(s_PointSearch, this);
+        fpcM_SearchNamed(s_PointSearch, this, fpcNm_E_ZM_e);
         setActionMode(ACTION_WAIT, MODE_0);
     }
 }

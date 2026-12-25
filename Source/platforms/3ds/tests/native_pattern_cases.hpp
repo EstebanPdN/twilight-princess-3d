@@ -108,6 +108,8 @@ void nativePatterns(const char* root){
         // whatever a 64-bit host pads there.
         constexpr std::size_t gap=offsetof(QueuedDraw,repeats)+sizeof(QueuedDraw::repeats);
         std::memset(reinterpret_cast<std::byte*>(out.record.data())+gap,0,offsetof(QueuedDraw,revision)-gap);
+        // And whose pose it continues (QueuedDraw::poseInstance).
+        std::memset(reinterpret_cast<std::byte*>(out.record.data())+offsetof(QueuedDraw,poseInstance),0,sizeof(QueuedDraw::poseInstance));
         for(unsigned n=0;n<2;++n){
             const auto& now=nativeMock::drawTrace[n];const auto& later=nativeMock::drawTrace[2+n];
             assert(now.images==later.images&&now.sampling==later.sampling&&now.vertices==later.vertices);out.parts[n]=now;

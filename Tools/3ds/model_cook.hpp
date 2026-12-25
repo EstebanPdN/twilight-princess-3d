@@ -338,7 +338,8 @@ private:
             if (std::bit_cast<std::uint16_t>(x.rgb) != std::bit_cast<std::uint16_t>(y.rgb) ||
                 std::bit_cast<std::uint16_t>(x.alpha) != std::bit_cast<std::uint16_t>(y.alpha) || x.otherForms != y.otherForms) return false;
         }
-        return !std::memcmp(&a, &b, offsetof(Renderer::Prepared, added));
+        constexpr auto from = offsetof(Renderer::Prepared, state); // Behind the number each one has of its own.
+        return !std::memcmp(reinterpret_cast<const char*>(&a) + from, reinterpret_cast<const char*>(&b) + from, offsetof(Renderer::Prepared, added) - from);
     }
 };
 }

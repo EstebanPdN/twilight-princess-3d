@@ -1,5 +1,6 @@
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/d_msg_flow.h"
 #include "d/d_s_play.h"
@@ -228,7 +229,7 @@ static fopAc_ac_c* search_test(ni_class* i_this) {
         target_info[i] = NULL;
     }
 
-    fpcM_Search(s_t_sub, i_this);
+    fpcM_SearchNamed(s_t_sub, i_this, fpcNm_NPC_NE_e);
 
     f32 search_range = 100.0f;
     if (target_info_count != 0) {

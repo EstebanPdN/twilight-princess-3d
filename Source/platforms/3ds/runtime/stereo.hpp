@@ -1,6 +1,5 @@
 #pragma once
-// Stereoscopic 3D on the top screen. The 3D slider decides per
-// picture: at 0 the game draws exactly as before (one eye, no extra work);
+// The slider controls the eyes independently of presentation rate.
 // above 0 every draw on the top screen is sent a second time for the left eye
 // (stereo_math.hpp: layout, formula, settings).
 //
@@ -47,6 +46,7 @@ void unlinkTop();
 // C3D_FrameEnd.
 void beginFrame();
 void endFrame();
+bool finishPresentation();
 // gfxScreenSwapBuffers wrap: the top picture being presented has two eyes.
 bool presentedStereo();
 // At submission, after the drawing threads have joined. Includes omitted
@@ -82,15 +82,29 @@ public:
     SecondEyeHold(const SecondEyeHold&) = delete;
     SecondEyeHold& operator=(const SecondEyeHold&) = delete;
 };
+// The next picture will have two eyes, as far as the slider and the settings
+// go (the choice of 30 or 60 pictures a second is made before beginFrame).
+bool sliderUp();
 // Changes at every switch between one and two eyes (command tapes).
 std::uint32_t modeEpoch();
-// game_startup.cpp, once per picture: the camera's distance to what it
-// looks at (game units).
-void noteCameraDistance(float distance);
+// game_startup.cpp, once per picture and before it begins: what the camera
+// that draws it sees (game units).
+struct View {
+    float distance{};         // to what the camera looks at
+    float depthA{}, depthB{}; // the projection's z row, (0, 0, a, b)
+    float surface{};          // the nearest view depth of a water surface, 0 none
+    bool behind{};            // everything into the screen (the title: its logo stands at the screen)
+};
+void noteView(const View& view);
 // Called once on the game thread after frame admission and before
 // submitting the first draw. Both culling and projection read this eye.
 void limitCloseup(float subjectDepth);
 Eye eye();
+// Loose quads (particles, rain) write no depth, so the picture's own bound does
+// not know them: the drawing side bounds each record by its nearest corner.
+void limitRecord(float nearest); // 0: no longer
+float recordBound(); // corners farther than this change nothing
+Eye drawnEye(); // eye() with that bound, for the draw being sent
 // gx_command_draw.cpp: the colour program draws, while one lives,
 // clip-space positions this clip projection made (the CPU route).
 class ClipSpace {
@@ -131,10 +145,15 @@ public:
     SecondEyeHold(const SecondEyeHold&) = delete;
     SecondEyeHold& operator=(const SecondEyeHold&) = delete;
 };
+inline bool sliderUp() { return false; }
 inline std::uint32_t modeEpoch() { return 0; }
-inline void noteCameraDistance(float) {}
+struct View { float distance{}, depthA{}, depthB{}, surface{}; bool behind{}; };
+inline void noteView(const View&) {}
 inline void limitCloseup(float) {}
 inline Eye eye() { return hostEye; }
+inline void limitRecord(float) {}
+inline float recordBound() { return 0.f; }
+inline Eye drawnEye() { return hostEye; }
 class ClipSpace {
 public:
     explicit ClipSpace(const float*) {}

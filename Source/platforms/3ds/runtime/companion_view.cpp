@@ -175,11 +175,11 @@ void backdrop() {
 void topBar(const Snapshot& s) {
     fillRect(0, 0, W, TOPBAR_H, rgba(11, 10, 8, 170));
     lineRule(0, 25, W, 5, 150, TRANSPARENT, hex(0xA89C74FF));
-    // FPS, always on. 3DS thresholds: the game runs at 30 Hz.
+    // A negative rate hides the counter without changing telemetry.
     char fps[16];
     std::snprintf(fps, sizeof(fps), "%d FPS", int(s.fps + 0.5f));
     const Rgba fpsColor = s.fps >= 28 ? rgba(150, 214, 120) : s.fps >= 20 ? rgba(244, 186, 84) : rgba(224, 80, 64);
-    drawText(fps, 8, 20, TEXT_S, fpsColor);
+    if (s.fps >= 0) drawText(fps, 8, 20, TEXT_S, fpsColor);
     // The release being played, where the companion shows the battery.
     drawText(s.release, W - 6, 20, TEXT_S, TEXT_DIM, alignRight);
     if (s.meter == Meter::none) {

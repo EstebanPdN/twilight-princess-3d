@@ -646,7 +646,7 @@ int main() {
 #if defined(DUSK_PICA_GAME_DRAW)
     if(!dusk::pica::game::initialize(target,commandBytes,platformEnsureGpuWords,+[]{
         return platformReserveGpuEntries(2,500000000)==GpuCompletion::complete;
-    },platformPrepareGpuDraw))fatal(dusk::pica::game::failure());
+    },platformPrepareGpuDraw,platformCountGpuDraw))fatal(dusk::pica::game::failure());
     // Before each command list reaches the GPU queue: the transient bytes of
     // deferred draws and screen passes (one cache flush per list each; probe
     // 119). On unless one-flush-off.txt (one flush per draw).

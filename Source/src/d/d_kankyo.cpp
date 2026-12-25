@@ -11466,6 +11466,12 @@ BOOL dKy_withwarp_capture_check() {
 }
 
 void dKy_depth_dist_set(void* process_p) {
+#if defined(DUSK_TARGET_3DS)
+    // Only events use it, and every actor calls it each tick.
+    if (!dComIfGp_event_runCheck()) {
+        return;
+    }
+#endif
     dScnKy_env_light_c* kankyo = dKy_getEnvlight();
     camera_class* camera_p = (camera_class*)dComIfGp_getCamera(0);
     cXyz sp30;

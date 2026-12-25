@@ -87,6 +87,9 @@ struct Limits {
     // Optional submission of completed draws. This runs before the next
     // packet changes any state or takes a pointer into the command span.
     bool (*prepareDraw)(){};
+    // Counts a draw that needs neither a new command list nor more room for
+    // its words; false (and nothing counted) when it does: prepareDraw then.
+    bool (*countDraw)(){};
 };
 struct Statistics {
     std::uint64_t frames{},draws{},triangles{},rigidDraws{},weightedDraws{},uvDraws{},projectiveDraws{};
@@ -114,6 +117,16 @@ struct Statistics {
 // each native model dispatch. Arbitrary interleaved public draws remain forbidden.
 // initialize AFTER C3D_Init; releaseAfterContextDestroyed AFTER C3D_Fini.
 // Targets are native caller-owned objects, retained through GPU completion.
+// Draws and what of them was kept from earlier ones (Renderer::setKeptDraws).
+struct KeptCounts {
+    unsigned draws{},states{},rows{},rests{},checks{},wrong{},quick{},hints{};
+    // Draws that did not go the short way (Renderer::quick), by the first
+    // reason: no known rest, another program, another number of matrices or
+    // images, another rest, rows written since, refused or odd values, what
+    // the direct path waits for, words Citro3D holds back, an image, a state
+    // not met before, a state changed since, room.
+    std::array<unsigned,12> not_{};
+};
 class Renderer {
 public:
     // Fresh vacant-slot uploads inside an open frame (the 2D/effect caches).
@@ -206,6 +219,16 @@ public:
     // wrapper, gpu_sync_ctru.cpp). The flag may change between draws; marks
     // left by deferred draws are published by the next list either way.
     void setDeferredPublish(bool on){deferredPublish.store(on,std::memory_order_relaxed);}
+    // Reuse of what the draws before left (KeptState): 0 off, 1 on, 2 make
+    // everything again and count what would have differed. Before any draw.
+    bool setKeptDraws(unsigned mode);
+    static inline KeptCounts keptCounts{};
+    static inline std::atomic<std::uint8_t> keptWanted{}; // Taken by begin().
+    // uniformsRefusal, or its answer for a record like the one before.
+    unsigned refusalOf(const DrawUniforms&,unsigned highestBone);
+    void forgetRest(){restCount=0;}
+    // Compare only: the record's bytes are those checked under this number.
+    void checkRest(const DrawUniforms&,std::uint32_t checked);
     bool publishPending();
     // Cache flush requests for transient bytes and their KiB since the last call.
     void takePublishCounts(unsigned& flushes,unsigned& kib){
@@ -213,8 +236,9 @@ public:
         kib=unsigned(publishBytes.exchange(0,std::memory_order_relaxed)>>10);
     }
     // A colour image the GPU both renders into and samples (the shadow
-    // image). Outside an open frame. VRAM only: a fill clears it.
-    TextureHandle createRenderTexture(unsigned width,unsigned height,C3D_RenderTarget*& target);
+    // image). Outside an open frame. VRAM only: a fill clears it. GPU_RGBA8 or
+    // GPU_RGBA4, which are the same colour buffer formats too.
+    TextureHandle createRenderTexture(unsigned width,unsigned height,C3D_RenderTarget*& target,GPU_TEXCOLOR format=GPU_RGBA8);
     // Shadow casters. While a caster slot is set (GameDraw, around a caster's
     // parts) every part drawn is remembered with its bone rows; drawCasters
     // draws the remembered parts with `white` into their slot's tile of
@@ -236,6 +260,10 @@ public:
         const std::array<Sampler,3> samplers{};
         modelInstance=instance;const bool drawn=drawBound(mesh,material,textures,u,&samplers);modelInstance=0;return drawn;
     }
+    // GameDraw::drawnRest: a record whose checked bytes the drawing side knows by number.
+    std::uint32_t testRestOf(const DrawUniforms& u)const{return restOf(u);}
+    void testRest(const DrawUniforms& u,std::uint32_t checked){if(keptDraws==1)restHint={&u,checked};else if(keptDraws)checkRest(u,checked);}
+    void testRestDone(){restHint={};}
     MeshHandle testLevels(std::span<const std::byte> v,std::span<const std::byte> ix,const GeometryInfo& info,std::span<const std::byte> levels){return uploadMesh(v,ix,info,{},levels);}
 #endif
     // Frame snapshot (the GX frame copy): the colour of `source` goes to a
@@ -440,7 +468,7 @@ private:
             for(unsigned i=0;i<stageCount;++i)stages[i]={m.stages[i].constant,m.stages[i].constantBindings};
         }
     };
-    struct Prepared {DrawState state{};std::array<C3D_TexEnv,6> env{};C3D_FogLut fog{};std::uint8_t parameterMask{},parameterStages{};FogRoute fogRoute{};
+    struct Prepared {std::uint32_t serial{};DrawState state{};std::array<C3D_TexEnv,6> env{};C3D_FogLut fog{};std::uint8_t parameterMask{},parameterStages{};FogRoute fogRoute{};
         std::array<SignedStage,6> added{};}; // signed_sum.hpp
     // borrowed: the payload's bytes lie in a ready model's block.
     template<class T> struct Slot {T payload{};std::uint32_t generation=1;bool live{},retired{},borrowed{};};
@@ -540,6 +568,65 @@ private:
         bool boolsValid{},loopValid{};
     };
     Applied applied{};
+    // Kept draws (setKeptDraws). Most draws of a picture leave the
+    // PICA as the same draw of the picture before left it, or read the same
+    // lights and fog as the draw before them. Making that again costs the Old
+    // 3DS more than anything else in a draw: its code and data do not fit in
+    // 16 KB of cache each.
+    // KeptState: the fragment state, texture units and combiner stages of a
+    // material with its images (directShadow after its draw), beside all that
+    // decided them. The words of a hit go out as differences (replayState);
+    // Citro3D's copies then hold older values, so what `applied` says of a
+    // group that changed is forgotten and the next ordinary draw sets it whole.
+    struct KeptState {
+        const Prepared* material{};std::uint32_t serial{};
+        std::array<std::uint32_t,3> images{};
+        std::array<const void*,3> data{};const void* other{};
+        std::array<std::uint32_t,3> param{},lod{};
+        Samplers samplers{};MaterialParameters parameters{};
+        std::uint8_t fog{},cull{},pixels{},textures{};
+        bool valid{};
+        std::uint8_t fogStage{}; // 6: none.
+        direct::EffectWords effect{};
+        std::array<direct::UnitWords,3> units{};std::array<direct::StageWords,6> stages{};
+        std::uint32_t texConfig{},texShadow{};
+    };
+    static constexpr unsigned keptStates=512,looseStates=64; // The flat draws' behind the models'.
+    KeptState* states{};
+    const KeptState* replay{};std::uint32_t replayFog{};
+    std::uint8_t keptDraws{}; // 0 off, 1 on, 2 compare only.
+    KeptState* keptState(const Prepared&,const std::array<TextureHandle,3>&,const MaterialParameters* loose);
+    // A flat draw's own samplers when they stand for all its images and are
+    // checked: it is then drawn as a model's part, with the short way of one
+    // like it before. Null: as ever.
+    const Samplers* looseSamplers(const Prepared&,const std::array<TextureHandle,3>&,const DrawUniforms&);
+    bool sameState(const KeptState&,const Prepared&,const std::array<TextureHandle,3>&,const std::array<C3D_Tex*,3>&,const void* other,const Samplers&,
+                   const DrawUniforms&,unsigned fog)const;
+    void keepState(KeptState&,const Prepared&,const std::array<TextureHandle,3>&,const std::array<C3D_Tex*,3>&,const void* other,const Samplers&,
+                   const DrawUniforms&,unsigned fog,unsigned fogStage);
+    void replayState(direct::Span&);
+    // The short way of a draw whose material, images, lights and fog are all
+    // as they were kept. False: not one of those, nothing was changed.
+    bool quick(const Vertex*,const std::uint16_t*,const GeometryInfo&,Prepared&,const std::array<TextureHandle,3>&,const DrawUniforms&,const Samplers&);
+    bool leftSame(const KeptState&)const;
+    // KeptRest: what a DrawUniforms holds beside its matrices, its material's
+    // parameters and its samplers, checked once (refusalOf); the slots of the
+    // record drawn now that hold the same, by their address.
+    static constexpr std::size_t restBegin=offsetof(DrawUniforms,viewProjection),restPoints=offsetof(DrawUniforms,points),
+        restAfter=offsetof(DrawUniforms,linearFog),restEnd=offsetof(DrawUniforms,material);
+    struct KeptRest {std::array<std::uint32_t,(restEnd-restBegin)/4> words{};unsigned points{};NormalForm form{};std::uint32_t id{};} rest{};
+    std::uint32_t restIds{};
+    // A record whose drawing side knows its number (GameDraw::drawnRest).
+    std::pair<const DrawUniforms*,std::uint32_t> restHint{};
+    std::array<std::pair<const DrawUniforms*,std::uint32_t>,8> restKnown{};unsigned restCount{};
+    std::uint32_t restOf(const DrawUniforms& u)const{for(unsigned n=0;n<restCount;++n)if(restKnown[n].first==&u)return restKnown[n].second;return 0;}
+    // KeptRows: the last draw whose uniform rows came from nothing else than
+    // that and its matrices. The next with the same sends its matrices alone.
+    struct KeptRows {
+        std::uint32_t rest{},serial{};unsigned matrices{};int variant=-1;unsigned textures{},count{};
+        FogRoute fog{};NormalForm form{};bool rigid{},uv{},normals{},posed{};
+    } keptRows{};
+    std::uint32_t rowSerial{}; // Every row written and every program bound.
     // Intermediate chains (Route, drawBound): the 240x400 RGBA8 colour buffer
     // the passes draw into (its depth buffer is the main target's, borrowed
     // read-only for the chain), the 256x512 texture the composite samples
@@ -587,7 +674,7 @@ private:
     void forgetApplied(){applied.fixed=applied.fragmentValid=applied.combinerValid=false;applied.attributes=applied.variant=-1;
         applied.buffer=applied.samples=nullptr;applied.fogTable=nullptr;applied.textureValid=applied.environmentValid=0;applied.rowValid={};
         applied.boolsValid=applied.loopValid=false;
-        directShadow.forget();directRows={};publishDirect();}
+        ++rowSerial;directShadow.forget();directRows={};publishDirect();}
     // Direct commands (Limits::directCommands, checked at initialize): what
     // this renderer last sent of the groups it sends itself, the uniform rows
     // set since the last draw (bit n of word n/32), the drawing side's counts

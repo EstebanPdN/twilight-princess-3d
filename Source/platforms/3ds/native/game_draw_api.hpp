@@ -136,6 +136,11 @@ struct PassView {
     const Matrix* rows{};
     float canvasWidth{},viewportWidth{};
     std::uint32_t pass{};
+    // Where ShapePose::plain leaves the number of what the slot holds beside
+    // its matrices and its material's parameters: the same number, the same
+    // bytes, with every other section and number of the record at its default.
+    // 0: a slot without one.
+    std::uint32_t* rest{};
 };
 enum class Queued:unsigned char{queued,direct,failed};
 // direct: not queued, nothing drawn; the caller syncs and uses drawSourceShape
@@ -313,8 +318,8 @@ void resumeQueued();
 // is set (1..8; 0: none) are remembered with their bones; drawShadowCasters
 // then draws them white into their slot's tile (tiles[slot-1]) of the shadow
 // image, cleared first, in queue order after them. Receivers sample the
-// image (shadowImage, shadowImageWidth x shadowImageHeight RGBA8, v up).
-constexpr unsigned shadowImageWidth=256,shadowImageHeight=128;
+// image (shadowImage, shadowImageWidth x shadowImageHeight RGBA4, v up).
+constexpr unsigned shadowImageWidth=256,shadowImageHeight=256;
 void setShadowCaster(unsigned slot);
 // Startup only: false leaves model shadows out (A/B of their cost).
 void setShadowReplay(bool on);
@@ -339,6 +344,11 @@ void takeSlotCounts(unsigned& repeated,unsigned& whole);
 // enterQueued). SD switch keep-target-off.txt and the diagnostic A/B
 // "loosetarget" set the target again at every pass change (the control).
 void setKeepTarget(bool on);
+// What a draw left in the PICA is kept for the next like it (renderer.hpp
+// setKeptDraws; kept-draws.txt). From the next picture on.
+void setKeptDraws(unsigned mode);
+struct KeptDraws {unsigned draws,states,rows,rests,checks,wrong,quick,hints,not_[12];}; // renderer.hpp KeptCounts
+KeptDraws takeKeptDraws();
 #if !defined(__3DS__) || defined(DUSK_GAME_DIAGNOSTICS)
 // The records that kept the target since the last call.
 unsigned takeKeptTargets();

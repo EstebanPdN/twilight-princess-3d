@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "Z2AudioLib/Z2Instances.h"
 #include "d/actor/d_a_mg_fish.h"
@@ -1142,12 +1143,12 @@ static void koro2_game(fshop_class* i_this) {
         break;
     }
 
-    i_this->field_0x4008 = (fshop_class*)fpcM_Search(s_sel_sub, actor);
+    i_this->field_0x4008 = (fshop_class*)fpcM_SearchNamed(s_sel_sub, actor, fpcNm_FSHOP_e);
     if (i_this->field_0x4008 != NULL) {
         stage_copy(i_this->field_0x4008, i_this);
         i_this->field_0x4008->field_0x400d = 0;
 
-        fshop_class* ball_p = (fshop_class*)fpcM_Search(s_ball_sub, actor);
+        fshop_class* ball_p = (fshop_class*)fpcM_SearchNamed(s_ball_sub, actor, fpcNm_FSHOP_e);
         if (ball_p != NULL) {
             ball_p->field_0x4008 = i_this->field_0x4008;
         }
@@ -1472,7 +1473,7 @@ static int daFshop_Execute(fshop_class* i_this) {
                 continue;
             }
 #endif
-            fpcM_Search(s_fish_sub, pWeed);
+            fpcM_SearchNamed(s_fish_sub, pWeed, fpcNm_MG_FISH_e);
         }
 
         cXyz cStack_f0(-720.0f, 30.0f + KREG_F(14), 70.0f);

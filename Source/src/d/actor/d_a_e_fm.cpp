@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_e_fm.h"
 #include "d/d_com_inf_game.h"
@@ -311,7 +312,7 @@ static void hasira_hahen_hit(cXyz* i_pos, f32 i_range, f32 i_power, s8 param_3) 
     h_range = i_range;
     h_power = i_power;
     h_unk = param_3;
-    fpcM_Search(s_hasira_sub, NULL);
+    fpcM_SearchNamed(s_hasira_sub, NULL, fpcNm_Obj_HHASHI_e);
 }
 
 static void carry_off(e_fm_class* i_this, int i_chainNo) {
@@ -2755,7 +2756,7 @@ static void action(e_fm_class* i_this) {
     if (i_this->mDoCreateBa) {
         i_this->mDoCreateBa = FALSE;
         ba_count = 0;
-        fpcM_Search(s_ba_sub, i_this);
+        fpcM_SearchNamed(s_ba_sub, i_this, fpcNm_E_BA_e);
         
         const int MAX_BA = 4;
         int create_num = MAX_BA - ba_count;

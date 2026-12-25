@@ -344,7 +344,7 @@ def source_facts(texts, problems):
     play = t['play']
     lo = body(play, r'int dScnPly_LogicOnlyDraw\(void\* i_proc, void\*\) \{') or ''
     flo = flat(lo)
-    cam_loop = flo.find('dCamera_LogicOnlyView(i->mpTagData);}')
+    cam_loop = flo.find('dCamera_LogicOnlyView(((create_tag_class*)node)->mpTagData);')
     call = flo.find('if(dNativeLogic::config().noDrawTick!=dNativeLogic::Off){fopAc_LogicOnlyNotDrawn(dNativeLogic::config().noDrawTick);}')
     node = flo.find('if(((process_node_class*)proc)->unk_0x1A8==0){')
     facts['caller'] = 0 <= node < cam_loop < call and flo.find('}', call + 100) >= 0
@@ -353,7 +353,7 @@ def source_facts(texts, problems):
         problems.append('dScnPly_LogicOnlyDraw does not run the pass after the camera matrices, inside the node gate, under the switch')
     pd = body(play, r'static int dScnPly_Draw\(dScnPly_c\* i_this\) \{') or ''
     if not ('dScnPly_DrawLogicAfter(' in pd and 'fopDwIt_Begin()' in pd and pd.index('dScnPly_DrawLogicAfter(') < pd.index('fopDwIt_Begin()')
-            and 'fpcM_Draw(process);' in pd):
+            and 'fpcM_Draw(process);' in pd and 'fpcDw_ExecuteTags();' in pd):
         problems.append('dScnPly_Draw no longer walks the draw tags after its draw-phase logic')
     logic = flat(t['logic'])
     facts['switch'] = {

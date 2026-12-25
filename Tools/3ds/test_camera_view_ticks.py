@@ -167,8 +167,14 @@ def source_facts(problems):
     facts['helper_gates'] = gates
     logic_only = body(play, r'int dScnPly_LogicOnlyDraw\(void\* i_proc, void\*\) \{') or ''
     play_draw = body(play, r'static int dScnPly_Draw\(dScnPly_c\* i_this\) \{') or ''
-    order_ok = all(x in logic_only for x in ('dScnPly_DrawLogicAfter(', 'fopDwIt_Begin()', 'dCamera_LogicOnlyView(i->mpTagData);')) and \
-        logic_only.index('dScnPly_DrawLogicAfter(') < logic_only.index('fopDwIt_Begin()') < logic_only.index('dCamera_LogicOnlyView(')
+    # Only the lists of the cameras' two draw priorities are walked: a process
+    # gets its priority from its profile, and both camera profiles say theirs.
+    walk = 'for (int priority : {int(fpcDwPi_CAMERA_e), int(fpcDwPi_CAMERA2_e)})'
+    steps = ('dScnPly_DrawLogicAfter(', walk, 'g_fopDwTg_Queue.mpLists[priority].mpHead', 'dCamera_LogicOnlyView(((create_tag_class*)node)->mpTagData);')
+    places = [logic_only.find(x) for x in steps]
+    order_ok = -1 not in places and places == sorted(places) and \
+        re.findall(r'/\* Draw Prio\s*\*/ (\w+)', (SRC / 'src/d/d_camera.cpp').read_text()) == ['fpcDwPi_CAMERA_e', 'fpcDwPi_CAMERA2_e'] and \
+        'fpcDwPi_Init(&i_leaf->draw_priority, pprofile->priority);' in lf
     gates['node'] = 'unk_0x1A8 == 0' in logic_only
     if not order_ok:
         problems.append('dScnPly_LogicOnlyDraw does not make the camera matrices after the draw-phase logic')

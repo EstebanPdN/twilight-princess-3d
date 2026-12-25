@@ -4,6 +4,7 @@
  */
 
 #include "d/dolzel_rel.h"  // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_npc_grd.h"
 #include "d/actor/d_a_npc.h"
@@ -1147,13 +1148,13 @@ BOOL daNpc_Grd_c::ECut_nodToGrz(int i_staffId) {
         switch (prm) {
         case 0:
         case 20:
-            actor_p = (fopAc_ac_c*)fpcM_Search(s_sub2, this);
+            actor_p = (fopAc_ac_c*)fpcM_SearchNamed(s_sub2, this, fpcNm_NPC_YELIA_e);
             mActorMngr[2].entry(actor_p);
             setLookMode(LOOK_NONE);
             mEventTimer = timer;
             break;
         case 10:
-            actor_p = (fopAc_ac_c*)fpcM_Search(s_sub1, this);
+            actor_p = (fopAc_ac_c*)fpcM_SearchNamed(s_sub1, this, fpcNm_NPC_GRZ_e);
             mActorMngr[2].entry(actor_p);
             setLookMode(LOOK_ATTN);
             break;

@@ -266,7 +266,11 @@ void fpcM_Management(fpcM_ManagementFunc i_preExecuteFn, fpcM_ManagementFunc i_p
                     }
                 }
 #endif
+#if defined(DUSK_TARGET_3DS)
+                fpcEx_ExecuteAll();
+#else
                 fpcEx_Handler((fpcLnIt_QueueFunc)fpcM_Execute);
+#endif
 #if defined(DUSK_TARGET_3DS)
                 J3DModel::sNativeDeferEnvelope = false;
                 J3DModel::sNativeTickNoDraw = false;

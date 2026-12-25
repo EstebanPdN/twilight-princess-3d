@@ -44,7 +44,7 @@
 #include <cstring>
 #if defined(DUSK_TARGET_3DS)
 #include "../../platforms/3ds/runtime/texture_resources.hpp"
-#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+#if defined(__3DS__)
 #include "../../platforms/3ds/runtime/logic_trial.hpp"
 #endif
 #include "../../platforms/3ds/runtime/gx_leaf_wire.hpp"
@@ -2161,7 +2161,7 @@ void mDoExt_MtxCalcAnmBlendTbl::calc() {
     quat3 = quat1;
     for (int i = 1; i < mNum; i++) {
         if (mAnmRatio[i].getAnmTransform() != NULL) {
-#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+#if defined(__3DS__)
             auto& layer=dusk::native::logic_trial::layers;
             const bool empty=layer.test(mAnmRatio[i].getRatio()==0.f);
             if(empty&&layer.mode==1)continue;
@@ -2181,7 +2181,7 @@ void mDoExt_MtxCalcAnmBlendTbl::calc() {
             info2.mScale.x = info2.mScale.x * f30 + info3.mScale.x * ratio;
             info2.mScale.y = info2.mScale.y * f30 + info3.mScale.y * ratio;
             info2.mScale.z = info2.mScale.z * f30 + info3.mScale.z * ratio;
-#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+#if defined(__3DS__)
             if(empty)layer.check(before.values==decltype(before)::get(info2,quat3).values);
 #endif
         }
@@ -2224,7 +2224,7 @@ void mDoExt_MtxCalcAnmBlendTblOld::calc() {
     quat3 = quat1;
     for (int i = 1; i < mNum; i++) {
         if (mAnmRatio[i].getAnmTransform()) {
-#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+#if defined(__3DS__)
             auto& layer=dusk::native::logic_trial::layers;
             const bool empty=layer.test(mAnmRatio[i].getRatio()==0.f);
             if(empty&&layer.mode==1)continue;
@@ -2248,7 +2248,7 @@ void mDoExt_MtxCalcAnmBlendTblOld::calc() {
             info1.mScale.x = info1.mScale.x * var_f30 + info2.mScale.x * var_f31;
             info1.mScale.y = info1.mScale.y * var_f30 + info2.mScale.y * var_f31;
             info1.mScale.z = info1.mScale.z * var_f30 + info2.mScale.z * var_f31;
-#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+#if defined(__3DS__)
             if(empty)layer.check(before.values==decltype(before)::get(info1,quat3).values);
 #endif
         }

@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #if defined(DUSK_TARGET_3DS)
 #include "d/d_native_actor_fade.h"
@@ -1416,7 +1417,7 @@ int daNpcCdn3_c::execute() {
 
 inline bool daNpcCdn3_c::searchFirstScheduleTag() {
     field_0xb88 = NULL;
-    base_process_class* unusedSearchResult = fpcM_Search(s_sub2, this);
+    base_process_class* unusedSearchResult = fpcM_SearchNamed(s_sub2, this, fpcNm_Tag_Schedule_e);
     if (mTagSched != NULL) {
         mTagSched->setWeekNum(getDayOfWeek());
     }
@@ -1428,7 +1429,7 @@ inline bool daNpcCdn3_c::searchNextScheduleTag() {
         return 0;
     }
     field_0xb88 = 0;
-    base_process_class* unusedSearchResult = fpcM_Search(s_sub1, this);
+    base_process_class* unusedSearchResult = fpcM_SearchNamed(s_sub1, this, fpcNm_Tag_Schedule_e);
     if (field_0xb88 != 0) {
         u32 uVar2 = mTagSched->getWeekNum();
         if (field_0xb88->getStartTime() <= mTagSched->getStartTime()) {

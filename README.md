@@ -16,9 +16,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/EstebanPdN/twilight-princess-3d/releases/latest"><img src="docs/badges/version.svg" alt="Stable: v1.0" height="22"></a>
+  <a href="https://github.com/EstebanPdN/twilight-princess-3d/releases/latest"><img src="docs/badges/version.svg" alt="Stable: v1.1" height="22"></a>
   <a href="docs/COMPATIBILITY.md"><img src="docs/badges/platform.svg" alt="Platform: New Nintendo 3DS" height="22"></a>
-  <a href="#performance"><img src="docs/badges/speed.svg" alt="Speed: 30 FPS" height="22"></a>
+  <a href="#performance"><img src="docs/badges/speed.svg" alt="Speed: up to 60 FPS" height="22"></a>
   <a href="docs/legal/THIRD_PARTY_NOTICES.md"><img src="docs/badges/license.svg" alt="Component-specific licenses" height="22"></a>
 </p>
 
@@ -49,7 +49,7 @@ No disc image or extracted Nintendo game assets are distributed with this projec
 
 <table>
   <tr>
-    <td width="50%" valign="top"><strong>30 FPS</strong><br>The speed of the original, with a renderer written for the GPU of the New 3DS.</td>
+    <td width="50%" valign="top"><strong>Up to 60 FPS</strong><br>Twice the pictures of the original with the 3D slider down, and 30 FPS in 3D, with a renderer written for the GPU of the New 3DS.</td>
     <td width="50%" valign="top"><strong>Stereoscopic 3D</strong><br>The whole game in 3D. The 3D slider sets the depth.</td>
   </tr>
   <tr>
@@ -78,7 +78,9 @@ Glow, blurred backgrounds, heat haze, light shafts, water, fur and the particles
 
 ## Performance
 
-Measured on a real New Nintendo 3DS, walking and fighting in each room.
+v1.1 draws up to 60 pictures a second with the 3D slider down. On a real New Nintendo 3DS it averages **57 FPS** in 14 places, 45 in the slowest, and **29 FPS** with the 3D on, 27 in the slowest.
+
+The versions before it aim at 30. Measured on a real New Nintendo 3DS, walking and fighting in each room:
 
 | Version | Average per room | Rooms measured | Slowest room |
 | --- | --- | --- | --- |
@@ -124,9 +126,13 @@ You need:
 sdmc:/3ds/zeldatp/data.twilight
 ```
 
+### Coming from v1.0
+
+Install the CIA over it. Your `data.twilight` and your save stay as they are.
+
 ### Coming from a beta
 
-Install v1.0 over it and make `data.twilight`: this version does not read `zelda.twilight` or `zelda.lod`. The first start finds your save and converts it, and your old file stays as `old_native-card0.bin`.
+Install the CIA over it and make `data.twilight`: this version does not read `zelda.twilight` or `zelda.lod`. The first start finds your save and converts it, and your old file stays as `old_native-card0.bin`.
 
 A beta save made with the USA disc is not found when `data.twilight` comes from the European one. In Forge 3DS Converter, choose Twilight Princess 3D, click **Convert your save data** and choose `3ds/DuskLight/saves/native-card0.bin` on your SD card.
 
@@ -142,7 +148,7 @@ Miscellaneous options > Dump DSP firmware
 
 ### 3D and gyroscope
 
-To switch one of them off for good, put an empty file in `sdmc:/3ds/zeldatp/`: `stereo-off.txt` or `gyro-off.txt`.
+The 3D slider sets the depth, and all the way down the game runs at up to 60 FPS. The gyroscope can be switched off in the pause menu: **Options > Controls**. [Game data and controls](docs/GAME_DATA.md#options) lists every option.
 
 ## Diagnostics
 

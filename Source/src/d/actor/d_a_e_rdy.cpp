@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_e_rdy.h"
 #include "Z2AudioLib/Z2Instances.h"
@@ -1578,7 +1579,7 @@ static void e_rdy_tkusa(e_rdy_class* i_this) {
     int frame = (int)i_this->mpMorf->getFrame();
     f32 target_speed = 0.0f;
 
-    fopAc_ac_c* grass = (fopAc_ac_c*)fpcM_Search(s_kusa_sub, i_this);
+    fopAc_ac_c* grass = (fopAc_ac_c*)fpcM_SearchNamed(s_kusa_sub, i_this, fpcNm_Obj_Yobikusa_e);
     if (grass == NULL) {
         return;
     }
@@ -2453,7 +2454,7 @@ static void e_rdy_drop(e_rdy_class* i_this) {
             anm_init(i_this, ANM_FURA2, 0.0f, J3DFrameCtrl::EMode_LOOP, 1.0f);
             i_this->mMode = 2;
             i_this->mTargetAngleY = gake_check(i_this, 200.0f);
-            fpcM_Search(s_bikkuri_sub, i_this);
+            fpcM_SearchNamed(s_bikkuri_sub, i_this, fpcNm_E_RDY_e);
             i_this->mTimer[0] = 60;
         }
         break;
@@ -2756,7 +2757,7 @@ static void e_rdy_commander(e_rdy_class* i_this) {
     case 7:
         turn_to_player = true;
         if (i_this->mTimer[0] == 1) {
-            fpcM_Search(s_command2_sub, i_this);
+            fpcM_SearchNamed(s_command2_sub, i_this, fpcNm_E_RDY_e);
         }
         if (i_this->mTimer[0] == 0 && i_this->mpMorf->isStop()) {
             anm_init(i_this, ANM_WAIT01, 5.0f, J3DFrameCtrl::EMode_LOOP, 1.0f);
@@ -2777,7 +2778,7 @@ static void e_rdy_commander(e_rdy_class* i_this) {
     case 10:
         anm_init(i_this, ANM_GOSIGN, 3.0f, J3DFrameCtrl::EMode_NONE, 1.0f);
         mDoAud_seStart(Z2SE_EN_RD_V_CALLING, NULL, 0, 0);
-        fpcM_Search(s_command2_sub, i_this);
+        fpcM_SearchNamed(s_command2_sub, i_this, fpcNm_E_RDY_e);
         i_this->mMode = 11;
         break;
 

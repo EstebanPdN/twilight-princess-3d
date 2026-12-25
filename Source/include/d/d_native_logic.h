@@ -95,6 +95,10 @@
 //              Tools/3ds/test_repeated_work.py snowdraw). The records are the
 //              original's, in its order. 2 = verify: the original's loop draws,
 //              and each flake's records are compared with its.
+//   atgroups   the targets an attack can reach by its group bits come from a
+//              bit list, in the same order; the list is dropped at the first
+//              pair that gets as far as the shapes (c_cc_s.cpp). 2 = every
+//              pair is looked at as before and each skip checked.
 //   fishhook   Each fish (MG_FISH) asks on every tick whether one of
 //              them is on a hook, and asked all the others for it. The first of
 //              a tick makes a list of them anyway and now notes it;
@@ -462,6 +466,7 @@ struct Config {
     unsigned char rodGround = Off;
     // Not exact (see farrest above): off; 2 counts only.
     unsigned char farRest = Off;
+    unsigned char atGroups = On;
 };
 
 inline int parseConfig(const char* text, Config& c) {
@@ -490,6 +495,7 @@ inline int parseConfig(const char* text, Config& c) {
             c.tlsCache = false;
             c.jointMask = c.restDeco = c.tobyList = c.nameSearch = c.slotBoxes = c.bgWait = c.jointWalk = c.drawValues = c.actorLights = c.poseWork = c.hiddenMidna = c.objRest = Off;
             c.cullJoints = c.rodGround = c.farRest = Off;
+            c.atGroups = Off;
             c.noDrawTick = Off;
             continue;
         }
@@ -501,6 +507,7 @@ inline int parseConfig(const char* text, Config& c) {
             c.cullJoints = Verify;
             c.rodGround = Verify;
             c.farRest = Verify;
+            c.atGroups = Verify;
             c.census = true;
             continue;
         }
@@ -550,6 +557,8 @@ inline int parseConfig(const char* text, Config& c) {
             c.snowDraw = value;
         } else if (keyLength == 8 && !std::memcmp(word, "fishhook", 8)) {
             c.fishHook = value;
+        } else if (keyLength == 8 && !std::memcmp(word, "atgroups", 8)) {
+            c.atGroups = value;
         } else if (keyLength == 10 && !std::memcmp(word, "doorevents", 10)) {
             c.doorEvents = value;
         } else if (keyLength == 7 && !std::memcmp(word, "crrskip", 7)) {
@@ -673,6 +682,7 @@ struct Census {
     unsigned flakesDrawn, flakeQuads, flakeChecks, flakeMismatches;
     // fishhook: fish that asked whether one is on a hook, those answered without asking the others, verify checks and mismatches.
     unsigned fishAsks, fishNone, fishChecks, fishMismatches;
+    unsigned groupPairs, groupPassedOver, groupWrong;
     // doorevents: doors that asked for their events, those with kept answers, verify checks and mismatches.
     unsigned doorAsks, doorKept, doorChecks, doorMismatches;
     unsigned envelopeModels, envelopeEntries, envelopeProducts;

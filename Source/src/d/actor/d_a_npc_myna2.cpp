@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 #include "helpers/platform_features.h"
 
 #include "d/actor/d_a_npc_myna2.h"
@@ -879,7 +880,7 @@ int daNpc_myna2_c::waitFailure(void* param_0) {
             dComIfGs_onSwitch(field_0xe0d, fopAcM_GetRoomNo(this));
         }
     
-        daNpc_myna2_c* myna = (daNpc_myna2_c*)fpcM_Search(s_sub, this);
+        daNpc_myna2_c* myna = (daNpc_myna2_c*)fpcM_SearchNamed(s_sub, this, fpcNm_MYNA2_e);
         if (myna != NULL) {
             fopAcM_delete(myna);
         }

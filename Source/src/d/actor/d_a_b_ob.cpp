@@ -1,4 +1,5 @@
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #if defined(DUSK_TARGET_3DS)
 #include "d/d_native_actor_fade.h"
@@ -659,7 +660,7 @@ static void bombfishset(b_ob_class* i_this) {
     case 1:
         if (i_this->mTimers[0] < 100 && !(i_this->mTimers[0] & 15)) {
             bf_ct = 0;
-            fpcM_Search(s_bf_sub, i_this);
+            fpcM_SearchNamed(s_bf_sub, i_this, fpcNm_E_OctBg_e);
 
             if (bf_ct < 10) {
                 pos = a_this->home.pos;

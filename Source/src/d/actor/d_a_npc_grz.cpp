@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_npc_grz.h"
 #include "d/actor/d_a_npc.h"
@@ -1850,7 +1851,7 @@ int daNpc_Grz_c::waitSmash(void* param_1) {
                 }
 
                 if (mActorMngrs[3].getActorP() == NULL) {
-                    fopAc_ac_c* actor_p = (fopAc_ac_c*)fpcM_Search(s_sub, this);
+                    fopAc_ac_c* actor_p = (fopAc_ac_c*)fpcM_SearchNamed(s_sub, this, fpcNm_Obj_GrzRock_e);
                     if (actor_p != NULL) {
                         mActorMngrs[3].entry(actor_p);
                         cXyz sp3c(0.0f, 100.0f, 400.0f);
@@ -2149,7 +2150,7 @@ int daNpc_Grz_c::doGoOutCut(int i_staffId) {
 
         switch (prm) {
             case 0:
-                actor = (fopAc_ac_c*)fpcM_Search(s_sub2, this);
+                actor = (fopAc_ac_c*)fpcM_SearchNamed(s_sub2, this, fpcNm_NPC_YELIA_e);
 
                 JUT_ASSERT(3349, NULL != actor);
 
@@ -2158,7 +2159,7 @@ int daNpc_Grz_c::doGoOutCut(int i_staffId) {
                 break;
             
             case 1:
-                actor = (fopAc_ac_c*)fpcM_Search(s_sub3, this);
+                actor = (fopAc_ac_c*)fpcM_SearchNamed(s_sub3, this, fpcNm_NPC_GRD_e);
 
                 JUT_ASSERT(3359, NULL != actor);
 

@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_npc_coach.h"
 #include "d/actor/d_a_coach_2D.h"
@@ -1769,7 +1770,7 @@ s8 daNpcChPath_c::checkNearAttackPoint() {
 }
 
 bool daNpcCoach_c::checkKargoAttack() {
-    e_kr_class* kargo_p = (e_kr_class*)fpcM_Search(s_sub, this);
+    e_kr_class* kargo_p = (e_kr_class*)fpcM_SearchNamed(s_sub, this, fpcNm_E_KR_e);
     if (kargo_p != NULL && kargo_p->checkBombDrop() != 0) {
         return true;
     }

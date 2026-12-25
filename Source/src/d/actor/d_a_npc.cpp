@@ -1,4 +1,5 @@
 #include "d/dolzel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_npc.h"
 
@@ -2640,7 +2641,7 @@ fopAc_ac_c* daNpcT_c::getNearestActorP(s16 i_srchActorName) {
 
     mFindCount = 0;
     mSrchName = i_srchActorName;
-    fpcM_Search(srchActor, this);
+    fpcM_SearchNamed(srchActor, this, mSrchName);
 
     for (s32 i = 0; i < mFindCount; i++) {
         if (fopAcM_searchActorDistance(this, mFindActorPtrs[i]) < minDistance) {
@@ -2658,7 +2659,7 @@ fopAc_ac_c* daNpcT_c::getEvtAreaTagP(int i_type, int i_no) {
 
     mFindCount = 0;
     mSrchName = fpcNm_TAG_EVTAREA_e;
-    fpcM_Search(srchActor, this);
+    fpcM_SearchNamed(srchActor, this, mSrchName);
 
     for (int i = 0; i < mFindCount; i++) {
         if (((daTag_EvtArea_c*)(mFindActorPtrs[i]))->getType() == i_type && ((daTag_EvtArea_c*)(mFindActorPtrs[i]))->getNo() == i_no) {
@@ -2673,7 +2674,7 @@ fopAc_ac_c* daNpcT_c::getShopItemTagP() {
     int unusedInt1 = 0;
     mFindCount = 0;
     mSrchName = fpcNm_TAG_SHOPITM_e;
-    fpcM_Search(srchActor, this);
+    fpcM_SearchNamed(srchActor, this, mSrchName);
 
     for (s32 i = 0; i < mFindCount; i++) {
         u32 param = fopAcM_GetParam(mFindActorPtrs[i]) & 0xF0000000;

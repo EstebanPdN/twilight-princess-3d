@@ -345,7 +345,7 @@ static void* s_obj_sub(void* arg_lhs, void* arg_rhs) {
 bool daE_OC_c::searchPlayer2() {
     field_0x6e2 = 0;
     if (field_0x6b4 == 2) {
-        mpBridge = (daRotBridge_c *) fpcM_Search(s_obj_sub, this);
+        mpBridge = (daRotBridge_c *) fpcM_SearchNamed(s_obj_sub, this, fpcNm_Obj_RotBridge_e);
         if (mpBridge && mpBridge->getPlayerRide()) {
             if (mpBridge->getBridgeAngle()) {
                 if (field_0x6e1 != 0xFF) {
@@ -2396,6 +2396,13 @@ void daE_OC_c::executeMoveOut() {
 }
 
 bool daE_OC_c::checkWaterSurface() {
+#if defined(DUSK_TARGET_3DS)
+    // On the ground the original code unconditionally discards the ray.
+    if (mAcch.ChkGroundHit()) {
+        mWaterLvl = -G_CM3D_F_INF;
+        return mWaterLvl > (current.pos.y - 140.0f);
+    }
+#endif
     dBgS_ObjGndChk_Spl gnd_chk_spl;
     Vec my_vec_0;
     my_vec_0 = current.pos;
@@ -2564,9 +2571,14 @@ void daE_OC_c::cc_set() {
     mSphs_cc[0].SetC(my_vec_rhs);
     mSphs_cc[0].SetR(50.0f);
     dComIfG_Ccsp()->Set(&mSphs_cc[0]);
+#if defined(DUSK_TARGET_3DS)
+    // Joint 17 and its local point are exactly those used by eyePos above.
+    my_vec_rhs = eyePos;
+#else
     mDoMtx_stack_c::copy(model->getAnmMtx(0x11));
     my_vec_lhs.set(10.0f, 0.0f, 0.0f);
     mDoMtx_stack_c::multVec(&my_vec_lhs, &my_vec_rhs);
+#endif
     mSphs_cc[1].SetC(my_vec_rhs);
     mSphs_cc[1].SetR(45.0f);
     dComIfG_Ccsp()->Set(&mSphs_cc[1]);
@@ -2622,7 +2634,7 @@ int daE_OC_c::execute() {
             camera->mCamera.SetTrimSize(0);
             dComIfGp_event_reset();
             fopAcM_OffStatus(this, fopAcStts_UNK_0x4000_e);
-            fopAc_ac_c* search_actor = (fopAc_ac_c*)fpcM_Search(s_demo_oc, this);
+            fopAc_ac_c* search_actor = (fopAc_ac_c*)fpcM_SearchNamed(s_demo_oc, this, fpcNm_E_OC_e);
             if (search_actor) {
                 fopAcM_OffStatus(search_actor, 0x4000);
             }

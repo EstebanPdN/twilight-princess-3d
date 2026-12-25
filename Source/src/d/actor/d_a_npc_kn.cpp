@@ -4,6 +4,7 @@
  */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "Z2AudioLib/Z2Instances.h"
 #include "d/actor/d_a_npc.h"
@@ -2468,7 +2469,7 @@ int daNpc_Kn_c::teach06_superJumpWait(void* param_0) {
                 !(cut_type == daPy_py_c::CUT_TYPE_LARGE_JUMP || cut_type == daPy_py_c::CUT_TYPE_LARGE_JUMP_FINISH))
             {
                 mEvtNo = 22;
-                fpcM_Search(s_subEnd6, this);
+                fpcM_SearchNamed(s_subEnd6, this, fpcNm_NPC_KN_e);
             } else {
                 calcSwordAttackMove(1);
                 if (field_0x15bd != 2 && (cLib_calcTimer(&field_0xdec) == 0 || checkCollisionSword() || field_0x15bd == 1)) {
@@ -2489,7 +2490,7 @@ int daNpc_Kn_c::teach06_superJumpWait(void* param_0) {
 
                     mFaceMotionSeqMngr.setNo(1, -1.0f, 0, 0);
                     mMotionSeqMngr.setNo(0, -1.0f, 1, 0);
-                    fpcM_Search(s_sub6, this);
+                    fpcM_SearchNamed(s_sub6, this, fpcNm_NPC_KN_e);
                 } else if (!daPy_getPlayerActorClass()->checkDamageImpact()) {
                     BOOL is_lockon = FALSE;
                     dAttention_c* attention_p = dComIfGp_getAttention();
@@ -2858,7 +2859,7 @@ int daNpc_Kn_c::teach07_superTurnAttackWait(void* param_0) {
             !(cut_type == daPy_py_c::CUT_TYPE_LARGE_TURN_LEFT || cut_type == daPy_py_c::CUT_TYPE_LARGE_TURN_RIGHT))
         {
             mEvtNo = 0x19;
-            fpcM_Search(s_subEnd7, this);
+            fpcM_SearchNamed(s_subEnd7, this, fpcNm_NPC_KN_e);
             break;
         }
 
@@ -2883,7 +2884,7 @@ int daNpc_Kn_c::teach07_superTurnAttackWait(void* param_0) {
             mFaceMotionSeqMngr.setNo(1, -1.0f, 0, 0);
             mMotionSeqMngr.setNo(0, -1.0f, 1, 0);
             mFlowNodeNo = 0x303;
-            fpcM_Search(s_sub7, this);
+            fpcM_SearchNamed(s_sub7, this, fpcNm_NPC_KN_e);
         }
         break;
     }
@@ -4490,7 +4491,7 @@ int daNpc_Kn_c::ECut_sixthSkillGet(int i_idx) {
                 mMotionSeqMngr.setNo(16, -1.0f, 0, 0);
             }
 
-            fpcM_Search(s_subEnd6, this);
+            fpcM_SearchNamed(s_subEnd6, this, fpcNm_NPC_KN_e);
             break;
         case 6:
             mJntAnm.lookNone(0);
@@ -4822,7 +4823,7 @@ int daNpc_Kn_c::ECut_seventhSkillGet(int i_idx) {
                 mMotionSeqMngr.setNo(16, -1.0f, 0, 0);
             }
 
-            fpcM_Search(s_subEnd7, this);
+            fpcM_SearchNamed(s_subEnd7, this, fpcNm_NPC_KN_e);
             break;
         case 6:
             mJntAnm.lookNone(0);

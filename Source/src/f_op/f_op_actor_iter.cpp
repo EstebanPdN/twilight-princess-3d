@@ -4,6 +4,7 @@
  */
 
 #include "f_op/f_op_actor_iter.h"
+#include "SSystem/SComponent/c_list.h"
 #include "SSystem/SComponent/c_list_iter.h"
 #include "SSystem/SComponent/c_tag_iter.h"
 #include "f_op/f_op_actor_tag.h"
@@ -14,6 +15,23 @@
 #endif
 
 int fopAcIt_Executor(fopAcIt_ExecutorFunc i_execFunc, void* i_data) {
+#if defined(DUSK_TARGET_3DS)
+    // cLsIt_Method, cNdIt_Method and cTgIt_MethodCall as one loop: the same
+    // actors in the same order, the successor's successor read after the call.
+    int ret = 1;
+    if (g_fopAcTg_Queue.mSize > 0) {
+        node_class* node = g_fopAcTg_Queue.mpHead;
+        node_class* next = NODE_GET_NEXT(node);
+        while (node) {
+            if (!i_execFunc(((create_tag_class*)node)->mpTagData, i_data)) {
+                ret = 0;
+            }
+            node = next;
+            next = NODE_GET_NEXT(next);
+        }
+    }
+    return ret;
+#else
     struct {
         fopAcIt_ExecutorFunc func;
         void* data;
@@ -22,24 +40,45 @@ int fopAcIt_Executor(fopAcIt_ExecutorFunc i_execFunc, void* i_data) {
     userData.data = i_data;
 
     return cLsIt_Method(&g_fopAcTg_Queue, (cNdIt_MethodFunc)cTgIt_MethodCall, &userData);
+#endif
 }
 
 #if defined(DUSK_TARGET_3DS)
 static void* fopAcIt_JudgeWalk(fopAcIt_JudgeFunc i_judgeFunc, void* i_data) {
-    struct {
-        fopAcIt_JudgeFunc func;
-        void* data;
-    } userData;
-    userData.func = i_judgeFunc;
-    userData.data = i_data;
-
-    return cLsIt_Judge(&g_fopAcTg_Queue, (cNdIt_JudgeFunc)cTgIt_JudgeFilter, &userData);
+    // cLsIt_Judge, cNdIt_Judge and cTgIt_JudgeFilter as one loop.
+    if (g_fopAcTg_Queue.mSize <= 0) {
+        return NULL;
+    }
+    unsigned nodes = 0;
+    void* found = NULL;
+    node_class* node = g_fopAcTg_Queue.mpHead;
+    node_class* next = NODE_GET_NEXT(node);
+    while (node) {
+        nodes++;
+        found = i_judgeFunc(((create_tag_class*)node)->mpTagData, i_data);
+        if (found != NULL) {
+            break;
+        }
+        node = next;
+        next = NODE_GET_NEXT(next);
+    }
+    dNativeLogic::census.nodesVisited += nodes;
+    return found;
 }
 
 // Native New 3DS (logic.txt actorindex): fopAcM_SearchByID and
 // fopAcM_SearchByName (fpcSch_JudgeByID / fpcSch_JudgeForPName on the actor
 // list) read the tables of f_op_actor_tag.cpp; every other judge walks.
 void* fopAcIt_Judge(fopAcIt_JudgeFunc i_judgeFunc, void* i_data) {
+    const dNativeLogic::Config& rules = dNativeLogic::config();
+    if (rules.actorIndex == dNativeLogic::On && !rules.census &&
+        i_judgeFunc == (fopAcIt_JudgeFunc)fpcSch_JudgeByID) {
+        // Several hundred a picture in the villages: straight to the table.
+        void* found;
+        if (fopAcTg_FindById(*(unsigned int*)i_data, &found)) {
+            return found;
+        }
+    }
     dNativeLogic::Census& census = dNativeLogic::census;
     census.actorListJudge++;
     const bool byId = i_judgeFunc == (fopAcIt_JudgeFunc)fpcSch_JudgeByID;

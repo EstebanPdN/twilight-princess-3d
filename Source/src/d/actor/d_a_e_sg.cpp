@@ -4,6 +4,7 @@
  */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_e_sg.h"
 #include "Z2AudioLib/Z2Instances.h"
@@ -173,7 +174,7 @@ static obj_kbox_class* search_box(e_sg_class* i_this) {
         bg_on[i] = 0;
     }
 
-    fpcM_Search(s_box_sub, actor);
+    fpcM_SearchNamed(s_box_sub, actor, fpcNm_OBJ_KBOX_e);
 
     f32 radius = 100.0f;
 

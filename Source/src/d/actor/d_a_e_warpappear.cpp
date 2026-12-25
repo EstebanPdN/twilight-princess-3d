@@ -4,6 +4,7 @@
  */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_e_warpappear.h"
 #include "d/actor/d_a_e_s1.h"
@@ -204,7 +205,7 @@ static void action(e_warpappear_class* i_this) {
         if (i_this->arg0 == 0x35) {
             if (i_this->target_info_count == 0) {
                 entry_no = 0;
-                fpcM_Search(s_s1entry_sub, i_this);
+                fpcM_SearchNamed(s_s1entry_sub, i_this, fpcNm_E_S1_e);
             }
 
                 /* dSv_event_flag_c::M_031 - Goron Mines - Goron Mines clear */
@@ -216,7 +217,7 @@ static void action(e_warpappear_class* i_this) {
             }
 
         } else if (i_this->arg0 == 0xFF) {
-            fpcM_Search(s_s1_sub, i_this);
+            fpcM_SearchNamed(s_s1_sub, i_this, fpcNm_E_S1_e);
             if (dx < 950.0f) {
                 i_this->demo_mode = 1;
                 i_this->action = 1;
@@ -224,7 +225,7 @@ static void action(e_warpappear_class* i_this) {
 
         } else {
             entry_no = 0;
-            fpcM_Search(s_s1entry_sub, i_this);
+            fpcM_SearchNamed(s_s1entry_sub, i_this, fpcNm_E_S1_e);
             if (i_this->target_info_count != 0) {
                 u32 sw = fopAcM_GetParamBit(actor, 8, 8);
                 if ((s32)sw != 0xff && !dComIfGs_isSwitch(sw, fopAcM_GetRoomNo(actor))) {
@@ -385,7 +386,7 @@ static void demo_camera(e_warpappear_class* i_this) {
         if (i_this->demo_timer == 200) {
             i_this->demo_mode = 5;
             i_this->demo_timer = 0;
-            fpcM_Search(s_s1riv_sub, i_this);
+            fpcM_SearchNamed(s_s1riv_sub, i_this, fpcNm_E_S1_e);
 
             i_this->field_0x5b0.set(-14654.0f, 13.0f, -1518.0f);
             i_this->field_0x5a4.set(-15595.0f, 140.0f, -335.0f);
@@ -517,7 +518,7 @@ static void demo_camera(e_warpappear_class* i_this) {
             dComIfGp_event_reset();
             daPy_getPlayerActorClass()->cancelOriginalDemo();
             fopAcM_delete(i_this);
-            fpcM_Search(s_s1fight_sub, i_this);
+            fpcM_SearchNamed(s_s1fight_sub, i_this, fpcNm_E_S1_e);
             /* dSv_event_flag_c::F_0053 - Faron Woods - Saw night stalker appearance cutscene */
             dComIfGs_onEventBit(dSv_event_flag_c::saveBitLabels[151]);
         }
@@ -624,7 +625,7 @@ static void demo_camera(e_warpappear_class* i_this) {
         }
 
         if (i_this->demo_timer == 140) {
-            fpcM_Search(s_s1start_sub, i_this);
+            fpcM_SearchNamed(s_s1start_sub, i_this, fpcNm_E_S1_e);
             camera->mCamera.Reset(i_this->field_0x5b0, i_this->field_0x5a4, i_this->field_0x5f4, 0);
             camera->mCamera.Start();
             camera->mCamera.SetTrimSize(0);
@@ -743,7 +744,7 @@ static void demo_camera(e_warpappear_class* i_this) {
         }
 
         if (i_this->demo_timer >= 230) {
-            fpcM_Search(s_s1start_sub, i_this);
+            fpcM_SearchNamed(s_s1start_sub, i_this, fpcNm_E_S1_e);
             i_this->demo_mode = 23;
             i_this->demo_timer = 0;
             i_this->field_0x5b0.set(34397.0f, -180.0f, -31312.0f);

@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_e_ymb.h"
 #include "d/actor/d_a_midna.h"
@@ -2053,7 +2054,7 @@ void daE_YMB_c::executeDown() {
 }
 
 void daE_YMB_c::setCreateDrop() {
-    daObjDrop_c* drop = (daObjDrop_c*)fpcM_Search(search_drop, this);
+    daObjDrop_c* drop = (daObjDrop_c*)fpcM_SearchNamed(search_drop, this, fpcNm_Obj_Drop_e);
     if (drop != NULL) {
         cXyz sp1c;
         mDoMtx_stack_c::copy(mpModelMorf->getModel()->getAnmMtx(15));

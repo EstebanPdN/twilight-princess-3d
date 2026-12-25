@@ -48,6 +48,7 @@ public:
     static bool sNativeNoDraw;
     void nativeOwedSteps(JPAEmitterWorkData*, JPABaseEmitter*);
     bool nativeCalcParticles(JPAEmitterWorkData*);
+    static void nativeWorkMatrices(JPAEmitterWorkData*); // owed by calcWorkData_c
 #endif
 
     JPABaseShape* getBsp() const { return pBsp; }

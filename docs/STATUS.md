@@ -4,6 +4,38 @@ What was measured, where, and with which result. Sections are newest first.
 **Console** means a real New Nintendo 3DS; **emulator** means Azahar, whose times are
 not those of a console.
 
+## v1.1 — 2026-12-25
+
+The renderer of v1.0 with one more picture between two steps of the logic. Release
+flags as in v1.0. Eight seconds of walking and turning the camera in each place, in
+5:3 with normal shadows, first with the 3D slider down and then at 65 %.
+
+| Place (console) | Pictures a second, slider down | With 3D |
+|---|---:|---:|
+| Ordon Village | 55 | 29 |
+| Link's house | 60 | 30 |
+| Faron Woods | 60 | 30 |
+| Hyrule Field, first place | 59 | 28 |
+| Hyrule Field, second place | 52 | 30 |
+| Outside Castle Town | 60 | 30 |
+| Kakariko Village | 60 | 30 |
+| Castle Town | 60 | 30 |
+| Lake Hylia | 56 | 30 |
+| Zora's Domain | 45 | 29 |
+| Fishing Pond | 57 | 27 |
+| Snowpeak | 60 | 30 |
+| Forest Temple | 60 | 30 |
+| Arbiter's Grounds | 59 | 30 |
+| **Average of the 14** | **57.2** | **29.4** |
+
+| Check | Result |
+|---|---|
+| Steps of the logic, all places and both modes (console) | 29.8 to 30.0 a second: the speed of the game does not change |
+| What limits the slow places (console) | The GPU: 31 ms of 32.8 at the Fishing Pond with the slider down, 36 with 3D |
+| Four quick warps between Lake Hylia and Zora's Domain, eight transformations (console) | no model missing when the curtain opens; the longest picture while transforming took 52 ms |
+| The lift of the Goron Mines, arriving at the bottom and at the top (console) | works; it stopped the console in v1.0 |
+| Kept draws against the full work, 27 rooms (emulator) | 4.7 million comparisons, no difference |
+
 ## v1.0 — 2026-12-23
 
 Native PICA200 renderer (`DUSK_PICA_GAME_DRAW=ON`), built with

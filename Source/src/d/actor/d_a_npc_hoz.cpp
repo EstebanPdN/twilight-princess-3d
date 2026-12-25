@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_npc_hoz.h"
 #include "d/actor/d_a_arrow.h"
@@ -547,7 +548,7 @@ void daNpc_Hoz_c::setParam() {
     attention_info.distances[fopAc_attn_SPEAK_e] = daNpcT_getDistTableIdx(talk_dist, talk_angle);
 
     if (mType == 1 && field_0xf8b == 0) {
-        fopAc_ac_c* var_r3 = (fopAc_ac_c*)fpcM_Search(s_subBomb, this);
+        fopAc_ac_c* var_r3 = (fopAc_ac_c*)fpcM_SearchNamed(s_subBomb, this, fpcNm_ARROW_e);
         if (var_r3 != NULL) {
             attn_flags = 0;
             field_0xfa8 = 10;
@@ -1037,13 +1038,13 @@ int daNpc_Hoz_c::waitBoat(void* param_0) {
         mMode = 2;
     case 2:
         if (field_0xf84 == NULL) {
-            field_0xf84 = (daStartAndGoal_c*)fpcM_Search(s_sub, this);
+            field_0xf84 = (daStartAndGoal_c*)fpcM_SearchNamed(s_sub, this, fpcNm_START_AND_GOAL_e);
             dMeter2Info_setNowCount(0);
             dMeter2Info_setMiniGameCount(0);
         }
 
         if (field_0xfa0.getActorP() == NULL) {
-            fopAc_ac_c* temp_r3_2 = (fopAc_ac_c*)fpcM_Search(s_subCanoe, this);
+            fopAc_ac_c* temp_r3_2 = (fopAc_ac_c*)fpcM_SearchNamed(s_subCanoe, this, fpcNm_CANOE_e);
             if (temp_r3_2 != NULL) {
                 field_0xfa0.entry(temp_r3_2);
                 field_0xf90 = temp_r3_2->current.pos;
@@ -1114,7 +1115,7 @@ int daNpc_Hoz_c::waitBoat2(void* param_0) {
         mMode = 2;
     case 2:
         if (field_0xf84 == NULL) {
-            field_0xf84 = (daStartAndGoal_c*)fpcM_Search(s_sub, this);
+            field_0xf84 = (daStartAndGoal_c*)fpcM_SearchNamed(s_sub, this, fpcNm_START_AND_GOAL_e);
             dMeter2Info_setNowCount(0);
             dMeter2Info_setMiniGameCount(0);
         }
@@ -1125,7 +1126,7 @@ int daNpc_Hoz_c::waitBoat2(void* param_0) {
             mEvtNo = 2;
         } else {
             if (field_0xfa0.getActorP() == NULL) {
-                fopAc_ac_c* temp_r3_2 = (fopAc_ac_c*)fpcM_Search(s_subCanoe, this);
+                fopAc_ac_c* temp_r3_2 = (fopAc_ac_c*)fpcM_SearchNamed(s_subCanoe, this, fpcNm_CANOE_e);
                 if (temp_r3_2 != NULL) {
                     field_0xfa0.entry(temp_r3_2);
                     field_0xf90 = temp_r3_2->current.pos;
@@ -1190,13 +1191,13 @@ int daNpc_Hoz_c::waitBoat1_5(void* param_0) {
         mMode = 2;
     case 2:
         if (field_0xf84 == NULL) {
-            field_0xf84 = (daStartAndGoal_c*)fpcM_Search(s_sub, this);
+            field_0xf84 = (daStartAndGoal_c*)fpcM_SearchNamed(s_sub, this, fpcNm_START_AND_GOAL_e);
             dMeter2Info_setNowCount(0);
             dMeter2Info_setMiniGameCount(0);
         }
 
         if (field_0xfa0.getActorP() == NULL) {
-            fopAc_ac_c* temp_r3_2 = (fopAc_ac_c*)fpcM_Search(s_subCanoe, this);
+            fopAc_ac_c* temp_r3_2 = (fopAc_ac_c*)fpcM_SearchNamed(s_subCanoe, this, fpcNm_CANOE_e);
             if (temp_r3_2 != NULL) {
                 field_0xfa0.entry(temp_r3_2);
                 field_0xf90 = temp_r3_2->current.pos;
@@ -1387,7 +1388,7 @@ int daNpc_Hoz_c::ECut_boatRace(int i_staffId) {
     switch (prm) {
     case 0:
         if (field_0xf84 == NULL) {
-            field_0xf84 = (daStartAndGoal_c*)fpcM_Search(s_sub, this);
+            field_0xf84 = (daStartAndGoal_c*)fpcM_SearchNamed(s_sub, this, fpcNm_START_AND_GOAL_e);
             if (field_0xf84 != NULL) {
                 dMeter2Info_setNowCount(0);
                 dMeter2Info_setMiniGameCount(0);
@@ -1395,7 +1396,7 @@ int daNpc_Hoz_c::ECut_boatRace(int i_staffId) {
         }
 
         if (field_0xfa0.getActorP() == NULL) {
-            fopAc_ac_c* temp_r3_2 = (fopAc_ac_c*)fpcM_Search(s_subCanoe, this);
+            fopAc_ac_c* temp_r3_2 = (fopAc_ac_c*)fpcM_SearchNamed(s_subCanoe, this, fpcNm_CANOE_e);
             if (temp_r3_2 != NULL) {
                 field_0xfa0.entry(temp_r3_2);
             }

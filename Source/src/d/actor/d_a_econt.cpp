@@ -4,6 +4,7 @@
  */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_econt.h"
 #include "d/d_timer.h"
@@ -26,7 +27,7 @@ static void* s_rd_sub(void* i_this, void* param_1) {
 static void rider_game(econt_class* i_this) {
     if (dComIfGs_isSwitch(0x2e,fopAcM_GetRoomNo(i_this)) && !dComIfGp_event_runCheck()) {
         data_805197E0[0] = 0;
-        fpcM_Search(s_rd_sub,i_this);
+        fpcM_SearchNamed(s_rd_sub, i_this, fpcNm_E_RD_e);
 
         if (i_this->field_0x5b4 == 0) {
             if (i_this->field_0x5b8[0] == 0) {

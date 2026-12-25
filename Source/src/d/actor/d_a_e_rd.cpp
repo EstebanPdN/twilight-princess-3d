@@ -924,7 +924,7 @@ static dBomb_c* search_bomb(e_rd_class* i_this, int param_1) {
     // In any case, because target_info_count is left at 0 and only incremented
     // in s_b_sub, the entire rest of this function disappears in release asm.
 #if 0
-    fpcM_Search(s_b_sub, i_this);
+    fpcM_SearchNamed(s_b_sub, i_this, fpcNm_NBOMB_e);
 #endif
 
     f32 threshold = 100.0f;
@@ -1082,7 +1082,7 @@ static fpc_ProcID search_wb(e_rd_class* i_this, s16 param_2) {
         data_80519230 = 0;
     }
 
-    fpcM_Search(s_wb_sub, i_this);
+    fpcM_SearchNamed(s_wb_sub, i_this, fpcNm_E_WB_e);
     f32 dist = 100.0f;
 
     f32 fVar2 = 1500.0f;
@@ -3468,7 +3468,7 @@ static void e_rd_drop(e_rd_class* i_this) {
                     i_this->target_ya = gake_check(i_this, 200.0f);
                 }
 
-                fpcM_Search(s_bikkuri_sub, i_this);
+                fpcM_SearchNamed(s_bikkuri_sub, i_this, fpcNm_E_RD_e);
                 i_this->timer[0] = 60;
             }
             break;
@@ -3496,7 +3496,7 @@ static void e_rd_drop(e_rd_class* i_this) {
 
         case 3:
             if (i_this->timer[0] == 19) {
-                daObjH_Saku_c* h_saku = (daObjH_Saku_c*)fpcM_Search(s_saku_sub, i_this);
+                daObjH_Saku_c* h_saku = (daObjH_Saku_c*)fpcM_SearchNamed(s_saku_sub, i_this, fpcNm_Obj_H_Saku_e);
                 if (h_saku != NULL) {
                     h_saku->BreakSet();
                 }
@@ -3818,7 +3818,7 @@ static void e_rd_commander(e_rd_class* i_this) {
             case 7:
                 bVar2 = 1;
                 if (i_this->timer[0] == 1) {
-                    fpcM_Search(s_command2_sub, i_this);
+                    fpcM_SearchNamed(s_command2_sub, i_this, fpcNm_E_RD_e);
                 }
 
                 if (i_this->timer[0] == 0 && i_this->anm_p->isStop()) {
@@ -3841,7 +3841,7 @@ static void e_rd_commander(e_rd_class* i_this) {
             case 10:
                 anm_init(i_this, BCK_RD_GOSIGN, 3.0f, 0, 1.0f);
                 mDoAud_seStart(Z2SE_EN_RD_V_CALLING, 0, 0, 0);
-                fpcM_Search(s_command2_sub, i_this);
+                fpcM_SearchNamed(s_command2_sub, i_this, fpcNm_E_RD_e);
                 i_this->mode = 11;
                 break;
 
@@ -4280,7 +4280,7 @@ static void e_rd_lv9_end(e_rd_class* i_this) {
                     anm_init(i_this, e_rdb_class::BCK_RB_RWAIT, 10.0f, 2, 1.0f);
                 }
             } else {
-                e_rdb_class* rdb = (e_rdb_class*)fpcM_Search(s_rdb_sub, i_this);
+                e_rdb_class* rdb = (e_rdb_class*)fpcM_SearchNamed(s_rdb_sub, i_this, fpcNm_E_RDB_e);
                 if (rdb != NULL && rdb->mDemoMode == 14) {
                     anm_init(i_this, e_rdb_class::BCK_RB_RNEIGH, 3.0f, 0, 1.0f);
                     boar->ride_mode++;
@@ -5165,7 +5165,7 @@ static void e_rd_tag(e_rd_class* i_this) {
     if (S_find != 0 && (i_this->counter & 31) == 0 && !dComIfGp_event_runCheck() && i_this->dis < 3000.0f && i_this->dis > 500.0f &&
         i_this->field_0x5bb != 0 && !fopAcM_otherBgCheck(enemy, pla)) {
         rd_count = 0;
-        fpcM_Search(s_tag_sub, i_this);
+        fpcM_SearchNamed(s_tag_sub, i_this, fpcNm_E_RD_e);
 
         if (rd_count < 6) {
             csXyz angl(0, i_this->angleY, 0);
@@ -6118,7 +6118,7 @@ static void demo_camera(e_rd_class* i_this) {
                     target_info[i] = NULL;
                 }
 
-                fpcM_Search(s_wb_sub2, i_this);
+                fpcM_SearchNamed(s_wb_sub2, i_this, fpcNm_E_WB_e);
 
                 if (target_info[0] != NULL && target_info[1] != NULL) {
                     i_this->demo_cam_ctr = target_info[0]->current.pos + ((target_info[1]->current.pos - target_info[0]->current.pos) * 0.5f);
@@ -6250,7 +6250,7 @@ static void demo_camera(e_rd_class* i_this) {
 
                 if (i_this->demo_timer == 120 || i_this->demo_timer == 130
                     || i_this->demo_timer == 140 || i_this->demo_timer == 150) {
-                    fpcM_Search(s_lv9dn_sub, i_this);
+                    fpcM_SearchNamed(s_lv9dn_sub, i_this, fpcNm_E_DN_e);
                 }
 
                 if (i_this->demo_timer > 160) {
@@ -6265,7 +6265,7 @@ static void demo_camera(e_rd_class* i_this) {
                     cam_spd_set(i_this);
                     i_this->demo_mode = 22;
                     i_this->demo_timer = 0;
-                    fpcM_Search(s_lv9rd_sub, i_this);
+                    fpcM_SearchNamed(s_lv9rd_sub, i_this, fpcNm_E_RD_e);
                     daPy_getPlayerActorClass()->changeDemoMode(23, 0, 0, 0);
                 }
             }
@@ -6277,11 +6277,11 @@ static void demo_camera(e_rd_class* i_this) {
             cLib_addCalc2(&i_this->demo_cam_zoom, 55.0f, 0.1f, 0.5f);
 
             if (i_this->demo_timer == 13) {
-                fpcM_Search(s_lv9dn_sub2,i_this);
+                fpcM_SearchNamed(s_lv9dn_sub2, i_this, fpcNm_E_DN_e);
             }
 
             if (i_this->demo_timer == 17 || i_this->demo_timer == 27 || i_this->demo_timer == 37 || i_this->demo_timer == 47) {
-                fpcM_Search(s_lv9dn_sub, i_this);
+                fpcM_SearchNamed(s_lv9dn_sub, i_this, fpcNm_E_DN_e);
             }
 
             if (i_this->demo_timer == 55) {
@@ -6334,11 +6334,11 @@ static void demo_camera(e_rd_class* i_this) {
                 cam_3d_morf(i_this, 0.5f + BREG_F(17));
 
                 if (i_this->demo_timer == 4) {
-                    fpcM_Search(s_lv9arrow_sub, i_this);
+                    fpcM_SearchNamed(s_lv9arrow_sub, i_this, fpcNm_E_ARROW_e);
                 }
 
                 if (i_this->demo_timer == 10) {
-                    fpcM_Search(s_lv9dn_sub2, i_this);
+                    fpcM_SearchNamed(s_lv9dn_sub2, i_this, fpcNm_E_DN_e);
                 }
 
                 if (i_this->demo_timer == 20) {
@@ -6368,7 +6368,7 @@ static void demo_camera(e_rd_class* i_this) {
                 i_this->demo_cam_target.set(-5025.0f, 2270.0f, 4909.0f);
                 i_this->demo_cam_way.set(-5215.0f, 2108.0f, 5327.0f);
                 cam_spd_set(i_this);
-                fpcM_Search(s_lv9arrow_sub2, i_this);
+                fpcM_SearchNamed(s_lv9arrow_sub2, i_this, fpcNm_E_ARROW_e);
             }
 
             if (i_this->demo_timer == 80) {
@@ -6394,18 +6394,18 @@ static void demo_camera(e_rd_class* i_this) {
             break;
 
         case 28:
-            fpcM_Search(s_lv9rd_sub3, i_this);
+            fpcM_SearchNamed(s_lv9rd_sub3, i_this, fpcNm_E_RD_e);
 
             if (i_this->demo_timer == 40) {
                 data_80519338 = 14;
-                fpcM_Search(s_lv9rd_sub2, i_this);
+                fpcM_SearchNamed(s_lv9rd_sub2, i_this, fpcNm_E_RD_e);
             } else if (i_this->demo_timer == 60) {
                 data_80519338 = 13;
-                fpcM_Search(s_lv9rd_sub2, i_this);
+                fpcM_SearchNamed(s_lv9rd_sub2, i_this, fpcNm_E_RD_e);
             }
 
             if (i_this->demo_timer == 10 || i_this->demo_timer == 20 || i_this->demo_timer == 30 || i_this->demo_timer == 40) {
-                fpcM_Search(s_lv9dn_sub, i_this);
+                fpcM_SearchNamed(s_lv9dn_sub, i_this, fpcNm_E_DN_e);
             }
 
             if (i_this->demo_timer < 100) {
@@ -6423,7 +6423,7 @@ static void demo_camera(e_rd_class* i_this) {
 
                 if (i_this->demo_timer == 180) {
                     dComIfGp_getVibration().StartShock(8, 79, cXyz(0.0f, 1.0f, 0.0f));
-                    fpcM_Search(s_lv9dn_sub3, i_this);
+                    fpcM_SearchNamed(s_lv9dn_sub3, i_this, fpcNm_E_DN_e);
                 }
             }
 

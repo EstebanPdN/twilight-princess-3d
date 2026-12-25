@@ -242,7 +242,7 @@ constexpr std::uint64_t msTicks = frequency / 1000;
 struct Loop {
     LogicPace& logicPace;
     PicturePace& picturePace;
-    bool player{}, held{}, warming{}, realSpeed{true}, resetTiming{};
+    bool opening{}, player{}, held{}, warming{}, realSpeed{true}, resetTiming{};
     std::uint32_t refreshCounter{};
     std::uint64_t now{};
     const void* daPy_getPlayerActorClass() const { return player ? this : nullptr; }
@@ -314,6 +314,23 @@ void loadHold(std::uint64_t seed) {
         if (got != CurtainLoadHold::Release::hold) return;
     }
     fail("I-LOAD-12", "never released", seed, 0, 0, 0);
+}
+
+// The title and its film (opening) never lock the picture, even with a rate set and a player.
+void openingFree() {
+    LogicPace logicPace{};
+    logicPace.frequency = frequency;
+    PicturePace picturePace{};
+    picturePace.refreshes = 2;
+    Loop loop{logicPace, picturePace};
+    loop.player = true;
+    for (const bool opening : {false, true, false}) {
+        loop.opening = opening;
+        loop.now += frequency / 30; loop.refreshCounter += 2;
+        loop.picture();
+        ++cases;
+        if (picturePace.anchored == opening) fail("I-PACE-10", "picture lock against the opening", 0, 0, picturePace.anchored, opening);
+    }
 }
 
 // One transition through the loop: pictures before, the hold, the warm-up and
@@ -776,6 +793,7 @@ int main(int argc, char** argv) {
     before = cases;
     for (unsigned seed = 1; seed <= seeds * 5; ++seed) transition::throughTransition(seed);
     transition::afterReset();
+    transition::openingFree();
     const auto transitionCases = cases - before;
     const unsigned catchUp = transition::catchUpWithoutReset();
     if (catchUp < 2) fail("I-PACE-10", "model cannot show the catch-up the reset prevents", 0, 0, catchUp, 2);

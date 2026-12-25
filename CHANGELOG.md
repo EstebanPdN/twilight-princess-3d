@@ -4,6 +4,52 @@ The versions of the game, newest first. Each one names its release on GitHub. Th
 builds in between, which the source mentions by names such as `Alpha 21`, are in
 [the history of the test builds](docs/history/TEST_BUILDS.md).
 
+## v1.1
+
+Uses the same `data.twilight` and the same save as v1.0: install it over the old version.
+
+New
+- Up to 60 FPS with the 3D slider down. The game draws a picture between two steps
+  of its logic, with the models and the camera halfway; the speed of the game does
+  not change. With the slider up it aims at 30.
+- The picture fills the top screen, in 5:3, and shows more of the world on both
+  sides. The hearts and the buttons moved towards the edges.
+- An options page in the pause menu, in the five languages, with three tabs.
+  Graphics: aspect ratio (5:3 or 4:3), frame rate (60 or 30), shadows (normal,
+  simple or off) and the FPS counter. Sound: volume from 0 to 200 % and stereo or
+  mono. Controls: gyroscope aiming and its sensitivity, speed and inversion of the
+  C-Stick, and the type of lock-on. They are kept in `options.cfg`.
+- Fishing with the Circle Pad: it raises the rod, casts it and pulls the fish in.
+  The C-Stick still works.
+
+3D
+- Nothing comes far out of the screen any more: water while swimming, particles and
+  whatever passes close to the camera stay near its surface.
+- The logo of the title and its words are flat, with the scenery behind
+  them.
+- The banner of the HOME menu is 10 % smaller and a little lower, so that its top is
+  not cut off.
+
+Shadows
+- Up to eight characters cast their shadow at once, five before, and those out of
+  the picture no longer take the place of one that is in it.
+- The shadow of Link has a finer outline, also beside Epona.
+
+Fixed
+- The lift between Death Mountain and the Goron Mines stopped the console on
+  arriving.
+- A gate of Hyrule Field was drawn in plain red.
+- A frog that was being eaten went on moving by itself.
+- The logo of the title appeared huge for one picture when a button was pressed
+  during the opening.
+- The Nintendo and Dolby logos at the start are no longer stretched.
+- A piece of music could leave its track in use by two owners.
+
+Speed
+- The logic and the drawing skip work whose result does not change: repeated
+  searches for objects, collision pairs that cannot meet, joints and materials that
+  stand still, and pieces out of the picture. The results are the same as before.
+
 ## v1.0
 
 The renderer was written again for the New 3DS's own GPU: the game no longer

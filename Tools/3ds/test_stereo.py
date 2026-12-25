@@ -48,9 +48,9 @@ def wiring():
         ('runtime/stereo_ctru.cpp', 'frameStereo=want;', 'apply eye count'),
         ('runtime/stereo_ctru.cpp', 'returnframeStereo&&pairBound&&!holds;', 'skip second draw in mono'),
         ('runtime/stereo_ctru.cpp', 'parseSettings(text,settings);', 'settings file'),
-        ('runtime/stereo_ctru.cpp', 'convergence.step(cameraDistance.load(std::memory_order_relaxed),settings);',
-         'eased screen depth'),
-        ('runtime/game_startup.cpp', 'stereo::noteCameraDistance(distance);', 'camera distance'),
+        ('runtime/stereo_ctru.cpp', 'convergence.step(seen.distance,settings,nearestDepth,seen.behind?0.f:popShare());',
+         'eased screen depth, bounded by the nearest thing seen'),
+        ('runtime/game_startup.cpp', 'if(stereo::sliderUp())stereo::noteView(stereoView(opening));', 'what the camera looks at'),
         ('CMakeLists.txt', '"-Wl,--wrap=C3D_FrameDrawOn"', 'target bind wrap'),
     ]
     for path, fragment, what in needed:

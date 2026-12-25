@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_npc_zrz.h"
 #include "d/actor/d_a_npc.h"
@@ -1248,7 +1249,7 @@ void daNpc_zrZ_c::lightReady() {
 }
 
 void daNpc_zrZ_c::setLightPos() {
-    fopAc_ac_c* gravestone = (fopAc_ac_c*)fpcM_Search(s_sub, this);
+    fopAc_ac_c* gravestone = (fopAc_ac_c*)fpcM_SearchNamed(s_sub, this, fpcNm_Obj_GraveStone_e);
     if (gravestone != NULL) {
         cXyz offset(0.0f, 0.0f, 0.0f);
         cXyz pos;
@@ -1894,7 +1895,7 @@ BOOL daNpc_zrZ_c::ECut_getAfter(int i_staffID) {
 
         case 80:
             initTalk(9, NULL);
-            gravestone = (fopAc_ac_c*)fpcM_Search(s_sub, this);
+            gravestone = (fopAc_ac_c*)fpcM_SearchNamed(s_sub, this, fpcNm_Obj_GraveStone_e);
             if (gravestone != NULL) {
                 gravestone->current.pos = gravestone->home.pos;
             }
@@ -2243,13 +2244,13 @@ BOOL daNpc_zrZ_c::comeHere2(void* param_0) {
 
     case 2:
         if (mpGravestoneActor == NULL) {
-            mpGravestoneActor = (daGraveStone_c*)fpcM_Search(s_sub, this);
+            mpGravestoneActor = (daGraveStone_c*)fpcM_SearchNamed(s_sub, this, fpcNm_Obj_GraveStone_e);
         }
         if (mpClothActor == NULL) {
-            mpClothActor = (fopAc_ac_c*)fpcM_Search(s_subCloth, this);
+            mpClothActor = (fopAc_ac_c*)fpcM_SearchNamed(s_subCloth, this, fpcNm_Obj_ZoraCloth_e);
         }
         if (mpRockActor == NULL) {
-            mpRockActor = (daObjZraRock_c*)fpcM_Search(s_subRock, this);
+            mpRockActor = (daObjZraRock_c*)fpcM_SearchNamed(s_subRock, this, fpcNm_Obj_ZraRock_e);
         }
 
         cLib_addCalcAngleS2(&mCurAngle.y, fopAcM_searchPlayerAngleY(this), 2, 0x800);

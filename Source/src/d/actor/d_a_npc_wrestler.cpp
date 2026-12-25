@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_npc_wrestler.h"
 #include "d/d_timer.h"
@@ -1309,7 +1310,7 @@ static void* s_sub1(void* i_actor, void* i_data) {
 
 void daNpcWrestler_c::checkArenaInfo() {
     if (mArenaInfo.chkFlag == 0) {
-        base_process_class* bpc_p = fpcM_Search(s_sub1, this);
+        base_process_class* bpc_p = fpcM_SearchNamed(s_sub1, this, fpcNm_Tag_Arena_e);
         if (bpc_p != NULL) {
             daTagArena_c* arena = (daTagArena_c*) bpc_p;
             mArenaPos.x = arena->getArenaPos().x;
@@ -1352,7 +1353,7 @@ void daNpcWrestler_c::setOnToArena(f32 param_1) {
         bou->setHome();
         bou->offDispFlag();
     } else if (mType == 1) {
-        fpcM_Search(s_sub2, this);
+        fpcM_SearchNamed(s_sub2, this, fpcNm_NPC_GRA_e);
     }
 
     JUT_ASSERT(2175, mArenaInfo.chkFlag);

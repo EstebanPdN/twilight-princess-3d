@@ -315,6 +315,13 @@ public:
 
     static DUSK_GAME_DATA TGXTexObj mSimpleTexObj;
 
+#if defined(DUSK_TARGET_3DS)
+    // Eight shadows, and one entry to set the next caster up in (setReal).
+    static constexpr int REAL_ENTRIES = 9;
+#else
+    static constexpr int REAL_ENTRIES = 8;
+#endif
+
     /* 0x00000 */ u8 field_0x0;
     /* 0x00001 */ u8 mRealNum;
     /* 0x00002 */ u8 mSimpleNum;
@@ -322,7 +329,7 @@ public:
     /* 0x00008 */ dDlst_shadowReal_c* field_0x8;
     /* 0x0000C */ dDlst_shadowSimple_c mSimple[128];
     /* 0x0340C */ int mNextID;
-    /* 0x03410 */ dDlst_shadowReal_c mReal[8];
+    /* 0x03410 */ dDlst_shadowReal_c mReal[REAL_ENTRIES];
     /* 0x15EB0 */ TGXTexObj mShadowTexObj[2];
     /* 0x15EF0 */ void* mShadowTexData[2];
     #if TARGET_PC

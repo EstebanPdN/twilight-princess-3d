@@ -229,6 +229,53 @@ void testCloseups() {
         }
     }
 }
+// Nothing may come out of the screen by more than `pop` pixels.
+void testComfort(){
+    // The depth buffer's words back to view depths.
+    const float a=-0.0001f,b=-10.001f;
+    for(float w : {12.f,80.f,600.f,9000.f})near(viewDepth(a-b/w,a,b),w,w*2e-3f,"view depth of a depth word");
+    near(viewDepth(a,a,b),0,0,"the horizon is no depth");
+    near(viewDepth(.5f,a,3.f),0,0,"no depth without a perspective");
+    NearestDepths words;
+    for(float word : {.1f,.9f,.2f,.8f,.7f,.05f})words.include(word);
+    near(words.third,.7f,0,"two specks do not move the picture");
+    // A level camera 100 above the water, one unit of picture height a unit of depth away.
+    const float level[3][4]={{1,0,0,0},{0,1,0,-100},{0,0,1,0}};
+    near(planeDepth(level,1.f,1.f,100,0),92,1e-3f,"water at the lower edge");
+    near(planeDepth(level,1.f,2.f,100,0),184,1e-3f,"a narrower view sees it farther away");
+    expect(planeDepth(level,1.f,1.f,100,0)==planeDepth(level,2.f,1.f,100,0),"a level camera sees an even horizon");
+    near(planeDepth(level,1.f,1.f,5,0),5,1e-3f,"close to the surface, its true height");
+    const float down[3][4]={{1,0,0,0},{0,0,1,0},{0,1,0,0}}; // forward is -y
+    expect(planeDepth(down,1.f,1.f,100,300)==0,"a surface behind the camera is not seen");
+    // Swimming: the water passes a step in front of the camera for all sliders.
+    const Settings s;
+    for(unsigned i=1;i<=20;++i){
+        const float t=i/20.f*s.pixels/pixelsPerNdc,pop=s.pop/pixelsPerNdc/t;
+        const auto out=[&](float d,float w){return t*(d/w-1)*pixelsPerNdc;};
+        Convergence c;
+        for(int n=0;n<60;++n)c.step(500,s);
+        near(c.value,300,1e-2f,"open ground");
+        float before=c.value;
+        for(int n=0;n<90;++n){
+            const float seen=80.f-60.f*std::fmin(1.f,n/30.f);
+            const float d=c.step(500,s,seen,pop);
+            expect(out(d,seen)<=1.5f*s.pop+1e-3f,"never far out of the screen, not even for a picture");
+            expect(d<=before+1e-3f,"approaching water only pushes the picture in");
+            before=d;
+        }
+        expect(out(c.value,20)<=s.pop+.05f,"at rest no more than pop");
+        // Out of the water it comes back slowly.
+        const float in=c.value;
+        c.step(500,s,4000,pop);
+        expect(c.value>in&&c.value<in+(300-in)*.11f,"slow return");
+        for(int n=0;n<120;++n)c.step(500,s,4000,pop);
+        near(c.value,300,.1f,"and whole");
+        // The title: everything behind the screen.
+        Convergence title;
+        for(int n=0;n<60;++n)title.step(900,s,150,0);
+        expect(out(title.value,150)<0,"the title's world is behind its logo");
+    }
+}
 void testClassicTaps(){
     using namespace dusk::native;
     constexpr double step=6.283185307179586/65536.;
@@ -305,6 +352,7 @@ int main() {
     testSettings();
     testConvergence();
     testCloseups();
+    testComfort();
     if (failures) {
         std::printf("%d failures\n", failures);
         return 1;

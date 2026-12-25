@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_npc_gro.h"
 #include "d/actor/d_a_npc_maro.h"
@@ -1775,7 +1776,7 @@ int daNpc_grO_c::ECut_bokinFinish(int i_staffId) {
     switch (prm) {
         case 0: {
             if (mActorMngrs[2].getActorP() == NULL) {
-                fopAc_ac_c* actor_p = (fopAc_ac_c*)fpcM_Search(s_sub, this);
+                fopAc_ac_c* actor_p = (fopAc_ac_c*)fpcM_SearchNamed(s_sub, this, fpcNm_NPC_MARO_e);
                 if (actor_p != NULL) {
                     mActorMngrs[2].entry(actor_p);
                     rv = 1;

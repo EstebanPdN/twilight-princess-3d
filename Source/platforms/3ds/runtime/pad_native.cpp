@@ -1,3 +1,4 @@
+#include "player_options.hpp"
 #include "gpu_canary.hpp"
 #include "pad_mapping.hpp"
 #if defined(DUSK_GAME_DIAGNOSTICS)
@@ -12,6 +13,7 @@
 #endif
 #include "developer_script.hpp"
 #include "gyro_aim.hpp"
+#include "fishing_stick.hpp"
 #include <dolphin/os.h>
 #include <3ds/types.h>
 extern "C" {
@@ -182,7 +184,11 @@ extern "C" u32 PADRead(PADStatus* status) {
 #endif
     // Physical C-Stick only: pushing right turns the camera right. Scripted
     // and test-console input below keeps the original sign.
-    cstick.dx=static_cast<s16>(-cstick.dx);
+    const auto& options = dusk::native::prefs::current;
+    circlePosition rod=cstick;
+    cstick.dx = s16(options.axis(-int(cstick.dx),1));
+    cstick.dy = s16(options.axis(cstick.dy,2));
+    const circlePosition view=cstick;
     dusk::native::applyScriptedInput(keys, circle.dx, circle.dy);
     dusk::native::applyScriptedCstick(cstick.dx, cstick.dy);
 #ifdef DUSK_GAME_STARTUP
@@ -198,6 +204,9 @@ extern "C" u32 PADRead(PADStatus* status) {
     if(dusk::native::devConsoleOwnsPad())
         dusk::native::devConsoleVirtualPad(keys,circle.dx,circle.dy,cstick.dx,cstick.dy);
 #endif
+    // The rod takes the C-Stick itself, or what a script or a test put in its place.
+    if(cstick.dx!=view.dx||cstick.dy!=view.dy)rod=cstick;
+    dusk::native::fishing::physical={dusk::native::fishing::scale(rod.dx),dusk::native::fishing::scale(rod.dy)};
     status[0] = dusk::native::mapNativePad(
         {keys, circle.dx, circle.dy, cstick.dx, cstick.dy});
 #if defined(DUSK_GAME_DIAGNOSTICS)

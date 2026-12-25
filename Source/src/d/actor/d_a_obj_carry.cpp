@@ -4,6 +4,7 @@
  */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_obj_carry.h"
 #include "d/actor/d_a_player.h"
@@ -1365,7 +1366,7 @@ int daObjCarry_c::checkCreate_LightBallA() {
         fopAcM_setCarryNow(this, 1);
 
         if (dComIfGp_roomControl_getStayNo() == 0) {
-            var_r29 = (fopAc_ac_c*)fpcM_Search(s_setA_sub, this);
+            var_r29 = (fopAc_ac_c*)fpcM_SearchNamed(s_setA_sub, this, fpcNm_Tag_SetBall_e);
             if (var_r29 == NULL) {
                 return cPhs_INIT_e;
             }
@@ -1442,11 +1443,11 @@ int daObjCarry_c::checkCreate_LightBallA() {
             }
 
             if (l_sw_id != -1) {
-                var_r29 = (fopAc_ac_c*)fpcM_Search(s_sw_sub, this);
+                var_r29 = (fopAc_ac_c*)fpcM_SearchNamed(s_sw_sub, this, fpcNm_Obj_SwBallB_e);
                 // "Light Ball A: Set to Switch OBJ<%d> position!\n"
                 OS_REPORT("光球Ａ：スイッチＯＢＪ<%d>の位置へセットします！\n", l_sw_id);
             } else {
-                var_r29 = (fopAc_ac_c*)fpcM_Search(s_setA_sub, this);
+                var_r29 = (fopAc_ac_c*)fpcM_SearchNamed(s_setA_sub, this, fpcNm_Tag_SetBall_e);
                 // "Light Ball A: Set to Reset Tag position!\n"
                 OS_REPORT("光球Ａ：再セットタグの位置へセットします！\n");
             }
@@ -1508,7 +1509,7 @@ BOOL daObjCarry_c::checkCreate_LightBallB() {
         fopAcM_setCarryNow(this, 1);
 
         if (dComIfGp_roomControl_getStayNo() == 0) {
-            var_r29 = (fopAc_ac_c*)fpcM_Search(s_setB_sub, this);
+            var_r29 = (fopAc_ac_c*)fpcM_SearchNamed(s_setB_sub, this, fpcNm_Tag_SetBall_e);
             if (var_r29 == NULL) {
                 return cPhs_INIT_e;
             }
@@ -1585,11 +1586,11 @@ BOOL daObjCarry_c::checkCreate_LightBallB() {
             }
 
             if (l_sw_id != -1) {
-                var_r29 = (fopAc_ac_c*)fpcM_Search(s_sw_sub, this);
+                var_r29 = (fopAc_ac_c*)fpcM_SearchNamed(s_sw_sub, this, fpcNm_Obj_SwBallB_e);
                 // "Light Ball B: Set to Switch OBJ<%d> position!\n"
                 OS_REPORT("光球Ｂ：スイッチＯＢＪ<%d>の位置へセットします！\n", l_sw_id);
             } else {
-                var_r29 = (fopAc_ac_c*)fpcM_Search(s_setB_sub, this);
+                var_r29 = (fopAc_ac_c*)fpcM_SearchNamed(s_setB_sub, this, fpcNm_Tag_SetBall_e);
                // "Light Ball B: Set to Reset Tag position!\n"
                 OS_REPORT("光球Ｂ：再セットタグの位置へセットします！\n");
             }
@@ -1621,7 +1622,7 @@ BOOL daObjCarry_c::checkCreate_Lv8Ball() {
         return cPhs_NEXT_e;
     }
 
-    fopAc_ac_c* var_r29 = (fopAc_ac_c*)fpcM_Search(s_swA_sub, this);
+    fopAc_ac_c* var_r29 = (fopAc_ac_c*)fpcM_SearchNamed(s_swA_sub, this, fpcNm_Obj_SwBallA_e);
     if (var_r29 == NULL) {
         return cPhs_INIT_e;
     }

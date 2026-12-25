@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_fr.h"
 #include "SSystem/SComponent/c_lib.h"
@@ -95,7 +96,7 @@ static void* s_wd_sub(void* param_1, void* param_2) {
 static wd_ss* wd_check(fr_class* i_this) {
     fopAc_ac_c* actor = i_this;
 
-    obj_lp_class* mLilyPad = (obj_lp_class*)fpcM_Search(s_wd_sub, i_this);
+    obj_lp_class* mLilyPad = (obj_lp_class*)fpcM_SearchNamed(s_wd_sub, i_this, fpcNm_OBJ_LP_e);
     if (mLilyPad) {
         wd_ss* mWdSs = mLilyPad->mWdSs;
         cXyz unkXyz1;
@@ -475,7 +476,7 @@ static void action(fr_class* i_this) {
     cXyz sp30;
     cXyz sp24;
 
-    char cVar4 = 0;
+    s8 cVar4 = 0;  // plain char has no sign on ARM: -2 and -1 would never match
     i_this->gravity = l_HIO.field_0x10;
     i_this->field_0x991 = 0;
     switch (i_this->field_0x5d2) {

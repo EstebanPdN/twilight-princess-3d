@@ -2,6 +2,8 @@
 // frame, turns touches into the companion's actions (equip, use, transform,
 // Midna, tabs), and hands a Snapshot to a low-priority painter thread that
 // draws it (companion_view.cpp) only when something changed.
+#include "presentation.hpp"
+#include "player_options.hpp"
 #include "companion_game.hpp"
 #include "companion_words.hpp"
 #include "companion_tiles.hpp"
@@ -885,7 +887,9 @@ void readState() {
             float fps = 0;
             int speed = 0;
             dusk::native::devConsoleRates(fps, speed);
-            gState.fps = std::round(fps);
+            if (native::presentation::unlocked && native::presentation::displayed)
+                fps = float(native::presentation::displayed);
+            gState.fps = native::prefs::current.counter ? std::round(fps) : -1.f;
             lastFps = now;
         }
     }

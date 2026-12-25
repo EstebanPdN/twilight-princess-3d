@@ -4,6 +4,7 @@
  */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 // #define VIRTUAL_3DLINEMAT
 #include "d/actor/d_a_obj_sw.h"
@@ -414,7 +415,7 @@ static void sc_action(obj_sw_class* i_this) {
     switch (i_this->field_0x576) {
     case 0:
         saru_ct = 0;
-        fpcM_Search(s_ks_sub, i_this);
+        fpcM_SearchNamed(s_ks_sub, i_this, fpcNm_NPC_KS_e);
         if (saru_ct == 8 &&
             ((swBit != 0xFF && dComIfGs_isSwitch(swBit, fopAcM_GetRoomNo(a_this))) ||
              !dComIfGp_event_runCheck()) &&

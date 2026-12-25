@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_e_rb.h"
 #include "d/d_com_inf_game.h"
@@ -528,7 +529,7 @@ static void e_rb_base_1(e_rb_class* i_this) {
         child[i] = NULL;
     }
 
-    fpcM_Search(s_s_sub, i_this);
+    fpcM_SearchNamed(s_s_sub, i_this, fpcNm_E_RB_e);
 
     int child_move_count = 0;
     int child_stay_count = 0;

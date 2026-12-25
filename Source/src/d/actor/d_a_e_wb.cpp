@@ -4,6 +4,7 @@
  */
  
  #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 #include "helpers/platform_features.h"
  #include "d/actor/d_a_e_rdb.h"
  #include "d/actor/d_a_obj_crvgate.h"
@@ -1299,7 +1300,7 @@ static void e_wb_b_wait(e_wb_class* i_this) {
     if (i_this->start_timer != 0) {
         i_this->start_timer--;
         if (i_this->start_timer == 0) {
-            fpcM_Search(s_wbstart_sub, i_this);
+            fpcM_SearchNamed(s_wbstart_sub, i_this, fpcNm_E_WB_e);
         }
     }
 
@@ -3571,7 +3572,7 @@ static void action(e_wb_class* i_this) {
         if (i_this->field_0x7a7 != 0 || (cVar8 && daPy_getPlayerActorClass()->checkHorseRide() && (dComIfGp_getHorseActor()->speedF >= 30.0f || i_this->field_0x7a6 != 0) && i_this->no_draw != 0)) {
             fpcM_Search(s_rddel2_sub, i_this);
             rd_count = 0;
-            fpcM_Search(s_rdcount_sub, i_this);
+            fpcM_SearchNamed(s_rdcount_sub, i_this, fpcNm_E_RD_e);
 
             if (rd_count <= 8) {
                 i_this->field_0x7a7 = 0;
@@ -3595,7 +3596,7 @@ static void action(e_wb_class* i_this) {
                 dComIfGp_getHorseActor()->speedF >= 20.0f && cVar8 && i_this->no_draw != 0)) {
             fpcM_Search(s_rddel2_sub, i_this);
             rd_count = 0;
-            fpcM_Search(s_rdcount_sub, i_this);
+            fpcM_SearchNamed(s_rdcount_sub, i_this, fpcNm_E_RD_e);
 
             if (rd_count <= 4) {
                 i_this->field_0x7a6 = 0;
@@ -4232,7 +4233,7 @@ static void demo_camera(e_wb_class* i_this) {
         }
         i_this->demo_mode = 37;
         i_this->demo_timer = 0;
-        fpcM_Search(s_wbstart_sub, i_this);
+        fpcM_SearchNamed(s_wbstart_sub, i_this, fpcNm_E_WB_e);
         i_this->demo_cam_ctr.set(-12800.0f, 153.0f, 51.0f);
         i_this->demo_cam_eye.set(-12022.0f, 82.0f, 51.0f);
         i_this->demo_cam_way.set(-13168.0f, 163.0f, -200.0f);
@@ -4248,10 +4249,10 @@ static void demo_camera(e_wb_class* i_this) {
         // fallthrough
     case 37: {
         if (i_this->demo_timer < 110) {
-            fpcM_Search(s_spd0_sub, i_this);
+            fpcM_SearchNamed(s_spd0_sub, i_this, fpcNm_E_WB_e);
         }
         if (i_this->demo_timer < 210) {
-            fpcM_Search(s_rdArrowWait_sub, i_this);
+            fpcM_SearchNamed(s_rdArrowWait_sub, i_this, fpcNm_E_RD_e);
         }
         if (i_this->demo_timer > (s16)(165 + BREG_S(6))) {
             cam_3d_morf(i_this, 0.1f + BREG_F(17));
@@ -4270,7 +4271,7 @@ static void demo_camera(e_wb_class* i_this) {
         }
 
         if (i_this->demo_timer == 325) {
-            fpcM_Search(s_wbZrevise_sub, i_this);
+            fpcM_SearchNamed(s_wbZrevise_sub, i_this, fpcNm_E_WB_e);
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
             i_this->demo_cam_sync_ticks = 2;
 #endif

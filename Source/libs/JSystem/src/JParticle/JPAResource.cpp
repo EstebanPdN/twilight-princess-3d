@@ -1002,6 +1002,20 @@ bool JPAResource::calc(JPAEmitterWorkData* work, JPABaseEmitter* emtr) {
             (*mpCalcEmitterFuncList[i])(work);
         }
 
+#if defined(DUSK_TARGET_3DS)
+        // The fields after the particles: only particles read what the fields
+        // prepare, an emitter without any has nothing to prepare, and making
+        // one reads nothing of a field. Its callback below may make some.
+        if (!emtr->checkStatus(8)) {
+            pDyn->create(work);
+        }
+
+        if (fldNum != 0 && (emtr->mAlivePtclBase.getNum() != 0 || emtr->mAlivePtclChld.getNum() != 0 || emtr->mpEmtrCallBack != NULL)) {
+            for (int i = fldNum - 1; i >= 0; i--) {
+                ppFld[i]->prepare(work);
+            }
+        }
+#else
         for (int i = fldNum - 1; i >= 0; i--) {
             ppFld[i]->prepare(work);
         }
@@ -1009,6 +1023,7 @@ bool JPAResource::calc(JPAEmitterWorkData* work, JPABaseEmitter* emtr) {
         if (!emtr->checkStatus(8)) {
             pDyn->create(work);
         }
+#endif
 
         if (emtr->mpEmtrCallBack != NULL) {
             emtr->mpEmtrCallBack->executeAfter(emtr);
@@ -3205,6 +3220,29 @@ void JPAResource::calcKey(JPAEmitterWorkData* work) {
     }
 }
 
+#if defined(DUSK_TARGET_3DS)
+// The matrices of an emitter are read by the particles it makes and by some of
+// its fields. Most emitters make no particle on most ticks and have no such
+// field, so they are made when the first of the two asks (JPABaseEmitter::
+// createParticle, JPAFieldBlock.cpp emitterRotation),
+// from the same values as at the start of the tick: between
+// the two nothing writes them. The results are the original's.
+void JPAResource::nativeWorkMatrices(JPAEmitterWorkData* work) {
+    work->mNativeMatricesOwed = false;
+    const JPABaseEmitter* emtr = work->mpEmtr;
+    MTXCopy(emtr->mGlobalRot, work->mRotationMtx);
+    if ((emtr->mLocalRot.x | emtr->mLocalRot.y | emtr->mLocalRot.z) == 0) {
+        MTXCopy(emtr->mGlobalRot, work->mGlobalRot);
+    } else {
+        Mtx local_rot_mtx;
+        JPAGetXYZRotateMtx(emtr->mLocalRot.x * 182, emtr->mLocalRot.y * 182, emtr->mLocalRot.z * 182, local_rot_mtx);
+        MTXConcat(work->mRotationMtx, local_rot_mtx, work->mGlobalRot);
+    }
+    JMAMTXApplyScale(work->mGlobalRot, work->mGlobalSR, emtr->mLocalScl.x, emtr->mLocalScl.y, emtr->mLocalScl.z);
+    JPAGetDirMtx(emtr->mLocalDir, work->mDirectionMtx);
+}
+#endif
+
 void JPAResource::calcWorkData_c(JPAEmitterWorkData* work) {
     work->mVolumeSize = work->mpEmtr->mVolumeSize;
     work->mVolumeMinRad = work->mpEmtr->mVolumeMinRad;
@@ -3212,6 +3250,23 @@ void JPAResource::calcWorkData_c(JPAEmitterWorkData* work) {
     work->mVolumeAngleNum = work->mVolumeX = 0;
     work->mVolumeAngleMax = 1;
     work->mDivNumber = pDyn->getDivNumber() * 2 + 1;
+#if defined(DUSK_TARGET_3DS)
+    JPABaseEmitter* emtr = work->mpEmtr;
+    work->mNativeMatricesOwed = true;
+    work->mEmitterPos.set(emtr->mLocalTrs);
+    work->mGlobalScl.mul(emtr->mGlobalScl, emtr->mLocalScl);
+    work->mPublicScale.set(emtr->mGlobalScl);
+    if (emtr->mLocalTrs.x == 0.0f && emtr->mLocalTrs.y == 0.0f && emtr->mLocalTrs.z == 0.0f) {
+        work->mGlobalPos.set(emtr->mGlobalTrs);
+    } else {
+        Mtx global_mtx;
+        JMAMTXApplyScale(emtr->mGlobalRot, global_mtx, emtr->mGlobalScl.x, emtr->mGlobalScl.y, emtr->mGlobalScl.z);
+        global_mtx[0][3] = emtr->mGlobalTrs.x;
+        global_mtx[1][3] = emtr->mGlobalTrs.y;
+        global_mtx[2][3] = emtr->mGlobalTrs.z;
+        MTXMultVec(global_mtx, &emtr->mLocalTrs, &work->mGlobalPos);
+    }
+#else
     Mtx local_rot_mtx, global_mtx;
     JPAGetXYZRotateMtx(work->mpEmtr->mLocalRot.x * 182, work->mpEmtr->mLocalRot.y * 182,
                        work->mpEmtr->mLocalRot.z * 182, local_rot_mtx);
@@ -3231,6 +3286,7 @@ void JPAResource::calcWorkData_c(JPAEmitterWorkData* work) {
     JPAGetDirMtx(work->mpEmtr->mLocalDir, work->mDirectionMtx);
     work->mPublicScale.set(work->mpEmtr->mGlobalScl);
     MTXMultVec(global_mtx, &work->mpEmtr->mLocalTrs, &work->mGlobalPos);
+#endif
 }
 
 void JPAResource::calcWorkData_d(JPAEmitterWorkData* work) {

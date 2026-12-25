@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_e_pz.h"
 #include "d/d_com_inf_game.h"
@@ -398,7 +399,7 @@ void daE_PZ_c::executeSearchPoint() {
     if (field_0x7d3 == 0) {
         Z2GetAudioMgr()->subBgmStart(Z2BGM_P_ZANT);
         mPointNum = 0;
-        fpcM_Search(s_PointSearch, this);
+        fpcM_SearchNamed(s_PointSearch, this, fpcNm_E_PZ_e);
 
         mCurrentPoint = cM_rndF(mPointNum);
         if (mCurrentPoint >= mPointNum) {

@@ -28,7 +28,11 @@ struct C3D_TexInitParams{unsigned width,height,maxLevel;GPU_TEXCOLOR format;GPU_
 struct C3D_FrameBuf{void* colorBuf{};unsigned width{},height{};void* depthBuf{};};
 struct C3D_RenderTarget{C3D_FrameBuf frameBuf;};
 struct C3D_FogLut{u32 data[128];};
-struct C3D_TexEnv{u16 srcRgb{},srcAlpha{};u32 rgbOp{},alphaOp{},color{};GPU_COMBINEFUNC rgb=GPU_REPLACE,alpha=GPU_REPLACE;unsigned rgbScale{},alphaScale{};};
+// The library's words in its order (c3d/texenv.h): the renderer reads them as
+// it reads the console's (citro::stageWords) and leaves its direct commands
+// when they are not what it set.
+struct C3D_TexEnv{u16 srcRgb{},srcAlpha{};u32 rgbOp:12=0,alphaOp:20=0;GPU_COMBINEFUNC rgb:16=GPU_REPLACE,alpha:16=GPU_REPLACE;u32 color{};u32 rgbScale:16=0,alphaScale:16=0;};
+static_assert(sizeof(C3D_TexEnv)==20);
 enum {C3D_RGB=1,C3D_Alpha=2,C3D_FRAME_NONBLOCK=2,C3D_UNSIGNED_SHORT=1,GX_CMDLIST_FLUSH=1};
 enum C3D_ClearBits {C3D_CLEAR_COLOR=1,C3D_CLEAR_DEPTH=2};
 struct C3D_AttrInfo{unsigned count{};std::array<unsigned,8> reg{},type{},size{};};
@@ -107,7 +111,7 @@ struct State {
     const void* program{};
 };
 inline State state;
-inline void arenaStarts();void contextReplaced(); // c3d_model.hpp
+inline void arenaStarts();void contextReplaced();void remember(unsigned unit); // c3d_model.hpp
 inline std::map<const void*,u32> order;inline u32 nextOrder=1;
 }
 // Set by a test: blocks given back are handed out again, by size and lowest
@@ -198,7 +202,7 @@ inline int shaderInstanceGetUniformLocation(shaderInstance_s*,const char*){retur
 inline unsigned C3D_TexCalcTotalSize(unsigned n,unsigned level){unsigned total=0;for(unsigned i=0;i<=level;++i){total+=n;n>>=2;}return total;}
 inline bool C3D_TexInitWithParams(C3D_Tex* t,void*,C3D_TexInitParams p){
     assert(!p.onVram); // No CPU image may silently fall back to read-only VRAM.
-    unsigned pixels=p.width*p.height;t->size=p.format==GPU_RGBA8?pixels*4:(p.format==GPU_RGB565||p.format==GPU_LA8||p.format==GPU_RGBA5551)?pixels*2:p.format==GPU_ETC1?pixels/2:pixels;
+    unsigned pixels=p.width*p.height;t->size=p.format==GPU_RGBA8?pixels*4:(p.format==GPU_RGB565||p.format==GPU_LA8||p.format==GPU_RGBA5551||p.format==GPU_RGBA4)?pixels*2:p.format==GPU_ETC1?pixels/2:pixels;
     t->fmt=p.format;t->param=GPU_TEXTURE_MODE(p.type)|(p.format==GPU_ETC1?GPU_TEXTURE_ETC1_PARAM:0);
     t->maxLevel=p.maxLevel;t->width=p.width;t->height=p.height;t->data=linearMemAlign(C3D_TexCalcTotalSize(t->size,t->maxLevel),16);return t->data;
 }
@@ -227,6 +231,8 @@ inline void C3D_RenderTargetClear(C3D_RenderTarget*,C3D_ClearBits,u32,u32){asser
 inline void C3D_FrameEnd(unsigned){assert(nativeMock::inFrame);C3D_FrameSplit(GX_CMDLIST_FLUSH);nativeMock::inFrame=false;nativeMock::inFlight=true;}
 inline float C3D_GetDrawingTime(){return 1;}
 inline float C3D_GetProcessingTime(){return 2;}
+// The model below leaves the viewport out, in C3D_FrameDrawOn too.
+inline void C3D_SetViewport(unsigned,unsigned,unsigned,unsigned){}
 inline void C3D_SetScissor(GPU_SCISSORMODE mode,unsigned left,unsigned top,unsigned right,unsigned bottom){nativeMock::scissor={unsigned(mode),left,top,right,bottom};nativeMock::c3d::state.flags|=nativeMock::c3d::flagScissor;}
 inline C3D_AttrInfo* C3D_GetAttrInfo(){nativeMock::c3d::state.flags|=nativeMock::c3d::flagAttrInfo;return &nativeMock::attributes;}
 inline void AttrInfo_Init(C3D_AttrInfo* a){*a={};}
@@ -300,13 +306,13 @@ inline void C3D_BindProgram(shaderProgram_s* p){assert(p&&p->vertexShader);nativ
     if(c.program!=p){c.program=p;c.flags|=nativeMock::c3d::flagProgram|nativeMock::c3d::flagAttrInfo|nativeMock::c3d::flagVshCode;}
     c.boolDirty=true;}
 inline void C3D_FVUnifSet(GPU_SHADER_TYPE,unsigned r,float x,float y,float z,float w){assert(r<96);nativeMock::uniforms[r]={x,y,z,w};nativeMock::c3d::state.rowDirty[r]=true;}
-inline void C3D_TexBind(unsigned n,C3D_Tex* p){assert(n<3&&p&&p->data);if(n>0&&((p->param>>28)&7)!=GPU_TEX_2D){++nativeMock::unsupportedUnitBindings;return;}nativeMock::textures[n]=p;nativeMock::c3d::state.flags|=nativeMock::c3d::flagTex(n);}
+inline void C3D_TexBind(unsigned n,C3D_Tex* p){assert(n<3&&p&&p->data);if(n>0&&((p->param>>28)&7)!=GPU_TEX_2D){++nativeMock::unsupportedUnitBindings;return;}nativeMock::textures[n]=p;nativeMock::c3d::state.flags|=nativeMock::c3d::flagTex(n);nativeMock::c3d::remember(n);}
 inline void C3D_TexEnvInit(C3D_TexEnv* e){*e={};e->srcRgb=e->srcAlpha=GPU_PREVIOUS;e->color=0xffffffff;}
 inline void C3D_TexEnvSrc(C3D_TexEnv* e,unsigned mode,GPU_TEVSRC a,GPU_TEVSRC b,GPU_TEVSRC c){(mode==C3D_RGB?e->srcRgb:e->srcAlpha)=u16(GPU_TEVSOURCES(a,b,c));}
 inline void C3D_TexEnvOpRgb(C3D_TexEnv* e,GPU_TEVOP_RGB a,GPU_TEVOP_RGB b,GPU_TEVOP_RGB c){e->rgbOp=GPU_TEVOPERANDS(a,b,c);}
 inline void C3D_TexEnvOpAlpha(C3D_TexEnv* e,GPU_TEVOP_A a,GPU_TEVOP_A b,GPU_TEVOP_A c){e->alphaOp=GPU_TEVOPERANDS(a,b,c);}
-inline void C3D_TexEnvFunc(C3D_TexEnv* e,unsigned mode,GPU_COMBINEFUNC f){(mode==C3D_RGB?e->rgb:e->alpha)=f;}
-inline void C3D_TexEnvScale(C3D_TexEnv* e,unsigned mode,GPU_TEVSCALE f){(mode==C3D_RGB?e->rgbScale:e->alphaScale)=f;}
+inline void C3D_TexEnvFunc(C3D_TexEnv* e,unsigned mode,GPU_COMBINEFUNC f){if(mode==C3D_RGB)e->rgb=f;else e->alpha=f;}
+inline void C3D_TexEnvScale(C3D_TexEnv* e,unsigned mode,GPU_TEVSCALE f){if(mode==C3D_RGB)e->rgbScale=u32(f);else e->alphaScale=u32(f);}
 inline void C3D_TexEnvColor(C3D_TexEnv* e,u32 c){e->color=c;}
 inline void C3D_SetTexEnv(unsigned n,C3D_TexEnv* e){assert(n<6);nativeMock::env[n]=*e;nativeMock::c3d::state.flags|=nativeMock::c3d::flagTexEnv(n);}
 // The setters below store what Citro3D 1.7.1's store (texenv.c, fog.c,

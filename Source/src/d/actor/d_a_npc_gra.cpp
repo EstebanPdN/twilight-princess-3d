@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 #include "helpers/platform_features.h"
 #include "d/d_debug_viewer.h"
 #include "d/d_meter2_info.h"
@@ -1847,7 +1848,7 @@ BOOL daNpc_grA_c::doEvent() {
                     mOrderEvtNo = 0;
                     mEventIdx = -1;
                     field_0x1693 = field_0x1692 = 0;
-                    fpcM_Search(s_subCarry, this);
+                    fpcM_SearchNamed(s_subCarry, this, fpcNm_Obj_Carry_e);
                     break;
                 case 6:
                     dComIfGp_event_reset();
@@ -2224,7 +2225,7 @@ BOOL daNpc_grA_c::ECut_grDSRoll(int i_staffID) {
             setLookMode(0);
             break;
         case 0x3c: {
-            fopAc_ac_c* sp1c = (fopAc_ac_c*)fpcM_Search(s_subGRD, this);
+            fopAc_ac_c* sp1c = (fopAc_ac_c*)fpcM_SearchNamed(s_subGRD, this, fpcNm_NPC_WRESTLER_e);
             if (sp1c != NULL) {
                 mNpcfActorManager[2].entry(sp1c);
             }
@@ -3264,7 +3265,7 @@ BOOL daNpc_grA_c::waitCheer(void*) {
         // fallthrough
     case 2:
         if (field_0x1489 == 0) {
-            fopAc_ac_c* r29 = (fopAc_ac_c*)fpcM_Search(s_sub, this);
+            fopAc_ac_c* r29 = (fopAc_ac_c*)fpcM_SearchNamed(s_sub, this, fpcNm_TAG_GRA_e);
             if (r29 != NULL) {
                 daTagGra_c* r27 = (daTagGra_c*)r29;
                 field_0x148C = r27->getGraPos();
@@ -3276,7 +3277,7 @@ BOOL daNpc_grA_c::waitCheer(void*) {
             }
         }
         if (field_0x149E == 0) {
-            fopAc_ac_c* r28 = (fopAc_ac_c*)fpcM_Search(s_sub2, this);
+            fopAc_ac_c* r28 = (fopAc_ac_c*)fpcM_SearchNamed(s_sub2, this, fpcNm_TAG_GRA_e);
             if (r28 != NULL) {
                 daTagGra_c* r26 = (daTagGra_c*)r28;
                 field_0x14A0 = r26->getGraPos();
@@ -3325,7 +3326,7 @@ BOOL daNpc_grA_c::waitGate(void*) {
     case 2:
         if (field_0x1489 == 0 || field_0x149E == 0) {
             if (getMode1() == 1 && field_0x149E == 0) {
-                fopAc_ac_c* r27 = (fopAc_ac_c*)fpcM_Search(s_sub, this);
+                fopAc_ac_c* r27 = (fopAc_ac_c*)fpcM_SearchNamed(s_sub, this, fpcNm_TAG_GRA_e);
                 if (r27 != NULL) {
                     daTagGra_c* r28 = (daTagGra_c*)r27;
                     field_0x14A0 = r28->getGraPos();
@@ -3445,7 +3446,7 @@ BOOL daNpc_grA_c::waitKickOut(void*) {
     case 2:
         field_0x1693 = field_0x1692;
         field_0x1692 = 0;
-        fpcM_Search(s_subCarry, this);
+        fpcM_SearchNamed(s_subCarry, this, fpcNm_Obj_Carry_e);
         if (field_0x1693 > field_0x1692) {
             if (field_0x1690 == 1) {
                 mOrderEvtNo = 4;
@@ -3535,7 +3536,7 @@ BOOL daNpc_grA_c::spaWarm(void*) {
         // fallthrough
     case 2:
         if (field_0x1488 == 1) {
-            fopAc_ac_c* p = (fopAc_ac_c*)fpcM_Search(s_subShop, this);
+            fopAc_ac_c* p = (fopAc_ac_c*)fpcM_SearchNamed(s_subShop, this, fpcNm_NPC_GRM_e);
             if (p != NULL) {
                 mNpcfActorManager[2].entry(p);
                 field_0x1488 = 0;
@@ -3602,7 +3603,7 @@ BOOL daNpc_grA_c::waitSpaWater(void*) {
         // fallthrough
     case 2:
         if (field_0x1488 == 1) {
-            daOnsTaru_c* p = (daOnsTaru_c*)fpcM_Search(s_subOnsenTaru, this);
+            daOnsTaru_c* p = (daOnsTaru_c*)fpcM_SearchNamed(s_subOnsenTaru, this, fpcNm_Obj_OnsenTaru_e);
             if (p != NULL) {
                 if (!daPy_getPlayerActorClass()->setForceGrab(p, 1, 0)) {
                     break;
@@ -3768,7 +3769,7 @@ BOOL daNpc_grA_c::beforeCrashWait(void*) {
         // fallthrough
     case 2:
         if (field_0x1488 == 1) {
-            fopAc_ac_c* p = (fopAc_ac_c*)fpcM_Search(s_subCrashed, this);
+            fopAc_ac_c* p = (fopAc_ac_c*)fpcM_SearchNamed(s_subCrashed, this, fpcNm_TAG_GRA_e);
             if (p != NULL) {
                 home.pos = current.pos = old.pos = p->current.pos;
                 setAngle(p->current.angle.y);
@@ -3887,7 +3888,7 @@ BOOL daNpc_grA_c::crashedWait(void*) {
         // fallthrough
     case 2:
         if (field_0x1488 == 1) {
-            fopAc_ac_c* found = (fopAc_ac_c*)fpcM_Search(s_subCrashed, this);
+            fopAc_ac_c* found = (fopAc_ac_c*)fpcM_SearchNamed(s_subCrashed, this, fpcNm_TAG_GRA_e);
             if (found) {
                 home.pos = current.pos = old.pos = found->current.pos;
                 setAngle(found->current.angle.y);

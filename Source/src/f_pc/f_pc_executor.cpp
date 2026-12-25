@@ -7,8 +7,14 @@
 #include "../../platforms/3ds/runtime/gx_profile.hpp"
 #include "../../platforms/3ds/runtime/clock.hpp"
 #include "../../platforms/3ds/runtime/perf_features.hpp"
+#if defined(DUSK_GAME_DIAGNOSTICS) && defined(DUSK_PICA_GAME_DRAW)
+#include "../../platforms/3ds/native/game_draw_api.hpp"
+#include "../../platforms/3ds/runtime/logic_trial.hpp"
+#endif
 #endif
 #include "f_pc/f_pc_executor.h"
+#include "f_pc/f_pc_leaf.h"
+#include "f_pc/f_pc_line.h"
 #include "f_pc/f_pc_debug_sv.h"
 #include "f_pc/f_pc_manager.h"
 #include "f_pc/f_pc_node.h"
@@ -18,6 +24,7 @@
 #include "d/d_native_logic.h"
 #include <type_traits>
 #include "f_pc/f_pc_id_index.h"
+#include "f_op/f_op_actor.h"
 #include "f_op/f_op_actor_tag.h"
 #include <dolphin/os.h>
 #include <dolphin/ppc_math.h>
@@ -613,6 +620,23 @@ void endPicture() {
         OSReport("Native logic fishhook, per picture: fish that asked for one on a hook %.1f, answered at once %.1f; verify checks %u mismatches %u\n",
                  c.fishAsks * n, c.fishNone * n, c.fishChecks, c.fishMismatches);
     }
+#if defined(DUSK_GAME_DIAGNOSTICS) && defined(DUSK_PICA_GAME_DRAW)
+    if (const auto k = dusk::pica::game::takeKeptDraws(); k.draws != 0) {
+        OSReport("Native kept draws: %u draws, %u by the short way, %u states, %u rows, %u rests; verify checks %u mismatches %u\n",
+                 k.draws, k.quick, k.states, k.rows, k.rests, k.checks, k.wrong);
+    }
+    {
+        namespace trials = dusk::native::logic_trial;
+        OSReport("Native logic attention/layers: asked %u/%u, short way %u/%u, verified %u/%u, mismatches %u/%u\n",
+                 trials::attention.visited.load(), trials::layers.visited.load(), trials::attention.proposed.load(),
+                 trials::layers.proposed.load(), trials::attention.verified.load(), trials::layers.verified.load(),
+                 trials::attention.wrong.load(), trials::layers.wrong.load());
+    }
+#endif
+    if (c.groupPairs) {
+        OSReport("Native logic atgroups: pairs %u, passed over %u, verify mismatches %u\n",
+                 c.groupPairs, c.groupPassedOver, c.groupWrong);
+    }
     if (c.doorAsks != 0) {
         OSReport("Native logic doorevents, per picture: doors that asked for their events %.1f, answered with the last ones %.1f; verify checks %u mismatches %u\n",
                  c.doorAsks * n, c.doorKept * n, c.doorChecks, c.doorMismatches);
@@ -661,6 +685,10 @@ void endPicture() {
 }  // namespace dNativeLogic
 #endif
 
+#if defined(DUSK_TARGET_3DS)
+static bool fpcEx_searchAllListed(fpcLyIt_JudgeFunc i_judgeFunc, void* i_data, base_process_class** o_found);
+#endif
+
 base_process_class* fpcEx_Search(fpcLyIt_JudgeFunc i_judgeFunc, void* i_data) {
 #if defined(DUSK_TARGET_3DS)
     dNativeLogic::Census& census = dNativeLogic::census;
@@ -670,7 +698,10 @@ base_process_class* fpcEx_Search(fpcLyIt_JudgeFunc i_judgeFunc, void* i_data) {
     const unsigned nodesBefore = census.nodesVisited;
     const bool timed = dNativeLogic::g_timing;
     const unsigned long long start = timed ? dNativeLogic::hotClock() : 0;
-    base_process_class* found = (base_process_class*)fpcLyIt_AllJudge(i_judgeFunc, i_data);
+    base_process_class* found;
+    if (!fpcEx_searchAllListed(i_judgeFunc, i_data, &found)) {
+        found = (base_process_class*)fpcLyIt_AllJudge(i_judgeFunc, i_data);
+    }
     const unsigned long long ticks = timed ? dNativeLogic::hotClock() - start : 0;
     if (timed) {
         dNativeLogic::sections.ticks[dNativeLogic::g_tickDraws][dNativeLogic::secProcSearch] += ticks;
@@ -761,6 +792,27 @@ void* compareListed(void* i_proc, void* i_at) {
 }
 #endif
 }  // namespace
+
+// fpcLyIt_AllJudge over the list above: the same processes in the same order,
+// one loop beside the judge instead of six calls a process.
+static bool fpcEx_searchAllListed(fpcLyIt_JudgeFunc i_judgeFunc, void* i_data, base_process_class** o_found) {
+#if defined(DUSK_GAME_DIAGNOSTICS)
+    if (dNativeLogic::config().nameSearch != dNativeLogic::On) {
+        return false;
+    }
+#endif
+    if (!listProcesses()) {
+        return false;
+    }
+    void* found = NULL;
+    unsigned i = 0;
+    while (i < l_listedNum && found == NULL) {
+        found = i_judgeFunc(l_listed[i++], i_data);
+    }
+    dNativeLogic::census.nodesVisited += i;
+    *o_found = (base_process_class*)found;
+    return true;
+}
 
 base_process_class* fpcEx_SearchNamed(fpcLyIt_JudgeFunc i_judgeFunc, void* i_data, const s16* i_names,
                                       int i_nameNum) {
@@ -904,3 +956,67 @@ int fpcEx_ToExecuteQ(base_process_class* i_proc) {
 void fpcEx_Handler(fpcLnIt_QueueFunc i_queueFunc) {
     fpcLnIt_Queue(i_queueFunc);
 }
+
+#if defined(DUSK_TARGET_3DS)
+// The lines of the next process that this loop, fpcMtd_Execute and fopAc_Execute
+// read, asked for while the process before it runs. Two hundred actors stand
+// each in another place of the memory, and every line of them is a miss: 1.6 ms
+// a tick in the field on the Old 3DS. No line is written, and a process that is
+// no actor (a scene, the camera) only has fewer of them; a preload never faults.
+// The node is the first member of the process' own line tag.
+static inline void prefetchProcess(const node_class* i_node) {
+    const uintptr_t tagAt = (uintptr_t)&((base_process_class*)0x1000)->line_tag_ - 0x1000;
+    const fopAc_ac_c* const next = (const fopAc_ac_c*)((const char*)i_node - tagAt);
+    __builtin_prefetch(&next->state);
+    __builtin_prefetch(&next->methods);
+    __builtin_prefetch(&next->sub_method);
+    __builtin_prefetch(&next->eventInfo);
+    __builtin_prefetch(&next->actor_status);
+    __builtin_prefetch(&next->old.pos.y);
+    __builtin_prefetch(&next->current.pos.z);
+}
+
+// fpcEx_Handler(fpcM_Execute) as one loop. The same lists in the same order,
+// the next node read before a process runs and its successor after it
+// (cNdIt_Method), the current layer the process' own while it runs. Nine small
+// functions a process otherwise, each from another place of the 16 KB
+// instruction cache: 2.7 ms a tick in Ordon on the Old 3DS.
+void fpcEx_ExecuteAll() {
+    if (dNativeLogic::g_timing) {
+        fpcEx_Handler((fpcLnIt_QueueFunc)fpcM_Execute);
+        return;
+    }
+    layer_class* const save_layer = fpcLy_CurrentLayer();
+    void* const outerProcess = dNativeLogic::g_execProcess;
+    node_list_class* list = g_fpcLn_Queue.mpLists;
+    for (int i = g_fpcLn_Queue.mNumLists; i > 0; i--, list++) {
+        if (list->mSize <= 0) {
+            continue;
+        }
+        node_class* node = list->mpHead;
+        node_class* next = NODE_GET_NEXT(node);
+        while (node) {
+            base_process_class* const proc = (base_process_class*)((create_tag_class*)node)->mpTagData;
+            if (proc->state.init_state == 2 && (proc->pause_flag & 1) == 0) {
+                fpcLy_SetCurrentLayer(proc->layer_tag.layer);
+                dusk::native::GxProcessProfileScope processProfile(0, proc->profname);
+                dNativeLogic::g_execProcess = proc;
+                process_method_func method = proc->methods->execute_method;
+                if (method == (process_method_func)fpcLf_Execute) {
+                    method = ((leafdraw_class*)proc)->leaf_methods->base.execute_method;
+                }
+                if (method != NULL) {
+                    if (next != NULL) {
+                        prefetchProcess(next);
+                    }
+                    method(proc);
+                }
+            }
+            node = next;
+            next = NODE_GET_NEXT(next);
+        }
+    }
+    dNativeLogic::g_execProcess = outerProcess;
+    fpcLy_SetCurrentLayer(save_layer);
+}
+#endif

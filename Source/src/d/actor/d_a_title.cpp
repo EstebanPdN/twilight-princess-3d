@@ -38,6 +38,7 @@
 #if defined(DUSK_PICA_GAME_DRAW)
 #include "../../../platforms/3ds/native/game_draw_api.hpp"
 #include "../../../platforms/3ds/runtime/title_words_art.hpp"
+#include "../../../platforms/3ds/runtime/presentation.hpp"
 #endif
 #include <algorithm>
 #include <cstdlib>
@@ -705,6 +706,9 @@ void daTitle_c::fastLogoDispInit() {
     field_0x604 = 0;
     mWaitTimer = 30;
     mProcID = 5;
+#if defined(DUSK_PICA_GAME_DRAW) && defined(__3DS__)
+    dusk::native::presentation::logoCut = 3;
+#endif
 
     DUSK_DESKTOP_ONLY(dusk::interp::request_presentation_sync());
 }

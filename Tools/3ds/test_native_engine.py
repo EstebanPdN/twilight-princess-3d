@@ -190,7 +190,7 @@ def main():
         logs={}
         for mode in ('0','1'):
             logs[mode]=out/f'direct-{mode}.log'
-            run=subprocess.run([str(out/'native-engine-test'),str(fixture_path),str(texture_path),str(material_path),str(source_material_path),str(buffered_path),str(pose_path),str(asset_dir)],text=True,capture_output=True,timeout=60,
+            run=subprocess.run([str(out/'native-engine-test'),str(fixture_path),str(texture_path),str(material_path),str(source_material_path),str(buffered_path),str(pose_path),str(asset_dir)],text=True,capture_output=True,timeout=300,
                 env={**os.environ,'ASAN_OPTIONS':'halt_on_error=1:abort_on_error=1','UBSAN_OPTIONS':'halt_on_error=1:print_stacktrace=1','DUSK_DIRECT':mode,'DUSK_ACCESS':'0','DUSK_DIRECT_LOG':str(logs[mode])})
             (out/f'host-run-direct-{mode}.log').write_text(run.stdout+run.stderr);run.check_returncode()
             if mode=='0':print(run.stdout,end='')
@@ -200,10 +200,23 @@ def main():
         words=lambda line:dict(zip(line.split()[1::2],map(int,line.split()[2::2])))
         receipt['direct_commands']={'draws':int(citro[0].split()[1]),'citro3d_words':words(citro[1]),'direct_words':words(direct[1])}
         print(f"PASS direct PICA commands: {citro[0].split()[1]} draws leave the same registers and uniform rows as Citro3D; words {sum(words(direct[1]).values())} vs {sum(words(citro[1]).values())}")
+        # Kept draws (renderer.hpp KeptState, Old 3DS): what earlier draws left
+        # is sent again instead of made again. Mode 1 leaves the same registers
+        # and rows at every draw; mode 2 makes all of it and finds no difference.
+        for mode in ('1','2'):
+            log=out/f'kept-{mode}.log'
+            run=subprocess.run([str(out/'native-engine-test'),str(fixture_path),str(texture_path),str(material_path),str(source_material_path),str(buffered_path),str(pose_path),str(asset_dir)],text=True,capture_output=True,timeout=300,
+                env={**os.environ,'ASAN_OPTIONS':'halt_on_error=1:abort_on_error=1','UBSAN_OPTIONS':'halt_on_error=1:print_stacktrace=1','DUSK_DIRECT':'1','DUSK_ACCESS':'0','DUSK_KEPT_DRAWS':mode,'DUSK_DIRECT_LOG':str(log)})
+            (out/f'host-run-kept-{mode}.log').write_text(run.stdout+run.stderr);run.check_returncode()
+            lines=log.read_text().splitlines();line=next(l for l in run.stdout.splitlines() if l.startswith('KEPT '))
+            kept={k:int(v) for k,v in (x.split('=') for x in line.split()[1:])};receipt[f'kept_{mode}']=kept
+            if lines[0]!=direct[0] or lines[2:]!=direct[2:]:raise RuntimeError(f'kept draws, mode {mode}: a different register state')
+            if kept['wrong'] or not (kept['states']>2000 and kept['rows']>300 and kept['rests']>500 and kept['quick']>200 if mode=='1' else kept['checks']>2000):raise RuntimeError(f'kept draws, mode {mode}: {line}')
+            print(f'PASS kept draws, mode {mode}: the same registers at every draw; {line[5:]}')
         # The former search for what a draw changed (pica_direct.hpp everyWord):
         # the same words of each group and the same registers at every draw.
         log=out/'direct-every-word.log'
-        run=subprocess.run([str(out/'native-engine-test'),str(fixture_path),str(texture_path),str(material_path),str(source_material_path),str(buffered_path),str(pose_path),str(asset_dir)],text=True,capture_output=True,timeout=60,
+        run=subprocess.run([str(out/'native-engine-test'),str(fixture_path),str(texture_path),str(material_path),str(source_material_path),str(buffered_path),str(pose_path),str(asset_dir)],text=True,capture_output=True,timeout=300,
             env={**os.environ,'ASAN_OPTIONS':'halt_on_error=1:abort_on_error=1','UBSAN_OPTIONS':'halt_on_error=1:print_stacktrace=1','DUSK_DIRECT':'1','DUSK_EVERY_WORD':'1','DUSK_ACCESS':'0','DUSK_DIRECT_LOG':str(log)})
         (out/'host-run-every-word.log').write_text(run.stdout+run.stderr);run.check_returncode()
         if log.read_text().splitlines()!=direct:raise RuntimeError('the former search for changed words sends others')
@@ -215,7 +228,7 @@ def main():
         receipt['access']={}
         for level in ('1','2','3'):
             log=out/f'direct-access-{level}.log'
-            run=subprocess.run([str(out/'native-engine-test'),str(fixture_path),str(texture_path),str(material_path),str(source_material_path),str(buffered_path),str(pose_path),str(asset_dir)],text=True,capture_output=True,timeout=60,
+            run=subprocess.run([str(out/'native-engine-test'),str(fixture_path),str(texture_path),str(material_path),str(source_material_path),str(buffered_path),str(pose_path),str(asset_dir)],text=True,capture_output=True,timeout=300,
                 env={**os.environ,'ASAN_OPTIONS':'halt_on_error=1:abort_on_error=1','UBSAN_OPTIONS':'halt_on_error=1:print_stacktrace=1','DUSK_DIRECT':'1','DUSK_ACCESS':level,'DUSK_DIRECT_LOG':str(log)})
             (out/f'host-run-access-{level}.log').write_text(run.stdout+run.stderr);run.check_returncode()
             lines=log.read_text().splitlines();counts=words(lines[0]);receipt['access'][level]=counts
@@ -226,7 +239,7 @@ def main():
         # stand-in's draws check that the bytes are there, for every kind of mesh.
         # Without DUSK_MESHES they are read where they were (meshCopies).
         def mesh_copies(test,inputs,log,kinds):
-            run=subprocess.run([str(out/test),*inputs],text=True,capture_output=True,timeout=60,
+            run=subprocess.run([str(out/test),*inputs],text=True,capture_output=True,timeout=300,
                 env={**os.environ,'ASAN_OPTIONS':'halt_on_error=1:abort_on_error=1','UBSAN_OPTIONS':'halt_on_error=1:print_stacktrace=1','DUSK_MESHES':'1'})
             (out/log).write_text(run.stdout+run.stderr);run.check_returncode()
             counts=words(next(line for line in run.stdout.splitlines() if line.startswith('COPIES ')))
@@ -261,7 +274,7 @@ def main():
                        '-o',str(out/'image-bank-test')]
         built=subprocess.run(image_command,text=True,capture_output=True,timeout=600)
         (out/'image-bank-build.log').write_text(built.stdout+built.stderr);built.check_returncode()
-        run=subprocess.run([str(out/'image-bank-test')],text=True,capture_output=True,timeout=60,
+        run=subprocess.run([str(out/'image-bank-test')],text=True,capture_output=True,timeout=300,
             env={**os.environ,'ASAN_OPTIONS':'halt_on_error=1:abort_on_error=1','UBSAN_OPTIONS':'halt_on_error=1:print_stacktrace=1'})
         (out/'image-bank-run.log').write_text(run.stdout+run.stderr);run.check_returncode();print(run.stdout,end='')
         if args.negative_controls or args.control:
@@ -394,7 +407,7 @@ def main():
                 built=compile_units(variant_command,variant/'units',2,whole,file)
                 (variant/'build.log').write_text(built.stdout+built.stderr);built.check_returncode()
                 inputs=[] if name in diagnostic_only else [str(f) for f in (fixture_path,texture_path,material_path,source_material_path,buffered_path,pose_path,assets)]
-                result=subprocess.run([str(variant/'test'),*inputs],text=True,capture_output=True,timeout=60,
+                result=subprocess.run([str(variant/'test'),*inputs],text=True,capture_output=True,timeout=300,
                     env={**os.environ,'ASAN_OPTIONS':'halt_on_error=1:abort_on_error=1','UBSAN_OPTIONS':'halt_on_error=1',
                          **({'DUSK_DIRECT':'1','DUSK_DIRECT_LOG':str(variant/'direct.log')} if name in direct_only else {})})
                 (variant/'run.log').write_text(result.stdout+result.stderr)

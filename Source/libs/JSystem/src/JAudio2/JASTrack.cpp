@@ -749,7 +749,9 @@ int JASTrack::seqMain() {
     JUT_ASSERT(1108, mStatus == STATUS_RUN);
     if (mFlags.flag6) {
         updateSeq(true, 1.0f);
+#ifndef DUSK_TARGET_3DS
         close();
+#endif
         return -1;
     } else {
         while (field_0x1d8 >= 1.0f) {
@@ -757,7 +759,9 @@ int JASTrack::seqMain() {
             int ret = tickProc();
             if (ret < 0) {
                 updateSeq(false, 1.0f);
+#ifndef DUSK_TARGET_3DS
                 close();
+#endif
                 return -1;
             }
         }
@@ -785,7 +789,23 @@ void JASTrack::TList::append(JASTrack* i_track) {
 }
 
 void JASTrack::TList::seqMain() {
-#if DEBUG
+#if defined(DUSK_TARGET_3DS)
+    // The game can preempt the audio worker. Once close() publishes
+    // STATUS_STOPPED the owner may reuse or destroy the embedded track.
+    // Detach it first and finish all reads before that publication.
+    for (iterator it = begin(); it != end();) {
+        JASTrack* track = &*it;
+        ++it;
+        if (track->seqMain() < 0) {
+            const bool owned = track->mFlags.autoDelete;
+            Remove(track);
+            track->close();
+            if (owned) {
+                JKR_DELETE(track);
+            }
+        }
+    }
+#elif DEBUG
     iterator it, it2;
     for (it = begin(); it != end(); it = it2) {
         it2 = it;

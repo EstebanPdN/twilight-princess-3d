@@ -38,6 +38,14 @@ struct J3DNativeValues {
     J3DGXColor ambColor;
 };
 
+// Only the models that ask for them have texture matrices in their differed
+// lists; the others show those of the shared list, made once when the data was
+// loaded (simpleCalcMaterial with an identity model matrix).
+inline bool J3DNativeOwnTexMtx(const J3DModel* model) {
+    return getDiffFlag_TexGenNum(model->mDiffFlag) != 0 ||
+           !model->checkFlag(J3DMdlFlag_DifferedDLBuffer | J3DMdlFlag_UseSharedDL);
+}
+
 // Game thread only, like the entries and the painter.
 class J3DNativeValueStore {
 public:
@@ -75,11 +83,7 @@ public:
             own->light[i] = lit[i];
         }
         litModel = model;
-        // Only the models that ask for them have texture matrices in their
-        // differed lists; the others show those of the shared list.
-        const bool matrices = getDiffFlag_TexGenNum(model->mDiffFlag) != 0 ||
-                              !model->checkFlag(J3DMdlFlag_DifferedDLBuffer | J3DMdlFlag_UseSharedDL);
-        const u32 coordinates = matrices ? material->getTexGenNum() : 0;
+        const u32 coordinates = J3DNativeOwnTexMtx(model) ? material->getTexGenNum() : 0;
         for (u32 i = 0; i < 8; i++) {
             const J3DTexMtx* matrix = i < coordinates ? material->getTexMtx(i) : NULL;
             own->texMtx[i] = matrix != NULL ? copy(*matrix) : NULL;

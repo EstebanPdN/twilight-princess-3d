@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_e_pm.h"
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
@@ -767,7 +768,7 @@ void daE_PM_c::Ap_EscapeAction() {
 
     case 2:
         if (mTimer[0] == 0) {
-            daE_PM_c* other = (daE_PM_c*)fpcM_Search(s_pm_sub, this);
+            daE_PM_c* other = (daE_PM_c*)fpcM_SearchNamed(s_pm_sub, this, fpcNm_E_PM_e);
             if (other != NULL) {
                 for (int i = 0; i < 4; i++) {
                     other->mPuppetID[i] = mPuppetID[i];
@@ -2749,7 +2750,7 @@ void daE_PM_c::SkipChk() {
             }
         }
 
-        daE_PM_c* other = (daE_PM_c*)fpcM_Search(s_pm_sub, this);
+        daE_PM_c* other = (daE_PM_c*)fpcM_SearchNamed(s_pm_sub, this, fpcNm_E_PM_e);
         if (other != NULL) {
             for (int i = 0; i < 4; i++) {
                 other->mPuppetID[i] = mPuppetID[i];

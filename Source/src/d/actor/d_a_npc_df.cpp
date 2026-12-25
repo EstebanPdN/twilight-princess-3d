@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_npc_df.h"
 #include "d/actor/d_a_mg_rod.h"
@@ -313,7 +314,7 @@ static void* s_rod_sub(void* i_actor, void* i_data) {
 }
 
 static int daNpc_Df_Execute(npc_df_class* i_this) {
-    lrl = (dmg_rod_class*)fpcM_Search(s_rod_sub, i_this);
+    lrl = (dmg_rod_class*)fpcM_SearchNamed(s_rod_sub, i_this, fpcNm_MG_ROD_e);
     df_control(i_this);
     return 1;
 }

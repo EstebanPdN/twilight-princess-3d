@@ -29,6 +29,7 @@ extern "C" void duskNativeStreamWrite(const void* data, unsigned size);
 #include "../../platforms/3ds/runtime/gpu_sync.hpp"
 #include "d/actor/d_a_alink.h"
 #include "helpers/native_effects.h"
+#include "f_op/f_op_actor_mng.h"
 #include "d/d_native_lod.h"
 #include "f_pc/f_pc_name.h"
 #include "JSystem/JUtility/JUTTexture.h"
@@ -1614,11 +1615,11 @@ struct RealPolyKept {
     u16 count;
     bool valid;
 };
-// Room for the five casters a picture shows (SHADOW_REAL_LIMIT), those that
-// lost their place to nearer ones after their search, and the old searches of
-// casters that walk: with four slots, five casters at rest each pushed out the
-// search the next one was about to ask for.
-const int kRealPolyKept = 8;
+// Room for the eight casters a picture shows (SHADOW_REAL_LIMIT), those whose
+// shadow the picture does not reach after their search, and the old searches
+// of casters that walk: with fewer slots than casters at rest, each pushes out
+// the search the next one is about to ask for.
+const int kRealPolyKept = 12;
 RealPolyKept l_realPolyKept[kRealPolyKept];
 dDlst_shadowTri_c* l_realPolyKeptTris;  // kRealPolyKept x 256, C heap, first use
 u32 l_realPolyKeptUse, l_realPolyKeptHits, l_realPolyKeptSearches;
@@ -2113,25 +2114,57 @@ void dDlst_shadowSimple_c::set(cXyz* param_0, f32 param_1, f32 param_2, cXyz* pa
 // keeps (no CPU readback); the floor triangles are clipped to the tile on the
 // CPU, so their texture coordinates are plain per-vertex values, and all the
 // casters' triangles are one draw.
-#define SHADOW_REAL_LIMIT 5
+// The image says shadow or no shadow, so the native build's has 16 bits a
+// pixel: 256 x 256 of them take the memory 256 x 128 took with 32.
+#define SHADOW_REAL_LIMIT 8
 namespace {
 constexpr u16 l_nativeShadowWidth = 256;
-constexpr u16 l_nativeShadowHeight = 128;
+constexpr u16 l_nativeShadowHeight = 256;
 struct NativeShadowTile {
     u16 x, y, size;
 };
-// The first caster in the list is the player (see setReal): it gets the
-// large tile. 128 pixels on a 240-line screen is the original 192 on 448.
-constexpr NativeShadowTile l_nativeShadowTile[SHADOW_REAL_LIMIT] = {
-    {0, 0, 128}, {128, 0, 64}, {192, 0, 64}, {128, 64, 64}, {192, 64, 64},
+// Link has the first tile, the original's 192 pixels; the others stand in the
+// column to its right and in the row under it, one for each of the original's
+// eight casters. With Epona or a boss in the picture (a caster the game puts
+// before the rest, larger than Link's) there are two large ones, for the two.
+constexpr NativeShadowTile l_nativeShadowTiles[2][SHADOW_REAL_LIMIT] = {
+    {{0, 0, 192}, {192, 0, 64}, {192, 64, 64}, {192, 128, 64},
+     {192, 192, 64}, {0, 192, 64}, {64, 192, 64}, {128, 192, 64}},
+    {{0, 0, 128}, {128, 0, 128}, {0, 128, 64}, {64, 128, 64},
+     {128, 128, 64}, {192, 128, 64}, {0, 192, 64}, {64, 192, 64}},
 };
+constexpr bool nativeShadowTilesApart() {
+    for (const auto& tiles : l_nativeShadowTiles) {
+        for (int i = 0; i < SHADOW_REAL_LIMIT; i++) {
+            const NativeShadowTile& a = tiles[i];
+            if (a.x + a.size > l_nativeShadowWidth || a.y + a.size > l_nativeShadowHeight) {
+                return false;
+            }
+            for (int k = 0; k < i; k++) {
+                const NativeShadowTile& b = tiles[k];
+                if (a.x < b.x + b.size && b.x < a.x + a.size && a.y < b.y + b.size && b.y < a.y + a.size) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+static_assert(nativeShadowTilesApart());
+const NativeShadowTile* l_nativeShadowTile = l_nativeShadowTiles[0]; // This picture's (imageDraw).
+#if defined(DUSK_PICA_GAME_DRAW)
+static_assert(l_nativeShadowWidth == dusk::pica::game::shadowImageWidth &&
+              l_nativeShadowHeight == dusk::pica::game::shadowImageHeight);
+#else
 ATTRIBUTE_ALIGN(32) u8 l_nativeShadowImage[0x20 + l_nativeShadowWidth * l_nativeShadowHeight * 4];
+#endif
 // What a caster needs to become a blob when it loses its tile.
 struct NativeShadowCaster {
     cXyz pos;
     f32 size, height;
+    bool link; // Link's own shadow, which comes first whoever asked before.
 };
-NativeShadowCaster l_nativeShadowCaster[8];
+NativeShadowCaster l_nativeShadowCaster[dDlst_shadowControl_c::REAL_ENTRIES];
 // Shadow geometry is pulled towards the eye by this fraction of its distance
 // so it wins the depth test against the floor it lies on.
 constexpr f32 l_nativeShadowBias = 0.004f;
@@ -2258,6 +2291,54 @@ int nativeShadowClipToTile(NativeShadowPoint*& points, NativeShadowPoint* other,
     }
     return count;
 }
+
+// A floor triangle's part inside its caster's tile (nativeShadowClipToTile):
+// `receiver` takes the world to the tile. The original's winding (2, 1, 0).
+int nativeShadowInTile(const dDlst_shadowTri_c& tri, const Mtx receiver, NativeShadowPoint*& points,
+                       NativeShadowPoint* other, f32 margin) {
+    for (int v = 0; v < 3; v++) {
+        const cXyz& p = tri.mPos[2 - v];
+        points[v] = {p.x, p.y, p.z,
+                     receiver[0][0] * p.x + receiver[0][1] * p.y + receiver[0][2] * p.z + receiver[0][3],
+                     receiver[1][0] * p.x + receiver[1][1] * p.y + receiver[1][2] * p.z + receiver[1][3]};
+    }
+    return nativeShadowClipToTile(points, other, margin);
+}
+
+// Whether the picture can show any floor inside a caster's tile. The original
+// asks this of the box of the whole floor search, which reaches past the eye
+// for a character that stands behind it: such casters come first in the list
+// (nearest to the camera) and held the tiles of the ones in the picture.
+// `beyond`: a pair of eyes and a picture between two ticks see a little more
+// than the camera's own view.
+bool nativeShadowOnScreen(dDlst_shadowReal_c& caster) {
+    constexpr f32 beyond = 40.0f;
+    mDoLib_clipper::changeFar(mDoLib_clipper::getFovyRate() * 10000.0f);
+    bool shown = false;
+    const dDlst_shadowTri_c* tri = caster.mShadowRealPoly.getTri();
+    for (int n = 0; n < caster.mShadowRealPoly.mCount && !shown; n++) {
+        NativeShadowPoint a[8], b[8];
+        NativeShadowPoint* inside = a;
+        const int count = nativeShadowInTile(tri[n], caster.mReceiverProjMtx, inside, b, 0.0f);
+        if (count < 3) {
+            continue;
+        }
+        Vec low = {inside[0].x, inside[0].y, inside[0].z}, high = low;
+        for (int c = 1; c < count; c++) {
+            low.x = std::min(low.x, inside[c].x);
+            low.y = std::min(low.y, inside[c].y);
+            low.z = std::min(low.z, inside[c].z);
+            high.x = std::max(high.x, inside[c].x);
+            high.y = std::max(high.y, inside[c].y);
+            high.z = std::max(high.z, inside[c].z);
+        }
+        low.x -= beyond, low.y -= beyond, low.z -= beyond;
+        high.x += beyond, high.y += beyond, high.z += beyond;
+        shown = mDoLib_clipper::clip(j3dSys.getViewMtx(), &high, &low) == 0;
+    }
+    mDoLib_clipper::resetFar();
+    return shown;
+}
 #endif
 
 #if defined(DUSK_PICA_GAME_DRAW)
@@ -2268,7 +2349,7 @@ extern "C" unsigned long long svcGetSystemTick(void);
 namespace nativeShadow {
 namespace pica = dusk::pica;
 struct Statistics {
-    unsigned frames, casters, floorTriangles, blobs, refusedDraw, refusedImage, noImage;
+    unsigned frames, casters, unseen, floorTriangles, blobs, refusedDraw, refusedImage, noImage;
     unsigned long long gameTicks;
 };
 Statistics stats{};
@@ -2370,10 +2451,10 @@ void report() {
              period, double(stats.gameTicks) / 268111.856 / period, double(casters.replayTicks) / 268111.856 / period,
              casters.replayCore);
     OSReport("Native PICA shadows, last %u pictures: frames %u casters %u (parts remembered %u drawn %u overflow %u, "
-             "lost %u, indices %u of %u) floor triangles %u blobs %u refused draws %u refused images %u unknown images %u, shadow image %s\n",
+             "lost %u, indices %u of %u) floor triangles %u blobs %u refused draws %u refused images %u unknown images %u, shadow image %s, casters out of the picture %u\n",
              period, stats.frames, stats.casters, casters.remembered, casters.drawn, casters.overflow, casters.lost, casters.indices,
              casters.whole, stats.floorTriangles, stats.blobs, stats.refusedDraw, stats.refusedImage, stats.noImage,
-             pica::game::shadowImage().value ? "on" : "refused");
+             pica::game::shadowImage().value ? "on" : "refused", stats.unseen);
     // Indirect warps of 3D models (per vertex, as the GX build drew them).
     const auto w = pica::game::takeWarpStatistics();
     using Why = pica::WarpRefusal;
@@ -2482,7 +2563,11 @@ void report() {
 #endif
 
 void dDlst_shadowControl_c::init() {
-#if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The caster tiles are drawn into the engine's own shadow image
+    // (pica::game::shadowImage): no texture object of the game's.
+    return;
+#elif defined(DUSK_TARGET_3DS)
     // One static RGBA8 image holds every caster tile. It is registered as a
     // copy destination once; its pixels live in the GPU texture only.
     static bool l_registered;
@@ -2496,15 +2581,11 @@ void dDlst_shadowControl_c::init() {
         timg->magFilter = GX_LINEAR;
         timg->mipmapCount = 1;
         timg->imageOffset = 0x20;
-#if !defined(DUSK_PICA_GAME_DRAW)
-        // GX translator: the image is a copy destination. The native build
-        // draws the caster tiles into the engine's own shadow image instead
-        // (pica::game::shadowImage), so nothing is registered.
+        // GX translator: the image is a copy destination.
         if (!dusk::native::registerCopyImage({l_nativeShadowImage, sizeof(l_nativeShadowImage)},
                                              l_nativeShadowImage + 0x20)) {
             OSPanic(__FILE__, __LINE__, "Native shadow image registration failed");
         }
-#endif
         l_registered = true;
     }
     mShadowTexObj[0].reset();
@@ -2550,7 +2631,7 @@ void dDlst_shadowControl_c::init() {
 void dDlst_shadowControl_c::reset() {
     dDlst_shadowReal_c* shadowReal = mReal;
 
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < REAL_ENTRIES; i++) {
         shadowReal->reset();
         shadowReal++;
     }
@@ -2586,21 +2667,43 @@ void dDlst_shadowControl_c::imageDraw(Mtx param_0) {
     if (dusk::native_effects::shadows < 2) {
         return;
     }
-    int tile = 0;
+    dDlst_shadowReal_c* order[SHADOW_REAL_LIMIT];
+    int casters = 0, link = 0, large = -1;
     for (dDlst_shadowReal_c* caster = field_0x4; caster != NULL; caster = caster->getZsortNext()) {
-        if (caster->isUse() && tile < SHADOW_REAL_LIMIT) {
-            // The tile spans 0.8 x the caster's size (set: an orthographic box
-            // of half-width 0.4 x size): its pixels per world unit choose the
-            // caster's level of detail (d_native_lod.h "shadowlevels").
-            const f32 size = l_nativeShadowCaster[caster - mReal].size;
-            const f32 unitPixels = size > 0.0f ? l_nativeShadowTile[tile].size / (0.8f * size) : 0.0f;
-            caster->field_0x3 = tile++;
-            const u8 slot = (caster - mReal) + 1;
-            for (u8 i = 0; i < caster->mModelNum; i++) {
-                u8& mark = caster->mpModels[i]->mNativeShadowSlot;
-                mark = slot | (mark & dusk::pica::shadowOnly);
-                caster->mpModels[i]->mNativeShadowUnitPixels = unitPixels;
+        if (caster->isUse() && casters < SHADOW_REAL_LIMIT) {
+            const NativeShadowCaster& asked = l_nativeShadowCaster[caster - mReal];
+            if (asked.link) {
+                link = casters;
+            } else if (large < 0 && caster->getCameraZ() == FLT_MAX && asked.size > 800.0f) {
+                large = casters;
             }
+            order[casters++] = caster;
+        }
+    }
+    // The first two tiles go by who the caster is, the rest by distance: Epona
+    // draws before Link, and had the large tile while Link's shadow was coarse.
+    if (link != 0) {
+        std::rotate(order, order + link, order + link + 1);
+        large += large >= 0 && large < link;
+    }
+    l_nativeShadowTile = l_nativeShadowTiles[large > 0];
+    if (large > 1) {
+        std::rotate(order + 1, order + large, order + large + 1);
+    }
+    int tile = 0;
+    while (tile < casters) {
+        dDlst_shadowReal_c* caster = order[tile];
+        // The tile spans 0.8 x the caster's size (set: an orthographic box
+        // of half-width 0.4 x size): its pixels per world unit choose the
+        // caster's level of detail (d_native_lod.h "shadowlevels").
+        const f32 size = l_nativeShadowCaster[caster - mReal].size;
+        const f32 unitPixels = size > 0.0f ? l_nativeShadowTile[tile].size / (0.8f * size) : 0.0f;
+        caster->field_0x3 = tile++;
+        const u8 slot = tile; // 1..8: the caster's tile, counted from one.
+        for (u8 i = 0; i < caster->mModelNum; i++) {
+            u8& mark = caster->mpModels[i]->mNativeShadowSlot;
+            mark = slot | (mark & dusk::pica::shadowOnly);
+            caster->mpModels[i]->mNativeShadowUnitPixels = unitPixels;
         }
     }
 #if !defined(DUSK_PICA_GAME_DRAW)
@@ -2705,7 +2808,7 @@ void dDlst_shadowControl_c::draw(Mtx param_0) {
         if (dusk::native_effects::shadows >= 2) {
             // Caster pass: every tagged model's remembered parts into its
             // tile, seen from its light.
-            pica::ShadowTile tiles[8] = {};
+            pica::ShadowTile tiles[SHADOW_REAL_LIMIT] = {};
             Mtx inverse;
             MTXInverse(param_0, inverse);
             eye.set(inverse[0][3], inverse[1][3], inverse[2][3]);
@@ -2724,7 +2827,7 @@ void dDlst_shadowControl_c::draw(Mtx param_0) {
                     continue;
                 }
                 const NativeShadowTile& area = l_nativeShadowTile[i->field_0x3];
-                pica::ShadowTile& tile = tiles[i - mReal];
+                pica::ShadowTile& tile = tiles[i->field_0x3];
                 Mtx toTile;
                 cMtx_concat(i->mReceiverProjMtx, inverse, toTile);
                 for (int c = 0; c < 4; c++) {
@@ -2738,7 +2841,7 @@ void dDlst_shadowControl_c::draw(Mtx param_0) {
                 real = true;
                 ++stats.casters;
             }
-            if (tagged && !pica::game::drawShadowCasters({tiles, 8})) {
+            if (tagged && !pica::game::drawShadowCasters({tiles, SHADOW_REAL_LIMIT})) {
                 real = false;
             }
         }
@@ -2769,7 +2872,6 @@ void dDlst_shadowControl_c::draw(Mtx param_0) {
                 const NativeShadowTile& area = l_nativeShadowTile[i->field_0x3];
                 const f32 margin = 1.0f / area.size;
                 const u8 alpha = i->field_0x1;
-                const MtxP m = i->mReceiverProjMtx;
                 const cXyz light(-i->mViewMtx[2][0], -i->mViewMtx[2][1], -i->mViewMtx[2][2]);
                 const dDlst_shadowTri_c* tri = i->mShadowRealPoly.getTri();
                 for (int n = 0; n < i->mShadowRealPoly.mCount; n++, tri++) {
@@ -2777,16 +2879,8 @@ void dDlst_shadowControl_c::draw(Mtx param_0) {
                         continue;
                     }
                     NativeShadowPoint a[8], b[8];
-                    for (int v = 0; v < 3; v++) {
-                        const cXyz& p = tri->mPos[2 - v];
-                        a[v].x = p.x;
-                        a[v].y = p.y;
-                        a[v].z = p.z;
-                        a[v].s = m[0][0] * p.x + m[0][1] * p.y + m[0][2] * p.z + m[0][3];
-                        a[v].t = m[1][0] * p.x + m[1][1] * p.y + m[1][2] * p.z + m[1][3];
-                    }
                     NativeShadowPoint* inside = a;
-                    const int count = nativeShadowClipToTile(inside, b, margin);
+                    const int count = nativeShadowInTile(*tri, i->mReceiverProjMtx, inside, b, margin);
                     if (count < 3) {
                         continue;
                     }
@@ -2916,7 +3010,7 @@ void dDlst_shadowControl_c::draw(Mtx param_0) {
     if (dusk::native_effects::shadows >= 2) {
         // Caster pass: replay the remembered draws of every tagged model into
         // its tile, seen from its light.
-        dusk::native::ShadowCasterView views[8] = {};
+        dusk::native::ShadowCasterView views[SHADOW_REAL_LIMIT] = {};
         Mtx inverse;
         MTXInverse(param_0, inverse);
         bool tagged = false;
@@ -2935,7 +3029,7 @@ void dDlst_shadowControl_c::draw(Mtx param_0) {
                 continue;
             }
             const NativeShadowTile& area = l_nativeShadowTile[i->field_0x3];
-            dusk::native::ShadowCasterView& view = views[i - mReal];
+            dusk::native::ShadowCasterView& view = views[i->field_0x3];
             Mtx toTile;
             cMtx_concat(i->mReceiverProjMtx, inverse, toTile);
             view.used = true;
@@ -3216,7 +3310,8 @@ int dDlst_shadowControl_c::setReal(u32 param_1, s8 param_2, J3DModel* param_3, c
     };
 
 #if defined(DUSK_TARGET_3DS)
-    if (dusk::native_effects::shadows == 0) {
+    // Simple mode uses ground quads. Skip model caster work.
+    if (dusk::native_effects::shadows < 2) {
         return 0;
     }
     // A caster as large as a landscape (the wall of light of the title screen
@@ -3340,7 +3435,7 @@ int dDlst_shadowControl_c::setReal(u32 param_1, s8 param_2, J3DModel* param_3, c
         demote(*param_4, param_5, param_6, darknessOf(dVar16));
         return 0;
     }
-    if (dusk::native_effects::shadows < 2 || nativeFar) {
+    if (nativeFar) {
         demote(*param_4, param_5, param_6, darknessOf(dVar16));
         return 0;
     }
@@ -3359,20 +3454,23 @@ int dDlst_shadowControl_c::setReal(u32 param_1, s8 param_2, J3DModel* param_3, c
         }
     }
     dDlst_shadowReal_c* pdVar12;
+#if defined(DUSK_TARGET_3DS)
+    // There is one entry more than there are shadows: the new caster is set up
+    // in it first, and only one the picture shows takes the farthest's place.
+    if (mRealNum >= SHADOW_REAL_LIMIT && pdVar10 == NULL) {
+        demote(*param_4, param_5, param_6, darknessOf(dVar16));
+        return 0;
+    }
+    pdVar12 = mReal;
+    while (!pdVar12->isNoUse()) {
+        pdVar12++;
+    }
+#else
     if (mRealNum >= SHADOW_REAL_LIMIT) {
         if (pdVar10 == NULL) {
-#if defined(DUSK_TARGET_3DS)
-            demote(*param_4, param_5, param_6, darknessOf(dVar16));
-#endif
             return 0;
         }
         pdVar12 = field_0x8;
-#if defined(DUSK_TARGET_3DS)
-        {
-            const NativeShadowCaster& lost = l_nativeShadowCaster[pdVar12 - mReal];
-            demote(lost.pos, lost.size, lost.height, pdVar12->field_0x1 * (1.0f / 255.0f));
-        }
-#endif
         field_0x8 = pdVar12->getZsortPre();
         field_0x8->setZsortNext(NULL);
         if (pdVar12 == pdVar10) {
@@ -3389,6 +3487,7 @@ int dDlst_shadowControl_c::setReal(u32 param_1, s8 param_2, J3DModel* param_3, c
             }
         }
     }
+#endif
 
     do {
     } while (++mNextID == 0);
@@ -3400,14 +3499,38 @@ int dDlst_shadowControl_c::setReal(u32 param_1, s8 param_2, J3DModel* param_3, c
     if (!rv) {
         return 0;
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (!nativeShadowOnScreen(*pdVar12)) {
+        // As the original where the box of the search is out of the view.
+        ++nativeShadow::stats.unseen;
+        pdVar12->reset();
+        return 0;
+    }
+#endif
 #if defined(DUSK_TARGET_3DS)
+    if (mRealNum >= SHADOW_REAL_LIMIT) {
+        dDlst_shadowReal_c* last = field_0x8;
+        const NativeShadowCaster& lost = l_nativeShadowCaster[last - mReal];
+        demote(lost.pos, lost.size, lost.height, last->field_0x1 * (1.0f / 255.0f));
+        field_0x8 = last->getZsortPre();
+        field_0x8->setZsortNext(NULL);
+        if (last == pdVar10) {
+            pdVar10 = NULL;
+            pdVar11 = field_0x8;
+        }
+        last->reset();
+        mRealNum--;
+    }
     if (blobShare > 0.0f) {
         // Rule "fade": the darkness the model shadow gave up, as the blob.
         demote(*param_4, param_5, param_6, darknessOf(fullStrength) * blobShare);
     }
 #endif
 #if defined(DUSK_TARGET_3DS)
-    l_nativeShadowCaster[pdVar12 - mReal] = {*param_4, param_5, param_6};
+    // Link's body, not what he holds (a caster of its own, smaller).
+    l_nativeShadowCaster[pdVar12 - mReal] = {
+        *param_4, param_5, param_6,
+        param_5 == 800.0f && dNativeLod::drawOwner == (const void*)dComIfGp_getPlayer(0)};
     dNativeLod::census.shadowKept += !lodOwnCaster;
 #endif
     mRealNum++;
@@ -3451,8 +3574,19 @@ int dDlst_shadowControl_c::setSimple(cXyz* param_0, f32 param_1, f32 param_2, cX
                                      s16 param_4, f32 param_5, TGXTexObj* param_6) {
     DUSK_TICK_PROFILE(tick_profile, "draw.shadowSimple");
 #if defined(DUSK_TARGET_3DS)
-    if (dusk::native_effects::shadows == 0) {
-        return 0;
+    if (dusk::native_effects::shadows == 0) return 0;
+    if (dusk::native_effects::shadows == 1) {
+        // One circle per actor per list, even for multi-model NPCs.
+        static const void* owners[128];
+        auto* owner = (fopAc_ac_c*)dNativeLod::drawOwner;
+        if (!owner || (owner != dComIfGp_getPlayer(0) &&
+            (!fopAcM_IsActor(owner) || fopAcM_GetGroup(owner) != fopAc_NPC_e))) return 0;
+        if (!param_0 || !param_3 || mSimpleNum >= 128 || param_3->y < 0.35f) return 0;
+        for (unsigned i=0;i<mSimpleNum;++i) if (owners[i]==owner) return 0;
+        owners[mSimpleNum]=owner;
+        param_6=&mSimpleTexObj;
+        if (param_5>=0.f) param_5=-0.50f;
+        param_2=std::clamp(param_2,24.f,50.f);
     }
 #endif
     if (param_3 == NULL || mSimpleNum >= 128) {
