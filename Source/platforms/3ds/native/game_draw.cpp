@@ -1,4 +1,5 @@
 #include "zero_uv.hpp"
+#include "../runtime/pose_frames.hpp"
 #include "split_bounds.hpp"
 #if (defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)) || defined(DUSK_TEST_SHAPE_MATERIAL)
 #include "shape_material.hpp"
@@ -111,9 +112,10 @@ namespace game {void mendedShape();}
 // for the PICA, is drawn again with that joint as a point (contracts.hpp
 // mendPalette) and that number as zero. The refusal comes before anything is
 // submitted, so a sound draw pays two comparisons.
-template<class Draw> static Submission drawMended(std::span<DrawUniforms> slots,Draw&& draw){
+template<class Draw> static Submission drawMended(std::span<DrawUniforms> slots,Draw&& draw,bool* mended=nullptr){
     const auto result=draw();
     if(result.submitted||result.error!=Error::invalidAsset)return result;
+    if(mended)*mended=true;
     bool small=false;unsigned sound=0,all=0;
     for(auto& u:slots){small|=settleUniforms(u);all+=u.palette.count;sound+=mendPalette(u.palette);}
     if(!sound||(sound==all&&!small))return result; // No joint has a place, or something else is wrong.
@@ -172,6 +174,8 @@ Submission GameDraw::draw(const void* instance,unsigned shape){
     if(!model.loaded||model.revision!=binding->revision)return reject(Error::invalidHandle);
     // A depth-only pass is not the caster's colour pass: nothing remembered.
     r.casterSlot=depthOnlyPixels(pixelOverride)?0:casterSlot;r.cullOverride=cullOverride;r.pixelOverride=pixelOverride;r.opacity=opacity;r.eyePattern=eyePattern;
+    const dusk::native::presentation::ModelPose poseKey(
+        std::uint32_t(reinterpret_cast<std::uintptr_t>(instance)),shape);
     r.dissolve=dissolve.image?&dissolve:nullptr;r.modelInstance=detailed(*binding,instance);
     auto result=drawMended(std::span(uniforms).first(distinct),[&]{return model.drawPartsBySlot(std::span(selection).first(count),
         std::span(used).first(distinct),std::span(records).first(distinct),deformed.positions?&deformed:nullptr);});
@@ -218,6 +222,12 @@ bool GameDraw::outOfView(const void* instance,unsigned shape,const void* posed,c
     constexpr unsigned none=~0u;
     unsigned place=0,opened=none; // The material `base` is of.
     bool out=false,all=true;
+    // The eye is where the camera's space begins, and the material's own cull holds.
+    bool turns=!cullOverride&&!pixelOverride&&sides.all==15&&sides.w[0]==0&&sides.w[1]==0&&sides.w[2]<0&&sides.w[3]==0;
+#if !defined(__3DS__) || defined(DUSK_GAME_DIAGNOSTICS)
+    turns=turns&&unseen::trial.mode!=2; // checkHidden looks at the sides alone.
+#endif
+    int seen=0; // Which way every triangle of the mesh turns (unseen::Facing).
     for(;part!=end&&binding->shapes[*part]==shape;++part,++place){
         const auto& piece=model.sequence[*part];
         const auto& slot=binding->inputs[piece.uniform];
@@ -227,9 +237,14 @@ bool GameDraw::outOfView(const void* instance,unsigned shape,const void* posed,c
             if(!boxes.empty()&&slot.material!=opened)opened=pose.open(posed,slot,base)?slot.material:none;
             out=!boxes.empty()&&opened!=none&&
                 sides.hides(boxes,slot.palette,base,[&](unsigned id){return pose.matrix(posed,id);});
+            const auto* facing=!out&&turns&&opened!=none&&boxes.size()==1&&!slot.palette.empty()?model.bounds.facing(piece.mesh):nullptr;
+            seen=facing?facing->seen(boxes[0],pose.matrix(posed,slot.palette[0]),base):0;
         }
         before=&piece;
-        if(!out){all=false;continue;}
+        bool away=false; // The PICA turns every triangle down.
+        if(seen)if(const auto* material=Renderer::lookup(renderer->materials,model.materials[piece.material].handle.value))
+            away=material->payload.state.cull==(seen>0?Cull::front:Cull::back);
+        if(!out&&!away){all=false;continue;}
         hidden.add(place);
 #if !defined(__3DS__) || defined(DUSK_GAME_DIAGNOSTICS)
         hidden.skinned|=model.bounds.of(piece.mesh).size()>1;
@@ -443,6 +458,8 @@ GameDraw::Prepared GameDraw::prepareQueued(const void* instance,unsigned shape,s
     const std::size_t size=std::size_t(at-record);
     if(invalidated)return reject(Error::protocol);
     if(!model.loaded||model.revision!=binding->revision)return reject(Error::invalidHandle);
+    head.poseInstance=std::uint32_t(reinterpret_cast<std::uintptr_t>(instance));
+    head.poseShape=shape;
     head.parts=std::uint8_t(count);head.slots=std::uint8_t(k);head.copies=std::uint8_t(others.size());head.instance=detailed(*binding,instance);
     std::memcpy(record,&head,sizeof head);
     cursor=place;bytes=size;failure=Error::none;return Prepared::ready;
@@ -464,6 +481,8 @@ std::size_t GameDraw::preparePlain(const void* instance,unsigned shape,std::byte
     const auto put=[record](std::size_t at,auto value){std::memcpy(record+at,&value,sizeof value);};
     std::array<std::uint16_t,maxQueuedSlots> used;
     unsigned count=0,slots=0,place=0;
+    std::uint32_t rest=0;
+    auto first=view;first.rest=&rest;
     const auto end=binding->byShape+model.partCount;
     auto part=std::lower_bound(binding->byShape,end,shape,[&](unsigned n,unsigned wanted){return binding->shapes[n]<wanted;});
     for(;part!=end&&binding->shapes[*part]==shape;++part,++place){
@@ -490,7 +509,7 @@ std::size_t GameDraw::preparePlain(const void* instance,unsigned shape,std::byte
             bool repeat=s!=0;
             for(unsigned i=n;repeat&&i>used[s-1];--i)repeat=binding->inputs[i].repeats;
             if(!repeat&&face_light::enabled(model.uniformTextures[n]))return 0;
-            at=pose.plain(instance,binding->inputs[n],view,at,repeat);
+            at=pose.plain(instance,binding->inputs[n],s?view:first,at,repeat);
             if(!at)return 0;
             repeats|=std::uint32_t(repeat)<<s;
         }
@@ -514,6 +533,9 @@ std::size_t GameDraw::preparePlain(const void* instance,unsigned shape,std::byte
     put(offsetof(QueuedDraw,model),binding->model);
     put(offsetof(QueuedDraw,repeats),repeats);
     put(offsetof(QueuedDraw,instance),detailed(*binding,instance));
+    put(offsetof(QueuedDraw,poseInstance),std::uint32_t(reinterpret_cast<std::uintptr_t>(instance)));
+    put(offsetof(QueuedDraw,poseShape),std::uint32_t(shape));
+    put(offsetof(QueuedDraw,rest),rest);
     put(offsetof(QueuedDraw,revision),binding->revision);
     const std::uint8_t bytes[8]={std::uint8_t(count),std::uint8_t(slots),std::uint8_t(depthOnlyPixels(pixelOverride)?0:casterSlot),cullOverride,
                                  pixelOverride,opacity,eyePattern,std::uint8_t(others.size())};
@@ -535,7 +557,15 @@ inline void countKept(){keptTargets.fetch_add(1,std::memory_order_relaxed);}
 #else
 inline void countKept(){}
 #endif
-namespace game {void setKeepTarget(bool on){keepTarget.store(on,std::memory_order_relaxed);}}
+namespace game {
+void setKeepTarget(bool on){keepTarget.store(on,std::memory_order_relaxed);}
+void setKeptDraws(unsigned mode){Renderer::keptWanted.store(std::uint8_t(mode),std::memory_order_relaxed);}
+KeptDraws takeKeptDraws(){
+    const auto k=std::exchange(Renderer::keptCounts,{});
+    KeptDraws out{k.draws,k.states,k.rows,k.rests,k.checks,k.wrong,k.quick,k.hints,{}};
+    std::copy(k.not_.begin(),k.not_.end(),out.not_);return out;
+}
+}
 inline bool keepingTarget(){return keepTarget.load(std::memory_order_relaxed);}
 // Billboards built by the vertex unit (Renderer::drawBillboards): every
 // build (SD switch boards-off.txt expands them on the CPU;
@@ -624,7 +654,13 @@ Submission GameDraw::runQueued(const void* record,std::size_t bytes,void* output
         const bool derive=(head.derivedNormals&(1u<<k))!=0;
         omitNormals=derive&&queued_normals::trial.mode==1;
 #endif
-        const std::size_t used=packed::unpack(at,left,drawn[k],drawnDirty[k],omitNormals);
+        const bool same=!k&&head.rest&&head.rest==drawnRest.record&&r.keptDraws;
+        std::size_t used=0;
+        if(same&&r.keptDraws==1){
+            used=packed::unpackSame(at,left,drawn[0],drawnDirty[0]);
+            if(used)r.restHint={&drawn[0],drawnRest.checked};
+        }else if(same){used=packed::unpack(at,left,drawn[0],drawnDirty[0],omitNormals);r.checkRest(drawn[0],drawnRest.checked);}
+        if(!used){if(!k)drawnRest={};used=packed::unpack(at,left,drawn[k],drawnDirty[k],omitNormals);}
         if(!used)return reject(Error::invalidAsset);
 #if (defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)) || defined(DUSK_TEST_SHAPE_MATERIAL)
         if(derive){
@@ -650,10 +686,13 @@ Submission GameDraw::runQueued(const void* record,std::size_t bytes,void* output
     for(unsigned i=0;i<head.parts;++i)selection[i]=head.selection[i];
     r.casterSlot=head.casterSlot;r.cullOverride=head.cullOverride<=3?head.cullOverride:0;
     r.pixelOverride=pixelOverrideOf(head.pixelOverride);r.opacity=head.opacity;r.eyePattern=head.eyePattern;
+    const dusk::native::presentation::ModelPose poseKey(head.copies?0:head.poseInstance,head.poseShape);
     r.dissolve=cut.image?&cut:nullptr;r.modelInstance=head.instance;
+    bool mended=false;
     const auto draw=[&]{return drawMended(std::span(drawn).first(head.slots),[&]{return model.drawPartsBySlot(std::span(selection).first(head.parts),
-        std::span(head.slotIds).first(head.slots),std::span(bySlot).first(head.slots),arrays.positions?&arrays:nullptr);});};
+        std::span(head.slotIds).first(head.slots),std::span(bySlot).first(head.slots),arrays.positions?&arrays:nullptr);},&mended);};
     auto result=draw();
+    if(!drawnRest.record&&head.rest&&result&&r.keptDraws)if(const auto checked=r.restOf(drawn[0]))drawnRest={head.rest,checked};
     for(unsigned n=0;n<head.copies&&result;++n){
         // The next model: the same slot, its own matrices.
         if(left<sizeof r.modelInstance){result.error=Error::invalidAsset;break;}
@@ -665,6 +704,7 @@ Submission GameDraw::runQueued(const void* record,std::size_t bytes,void* output
     }
     if(result&&left)result.error=Error::invalidAsset;
     r.casterSlot=0;r.cullOverride=0;r.pixelOverride=0;r.opacity=255;r.eyePattern=0;r.dissolve=nullptr;r.modelInstance=0;
+    r.restHint={};if(mended)drawnRest={}; // Its numbers are no longer the record's.
     return result;
 }
 namespace game {
@@ -742,7 +782,7 @@ void publishPendingTransient(){
 void setDeferredPublish(bool on){nativeRenderer.setDeferredPublish(on);}
 void takePublishCounts(unsigned& flushes,unsigned& kib){nativeRenderer.takePublishCounts(flushes,kib);}
 bool initialize(void* nativeTarget){return initialize(nativeTarget,Limits{}.commandBytes);}
-bool initialize(void* nativeTarget,std::size_t commandBytes,bool (*ensureWords)(std::uint32_t),bool (*reserveCapture)(),bool (*prepareDraw)()){
+bool initialize(void* nativeTarget,std::size_t commandBytes,bool (*ensureWords)(std::uint32_t),bool (*reserveCapture)(),bool (*prepareDraw)(),bool (*countDraw)()){
     if(attempted||!nativeTarget){lifecycleError=Error::protocol;return false;}
     attempted=true;
     Limits limits;
@@ -762,7 +802,7 @@ bool initialize(void* nativeTarget,std::size_t commandBytes,bool (*ensureWords)(
     limits.commandBytes=commandBytes;
     if(commandBytes<32768+4096){lifecycleError=Error::budget;return false;}
     const auto draws=(commandBytes-32768)/4096;
-    limits.ensureWords=ensureWords;limits.reserveCapture=reserveCapture;limits.prepareDraw=prepareDraw;
+    limits.ensureWords=ensureWords;limits.reserveCapture=reserveCapture;limits.prepareDraw=prepareDraw;limits.countDraw=countDraw;
     // With ensureWords the command arena is reclaimed as it fills, so the
     // count is only a runaway guard: busy rooms (D_SB09's grass and
     // particles) pass 1,024 draws in one picture.
@@ -783,8 +823,8 @@ bool initialize(void* nativeTarget,std::size_t commandBytes,bool (*ensureWords)(
 #endif
     {
         // The shadow image and the casters' material (constant white, no
-        // depth, every channel written).
-        shadowTexture=nativeRenderer.createRenderTexture(shadowImageWidth,shadowImageHeight,shadowTarget);
+        // depth, every channel written). White or nothing: 16 bits hold it.
+        shadowTexture=nativeRenderer.createRenderTexture(shadowImageWidth,shadowImageHeight,shadowTarget,GPU_RGBA4);
         Material white;white.stages[0].rgb=white.stages[0].alpha={Source::constant,Source::constant,Source::constant};
         white.stages[0].constant=0xffffffffu;white.cull=Cull::none;white.depthTest=white.depthWrite=false;
         white.colorWrite=white.alphaWrite=true;
@@ -2231,6 +2271,26 @@ bool drawLines(const FlatDraw& d,const LineFrame& frame,void (*fill)(void*,std::
     if(why){++flatStats.refused;return false;}
     ++flatStats.local;return true;
 }
+namespace {
+// The nearest corner in the picture of loose quads that come closer than the
+// picture's own bound knows (stereo.hpp limitRecord); 0 when none does. Their
+// positions are in the space of the camera rows.
+struct RecordDepth {
+    const Matrix& rows;
+    const float bound=dusk::native::stereo::recordBound();
+    float nearest=0.f;
+    explicit RecordDepth(const Matrix& m):rows(m){}
+    bool needed()const{const Row& w=rows[3];return bound>0.f&&(w[0]!=0.f||w[1]!=0.f||w[2]!=0.f);}
+    void include(const std::array<float,3>& p,float reach=0.f){
+        const auto at=[&](unsigned r){return rows[r][0]*p[0]+rows[r][1]*p[1]+rows[r][2]*p[2]+rows[r][3];};
+        const float w=at(3)-reach;
+        if(!(w<bound)||w<=1.f||(nearest>0.f&&w>=nearest))return;
+        const float side=w+2.f*reach;
+        if(std::fabs(at(0))<=side&&std::fabs(at(1))<=side)nearest=w;
+    }
+    ~RecordDepth(){dusk::native::stereo::limitRecord(0.f);}
+};
+}
 const char* runQueued(const void* record,std::size_t bytes,void* output){
     constexpr const char* again="Native queued draw refused";
     if(!initialized)return "Native queued draw before initialization";
@@ -2298,6 +2358,11 @@ const char* runQueued(const void* record,std::size_t bytes,void* output){
                 u.projective={{Row{},Row{},u.viewProjection[3]},PositionSource::posed,true,true};
                 nativeDraw.drawingChanged(packed::projective);
             }
+            RecordDepth depth(u.viewProjection);
+            if(depth.needed()){
+                for(unsigned n=0;n<flat.vertices;++n)depth.include(v[n].position);
+                dusk::native::stereo::limitRecord(depth.nearest);
+            }
             if(nativeRenderer.drawTransient({v,flat.vertices},{ix,flat.indices},flat.material,flat.textures,u,parts))result.submitted=1;
             else{
                 result.error=nativeRenderer.error();
@@ -2356,6 +2421,14 @@ const char* runQueued(const void* record,std::size_t bytes,void* output){
             // draw is one its program reproduces; otherwise they are expanded
             // here as before.
             const bool built=vertexBoards()&&nativeRenderer.billboardsPlain(quads.material,u);
+            RecordDepth depth(u.viewProjection);
+            if(depth.needed()){
+                for(unsigned n=0;n<quads.quads;++n){
+                    Billboard b;std::memcpy(&b,fill.quads+n*sizeof b,sizeof b);
+                    depth.include(b.centre,std::fabs(b.size));
+                }
+                dusk::native::stereo::limitRecord(depth.nearest);
+            }
             countBoards(built,quads.quads);
             if(built?nativeRenderer.drawBillboards(quads.frame,fill.quads,quads.quads,quads.material,quads.textures,u):
                      nativeRenderer.drawTransientFilled(4u*quads.quads,6u*quads.quads,quads.material,quads.textures,u,write,&fill))result.submitted=1;

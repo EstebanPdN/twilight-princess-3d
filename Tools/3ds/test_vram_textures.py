@@ -168,6 +168,9 @@ def findings_for(files, sites=None):
             found.append(f'{label}: forgetApplied keeps the images bound')
         if label == RENDERER:
             found += [f'{label}: emit() lost {use[:60]}...' for use in UNIT_USE if use not in packed]
+            # emit() and the kept draw each bind the images by themselves: both need the rule.
+            if packed.count(UNIT_USE[0]) not in (0, 2):
+                found.append(f'{label}: {packed.count(UNIT_USE[0])} of the 2 places that bind the images apply the rule of unit 1')
             found += [f"{label}: {name}() names the meshes' place beside an image" for name, body in function_bodies(code).items()
                       if name != 'releaseAfterContextDestroyed' and 'meshPlace' in body and re.search(r'\btextures\b|\bcopyQueue\b|\bt\.bytes\b', body)]
             for m in COPY.finditer(code):
@@ -260,7 +263,8 @@ def main():
         ('an allocator beside the copies', {RENDERER: files[RENDERER] + planted % 'void* p=vramMemAlign(64,16);(void)p;'}, True),
         ("an image in the meshes' place", {RENDERER: files[RENDERER].replace('twoEyes?nullptr:loan.take(t.bytes)', 'meshPlace.take(t.bytes)', 1)}, True),
         ('unit 1 reading ETC1 from VRAM', {RENDERER_RULE: files[RENDERER_RULE].replace('format!=GPU_ETC1 && ', '', 1)}, True),
-        ('emit() without the rule', {RENDERER: files[RENDERER].replace('&&!unitReadsVideo(n,t->payload.value.fmt)', '&&false', 1)}, True),
+        ('the kept draw without the rule', {RENDERER: files[RENDERER].replace('&&!unitReadsVideo(n,t->payload.value.fmt)', '&&false', 1)}, True),
+        ('emit() without the rule', {RENDERER: '&&false'.join(files[RENDERER].rsplit('&&!unitReadsVideo(n,t->payload.value.fmt)', 1))}, True),
         ('emit() binding the copy', {RENDERER: files[RENDERER].replace('if(n==1&&linearOnly)view.data=linearOnly;', '', 1)}, True),
         ('a new target that keeps the images bound', {RENDERER_RULE: files[RENDERER_RULE].replace('applied.textureValid=applied.environmentValid=0;', 'applied.environmentValid=0;', 1)}, True),
         ('a draw right after the refraction copy', {RENDERER: files[RENDERER][:refraction] + files[RENDERER][refraction:].replace('forgetApplied();', '', 1)}, True),

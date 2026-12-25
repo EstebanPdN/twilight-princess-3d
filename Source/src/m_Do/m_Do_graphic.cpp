@@ -43,6 +43,8 @@
 
 #if defined(DUSK_PICA_GAME_DRAW)
 #include "../../platforms/3ds/native/game_draw_api.hpp"
+#include "../../platforms/3ds/runtime/title_screen.hpp"
+#include "../../platforms/3ds/runtime/presentation.hpp"
 #include "JSystem/J2DGraph/J2DNative.h"
 #include "JSystem/J3DGraphBase/J3DDrawBuffer.h"
 #include "d/d_native_fx.h"
@@ -2512,7 +2514,22 @@ static void drawItem3D() {
     setLight();
     j3dSys.setViewMtx(item_mtx);
     DUSK_GX_ONLY(GXSetClipMode(GX_CLIP_DISABLE));
+#if defined(DUSK_PICA_GAME_DRAW) && defined(__3DS__)
+    // Logo and subtitle share their own camera. Keep the depth
+    // decision alive through all queued draws, including LogoWords.
+    const bool titleLogo=dusk::native::titleScreenActive();
+    if (titleLogo) {
+        dusk::pica::game::syncQueued();
+        dusk::native::presentation::logo=true;
+    }
+#endif
     dComIfGd_drawListItem3d();
+#if defined(DUSK_PICA_GAME_DRAW) && defined(__3DS__)
+    if (titleLogo) {
+        dusk::pica::game::syncQueued();
+        dusk::native::presentation::logo=false;
+    }
+#endif
     DUSK_GX_ONLY(GXSetClipMode(GX_CLIP_ENABLE));
     j3dSys.reinitGX();
 }

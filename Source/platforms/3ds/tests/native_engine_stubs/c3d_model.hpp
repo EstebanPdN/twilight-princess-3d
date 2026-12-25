@@ -67,7 +67,30 @@ inline u32& texConfig(){return state.texConfig;}
 inline u32 texShadow(){return state.texShadow;}
 inline void stageWords(unsigned n,direct::StageWords& w){
     const auto& e=env[n];
-    w={u32(e.srcRgb)|(u32(e.srcAlpha)<<16),(e.rgbOp&0xfff)|((e.alphaOp&0xfff)<<12),u32(e.rgb)|(u32(e.alpha)<<16),e.color,e.rgbScale|(e.alphaScale<<16)};
+    w={u32(e.srcRgb)|(u32(e.srcAlpha)<<16),u32(e.rgbOp)|(u32(e.alphaOp)<<12),u32(e.rgb)|(u32(e.alpha)<<16),e.color,u32(e.rgbScale)|(u32(e.alphaScale)<<16)};
+}
+// A kept draw (Renderer::replayState) sends its fragment state, units and
+// stages without Citro3D, whose older copies go out whole before the next draw
+// made from them. The console's stay behind; only the guard's report reads
+// them. Here they follow, for the tests that look at them, except while one
+// has set `keptBehind` to see that nothing relies on it.
+inline bool keptBehind{};
+inline std::map<direct::UnitWords,C3D_Tex> bindings;
+inline void remember(unsigned n){direct::UnitWords w;if(unitWords(n,w))bindings.insert_or_assign(w,*textures[n]);}
+inline void follow(const direct::EffectWords& e,u32 config,const std::array<direct::UnitWords,3>& units,const std::array<direct::StageWords,6>& stages,unsigned fogStage,u32 fogColor){
+    if(keptBehind)return;
+    auto& x=state.effect;
+    x.zBuffer=e[0]!=0;x.cullMode=e[1];x.zScale=e[2];x.zOffset=e[3];x.alphaTest=e[4];x.stencilMode=e[5];x.stencilOp=e[6];x.depthTest=e[7];
+    x.blendClr=e[9];x.alphaBlend=e[10];x.logicOp=e[11];x.fragOpMode=e[12];x.fragOpShadow=e[13];x.earlyDepth=e[14]!=0;x.earlyDepthFunc=e[16];x.earlyDepthRef=e[17];
+    depthFn=GPU_TESTFUNC(e[7]>>4&7);writeMask=e[7]>>8;
+    blendState={e[10]&255,e[10]>>8&255,e[10]>>16&15,e[10]>>20&15,e[10]>>24&15,e[10]>>28};
+    for(unsigned n=0;n<3;++n)textures[n]=config>>n&1?&bindings.at(units[n]):nullptr;
+    state.texConfig=config&~(1u<<16);
+    for(unsigned n=0;n<6;++n){
+        const auto& w=stages[n];auto& s=env[n];
+        s.srcRgb=u16(w[0]);s.srcAlpha=u16(w[0]>>16);s.rgbOp=w[1]&0xfff;s.alphaOp=w[1]>>12;s.rgb=GPU_COMBINEFUNC(w[2]&0xffff);s.alpha=GPU_COMBINEFUNC(w[2]>>16);
+        s.color=n==fogStage?fogColor:w[3];s.rgbScale=w[4]&0xffff;s.alphaScale=w[4]>>16;
+    }
 }
 inline void markRowDirty(unsigned at){state.rowDirty[at]=true;}
 // The fast world program's bools and i0 (renderer.cpp's citro helpers).
@@ -237,8 +260,12 @@ inline bool lateAgrees(){
         // and fixed attributes. A unit that is off keeps its last image.
         // The access registers: Citro3D holds only what its bind turned on.
         if(r==0x063||(r>=0x110&&r<=0x115)||r==0x11c||r==0x0e6||r==0x0e8||(r>=0x232&&r<=0x235)||r==0x2c0||r==0x2c1)continue;
+        if(keptBehind&&((r>=0x080&&r<=0x0e0)||(r>=0x0f0&&r<=0x0fc)||(r>=0x100&&r<=0x107)||r==0x040||r==0x04d||r==0x04e||r==0x061||r==0x06d))continue;
         const unsigned unit=(r>=0x081&&r<=0x085)||r==0x08e?0:r>=0x091&&r<=0x096?1:r>=0x099&&r<=0x09e?2:3;
         if(unit<3&&!(reader.registers[0x080]>>unit&1))continue;
+        // Off as the arena began and on again with the image the PICA still
+        // holds: nothing was sent since, and only the guard's report lacks it.
+        if(unit<3&&late.registers[r]==0x5eed5eed)continue;
         std::fprintf(stderr,"late reader: register %03x is %08x, the draw ran with %08x\n",r,late.registers[r],reader.registers[r]);return false;
     }
     for(unsigned n=0;n<reader.rows.size();++n)if(reader.rowWritten[n]&&reader.rows[n]!=late.rows[n]){

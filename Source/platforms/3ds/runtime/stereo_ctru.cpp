@@ -2,7 +2,10 @@
 #if !defined(__3DS__)
 #error "stereo_ctru.cpp is the console's: host builds take stereo.hpp's one-eye stand-ins"
 #endif
+#include "presentation.hpp"
+#include "frame_replay.hpp"
 #include "stereo.hpp"
+#include "gpu_sync.hpp"
 #include "stereo_math.hpp"
 #include "ctru_abi.hpp"
 #include "gpu_canary.hpp"
@@ -36,7 +39,10 @@ unsigned holds{};
 std::uint32_t epoch{};
 // Read by the swap in the GSP event thread's completion callback.
 std::atomic<bool> presented{};
-std::atomic<float> cameraDistance{0.f};
+View seen; // the game thread's, with the picture it begins
+// The depth words of the last two pictures, half of the screen's tiles each.
+float nearestWords[2]{};
+float recordNearest{}; // the thread that draws
 Settings settings;
 Convergence convergence;
 float separation{};
@@ -61,6 +67,8 @@ struct FlatOwner {
 };
 FlatOwner flatOwners[24]{};
 std::uint64_t flatOthers{};
+// How far the nearest thing comes out of the screen, for the log.
+float nearestDepth{}, outNow{}, outMost{-100.f}, outMostDepth{};
 constexpr std::size_t eyeBytes = std::size_t(targetColumns) * eyeRows * 4;
 
 void report() {
@@ -73,6 +81,9 @@ void report() {
              static_cast<unsigned long long>(copies[unsigned(Copy::room)]), static_cast<unsigned long long>(copies[unsigned(Copy::viewport)]),
              static_cast<unsigned long long>(copies[unsigned(Copy::capture)]), static_cast<unsigned long long>(copies[unsigned(Copy::leftTexture)]),
              double(separation * pixelsPerNdc), double(convergence.value));
+    OSReport("Native stereo 3D comfort: nearest thing at %.0f comes %.1f px out of the screen, the most since the last line %.1f px (at %.0f); water %.0f\n",
+             double(nearestDepth), double(outNow), double(outMost), double(outMostDepth), double(seen.surface));
+    outMost = -100.f;
     // Flat copies by owner, largest first (owner = profile id + 1; 0: no owner).
     FlatOwner sorted[24];
     std::memcpy(sorted, flatOwners, sizeof(sorted));
@@ -164,6 +175,22 @@ void unlinkTop() {
     presented.store(false, std::memory_order_relaxed);
 }
 
+namespace {
+float popShare() { return settings.pop / settings.pixels; }
+// The view depth of the nearest thing on the screen: what the last picture
+// left in the depth buffer (the GPU is idle and the clear not sent yet), and
+// the water, which writes no depth.
+float nearestSeen() {
+    float nearest = seen.surface;
+#if defined(DUSK_PICA_GAME_DRAW)
+    const unsigned half = unsigned(allPictures) & 1u;
+    nearestWords[half] = platformNearestDepth(mainTarget, half);
+    const float depth = viewDepth(std::max(nearestWords[0], nearestWords[1]), seen.depthA, seen.depthB);
+    if (depth > 0.f && (nearest <= 0.f || depth < nearest)) nearest = depth;
+#endif
+    return nearest;
+}
+}
 #if defined(DUSK_GAME_DIAGNOSTICS)
 // Only sample at a frame boundary so a picture always uses one consistent target.
 static std::atomic<bool> monoProbe{};
@@ -171,6 +198,7 @@ void setMonoProbe(bool mono){ monoProbe.store(mono,std::memory_order_relaxed); }
 #endif
 void beginFrame() {
     pairBound = false;
+    presentation::paired=false;
     ++allPictures;
     eyeFailuresAtBegin=eyeFailures();
     if (!configured) {
@@ -199,14 +227,66 @@ void beginFrame() {
         if (switches++ < 64) OSReport("Native stereo 3D: %s (slider %.2f)\n", want ? "two eyes" : "one eye", double(slider));
     }
     frameStereo = want;
+#if defined(DUSK_PICA_GAME_DRAW)
+    // A picture has two eyes or two instants, never both: with the slider up
+    // the game runs at 30 pictures a second.
+    presentation::paired = presentation::requested && !want && linked && guard &&
+                            !gpuCanaryWatchesDraws() && !reducedSceneRequested();
+#endif
     if (!want) separation = 0.f;
     if (want) {
         ++stereoPictures;
         separation = slider * settings.pixels / pixelsPerNdc;
-        convergence.step(cameraDistance.load(std::memory_order_relaxed), settings);
+        nearestDepth = nearestSeen();
+        convergence.step(seen.distance, settings, nearestDepth, seen.behind ? 0.f : popShare());
+        if (nearestDepth > 0.f) {
+            outNow = separation * pixelsPerNdc * (convergence.value / nearestDepth - 1.f);
+            if (outNow > outMost) {
+                outMost = outNow;
+                outMostDepth = nearestDepth;
+            }
+        }
     }
     if (allPictures % 1800 == 0 && stereoPictures) report();
 }
+#if defined(DUSK_PICA_GAME_DRAW)
+bool finishPresentation() {
+    if (!linked || !mainTarget) { presentation::cancelReplay(); return true; }
+    if (presentation::classic) {
+        // Clear the side columns after all effects, including full-screen
+        // bloom. In the rotated target each 40-column band is tile-aligned.
+        const auto bars=[](void* memory) {
+            u32* p=static_cast<u32*>(memory);
+            constexpr u16 mode=GX_FILL_32BIT_DEPTH|GX_FILL_TRIGGER;
+            C3D_SyncMemoryFill(p,0,p+240*40,mode,p+240*360,0,p+240*400,mode);
+        };
+        if(platformReserveGpuEntries(4,500000000)!=GpuCompletion::complete)return false;
+        C3D_FrameSplit(GX_CMDLIST_FLUSH);
+        bars(mainTarget->frameBuf.colorBuf);
+        if(frameStereo)bars(pairTarget->frameBuf.colorBuf);
+    }
+    if(!presentation::paired)return true;
+    // Flush the final draw before closing the record. The LCD transfer
+    // itself is never part of the replay.
+    if(platformReserveGpuEntries(3,500000000)!=GpuCompletion::complete)return false;
+    if(gpuCmdBufOffset)C3D_FrameSplit(GX_CMDLIST_FLUSH);
+    presentation::paired=presentation::sealReplay();
+    if(!presentation::paired)return true;
+    platformHoldTopPictures(1);
+    platformSettleTopScreen();
+    auto* target=frameStereo?pairTarget:mainTarget;
+    const u32 dim=GX_BUFFER_DIM(target->frameBuf.width,target->frameBuf.height);
+    auto* dst=reinterpret_cast<u32*>(gfxGetFramebuffer(GFX_TOP,GFX_LEFT,nullptr,nullptr));
+    C3D_SyncDisplayTransfer(static_cast<u32*>(target->frameBuf.colorBuf),dim,dst,dim,transfer);
+    if(platformCompleteGpu(500000000)!=GpuCompletion::complete)return false;
+    presented.store(frameStereo,std::memory_order_relaxed);
+    gfxScreenSwapBuffers(GFX_TOP,frameStereo);
+    // Use the time before the next VBlank to draw the second pose. The
+    // ordinary FrameEnd fence protects the other LCD buffer.
+    if(!presentation::renderCurrent())return false;
+    return true;
+}
+#endif
 void endFrame() {
     presented.store(frameStereo && pairLinked, std::memory_order_relaxed);
     pairBound = false;
@@ -232,11 +312,24 @@ std::uint64_t pictureNumber() { return allPictures; }
 SecondEyeHold::SecondEyeHold() { ++holds; }
 SecondEyeHold::~SecondEyeHold() { --holds; }
 std::uint32_t modeEpoch() { return epoch; }
-void noteCameraDistance(float distance) { cameraDistance.store(distance, std::memory_order_relaxed); }
+bool sliderUp() { return configured && settings.pixels > 0.f && osGet3DSliderState() > 0.f; }
+void noteView(const View& view) { seen = view; }
 void limitCloseup(float subjectDepth) {
     if (frameStereo) convergence.limitCloseup(subjectDepth);
 }
-Eye eye() { return {separation, convergence.value}; }
+Eye eye() {
+    // The logo stands at the screen like the lines under it, flat; the
+    // world behind it goes into the screen (View::behind).
+    if (presentation::logo) return {0.f, convergence.value};
+    return {separation, convergence.value};
+}
+void limitRecord(float nearest) { recordNearest = nearest; }
+float recordBound() { return frameStereo ? convergence.value / (1.f + popShare()) : 0.f; }
+Eye drawnEye() {
+    Eye e = eye();
+    if (recordNearest > 0.f) e.convergence = std::min(e.convergence, recordNearest * (1.f + popShare()));
+    return e;
+}
 ClipSpace::ClipSpace(const float* projection) {
     clipNote = frameStereo && projection && clipPerspective(projection, clipA, clipB);
 }

@@ -1,4 +1,5 @@
 #include "camera.hpp"
+#include "../runtime/presentation.hpp"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -25,7 +26,11 @@ bool prepareCamera(const Matrix& projection,const CameraRegion& r,unsigned physi
     CameraProjection result;
     // Quarter-turn display orientation agrees with installed Mtx_PerspTilt:
     // native X = logical clip Y; native Y = -logical clip X.
-    const double sx=w/cw,sy=h/ch,tx=1-(2*x+w)/cw,ty=1-(2*y+h)/ch;
+    // The viewport, flat passes and nested scissors share the same mapping.
+    const bool classic = native::presentation::classic && physicalWidth==240 && physicalHeight==400;
+    const unsigned inset=classic ? 40 : 0, span=physicalHeight-2*inset;
+    const double scale=double(span)/physicalHeight;
+    const double sx=scale*w/cw,sy=h/ch,tx=scale*(1-(2*x+w)/cw),ty=1-(2*y+h)/ch;
     const double sz=double(r.farDepth)-r.nearDepth,tz=double(r.farDepth)-1;
     for(unsigned c=0;c<4;++c){const double limit=c==3?0x1p20:32768;
         if(!publish(sy*projection[1][c]+ty*projection[3][c],limit,result.rows[0][c])||
@@ -35,8 +40,8 @@ bool prepareCamera(const Matrix& projection,const CameraRegion& r,unsigned physi
     }
     result.left=unsigned(std::floor((ch-bottom)*physicalWidth/ch));
     result.right=unsigned(std::ceil((ch-top)*physicalWidth/ch));
-    result.top=unsigned(std::floor((cw-right)*physicalHeight/cw));
-    result.bottom=unsigned(std::ceil((cw-left)*physicalHeight/cw));
+    result.top=inset+unsigned(std::floor((cw-right)*span/cw));
+    result.bottom=inset+unsigned(std::ceil((cw-left)*span/cw));
     if(result.left>=result.right||result.top>=result.bottom||result.right>physicalWidth||result.bottom>physicalHeight)return false;
     out=result;return true;
 }

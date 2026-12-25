@@ -3,7 +3,7 @@
 // called by the game).
 //
 // The change (perf-changes.log 2026-12-01, row 007): a model shadow's receiving triangles are taken
-// from one of eight kept searches instead of walking every collision polygon under the caster.
+// from one of twelve kept searches instead of walking every collision polygon under the caster.
 // Properties (docs/INVARIANTS.md):
 // - I-SHD-1 a kept search is accepted only while, against the inputs of that search, the caster
 //   moved less than 1/8 of the box's reach across and less than 3 units up or down, the reach
@@ -13,10 +13,10 @@
 // - I-SHD-3 an input with a NaN is never accepted;
 // - I-SHD-4 a reuse only when no collision object that touched the kept search's column then, or
 //   touches the current column now, has changed since that search (world snapshots);
-// - I-SHD-5 no drift: over random walks of several casters through the eight kept searches, the
+// - I-SHD-5 no drift: over random walks of several casters through the twelve kept searches, the
 //   served triangles are exactly those of one earlier search whose inputs satisfy I-SHD-1 against
 //   the current inputs, however many pictures reused it;
-// - I-SHD-6 five casters at rest, all a picture shows, search once and are served from then on
+// - I-SHD-6 eight casters at rest, all a picture shows, search once and are served from then on
 //   while the collision does not change (with four kept searches they never were).
 // Known counterexample I-SHD-INF (reported, not failing): an infinite input can be accepted. A
 // current reach of +inf passes both the across and the 1 % tests (inf <= 0.01 x inf), and an
@@ -273,7 +273,7 @@ struct Kept {
     std::uint64_t tris;
     bool valid;
 };
-constexpr int kKept = 8;  // kRealPolyKept (test_reuse_properties.py compares them)
+constexpr int kKept = 12;  // kRealPolyKept (test_reuse_properties.py compares them)
 
 struct Caster {
     ShadowSearchInputs in;
@@ -311,7 +311,7 @@ void walkCase(std::uint64_t seed, bool rest) {
     Kept kept[kKept]{};
     std::vector<model::Object> snapshot(kKept * 256);
     std::uint32_t use = 0;
-    std::vector<Caster> casters(rest ? 5 : 1 + r.below(6));
+    std::vector<Caster> casters(rest ? 8 : 1 + r.below(9));
     for (Caster& c : casters) {
         c.in = randomInputs(r);
         c.in.x = r.uniform(-extent, extent);

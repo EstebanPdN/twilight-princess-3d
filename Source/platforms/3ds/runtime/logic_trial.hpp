@@ -54,8 +54,19 @@ inline bool possible(std::uint32_t flags,const Types& types,int count,const Dist
     return false;
 }
 
+// Both shortcuts are on: the player's build has nothing else. The diagnostic
+// one also counts, and attention-gate.txt or zero-layers.txt choose the mode.
 #if defined(DUSK_GAME_DIAGNOSTICS)
-inline Trial attention;
-inline Trial layers;
+inline Trial attention{.mode=1,.requested=true};
+inline Trial layers{.mode=1,.requested=true};
+#else
+struct Always {
+    static constexpr unsigned mode{1};
+    static constexpr bool requested{true};
+    static constexpr bool test(bool candidate){return candidate;}
+    static constexpr void check(bool){}
+};
+inline constexpr Always attention;
+inline constexpr Always layers;
 #endif
 }

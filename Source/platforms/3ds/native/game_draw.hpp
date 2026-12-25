@@ -67,6 +67,12 @@ struct QueuedDraw {
     std::uint8_t parts{},slots{},casterSlot{},cullOverride{},pixelOverride{},opacity{255},eyePattern{},copies{};
     std::array<std::uint16_t,maxQueuedParts> selection{};
     std::array<std::uint16_t,maxQueuedSlots> slotIds{};
+    // Unlike the LOD hint (instance), this identity is also needed for
+    // models whose parameter producer has a user record.
+    std::uint32_t poseInstance{},poseShape{};
+    // What the first slot holds beside its matrices and material, by the
+    // producer's number (game::PassView::rest); 0: not said.
+    std::uint32_t rest{},spare{};
 };
 static_assert(alignof(DrawUniforms)<=4&&sizeof(QueuedHead)%4==0&&sizeof(QueuedFlat)%4==0&&alignof(Vertex)<=4&&sizeof(QueuedDraw)%8==0&&sizeof(DrawUniforms)%4==0);
 class GameDraw {
@@ -121,14 +127,14 @@ public:
     // Drawing side: the reusable parameter record of a queued flat or
     // foliage draw (the first queued slot's), the default record until the
     // caller changes it; drawingChanged names the sections it changed.
-    DrawUniforms& drawingDefault(){packed::reset(drawn[0],drawnDirty[0]);drawnDirty[0]={};return drawn[0];}
+    DrawUniforms& drawingDefault(){drawnRest={};packed::reset(drawn[0],drawnDirty[0]);drawnDirty[0]={};return drawn[0];}
     void drawingChanged(std::uint32_t sections){drawnDirty[0].sections|=sections;}
     // Its numbers too small for the PICA, as zero (contracts.hpp); true: there were some.
     bool settleDrawing(){return settleUniforms(drawn[0]);}
     // Drawing side: one packed record into that same reusable record; its
     // size, 0 when malformed.
     std::size_t drawingUnpack(const std::byte* in,std::size_t available,const DrawUniforms*& out){
-        out=&drawn[0];return packed::unpack(in,available,drawn[0],drawnDirty[0]);
+        out=&drawn[0];drawnRest={};return packed::unpack(in,available,drawn[0],drawnDirty[0]);
     }
     // Owner side: the shadow caster slot of the shapes drawn or queued next
     // (0: none). Their parts are remembered for Renderer::drawCasters.
@@ -205,6 +211,10 @@ private:
     // holds the GPU): the queued records' slots, unpacked.
     std::array<DrawUniforms,maxQueuedSlots> drawn{};
     std::array<packed::Dirty,maxQueuedSlots> drawnDirty{};
+    // What drawn[0] holds beside its matrices and material: the producer's
+    // number and the renderer's (Renderer::KeptRest), 0 when something else
+    // wrote there.
+    struct DrawnRest {std::uint32_t record{},checked{};} drawnRest{};
     bool submitting{},invalidated{},externalOpen{};Error failure=Error::none;
     std::uint8_t casterSlot{}; // Owner side (setCaster).
     std::uint8_t cullOverride{}; // Owner side (setCullOverride).

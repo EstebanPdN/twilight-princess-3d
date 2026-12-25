@@ -380,6 +380,8 @@ void boxMeshes(unseen::Boxes& out,std::span<const cooked::Part> parts,const Unif
         if(mine.empty())continue;
         if(m.blocks)mine[0]=unseen::around({m.blocks,visibility::count(m.info.indices)});
         else unseen::build(mine,m.vertices,m.info.vertices);
+        if(mine.size()==1&&!m.info.highestBone&&m.info.indices<=unseen::Facing::maxIndices)
+            out.face(n,meshes,unseen::Facing::of(m.vertices,m.info.zeroUV?zero_uv::stride:sizeof(Vertex),m.info.vertices,m.vertices+zero_uv::indexOffset(m.info),m.info.indices));
     }
 }
 }
@@ -569,8 +571,25 @@ template<class Slot> Submission Model::drawSelected(std::span<const unsigned> in
     if(!renderer||!loaded)return reject(Error::protocol);
     auto& r=*renderer;if(!r.owner())return reject(r.error());
     if(!r.open)return reject(Error::protocol);
+    r.forgetRest();
     if(indices.size()>r.limits.drawsPerFrame-r.stats.frameDraws)return reject(Error::budget);
     if(indices.size()>maxShapeParts){refusal=__LINE__;return reject(Error::budget);}
+    // A single part needs no slot sorting or second lookup. On malformed
+    // input the full path below still reports the exact rejection reason.
+    if(indices.size()==1 && indices.front()<partCount){
+        const unsigned index=indices.front();
+        const auto& part=sequence[index];
+        const auto* u=part.uniform<slotCount?slotOf(part.uniform):nullptr;
+        if(u && !r.refusalOf(*u,part.highestBone)){
+            const auto error=preflightPart(index,*u,true,&refusal);
+            if(error!=Error::none)return reject(error);
+            if(drawCost(index,*u)>r.limits.drawsPerFrame-r.stats.frameDraws)return reject(Error::budget);
+            DUSK_EMIT_LAP(laps,validate);
+            if(!submitPart(index,*u,arrays))return reject(failure);
+            failure=Error::none;
+            return {1,Error::none};
+        }
+    }
     // Parts share their parameter slots: check each used slot's uniforms
     // once, against the highest bone any selected part of it reads (the
     // bone check is the only part-dependent one and it is monotone). The
@@ -586,7 +605,7 @@ template<class Slot> Submission Model::drawSelected(std::span<const unsigned> in
         used[at]=std::uint16_t(slot);highest[at]=std::uint8_t(bone);++distinct;
     }
     for(unsigned k=0;k<distinct;++k){const unsigned n=used[k];
-        if(const unsigned why=uniformsRefusal(*slotOf(n),unsigned(highest[k]))){
+        if(const unsigned why=r.refusalOf(*slotOf(n),unsigned(highest[k]))){
             const auto& u=*slotOf(n);auto& d=lastUniformRefusal;d={n,u.palette.count,unsigned(highest[k]),0.f,true};
             const unsigned bones=packed::bonesOf(u.palette.count,u.palette.form),normals=packed::normalsOf(u.palette.count,u.palette.form);
             for(unsigned i=0;i<3*bones;++i)for(float x:u.palette.position[i]){if(!std::isfinite(x))d.finite=false;else d.largest=std::max(d.largest,std::fabs(x));}

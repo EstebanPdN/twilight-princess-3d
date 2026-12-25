@@ -348,8 +348,15 @@ void gxCmdQueueClear(gxCmdQueue_s* queue)
 	queue->lastEntry = 0;
 }
 
+// Native game: observe the ordered jobs of this frame before publication.
+#if defined(__3DS__) && defined(DUSK_PICA_GAME_DRAW)
+extern void duskNoteFrameJob(gxCmdQueue_s*, const gxCmdEntry_s*);
+#endif
 void gxCmdQueueAdd(gxCmdQueue_s* queue, const gxCmdEntry_s* entry)
 {
+#if defined(__3DS__) && defined(DUSK_PICA_GAME_DRAW)
+    duskNoteFrameJob(queue,entry);
+#endif
 	if (queue->numEntries == queue->maxEntries)
 		svcBreak(USERBREAK_PANIC); // Shouldn't happen.
 	memcpy(&queue->entries[queue->numEntries], entry, sizeof(gxCmdEntry_s));

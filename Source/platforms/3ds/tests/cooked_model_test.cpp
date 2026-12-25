@@ -205,7 +205,9 @@ int main(int argc, char** argv) {
         const auto state = [&](unsigned n) { Material m; cooked::restore(ready.materials[n], m); return m; };
         assert(state(6).alphaTestDepthOnly && !state(6).laterPass && state(7).laterPass && state(7).fogBlack && !state(7).alphaTestDepthOnly);
     }
-    assert(pack.adopted(parts).empty());
+    const auto differences = pack.adopted(parts);
+    for (const auto& what : differences) std::printf("difference: %s\n", what.c_str());
+    assert(differences.empty());
     written = crc32(parts.cpu, parts.gpu);
     all = damage(pack, parts);
     refused(parts, source, [](auto& r, auto& h) { r.tables.parts[8].mesh = h.meshes; });

@@ -47,6 +47,10 @@ bool platformReadFramebufferDepthView(FramebufferHandle,std::span<const std::byt
 // each `step`th after them. Only as a picture begins, with the GPU idle and the
 // clear not sent yet. 0 when it cannot be read.
 float platformFarthestDepth(FramebufferHandle,unsigned first,unsigned step,unsigned top,unsigned bottom);
+// The third nearest depth (1 near, 0 far) of the finished picture: one pixel of
+// every second 8 by 8, the others with the other `half`. At the same moment as
+// the above. 0 when it cannot be read.
+float platformNearestDepth(FramebufferHandle,unsigned half);
 // Private opt-in diagnostic only (the retained depth probe of Alpha 3x).
 inline constexpr std::size_t retainedDepthProbeBytes=400*240*4;
 struct DepthProbeRange {std::uintptr_t address{},physical{};std::size_t bytes{},capacity{};};

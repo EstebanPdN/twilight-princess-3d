@@ -34,6 +34,7 @@
 #include <random>
 #include <tuple>
 #include <cstring>
+#include <map>
 #include <vector>
 
 alignas(4) extern const unsigned char native_scene_shader[]={0};
@@ -1951,6 +1952,42 @@ void packedUniformRecords(){
         }
         std::printf("PASS repeated slots: %u random matrices over packed whole slots give the whole slots' records bit for bit, defaults restored, %u cut records refused\n",slots,cuts);
     }
+    {
+        // A record that shares all but its matrices and its material's
+        // parameters with the one before (QueuedDraw::rest).
+        DrawUniforms sink,whole;packed::Dirty state,fresh;
+        std::memcpy(static_cast<void*>(&sink),&packed::defaults(),sizeof sink);std::memcpy(static_cast<void*>(&whole),&packed::defaults(),sizeof whole);
+        auto* out=reinterpret_cast<std::byte*>(words.data());unsigned repeats=0,cuts=0,others=0;
+        for(unsigned i=0;i<rounds/4;++i){
+            auto& u=producer.fresh();wild(g,u);std::uint32_t sections=0;
+            auto bytes=packed::pack(u,out,packed::maxBytes,&sections);producer.packed(sections);
+            assert(bytes&&packed::unpack(out,bytes,sink,state)==bytes);
+            // No warp either, as the producer's slots with a number have none.
+            constexpr std::uint32_t moved=packed::uv0*7u|packed::projective,shared=packed::viewProjection|packed::fog|packed::material|moved;
+            const bool may=!(sections&~shared)&&!packed::warpsOf(u.warpCount);
+            for(unsigned k=0;k<3;++k){
+                const auto form=u.palette.form;
+                u.palette.count=1+g.below(form==NormalForm::rows?8:16);wildRows(g,u.palette);
+                if(g.coin())u.material=packed::defaults().material;else{for(auto& c:u.material.colors)c=g.next();u.material.suppliedMask=7;}
+                std::uint32_t now=0;bytes=packed::pack(u,out,packed::maxBytes,&now);producer.packed(now);assert(bytes);
+                if(!may){
+                    auto copy=sink;auto d=state;
+                    if(now&~shared){assert(!packed::unpackSame(out,bytes,copy,d)&&sameAll(copy,sink));++others;}
+                    continue;
+                }
+                // The same coordinates as the record before, never those of another.
+                for(std::uint32_t bit=1;bit<=packed::uv0*4u;bit<<=1)if(bit&moved){
+                    auto copy=sink;auto d=state;d.sections^=bit;auto kept=copy;
+                    assert(!packed::unpackSame(out,bytes,copy,d)&&sameAll(copy,kept));
+                }
+                if(i%16==0)for(std::size_t cut=0;cut<bytes;cut+=4){auto copy=sink;auto d=state;assert(!packed::unpackSame(out,cut,copy,d)&&sameAll(copy,sink));++cuts;}
+                assert(packed::unpackSame(out,bytes,sink,state)==bytes&&packed::unpack(out,bytes,whole,fresh)==bytes&&sameRead(sink,whole)&&sameRead(sink,u));++repeats;
+                if(i%7==0){auto copy=sink;auto d=state;packed::reset(copy,d);assert(sameAll(copy,packed::defaults()));}
+            }
+        }
+        assert(repeats>50&&others>50);
+        std::printf("PASS records that share the rest: %u with other matrices and parameters as unpacked whole, %u with other sections and %u cut ones refused\n",repeats,others,cuts);
+    }
     // A default record and a typical model slot (one bone, lit, fog, colors).
     DrawUniforms typical;for(unsigned i=0;i<4;++i)typical.viewProjection[i][i]=1.5f;typical.lit=true;typical.lights[0].toward={0,0,1};
     typical.lights[0].color={.5f,.5f,.5f};typical.linearFog.supplied=typical.linearFog.enabled=true;typical.linearFog.end=100;
@@ -1970,8 +2007,8 @@ void packedUniformRecords(){
     std::array<std::byte,256> pixels{};for(unsigned k=0;k<pixels.size();++k)pixels[k]=std::byte(k*7);
     C3D_RenderTarget target{{reinterpret_cast<void*>(1),240,400,reinterpret_cast<void*>(2)}};
     std::array<Side,2> sides{};nativeMock::textures={}; // Earlier tests' renderers are gone.
-    for(unsigned k=0;k<2;++k){
-        auto& s=sides[k];s.r=k?rb.get():ra.get();assert(s.r->initialize({}));
+    const auto furnish=[&](Side& s,Renderer& r,bool directCommands){
+        Limits limits;limits.directCommands=directCommands;s.r=&r;assert(s.r->initialize(limits));
         s.mesh=s.r->createMesh(v,indices);s.skinned=s.r->createMesh(skinnedV,indices);
         s.plain=s.r->createMaterial(Material::vertexColor());s.one=s.r->createMaterial(Material::textured(0));
         auto all=Material::textured(0);all.textureMask=7;s.three=s.r->createMaterial(all);
@@ -1980,7 +2017,9 @@ void packedUniformRecords(){
         parameter.stages[0].constantBindings={1,6,11,4};s.parameter=s.r->createMaterial(parameter);
         s.tex=s.r->createTexture({8,8,TextureFormat::rgba8},pixels);
         assert(s.mesh&&s.skinned&&s.plain&&s.one&&s.three&&s.fog&&s.parameter&&s.tex);
-    }
+    };
+    // The two share one SDK state by turns, which direct commands do not allow.
+    furnish(sides[0],*ra,false);furnish(sides[1],*rb,false);
     std::array<std::uint8_t,32> texels{};for(unsigned k=0;k<32;++k)texels[k]=std::uint8_t(k*29+3);
     warp::Image image;image.texels=texels;image.width=8;image.height=4;image.format=1;image.wrapS=image.wrapT=1;image.magFilter=1;
     UnitWarp w;w.setImage(image);{const float rows[2][3]{{.5f,0,.25f},{0,-.75f,0}};assert(warp::hardwareMatrix(rows,1,w.effect.matrix));}
@@ -2056,6 +2095,113 @@ void packedUniformRecords(){
     assert(drawn>count/2);
     for(auto& s:sides)assert(s.r->releaseAfterContextDestroyed());
     assert(nativeMock::allocations.empty());
+    // 3. Kept draws (Renderer::setKeptDraws): a few objects drawn over and over
+    // in a loose order, as a game's picture draws them, while now and then a
+    // light, a matrix, a parameter, a sampler, an image or a material changes,
+    // or its slot is taken by another. test_native_engine.py runs this without
+    // the reuse, with it and comparing, and wants the same registers each time.
+    {
+        // Its own renderer: only direct commands can send what was kept.
+        auto rc=std::make_unique<Renderer>();Side s{};furnish(s,*rc,Limits{}.directCommands);
+        nativeMock::c3d::keptBehind=true;
+        struct Object {DrawUniforms u;unsigned kind;bool skinned;unsigned image,look;bool loose=false;};
+        std::vector<Object> objects(24);Random g{31337};
+        std::array<TextureHandle,4> images{s.tex};
+        for(unsigned n=1;n<4;++n){for(auto& x:pixels)x^=std::byte(n*37);images[n]=s.r->createTexture({8,8,TextureFormat::rgba8},pixels);assert(images[n]);}
+        // Looks: the five materials above, and more that change their slot.
+        std::array<Material,8> looks{};std::array<MaterialHandle,8> made{};
+        const auto look=[&](unsigned n){
+            auto m=n%4==0?Material::vertexColor():Material::textured(0);
+            if(n%4==1)m.perDrawFog=true;
+            if(n%4==2){m.stages[0].rgb[2]=Source::constant;m.stages[0].rgbFunction=Combine::addMultiply;m.stages[0].constantBindings={std::uint8_t(1+g.below(4)),6,11,4};}
+            if(n%4==3){m.perDrawFog=true;m.fogBlack=g.coin();m.stages[0].rgb[2]=Source::constant;m.stages[0].rgbFunction=Combine::addMultiply;m.stages[0].constantBindings={1,6,11,4};}
+            m.depthWrite=g.coin();m.blend=g.coin()?Blend::alpha:Blend::opaque;
+            return m;
+        };
+        for(unsigned n=0;n<looks.size();++n){looks[n]=look(n);made[n]=s.r->createMaterial(looks[n]);assert(made[n]);}
+        const auto renew=[&](Object& o){
+            do{std::memcpy(static_cast<void*>(&o.u),&packed::defaults(),sizeof o.u);valid(g,o.u,o.kind,o.skinned);}while(o.kind==threeKind);
+            o.look=g.below(3)?g.below(looks.size()):looks.size();
+            if(o.look<looks.size()){o.kind=o.look%4==0?plainKind:fogKind;
+                if(o.kind==plainKind){o.u.samplerMask=0;o.u.warpCount=0;o.u.projective.enabled=false;for(auto& t:o.u.uvTransforms)t={};}
+                o.u.linearFog.supplied=o.look%4!=0;o.u.linearFog.enabled=o.u.linearFog.supplied&&g.coin();o.u.linearFog.start=10;o.u.linearFog.end=g.in(20,200);o.u.linearFog.color=g.next();
+                for(auto& c:o.u.material.colors)c=g.next();o.u.material.suppliedMask=7;}
+            if(g.below(4)){o.u.warpCount=0;o.u.warpRefusals=0;o.u.projective.enabled=false;} // Most have none.
+            o.image=g.below(4);
+            // One in four is a flat draw: its vertices come with it, its samplers are its own.
+            o.loose=g.below(4)==0;
+            if(o.loose&&g.below(4)){o.u.samplerMask=o.kind==plainKind?0:1;o.u.warpCount=0;o.u.warpRefusals=0;}
+        };
+        for(auto& o:objects)renew(o);
+        const auto corners=vertices();
+        // Neighbours of one room: the same lights and fog, their own matrices.
+        const auto share=[&](Object& to,const Object& from){
+            const auto palette=to.u.palette;const auto parameters=to.u.material;const bool skinned=to.skinned;
+            to=from;to.skinned=skinned&&palette.form==from.u.palette.form&&from.u.palette.count==8;to.u.palette=from.u.palette;to.u.material=parameters;
+            for(unsigned n=0;n<3*to.u.palette.count;++n)to.u.palette.position[n][3]+=float(n+1);
+            if(to.kind==parameterKind||to.look<looks.size())to.u.material.suppliedMask=7;
+        };
+        for(unsigned n=0;n+1<objects.size();n+=3)share(objects[n+1],objects[n]);
+        unsigned drew=0,left=0;
+        // GameDraw::drawnRest: the record drawn last and the number under
+        // which its bytes beside the matrices and parameters were checked.
+        auto last=std::make_unique<DrawUniforms>();std::uint32_t checked=0;
+        const auto sharesRest=[&](const DrawUniforms& u){
+            auto x=std::make_unique<DrawUniforms>(),y=std::make_unique<DrawUniforms>();
+            std::memcpy(static_cast<void*>(x.get()),&u,sizeof u);std::memcpy(static_cast<void*>(y.get()),last.get(),sizeof u);
+            if(x->palette.form!=y->palette.form)return false;
+            for(auto* r:{x.get(),y.get()}){std::memset(static_cast<void*>(&r->palette),0,sizeof r->palette);std::memset(static_cast<void*>(&r->material),0,sizeof r->material);}
+            return !std::memcmp(x.get(),y.get(),sizeof u);
+        };
+        for(unsigned frame=0;frame<200;++frame){
+            if(g.below(12)==0){ // Between pictures: a slot taken by another material, an image by another.
+                const unsigned n=g.below(looks.size());assert(s.r->release(made[n]));nativeMock::complete();
+                looks[n]=look(n);made[n]=s.r->createMaterial(looks[n]);
+            }
+            assert(s.r->begin(&target));
+            for(unsigned i=0;i<perFrame;++i){
+                // The one before, its neighbour, or any.
+                static unsigned at=0;const unsigned move=g.below(6);
+                if(move==1)at=(at+1)%objects.size();else if(move>1)at=g.below(objects.size());
+                auto& o=objects[at];
+                switch(g.below(24)){
+                case 0:renew(o);break;
+                case 1:share(o,objects[g.below(objects.size())]);break;
+                case 2:o.u.palette.position[1][3]+=1;break;
+                case 3:o.u.lights[g.below(2)].color[1]=g.in(0,1);break;
+                case 4:if(o.u.pointCount)o.u.points[g.below(o.u.pointCount)].position[g.below(3)]+=1;break;
+                case 5:o.u.linearFog.color=g.next();break;
+                case 6:o.u.linearFog.end+=1;break;
+                case 7:o.u.material.colors[g.below(o.u.material.colors.size())]=g.next();break;
+                case 8:o.image=g.below(4);break;
+                case 9:if(o.kind!=plainKind){o.u.samplerMask=1;o.u.samplers[0].magnify=o.u.samplers[0].magnify==Filter::linear?Filter::nearest:Filter::linear;}break;
+                case 10:o.u.viewProjection[g.below(4)][g.below(4)]+=.01f;break;
+                case 11:o.u.ambient[g.below(3)]=g.in(0,1);break;
+                case 12:o.u.uvTransforms[0].offset[0]+=.125f;break;
+                case 13:s.r->setPixelOverride(g.below(3));break;
+                case 14:o.u.linearFog.enabled=o.u.linearFog.supplied&&!o.u.linearFog.enabled;break;
+                default:break; // As the last time.
+                }
+                const auto material=o.look<looks.size()?made[o.look]:o.kind==plainKind?s.plain:o.kind==oneKind?s.one:o.kind==fogKind?s.fog:s.parameter;
+                const auto mesh=o.skinned?s.skinned:s.mesh;const std::array<TextureHandle,3> bound{images[o.image],{},{}};
+                s.r->forgetRest();
+                if(checked&&sharesRest(o.u))s.r->testRest(o.u,checked);
+                const unsigned why=s.r->refusalOf(o.u,o.skinned?7:0);
+                assert(!why==!uniformsRefusal(o.u,o.skinned?7:0)); // Remembered or not, the same answer.
+                // Now and then a draw outside a model (no prepared samplers), which leaves the state to Citro3D's path.
+                const bool okay=!why&&(o.loose?s.r->drawTransient(corners,indices,material,bound,o.u):
+                                       g.below(16)==0?s.r->draw(mesh,material,bound,o.u):s.r->testModelPart(0,mesh,material,bound,o.u));
+                checked=okay?s.r->testRestOf(o.u):0;s.r->testRestDone();
+                if(checked)std::memcpy(static_cast<void*>(last.get()),&o.u,sizeof o.u);
+                okay?++drew:++left;
+            }
+            s.r->setPixelOverride(0);
+            assert(s.r->end());nativeMock::complete();
+        }
+        nativeMock::c3d::keptBehind=false;
+        assert(drew>4*left);assert(s.r->releaseAfterContextDestroyed()&&nativeMock::allocations.empty());
+        std::printf("PASS kept draws: %u loose repeats of 24 objects with lights, matrices, parameters, samplers, images and materials changing between them, %u refused\n",drew,left);
+    }
     std::printf("PASS packed parameter records on the GPU: %u varied draws (1-8 matrices with normal rows, 1-16 without, lit/unlit, 0-8 point lights, fog curves and radial, projective, "
                 "uv sources, sampler masks, 0-2 warps, parameters), %u drawn and %u refused alike; same uniforms, combiners, samplers, blend and warp streams as the full records\n",
                 count,drawn,refused);
@@ -3717,6 +3863,12 @@ void imageSamples(bool again=false){
 // column of its bones: the distance to the picture's camera says nothing.
 void casterChoice(){
     auto r=std::make_unique<Renderer>();assert(r->initialize({}));
+    {
+        // The shadow image is GPU_RGBA4; a format no colour buffer has makes none.
+        C3D_RenderTarget *image{},*none=reinterpret_cast<C3D_RenderTarget*>(1);
+        assert(r->createRenderTexture(256,256,image,GPU_RGBA4)&&image&&image->frameBuf.width==256&&image->frameBuf.height==256);
+        assert(!r->createRenderTexture(256,256,none,GPU_ETC1)&&!none&&r->error()==Error::invalidAsset);
+    }
     auto v=vertices();v[3].boneRows={3,0,0,0};
     // A list no caster takes, then casters' of 1 unit (the mesh's own), 2 (one
     // triangle) and 4 (nothing).
@@ -3931,5 +4083,8 @@ void meshCopies(){
 #if defined(DUSK_GAME_DIAGNOSTICS)
 int main(){meshCopies();fastWorldRenderer();casterChoice();casterNumbers();pictureChoice();posedPalettes();everyLight();samplerRenderer();billboardRenderer();deferredPublication();clothLists();indexedImages();imageSamples();imagesInVideoMemory();imagesInLentMemory();meshesInVideoMemory();meshesShareTheirPlace();gameDrawsAlone();}
 #else
-int main(int argc,char** argv){assert(argc==8);meshCopies();loanedMemory();instanceIndex();visibleBlocks();boundedFalloff();snapshotLayout();nativeCameraContracts();contracts();renderer();packedRenderer(argv[1]);packedTextures(argv[2]);uvRenderer();warpRenderer();casterChoice();casterNumbers();pictureChoice();packedUniformRecords();posedPalettes();everyLight();projectiveRenderer();intermediateChains();pixelOverrides();solidBodies();directPasses();packedMaterials(argv[3]);sourceCompiledMaterials(argv[4]);flatPrograms();lookBanks();parameterizedMaterials(argv[3]);signedSums();bufferedCompiledMaterials(argv[5]);directCommandForms();samplerRenderer();nativeModels(argv[1],argv[2],argv[3]);deformedModels(argv[1],argv[2],argv[3]);nativeScenes(argv[1],argv[2],argv[3]);nativePoseShader(argv[6]);nativeGameSources(argv[7]);nativeGameAssets(argv[7]);nativePatterns(argv[7]);nativeGamePackets(argv[1],argv[2],argv[3],argv[7]);billboardRenderer();deferredPublication();clothLists();indexedImages();imageSamples();imagesInVideoMemory();imagesInLentMemory();meshesInVideoMemory();meshesShareTheirPlace();}
+int main(int argc,char** argv){assert(argc==8);meshCopies();loanedMemory();instanceIndex();visibleBlocks();boundedFalloff();snapshotLayout();nativeCameraContracts();contracts();renderer();packedRenderer(argv[1]);packedTextures(argv[2]);uvRenderer();warpRenderer();casterChoice();casterNumbers();pictureChoice();packedUniformRecords();posedPalettes();everyLight();projectiveRenderer();intermediateChains();pixelOverrides();solidBodies();directPasses();packedMaterials(argv[3]);sourceCompiledMaterials(argv[4]);flatPrograms();lookBanks();parameterizedMaterials(argv[3]);signedSums();bufferedCompiledMaterials(argv[5]);directCommandForms();samplerRenderer();nativeModels(argv[1],argv[2],argv[3]);deformedModels(argv[1],argv[2],argv[3]);nativeScenes(argv[1],argv[2],argv[3]);nativePoseShader(argv[6]);nativeGameSources(argv[7]);nativeGameAssets(argv[7]);nativePatterns(argv[7]);nativeGamePackets(argv[1],argv[2],argv[3],argv[7]);billboardRenderer();deferredPublication();clothLists();indexedImages();imageSamples();imagesInVideoMemory();imagesInLentMemory();meshesInVideoMemory();meshesShareTheirPlace();
+    if(const auto& k=dusk::pica::Renderer::keptCounts;std::getenv("DUSK_KEPT_DRAWS"))
+        std::printf("KEPT draws=%u states=%u rows=%u rests=%u checks=%u wrong=%u quick=%u\n",k.draws,k.states,k.rows,k.rests,k.checks,k.wrong,k.quick);
+}
 #endif

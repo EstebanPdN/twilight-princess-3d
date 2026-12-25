@@ -1,3 +1,5 @@
+#include "pose_frames.hpp"
+#include "frame_replay.hpp"
 #include "gpu_canary.hpp"
 #include "pica_indexed_packet.hpp"
 #include "gpu_sync.hpp"
@@ -949,7 +951,7 @@ void secondEye(GPU_Primitive_t primitive,int count,int type,const void* indices,
     if(base<0)kind=stereo::Copy::otherProgram;
     else if(!drawnRow(base+1)||!drawnRow(base+2)||!drawnRow(base+3))kind=stereo::Copy::rows;
     else{
-        const auto eye=stereo::eye();
+        const auto eye=stereo::drawnEye();
         const auto y=stereo::rowFromWords(drawnRowWords(base+1)),z=stereo::rowFromWords(drawnRowWords(base+2)),
                    w=stereo::rowFromWords(drawnRowWords(base+3));
         float a{},b{};
@@ -978,7 +980,7 @@ void secondEye(GPU_Primitive_t primitive,int count,int type,const void* indices,
     const bool projectLeft=swapped&&leftTexture[0]&&row>=0&&dusk::pica::snapshot::projectedCopy&&
                            drawnRow(sRow)&&drawnRow(sRow+2);
     if(projectLeft){
-        const auto eye=stereo::eye();
+        const auto eye=stereo::drawnEye();
         const auto s=stereo::rowFromWords(drawnRowWords(sRow));
         const auto q=stereo::rowFromWords(drawnRowWords(sRow+2));
         u32 shifted[4];
@@ -1030,6 +1032,44 @@ void guardedDrawElements(GPU_Primitive_t primitive,int count,int type,const void
                          void (*emit)(GPU_Primitive_t,int,int,const void*)){
     dusk::native::gxCountOwnerDraw(count,indices,type==C3D_UNSIGNED_BYTE); // measured pictures: draws, indices and vertex store misses by owner
     if(!enabled||platformGpuOwner()!=OSGetCurrentThread()){emit(primitive,count,type,indices);return;}
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The native renderer sends its dirty groups before the guard. For
+    // SDK draws, flush them now too, before overriding position rows.
+    const auto& pose=presentation::draw;
+    if(presentation::paired && pose.mask && gpuCmdBufSize-gpuCmdBufOffset>=2048){
+        if(emit==__real_C3D_DrawElements)C3Di_UpdateContext();
+        const auto write=[&](bool mid){
+            for(unsigned mask=pose.mask;mask;){
+                const unsigned first=std::countr_zero(mask);
+                unsigned n=first;
+                u32 words[16*12];
+                while(mask & (1u<<n)){
+                    for(unsigned r=0;r<3;++r){
+                        auto* out=words+(n-first)*12+r*4;
+                        if(mid){
+                            const auto& v=pose.mid[n].row[r];
+                            stereo::rowToWords({v[0],v[1],v[2],v[3]},out);
+                        }else std::memcpy(out,drawnRowWords(int(pose.base+n*3+r)),16);
+                    }
+                    mask&=~(1u<<n++);
+                }
+                GPUCMD_AddWrite(uniformIndexReg,0x80000000u|(pose.base+first*3));
+                GPUCMD_AddWrites(uniformDataReg,words,(n-first)*12);
+            }
+        };
+        auto* const start=gpuCmdBuf+gpuCmdBufOffset;
+        write(true);
+        const unsigned length=unsigned(gpuCmdBuf+gpuCmdBufOffset-start);
+        if(guardOneDraw(primitive,count,type,indices,emit)&&stereo::secondEyeNow())
+            secondEye(primitive,count,type,indices,emit);
+        auto* const restore=gpuCmdBuf+gpuCmdBufOffset;
+        write(false);
+        if(gpuCmdBuf+gpuCmdBufOffset==restore+length)
+            presentation::rememberUniforms(start,restore,length);
+        else presentation::cancelReplay();
+        return;
+    }
+#endif
     if(guardOneDraw(primitive,count,type,indices,emit)&&stereo::secondEyeNow())secondEye(primitive,count,type,indices,emit);
 }
 }

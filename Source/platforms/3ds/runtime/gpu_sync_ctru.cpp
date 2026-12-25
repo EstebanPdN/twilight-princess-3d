@@ -1,4 +1,9 @@
 #include "gpu_sync.hpp"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "frame_replay.hpp"
+#include "pose_frames.hpp"
+#include "c3d_context.hpp"
+#endif
 #if defined(DUSK_GAME_DIAGNOSTICS) && defined(DUSK_PICA_GAME_DRAW)
 #include "top_swaps.hpp"
 #endif
@@ -762,6 +767,9 @@ bool platformBeginGpuCommands(){
         loggedCommandWords=frameCommandWords;
         OSReport("Native GPU command arena in frame: %lu words (%lu KiB)\n",static_cast<unsigned long>(frameCommandWords),static_cast<unsigned long>(frameCommandWords/256));
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    presentation::startReplay(frameCommands,frameCommandWords);
+#endif
     return frameCommands&&frameCommandWords>=8192&&offset==0;
 }
 bool platformPrepareGpuDraw(){
@@ -800,9 +808,26 @@ bool platformPrepareGpuDraw(){
         ++telemetry.reclaims;++spanSerial;
         return platformCompleteGpuFor(GpuCompleteReason::reclaim,500000000)==GpuCompletion::complete;
     },[]{
+#if defined(DUSK_PICA_GAME_DRAW)
+        presentation::cancelReplay();
+#endif
         GPUCMD_SetBuffer(frameCommands,frameCommandWords,0);gpuCanaryArenaStarts(false);
         if(commandReclaims++<4)OSReport("Native GPU completed command block reclaimed (%lu words)\n",static_cast<unsigned long>(frameCommandWords));
     });
+}
+// The next draw needs no new list, no room and no GPU queue entry beyond the
+// one the last platformPrepareGpuDraw left free: counted, and nothing else
+// done. False, with nothing counted: platformPrepareGpuDraw has work to do.
+// The caller holds the renderer, so it is the thread that draws.
+bool platformCountGpuDraw(){
+    if(!frameCommands||firstDrawDue)return false;
+    u32* buffer{};u32 size{},offset{};GPUCMD_GetBuffer(&buffer,&size,&offset);
+    if(offset>size||size-offset<8192+1024)return false;
+    const unsigned part=drawTimes?1u:partDraws?partDraws:pictureLimit;
+    if(!part||chunkHold)return true;
+    const unsigned next=drawsSinceSubmit+1;
+    if(offset&&(next>=part||(wordThreshold&&offset>=wordThreshold&&next>=8)))return false;
+    drawsSinceSubmit=next;return true;
 }
 // Room for a raw replay (hud_tape_ctru.cpp runTape, a queued replay the
 // game thread skipped the pass for). The same reclaim as above when the rest
@@ -816,6 +841,9 @@ bool platformEnsureGpuWords(std::uint32_t words){
         ++telemetry.reclaims;++spanSerial;
         return platformCompleteGpuFor(GpuCompleteReason::reclaim,500000000)==GpuCompletion::complete;
     },[]{
+#if defined(DUSK_PICA_GAME_DRAW)
+        presentation::cancelReplay();
+#endif
         GPUCMD_SetBuffer(frameCommands,frameCommandWords,0);gpuCanaryArenaStarts(false);
         if(commandReclaims++<4)OSReport("Native GPU completed command block reclaimed for a replay (%lu words)\n",static_cast<unsigned long>(frameCommandWords));
     });
@@ -1221,3 +1249,84 @@ GpuCompletion platformCompleteGpuFor(GpuCompleteReason reason,std::uint64_t nano
     return completeGpu(reason,__builtin_return_address(0),nanoseconds);
 }
 }
+
+#if defined(DUSK_PICA_GAME_DRAW)
+namespace dusk::native::presentation {
+namespace {
+struct Patch { u32 *start; const u32 *restore; unsigned length; };
+struct Record {
+    gxCmdEntry_s jobs[256];
+    Patch patches[1536];
+    unsigned count{}, changes{}, lists{};
+    std::uintptr_t first{}, limit{};
+    bool live{};
+    bool inside(const void* ptr, unsigned bytes) const {
+        const auto p=reinterpret_cast<std::uintptr_t>(ptr);
+        return p>=first && p<limit && bytes<=limit-p;
+    }
+};
+Record record;
+}
+void startReplay(u32* base,unsigned words){
+    poses.begin();
+    record.live=paired && base && words && topLockOn.load(std::memory_order_relaxed);
+    paired=record.live;
+    if(!paired)return;
+    record.count=record.changes=record.lists=0;
+    record.first=reinterpret_cast<std::uintptr_t>(base);
+    record.limit=record.first+4*words;
+    // Make the first program binding self-contained. The renderer sets
+    // every used input at its first draw after target() clears applied.
+    auto& ctx=c3d::context();
+    ctx.flags|=c3d::flagProgram|c3d::flagVshCode|c3d::flagFrameBuf|c3d::flagEffect|
+               c3d::flagTexStatus|c3d::flagTexEnvAll|BIT(6)|BIT(7);
+}
+void cancelReplay(){record.live=false;}
+extern "C" void duskNoteFrameJob(gxCmdQueue_s* input,const gxCmdEntry_s* job){
+    if(!record.live || input!=queue.load(std::memory_order_relaxed))return;
+    if(record.count==std::size(record.jobs)){cancelReplay();return;}
+    // Only command lists from this open arena, clears and texture copies.
+    // Never retain display transfers, CPU reads or arbitrary DMA jobs.
+    if(job->type==1){
+        if(!record.inside(reinterpret_cast<void*>(job->args[0]),job->args[1])){cancelReplay();return;}
+        ++record.lists;
+    }else if(job->type!=2 && job->type!=4){cancelReplay();return;}
+    record.jobs[record.count++]=*job;
+}
+void rememberUniforms(u32* mid,const u32* restore,unsigned words){
+    if(!record.live)return;
+    if(record.changes==std::size(record.patches) || words>320 ||
+       !record.inside(mid,words*4) || !record.inside(restore,words*4)){cancelReplay();return;}
+    record.patches[record.changes++]={mid,restore,words};
+}
+bool sealReplay(){
+    const bool complete=record.live && record.lists && record.changes;
+    record.live=false;
+    return complete;
+}
+bool renderCurrent(){
+    auto* input=queue.load(std::memory_order_acquire);
+    if(!input || platformGpuOwner()!=OSGetCurrentThread())return false;
+    // The first transfer just completed. The arena cannot be reclaimed
+    // until the second image finishes, and both uploads have identical
+    // headers and lengths. Restore only the selected pose rows.
+    for(unsigned n=0;n<record.changes;++n){
+        const auto& p=record.patches[n];
+        std::memcpy(p.start,p.restore,p.length*4);
+    }
+    for(unsigned n=0;n<record.count;++n) {
+        if(platformReserveGpuEntries(1,500000000)!=GpuCompletion::complete)return false;
+        const auto& job=record.jobs[n];
+        if(job.type==1){
+            if(R_FAILED(__real_GX_ProcessCommandList(reinterpret_cast<u32*>(job.args[0]),job.args[1],GX_CMDLIST_FLUSH)))return false;
+        }else gxCmdQueueAdd(input,&job);
+    }
+    // Submit before waiting for the LCD buffer. FrameEnd waits for these
+    // jobs under the same lifecycle gate as the original command lists.
+    LightLock_Lock(&lifecycleGate);
+    if(validQueue(input))gxCmdQueueRun(input);
+    LightLock_Unlock(&lifecycleGate);
+    return true;
+}
+}
+#endif

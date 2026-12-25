@@ -1,3 +1,5 @@
+#include "pose_frames.hpp"
+#include "player_options.hpp"
 #include <cstdlib>
 #if defined(DUSK_PICA_GAME_DRAW)
 #define DUSK_TRANSLATOR 0 // native PICA build: no GX translator is linked
@@ -1857,6 +1859,35 @@ static void logTourRoomPose(const char* phase,std::uint64_t frame,float x,float 
             eye.x,eye.y,eye.z,center.x,center.y,center.z,fopCamM_GetFovy(view),int(fopCamM_GetBank(view)));
     }
 }
+// What the camera of the picture about to be drawn sees (stereo.hpp View). Only
+// a live camera process is read: the file select's camera pointer
+// (dComIfGp_getCamera) outlives its scene.
+static stereo::View stereoView(bool opening){
+    stereo::View out;
+    out.behind=opening;
+    auto* camera=reinterpret_cast<camera_class*>(fpcM_SearchByName(fpcNm_CAMERA_e));
+    if(!camera||fpcM_IsCreating(fpcM_GetID(camera)))return out;
+    const auto eye=*fopCamM_GetEye_p(camera),center=*fopCamM_GetCenter_p(camera);
+    const float dx=center.x-eye.x,dy=center.y-eye.y,dz=center.z-eye.z;
+    out.distance=std::sqrt(dx*dx+dy*dy+dz*dz);
+    const auto& view=camera->view;
+    out.depthA=view.projMtx[2][2];out.depthB=view.projMtx[2][3];
+    if(!daPy_getPlayerActorClass()||transitionHeld()||transitionWarming()||!(view.projMtx[0][0]>0.f)||!(view.projMtx[1][1]>0.f))return out;
+    // The water writes no depth. Under the camera, or a few steps ahead of it
+    // (on the shore): the surface is taken to fill the picture from there.
+    const float flat=std::sqrt(dx*dx+dz*dz),ahead=flat>1.f?150.f/flat:0.f;
+    for(const float reach:{0.f,ahead}){
+        cXyz from(eye.x+dx*reach,eye.y+300.f,eye.z+dz*reach);
+        dBgS_CamGndChk_Wtr check;
+        check.SetPos(&from);
+        const float height=dComIfG_Bgsp().GroundCross(&check);
+        if(height>-1.0e8f){
+            out.surface=stereo::planeDepth(view.viewMtx,view.projMtx[0][0],view.projMtx[1][1],eye.y,height);
+            break;
+        }
+    }
+    return out;
+}
 // The painter consumes the lists entered by the previous logic tick.
 // Use the same projection and positions, before any next-tick update.
 static void focusDemoSubjects(){
@@ -2352,6 +2383,19 @@ int runOriginalGame(){
         unsigned value=0;if(std::fscanf(file,"%u",&value)==1&&value<=4096)firstPart=value;
         std::fclose(file);
     }
+#if defined(DUSK_PICA_GAME_DRAW)
+    {
+        // What a draw left in the PICA serves the next like it (setKeptDraws);
+        // kept-draws.txt: 0 makes each draw whole, 2 as well and counts what
+        // would have differed.
+        unsigned kept=1;
+        if(auto* file=options.open("kept-draws.txt")){
+            if(std::fscanf(file,"%u",&kept)!=1||kept>2)kept=1;
+            std::fclose(file);
+        }
+        dusk::pica::game::setKeptDraws(kept);
+    }
+#endif
 #if DUSK_TRANSLATOR
     // Step 0.5 of PICA_PROTOCOL.md (gx_pica.hpp runPicaProbe): pica-probe.txt
     // holds the native draws a picture (32 when it holds no number) and
@@ -2609,7 +2653,7 @@ int runOriginalGame(){
     // real-speed-off.txt restores one tick per picture (slow motion);
     // draw-every-tick.txt also enters the draw lists on the extra ticks.
     // Gyroscope aiming in the first-person aim modes (gyro_aim.hpp).
-    gyroAimStart(!options.present("gyro-off.txt"));
+    gyroAimStart(true); // Keep sampling for calibration even with motion aiming disabled.
     const bool realSpeed=!options.present("real-speed-off.txt");
     const bool autoSceneScale=options.present("scene-scale-auto.txt");
     SceneScale sceneScale;
@@ -2660,10 +2704,13 @@ int runOriginalGame(){
     initializeFrameTelemetry();
     initializeGpuCanary();
     const auto telemetryReady = svcGetSystemTick();
-    // A model-shadow pass stopped the PICA with this build: blob shadows only.
-    if(gpuCanaryShadowRefused()&&native_effects::shadows>1){native_effects::shadows=1;OSReport("Native shadows: 1 (blobs only; the GPU guard recorded a stop in the model-shadow pass)\n");}
-    else OSReport("Native shadows: %d (%s)\n",native_effects::shadows,native_effects::shadows>1?"blobs and model shadows":
-        native_effects::shadows?"blobs only (shadows.txt)":"off");
+    // Preserve the safety limit from a previous model-shadow failure.
+    if(prefs::load(native_effects::shadows,!options.present("gyro-off.txt"),gpuCanaryShadowRefused()))
+        OSReport("Native options: options.cfg created with the defaults\n");
+    native_effects::shadows=prefs::current.shadows;
+    if(prefs::shadowLimit==1)OSReport("Native shadows: guarded (maximum: simple)\n");
+    OSReport("Native shadows: %d (%s)\n",native_effects::shadows,native_effects::shadows>1?"blobs and model shadows":
+        native_effects::shadows?"player and NPC ground circles":"off");
 #if DUSK_TRANSLATOR
     // Rigid routes. The multi-texture shader has completed on a console in
     // every run and draws everything by default, its projected unit included
@@ -3006,18 +3053,11 @@ int runOriginalGame(){
             if(developerExitRequested(frame)){OSReport("Native developer exit after frame %llu\n",static_cast<unsigned long long>(frame));break;}
             // Reported frame numbers start at 1 after the first completed frame.
             setDeveloperFrame(frame+1);
-            // Stereo 3D (stereo.hpp): the depth at the screen follows the
-            // camera. Only a live camera process is read: the file select's
-            // camera pointer (dComIfGp_getCamera) outlives its scene.
-            if(stereo::frameActive()){
-                float distance=0.f;
-                if(auto* camera=reinterpret_cast<camera_class*>(fpcM_SearchByName(fpcNm_CAMERA_e))){
-                    const auto eye=*fopCamM_GetEye_p(camera),center=*fopCamM_GetCenter_p(camera);
-                    const float dx=center.x-eye.x,dy=center.y-eye.y,dz=center.z-eye.z;
-                    distance=std::sqrt(dx*dx+dy*dy+dz*dz);
-                }
-                stereo::noteCameraDistance(distance);
-            }
+            // This layer alone is the attract sequence. The horseback
+            // encounters on other layers use the player's normal limit.
+            const bool opening=titleScreenActive() ||
+                (dComIfGp_getStartStageLayer()==10 && !std::strcmp(dComIfGp_getStartStageName(),"F_SP102"));
+            if(stereo::sliderUp())stereo::noteView(stereoView(opening));
             aram_scratch::enabled.store(features::on(features::More::aramScratch),std::memory_order_relaxed);
             if(gpuCanaryAutoAdvance()&&dComIfGp_getStartStageName()[0])gpuCanaryWorldEntered();
 #if DUSK_TRANSLATOR
@@ -3026,7 +3066,7 @@ int runOriginalGame(){
             // The game's display wait (JFWDisplay::beginRender) is the single
             // pacing point of a frame. Wait here only if the previous iteration
             // never reached it, so an unpaced state cannot spin.
-            const bool lockPicture=picturePace.enabled()&&daPy_getPlayerActorClass()&&!transitionHeld()&&!transitionWarming();
+            const bool lockPicture=!opening&&picturePace.enabled()&&daPy_getPlayerActorClass()&&!transitionHeld()&&!transitionWarming();
             setFramePresentationPaced(lockPicture);
             const bool painted=(lockPicture||!stackedWaits)&&consumeFramePaced();
             if(!lockPicture&&!painted)VIWaitForRetrace();
@@ -3064,6 +3104,20 @@ int runOriginalGame(){
             duskNativePaintTicks=float(previousTicks);duskNativeDrawTicks=drawEveryTick?1.0f:float(ticks);
             const auto timing=dusk::game_clock::advance();
             entry::entryMark(entry::segPace);
+#if defined(DUSK_PICA_GAME_DRAW)
+            // The original scheduler still owns every gameplay tick. The
+            // additional render uses only camera history and completed lists.
+            presentation::classic=prefs::current.classic;
+            // Two eyes already draw every picture twice: 60 FPS is for 2D only.
+            presentation::unlocked=(opening || prefs::current.unlocked) && !stereo::sliderUp();
+            const bool freeRate=presentation::unlocked && !lockPicture && realSpeed &&
+                !logicPace.fixed && !transitionHeld() && !transitionWarming() &&
+                !movie::playing() && !dComIfGp_isPauseFlag() && (opening || daPy_getPlayerActorClass()) &&
+                frameRetraceInterval()==2 && ticks==1 && previousTicks==1;
+            auto* liveCamera=freeRate ? reinterpret_cast<camera_class*>(fpcM_SearchByName(fpcNm_CAMERA_e)) : nullptr;
+            presentation::requested=presentation::camera.sample(liveCamera && !fpcM_IsCreating(fpcM_GetID(liveCamera))
+                ? liveCamera->view.viewMtx : nullptr);
+#endif
             if(!platformBeginGpuFrame(stackedWaits?C3D_FRAME_SYNCDRAW:0))fatal("Original game GPU frame admission failed");
             collectGxArchiveRetirements();
             fpcDt_CollectMarksAfterGpu();
@@ -3263,7 +3317,8 @@ int runOriginalGame(){
             // had its refreshes (refresh_lock.hpp): two, or what the scene's
             // display wait asks for.
             platformSettleTopScreen();
-            platformHoldTopPictures(lockPicture||movie::playing()?0:frameRetraceInterval());
+            if(!stereo::finishPresentation())fatal("Top screen presentation failed");
+            platformHoldTopPictures(lockPicture||movie::playing()?0:presentation::paired?1:frameRetraceInterval());
 #else
             // Every CPU-written GPU input (geometry arena, resident caches,
             // textures) is flushed where it is written; the whole-heap flush
@@ -3278,6 +3333,27 @@ int runOriginalGame(){
 #endif
             if(!(lockPicture?platformEndGpuFramePaced(endFlags,picturePace):platformEndGpuFrame(endFlags)))
                 fatal("Native GPU frame completion unavailable");
+#if defined(DUSK_PICA_GAME_DRAW)
+            {
+                static TopScreenCounts before;
+                static std::uint64_t since=0;
+                static unsigned steps=0, pairs=0, pictures=0;
+                const auto now=gxProfileTick();
+                steps+=ticks; pairs+=presentation::paired; ++pictures;
+                if(now-since>=nativeTickFrequency){
+                    const auto totals=platformTopScreenCounts(), delta=totals.since(before);
+                    unsigned drawn=0;
+                    for(auto n:delta.shown)drawn+=n;
+                    const double seconds=double(now-since)/nativeTickFrequency;
+                    presentation::displayed=unsigned(drawn/seconds+0.5);
+                    if(since && presentation::unlocked && (forgeTestRun() || frame<1800))
+                        OSReport("Presentation %.3f s: %u swaps, %u ticks, %u pairs, %u paints, shadows %d title=%d stereo=%d bones=%u/%u changed=%u missed=%u\n",
+                            seconds,drawn,steps,pairs,pictures,native_effects::shadows,int(opening),int(stereo::presentedStereo()),
+                            presentation::poses.animated,presentation::poses.samples,presentation::poses.changed,presentation::poses.misses);
+                    since=now; before=totals; steps=pairs=pictures=0;
+                }
+            }
+#endif
             observeDeveloperRetainedDepth(RetainedDepthStage::afterFrameEnd);
             entry::entryMark(entry::segGpuEnd);
             reportNativeLink(false);

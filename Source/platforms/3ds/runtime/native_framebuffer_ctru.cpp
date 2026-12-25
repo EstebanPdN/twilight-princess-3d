@@ -10,6 +10,7 @@
 #include "video_mode.hpp"
 #include "ctru_abi.hpp"
 #include "stereo.hpp"
+#include "stereo_math.hpp"
 #include <3ds.h>
 #include <citro3d.h>
 #include <algorithm>
@@ -244,6 +245,20 @@ float platformFarthestDepth(FramebufferHandle handle,unsigned first,unsigned ste
                 farthest=std::min(farthest,columns[tile*64+pixel]&0xffffff);
     }
     return farthest/float(0xffffff);
+}
+float platformNearestDepth(FramebufferHandle handle,unsigned half){
+    if(!handle)return 0;
+    const auto& fb=*abi::frameBuf(handle);
+    const auto* depth=static_cast<const u32*>(fb.depthBuf);
+    const unsigned across=fb.width/8,eights=fb.height/8;
+    const std::size_t bytes=std::size_t(across)*eights*256;
+    if(abi::isBlock32(&fb)||abi::depthFormat(&fb)!=GPU_RB_DEPTH24_STENCIL8||!inVram(depth,bytes))return 0;
+    invalidateVram(depth,bytes);
+    stereo::NearestDepths nearest;
+    for(unsigned n=0;n<eights;++n)
+        for(unsigned tile=(n+half)&1;tile<across;tile+=2) // pixel (2,2) of the tile, then (6,6)
+            nearest.include((depth[(std::size_t(n)*across+tile)*64+(half?60:12)]&0xffffff)/float(0xffffff));
+    return nearest.third;
 }
 DepthProbeState platformDepthProbeState(){
     DepthProbeState state;state.tick=svcGetSystemTick();

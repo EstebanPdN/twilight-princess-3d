@@ -141,11 +141,13 @@ inline void leftScissor(const std::uint32_t* natural, std::uint32_t* left) {
 // Settings (SD file stereo.txt, words "key=value"): `pixels` the separation
 // at infinity with the slider at the top; `screen` the share of the camera's
 // distance to what it looks at that stays at the screen (Link a little
-// behind it, the world going into the screen).
+// behind it, the world going into the screen); `pop` how far the nearest thing
+// on the screen may come out of it, in the same pixels.
 // Old emulator files contain slider=1. Never let a file select the eye count.
 struct Settings {
     float pixels{10.f};
     float screen{0.6f};
+    float pop{3.f};
     float nearest{80.f}, farthest{1200.f};
 };
 inline void parseSettings(const char* text, Settings& s) {
@@ -166,6 +168,7 @@ inline void parseSettings(const char* text, Settings& s) {
         auto is = [&](const char* name) { return std::strlen(name) == length && !std::memcmp(key, name, length); };
         if (is("pixels") && value >= 0 && value <= 40) s.pixels = float(value);
         else if (is("screen") && value > 0 && value <= 4) s.screen = float(value);
+        else if (is("pop") && value >= 0 && value <= 40) s.pop = float(value);
     }
 }
 inline bool wantsStereo(float slider, const Settings& settings, bool linked, bool guard, bool reduced) {
@@ -183,8 +186,50 @@ struct CloseSubjects {
         if (nearest == 0.f || w < nearest) nearest = w;
     }
 };
+// The view depth of a word of the depth buffer (1 near, 0 far) under the GX
+// perspective whose z row is (0, 0, a, b): the buffer holds -z/w = a - b/w.
+inline float viewDepth(float word, float a, float b) {
+    const float below = word - a;
+    return b < 0.f && below > 1e-9f ? -b / below : 0.f;
+}
+// The view depth at which a horizontal plane (a water surface) is nearest
+// within the picture; 0 when no corner of the picture reaches it. `view` is the
+// world to view matrix, px and py the projection's scales, eyeY the height of
+// the camera. The depth along a picture is greatest and least at its corners.
+inline float planeDepth(const float (*view)[4], float px, float py, float eyeY, float planeY) {
+    float nearest = 0.f;
+    // A surface moves: a little nearer than where it rests.
+    float height = planeY - eyeY;
+    height = height > 0.f ? (height > 18.f ? height - 8.f : height > 10.f ? 10.f : height)
+                          : (height < -18.f ? height + 8.f : height < -10.f ? -10.f : height);
+    for (unsigned corner = 0; corner < 4; ++corner) {
+        const float x = (corner & 1 ? 1.f : -1.f) / px, y = (corner & 2 ? 1.f : -1.f) / py;
+        const float slope = view[0][1] * x + view[1][1] * y - view[2][1];
+        if (slope * height <= 0.f) continue;
+        const float depth = height / slope;
+        if (nearest == 0.f || depth < nearest) nearest = depth;
+    }
+    return nearest;
+}
+// The third nearest of the depths looked at: a speck in front of the camera
+// does not move the whole picture.
+struct NearestDepths {
+    float first{}, second{}, third{}; // words of the depth buffer, 1 near
+    void include(float word) {
+        if (word <= third) return;
+        if (word > first) { third = second; second = first; first = word; }
+        else if (word > second) { third = second; second = word; }
+        else third = word;
+    }
+};
 // The depth at the screen follows the camera, eased so that a cut moves it
 // over a few pictures instead of at once.
+//
+// What comes out of the screen does so by T * (D/w - 1): without a bound, water
+// a step in front of the camera stood 25 pixels out of it. The nearest thing
+// seen (`seen`, a view depth; 0 unknown) therefore bounds D, so that nothing
+// comes out further than `pop` (a share of T): as something comes close the
+// whole picture moves into the screen instead, and it comes back slowly.
 struct Convergence {
     float value{};
     // A cut toward the camera needs the bound in the very first picture.
@@ -194,12 +239,20 @@ struct Convergence {
         if (depth > 0.f && depth < 100000.f && 0.85f * depth < value)
             value = 0.85f * depth;
     }
-    float step(float cameraDistance, const Settings& s) {
+    float step(float cameraDistance, const Settings& s, float seen = 0.f, float pop = 0.f) {
         constexpr float fallbackDistance = 600.f;
         float wanted = (cameraDistance > 1.f && cameraDistance < 100000.f ? cameraDistance : fallbackDistance) * s.screen;
         if (wanted < s.nearest) wanted = s.nearest;
         if (wanted > s.farthest) wanted = s.farthest;
-        value = value > 0.f ? value + (wanted - value) * 0.25f : wanted;
+        float ease = 0.25f;
+        if (seen > 0.f) {
+            const float bound = seen * (pop > 0.f ? 1.f + pop : 0.95f);
+            if (bound < wanted) wanted = bound;
+            ease = wanted < value ? 0.4f : 0.1f;
+        }
+        value = value > 0.f ? value + (wanted - value) * ease : wanted;
+        // Not even on the way there.
+        if (seen > 0.f && value > seen * (1.f + 1.5f * pop)) value = seen * (1.f + 1.5f * pop);
         return value;
     }
 };

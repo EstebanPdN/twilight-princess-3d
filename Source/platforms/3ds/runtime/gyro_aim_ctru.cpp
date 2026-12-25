@@ -1,6 +1,7 @@
 // Gyroscope aiming on the console: reads HID's gyroscope and accelerometer
 // rings straight from the shared memory once per picture and feeds the
 // tracker in gyro_aim.hpp. See there for the frame and the rules.
+#include "player_options.hpp"
 #include "gyro_aim.hpp"
 #include <cstdlib>
 #include <cstring>
@@ -174,6 +175,13 @@ bool gyroAimTake(float& yawLeft, float& pitchDown) {
     if (!enabled) return false;
     static bool announced;
     const bool moved = tracker.take(yawLeft, pitchDown);
+    if (!prefs::current.aim) {
+        yawLeft = pitchDown = 0.f;
+        return false;
+    }
+    const float gain = prefs::current.gyro / 100.f;
+    yawLeft *= gain;
+    pitchDown *= gain;
     if (moved && !announced) {
         announced = true;
         OSReport("Native gyro aim: first aim movement from the gyroscope (yaw %.4f pitch %.4f rad)\n", double(yawLeft),

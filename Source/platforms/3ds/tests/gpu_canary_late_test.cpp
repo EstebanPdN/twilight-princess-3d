@@ -155,10 +155,16 @@ void checkRightEye();
 bool frameActive(){return secondEye3d;}
 bool secondEyeNow(){if(secondEye3d)checkRightEye();return secondEye3d;}
 Eye eye(){return {.05f,700.f};}
+Eye drawnEye(){return eye();}
 bool clipSpace(float&,float&){return false;}
 void count(Copy){}
 void noteFlat(Copy,unsigned,int,float,float,float,float){}
 std::uint64_t pictureNumber(){return picture;}
+}
+// No halfway picture in these sessions (runtime/frame_replay.hpp).
+namespace presentation {
+void cancelReplay(){}
+void rememberUniforms(std::uint32_t*,const std::uint32_t*,unsigned){}
 }
 }
 

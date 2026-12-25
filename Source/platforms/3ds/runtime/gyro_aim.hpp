@@ -227,7 +227,7 @@ private:
 
 namespace dusk::native {
 // gyro_aim_ctru.cpp. Game thread only.
-void gyroAimStart(bool enabled);       // once at boot (gyro-off.txt turns it off)
+void gyroAimStart(bool enabled);       // once at boot, separate from the user aim toggle
 void gyroAimScan(bool gameOwnsPad);    // once per picture, after the HID scan
 bool gyroAimTake(float& yawLeft, float& pitchDown);  // aim helper, once per tick
 }  // namespace dusk::native

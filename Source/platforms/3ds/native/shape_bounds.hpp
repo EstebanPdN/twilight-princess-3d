@@ -5,6 +5,7 @@
 #include <cfloat>
 #include <cstdlib>
 #include <limits>
+#include <memory>
 #include <utility>
 
 // The pieces of a model that no pixel of a picture can show, found by the
@@ -55,14 +56,89 @@ inline Box around(std::span<const visibility::Box> blocks) {
     return Box::between(all.lo,all.hi);
 }
 
+// Which way the triangles of a small mesh of one matrix look, in its own space:
+// each normal (cross of its first two sides) lies in a cone around `axis`.
+// Link's eyes and brows are such meshes, four of his sixteen draws, and the
+// camera is behind him most of the time: the PICA turns every triangle down.
+struct Facing {
+    std::array<float,3> axis{};float sine{1}; // Of the cone's half angle; 1: the mesh has no use for it.
+    static constexpr unsigned maxIndices=384;static constexpr float widest=.9f;
+    // The texels and vertices of a ready model are not checked when it is read:
+    // an index past the last vertex leaves the mesh without a cone.
+    static Facing of(const std::byte* vertices,std::size_t stride,unsigned points,const std::byte* indices,unsigned count) {
+        const auto normal=[&](unsigned first,std::array<float,3>& n) {
+            float p[3][3];
+            for(unsigned k=0;k<3;++k){
+                std::uint16_t at;std::memcpy(&at,indices+2*(first+k),2);
+                std::memcpy(p[k],vertices+at*stride,sizeof p[k]);
+            }
+            float u[3],v[3];
+            for(unsigned i=0;i<3;++i){u[i]=p[1][i]-p[0][i];v[i]=p[2][i]-p[0][i];}
+            n={u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]};
+            const float size=std::sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
+            if(!(size>0))return false; // It draws nothing.
+            for(auto& x:n)x/=size;
+            return true;
+        };
+        Facing f;std::array<float,3> n;
+        if(!count||count>maxIndices)return f;
+        for(unsigned i=0;i<count;++i){
+            std::uint16_t at;std::memcpy(&at,indices+2*i,2);
+            if(at>=points)return f;
+        }
+        for(unsigned i=0;i+2<count;i+=3)if(normal(i,n))for(unsigned k=0;k<3;++k)f.axis[k]+=n[k];
+        const float size=std::sqrt(f.axis[0]*f.axis[0]+f.axis[1]*f.axis[1]+f.axis[2]*f.axis[2]);
+        if(!(size>1e-3f))return f;
+        for(auto& x:f.axis)x/=size;
+        float least=1;
+        for(unsigned i=0;i+2<count;i+=3)if(normal(i,n))least=std::min(least,n[0]*f.axis[0]+n[1]*f.axis[1]+n[2]*f.axis[2]);
+        const float sine=least>0?std::sqrt(std::max(0.f,1-least*least)):1.f;
+        if(sine<widest)f.sine=sine+.01f;
+        return f;
+    }
+    // Seen from the origin of the space `m` leads to (through `base`): 1 when
+    // every triangle turns counterclockwise, -1 when every one turns clockwise,
+    // 0 when neither is certain. `b`: the mesh's box.
+    int seen(const Box& b,Affine m,Affine base)const {
+        if(!(sine<1)||b.empty()||!m)return 0;
+        float r[3][4];
+        for(unsigned i=0;i<3;++i)for(unsigned j=0;j<4;++j)
+            r[i][j]=base?base[i][0]*m[0][j]+base[i][1]*m[1][j]+base[i][2]*m[2][j]+(j==3?base[i][3]:0.f):m[i][j];
+        const auto column=[&](unsigned i,unsigned j){return r[0][i]*r[0][j]+r[1][i]*r[1][j]+r[2][i]*r[2][j];};
+        // A turn and one scale: the normals turn with it, and none is mirrored.
+        const float size=column(0,0),slack=.01f*size;
+        if(!(std::abs(column(1,1)-size)<slack&&std::abs(column(2,2)-size)<slack&&std::abs(column(0,1))<slack&&
+             std::abs(column(0,2))<slack&&std::abs(column(1,2))<slack))return 0;
+        if(!(r[0][0]*(r[1][1]*r[2][2]-r[1][2]*r[2][1])-r[0][1]*(r[1][0]*r[2][2]-r[1][2]*r[2][0])+r[0][2]*(r[1][0]*r[2][1]-r[1][1]*r[2][0])>0))return 0;
+        const auto dot=[](const float* x,const float* y){return x[0]*y[0]+x[1]*y[1]+x[2]*y[2];};
+        const float at[3]{dot(r[0],b.centre.data())+r[0][3],dot(r[1],b.centre.data())+r[1][3],dot(r[2],b.centre.data())+r[2][3]};
+        const float turned[3]{dot(r[0],axis.data()),dot(r[1],axis.data()),dot(r[2],axis.data())};
+        // A corner lies within the box's half diagonal of its centre, a normal
+        // within the cone of its axis: both turn the product by no more than this.
+        const float scale=std::sqrt(size),along=dot(turned,at);
+        const float least=scale*(sine*std::sqrt(dot(at,at))+scale*std::sqrt(dot(b.half.data(),b.half.data())))*1.03f;
+        return along<-least?1:along>least?-1:0;
+    }
+};
 // The boxes of a resident model, in one malloc'd block: where each mesh's
 // start, then all of them. A mesh without any is always recorded.
 class Boxes {
 public:
     Boxes()=default;~Boxes(){clear();}
-    Boxes(Boxes&& o) noexcept:starts(std::exchange(o.starts,nullptr)),boxes(o.boxes){}
-    Boxes& operator=(Boxes&& o) noexcept {std::swap(starts,o.starts);std::swap(boxes,o.boxes);return *this;}
-    void clear(){std::free(starts);starts=nullptr;}
+    Boxes(Boxes&& o) noexcept:starts(std::exchange(o.starts,nullptr)),boxes(o.boxes),facings(std::exchange(o.facings,nullptr)){}
+    Boxes& operator=(Boxes&& o) noexcept {std::swap(starts,o.starts);std::swap(boxes,o.boxes);std::swap(facings,o.facings);return *this;}
+    void clear(){std::free(starts);std::free(facings);starts=nullptr;facings=nullptr;}
+    // Which way mesh `mesh` of `meshes` looks; most models have none to keep.
+    void face(unsigned mesh,unsigned meshes,const Facing& f) {
+        if(!(f.sine<1))return;
+        if(!facings){
+            facings=static_cast<Facing*>(std::malloc(meshes*sizeof(Facing)));
+            if(!facings)return;
+            std::uninitialized_fill_n(facings,meshes,Facing{});
+        }
+        facings[mesh]=f;
+    }
+    const Facing* facing(unsigned mesh)const{return facings&&facings[mesh].sine<1?facings+mesh:nullptr;}
     // Room for `total` boxes; next() then takes each mesh's, in order.
     bool reserve(unsigned meshes,unsigned total) {
         clear();
@@ -84,7 +160,7 @@ public:
         return {boxes+starts[mesh],std::size_t(starts[mesh+1]-starts[mesh])};
     }
 private:
-    std::uint16_t* starts{};Box* boxes{};unsigned filled{};
+    std::uint16_t* starts{};Box* boxes{};unsigned filled{};Facing* facings{};
 };
 
 // The side planes of a pass, as its draws take them (game::applyCamera), a

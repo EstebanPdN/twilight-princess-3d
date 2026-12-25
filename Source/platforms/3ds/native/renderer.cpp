@@ -41,6 +41,7 @@ extern const unsigned int native_fogtable_rigid_projective_shader_size,native_ea
 #include "temporal_visibility.hpp"
 #endif
 #include "../runtime/stereo.hpp"
+#include "../runtime/pose_frames.hpp"
 #include <cstdlib>
 #include "pack.hpp"
 #if defined(__3DS__)
@@ -52,6 +53,7 @@ extern "C" void OSReport(const char*,...);
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <optional>
 namespace {
 unsigned shaderIndex(bool rigid,bool uv,bool world){
 #if defined(DUSK_GAME_DIAGNOSTICS)
@@ -374,6 +376,10 @@ bool Renderer::initialize(const Limits& cfg){
     C3D_TexSetFilter(&unusedSampler,GPU_LINEAR,GPU_LINEAR);
     C3D_TexSetWrap(&unusedSampler,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);
     limits=cfg;stats={};stats.textureBytes=256;ownerTls=getThreadLocalStorage();ready=true;failure=Error::none;
+#if !defined(__3DS__)
+    // The host tests run once with each mode (test_native_engine.py).
+    if(const char* mode=std::getenv("DUSK_KEPT_DRAWS"))keptWanted.store(std::uint8_t(std::atoi(mode)),std::memory_order_relaxed);
+#endif
     // Checked at the first draw (directDraw), inside a frame: at start-up
     // libctru may still write another command buffer.
     direct=cfg.directCommands;directRecognised=false;directChecks=0;directShadow.forget();directRows={};
@@ -547,6 +553,14 @@ void Renderer::makeCopies(){
     copiesQueued-=done;
 }
 void Renderer::collect(){
+    // A picture begins here, whoever opens it (begin, GameDraw::beginExternalFrame).
+    if(const unsigned mode=keptWanted.load(std::memory_order_relaxed);mode!=keptDraws){
+        const bool set=setKeptDraws(mode);
+        if(!set)keptWanted.store(keptDraws,std::memory_order_relaxed);
+#if defined(__3DS__)
+        OSReport("Native kept draws: mode %u, %u KB%s\n",unsigned(keptDraws),unsigned(states?keptStates*sizeof(KeptState)>>10:0),set?"":", no memory");
+#endif
+    }
     // Called only AFTER a successful NONBLOCK FrameBegin has drained the old
     // queue. Retired pointers are never freed on a busy/failed begin.
 #if defined(DUSK_GAME_DIAGNOSTICS) && defined(__3DS__)
@@ -905,6 +919,8 @@ MaterialHandle Renderer::admitMaterial(const Material& state,MaterialHandle old)
     return {token(*slot,unsigned(slot-materials.data()))};
 }
 void Renderer::compile(Prepared& p,const Material& state){
+    static std::uint32_t compiled{};
+    p.serial=++compiled;
     p.state.prepare(state);p.fogRoute=fogRoute(state);
     p.parameterMask=p.parameterStages=0;
     for(unsigned n=0;n<6;++n){auto& env=p.env[n];C3D_TexEnvInit(&env);if(n>=state.stageCount)continue;
@@ -1298,13 +1314,15 @@ void Renderer::rememberCaster(MeshHandle mh,const DrawUniforms& u,const DeformSt
     std::copy_n(u.palette.position.begin(),rows,casterRows.begin()+casterRowCount);
     casterRowCount+=rows;casterStats.remembered.fetch_add(1,std::memory_order_relaxed);
 }
-TextureHandle Renderer::createRenderTexture(unsigned w,unsigned h,C3D_RenderTarget*& out){
+TextureHandle Renderer::createRenderTexture(unsigned w,unsigned h,C3D_RenderTarget*& out,GPU_TEXCOLOR format){
     out=nullptr;
     if(!writable())return {};
-    const std::size_t size=std::size_t(w)*h*4;
+    if(format!=GPU_RGBA8&&format!=GPU_RGBA4){fail(Error::invalidAsset);return {};}
+    const std::size_t size=std::size_t(w)*h*(format==GPU_RGBA8?4:2);
     int i=vacant(textures);if(i<0){exhausted="Texture handles";fail(Error::budget);return {};}
     C3D_Tex tex{};
-    if(!C3D_TexInitVRAM(&tex,u16(w),u16(h),GPU_RGBA8)){fail(Error::allocation);return {};}
+    // The formats by name: what lives in VRAM is checked by test_vram_textures.py.
+    if(!(format==GPU_RGBA4?C3D_TexInitVRAM(&tex,u16(w),u16(h),GPU_RGBA4):C3D_TexInitVRAM(&tex,u16(w),u16(h),GPU_RGBA8))){fail(Error::allocation);return {};}
     C3D_TexSetFilter(&tex,GPU_LINEAR,GPU_LINEAR);
     C3D_TexSetWrap(&tex,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);
     auto& s=textures[i];s.payload={tex,size};s.live=true;
@@ -1543,10 +1561,148 @@ bool Renderer::emitCaster(const Vertex* v,const std::uint16_t* ix,const Geometry
     emitted=passEmitted=true;++stats.draws;++stats.frameDraws;stats.triangles+=info.indices/3;failure=Error::none;return true;
 }
 void Renderer::setRow(unsigned at,const Row& x){
+    ++rowSerial;
     if(!direct){C3D_FVUnifSet(GPU_VERTEX_SHADER,int(at),x[0],x[1],x[2],x[3]);return;}
     // Citro3D's array keeps the value (its restore path and other passes
     // read it); the row goes out with the next draw, not as a dirty row.
     citro::syncRow(at,x);directRows[at>>5]|=1u<<(at&31);
+}
+// Kept draws (renderer.hpp KeptState). The words of the records are compared
+// as they lie in memory; padding that differs only costs the reuse.
+namespace {
+inline bool sameRun(const void* a,const void* b,std::size_t bytes){
+    const AnyWord* x=static_cast<const AnyWord*>(a);const AnyWord* y=static_cast<const AnyWord*>(b);
+    for(const AnyWord* end=x+bytes/4;x!=end;++x,++y)if(*x!=*y)return false;
+    return true;
+}
+inline std::uint32_t lodWord(const C3D_Tex& t){return std::uint16_t(t.lodBias)|std::uint32_t(t.maxLevel)<<16|std::uint32_t(t.minLevel)<<24;}
+constexpr std::uint32_t fogRgb=0x00ffffffu;
+constexpr unsigned keptProjected=4; // KeptState::fog: unit 0 is read through a projection (its texture type).
+}
+bool Renderer::setKeptDraws(unsigned mode){
+    if(open)return fail(Error::protocol);
+    if(mode&&!states)states=static_cast<KeptState*>(std::calloc(keptStates+looseStates,sizeof(KeptState)));
+    keptDraws=states?std::uint8_t(mode>2?2:mode):0;
+    rest.id=0;keptRows={};
+    return keptDraws==mode;
+}
+unsigned Renderer::refusalOf(const DrawUniforms& u,unsigned bone){
+    if(!keptDraws)return uniformsRefusal(u,bone);
+    if(restHint.first==&u&&restHint.second&&bone<u.palette.count&&validPalette(u.palette)){
+        ++keptCounts.rests;++keptCounts.hints;
+        if(restCount<restKnown.size())restKnown[restCount++]=restHint;
+        return 0;
+    }
+    // What the check reads beside `rest` and the matrices is only read with
+    // these on. A vertex's own ambient (channelMask 4) reads normal rows.
+    const bool plain=!u.warpCount&&!u.motionWidth&&!u.sceneSnapshot&&!u.depthSnapshot&&u.channelMask!=4;
+    if(!plain)return uniformsRefusal(u,bone);
+    const auto* at=reinterpret_cast<const std::byte*>(&u);auto* kept=reinterpret_cast<std::byte*>(rest.words.data());
+    const std::size_t points=u.pointCount<=maxLights?u.pointCount*sizeof(PointLight):0;
+    const bool same=rest.id&&rest.form==u.palette.form&&rest.points==u.pointCount&&
+        sameRun(at+restBegin,kept,restPoints-restBegin)&&sameRun(at+restPoints,kept+(restPoints-restBegin),points)&&
+        sameRun(at+restAfter,kept+(restAfter-restBegin),restEnd-restAfter);
+    if(!same||bone>=u.palette.count||!validPalette(u.palette)){
+        if(const unsigned why=uniformsRefusal(u,bone))return why;
+        if(!same){
+            std::memcpy(kept,at+restBegin,restPoints-restBegin);std::memcpy(kept+(restPoints-restBegin),at+restPoints,points);
+            std::memcpy(kept+(restAfter-restBegin),at+restAfter,restEnd-restAfter);
+            rest.points=u.pointCount;rest.form=u.palette.form;
+            if(!++restIds)++restIds;
+            rest.id=restIds;
+        }
+    }else ++keptCounts.rests;
+    if(restCount<restKnown.size())restKnown[restCount++]={&u,rest.id};
+    return 0;
+}
+void Renderer::checkRest(const DrawUniforms& u,std::uint32_t checked){
+    if(checked!=rest.id)return; // Its bytes are no longer here.
+    const auto* at=reinterpret_cast<const std::byte*>(&u);const auto* kept=reinterpret_cast<const std::byte*>(rest.words.data());
+    ++keptCounts.checks;
+    keptCounts.wrong+=!(rest.points==u.pointCount&&rest.form==u.palette.form&&sameRun(at+restBegin,kept,restPoints-restBegin)&&
+        sameRun(at+restPoints,kept+(restPoints-restBegin),u.pointCount*sizeof(PointLight))&&
+        sameRun(at+restAfter,kept+(restAfter-restBegin),restEnd-restAfter));
+}
+const Renderer::Samplers* Renderer::looseSamplers(const Prepared& p,const std::array<TextureHandle,3>& tx,const DrawUniforms& u){
+    if(!keptDraws||u.samplerMask!=p.state.textureMask||p.state.route!=Route::main)return nullptr;
+    for(unsigned n=0;n<3;++n)if(u.samplerMask&(1u<<n)){
+        const auto* t=lookup(textures,tx[n].value);
+        if(!t||!validateSampler(u.samplers[n],t->payload.value.maxLevel+1))return nullptr;
+    }
+    return &u.samplers;
+}
+Renderer::KeptState* Renderer::keptState(const Prepared& p,const std::array<TextureHandle,3>& tx,const MaterialParameters* loose){
+    const auto* first=reinterpret_cast<const std::byte*>(materials.data());const auto* at=reinterpret_cast<const std::byte*>(&p);
+    if(at<first||at>=first+sizeof(materials))return nullptr; // A copy of one (emitDissolving).
+    const unsigned slot=unsigned(std::size_t(at-first)/sizeof(materials[0]));
+    const unsigned one=slot+(tx[0].value&slotMask)*7;
+    if(!loose)return &states[one%keptStates];
+    // One material and image in several colours a picture: a state for each.
+    std::uint32_t colors=0;
+    if(p.parameterStages)for(unsigned n=0;n<4;++n)colors=(colors^loose->colors[n])*0x9e3779b1u;
+    return &states[keptStates+(one+(colors>>20))%looseStates];
+}
+bool Renderer::sameState(const KeptState& k,const Prepared& p,const std::array<TextureHandle,3>& tx,const std::array<C3D_Tex*,3>& bound,const void* other,
+                         const Samplers& samplers,const DrawUniforms& u,unsigned fog)const{
+    const unsigned units=p.state.textureMask;
+    if(!k.valid||k.material!=&p||k.serial!=p.serial||k.fog!=fog||k.cull!=cullOverride||k.pixels!=pixelOverride)return false;
+    if(k.other!=other)return false;
+    for(unsigned n=0;n<3;++n)if(units&(1u<<n)){
+        const auto& t=*bound[n];
+        if(k.images[n]!=tx[n].value||k.data[n]!=t.data||k.param[n]!=t.param||k.lod[n]!=lodWord(t)||!(k.samplers[n]==samplers[n]))return false;
+    }
+    return !p.parameterStages||sameRun(&k.parameters,&u.material,sizeof(MaterialParameters));
+}
+void Renderer::keepState(KeptState& k,const Prepared& p,const std::array<TextureHandle,3>& tx,const std::array<C3D_Tex*,3>& bound,const void* other,
+                         const Samplers& samplers,const DrawUniforms& u,unsigned fog,unsigned fogStage){
+    const auto& now=directShadow;
+    k.valid=false;
+    if(!now.effect||!now.status||now.stages!=63||((now.texConfig&7u)&~now.units))return;
+    k.material=&p;k.serial=p.serial;k.fog=std::uint8_t(fog);k.cull=cullOverride;k.pixels=pixelOverride;k.other=other;
+    for(unsigned n=0;n<3;++n)if(p.state.textureMask&(1u<<n)){
+        const auto& t=*bound[n];
+        k.images[n]=tx[n].value;k.data[n]=t.data;k.param[n]=t.param;k.lod[n]=lodWord(t);k.samplers[n]=samplers[n];
+    }
+    if(p.parameterStages)std::memcpy(static_cast<void*>(&k.parameters),&u.material,sizeof(MaterialParameters));
+    k.fogStage=std::uint8_t(fogStage);
+    k.effect=now.effectWords;k.units=now.unitWords;k.stages=now.stageWords;k.texConfig=now.texConfig;k.texShadow=now.texShadow;
+    k.valid=true;
+}
+// Compare only: the draw made whole left what a replay would have.
+bool Renderer::leftSame(const KeptState& k)const{
+    const auto& now=directShadow;
+    if(!now.effect||!now.status||now.stages!=63)return true; // Citro3D sent it.
+    // The constant blend colour (word 9) stays from the last thing that faded:
+    // it only counts where a factor of the blend (word 10) reads it.
+    auto effect=now.effectWords;
+    const auto readsConstant=[](u32 blend){for(unsigned at=16;at<32;at+=4)if(const u32 f=blend>>at&15u;f>=10&&f<=13)return true;return false;};
+    if(!readsConstant(effect[10])&&!readsConstant(k.effect[10]))effect[9]=k.effect[9];
+    bool same=effect==k.effect&&!((now.texConfig^k.texConfig)&0xff00ffffu)&&now.texShadow==k.texShadow;
+    for(unsigned n=0;n<3;++n)if(k.texConfig&(1u<<n))same&=now.unitWords[n]==k.units[n];
+    for(unsigned n=0;n<6;++n){auto words=k.stages[n];if(n==k.fogStage)words[3]=replayFog;same&=now.stageWords[n]==words;}
+    return same;
+}
+// The words of `replay` that differ from what the PICA holds (directShadow).
+void Renderer::replayState(direct::Span& s){
+    const auto& k=*replay;auto& now=directShadow;
+    u32 before=s.offset;
+    direct::effect(s,now,k.effect,directCounts);
+    if(s.offset!=before)applied.fragmentValid=false;
+    before=s.offset;
+    for(unsigned n=0;n<3;++n)if(k.texConfig&(1u<<n))direct::unit(s,now,n,k.units[n],directCounts);
+    if(s.offset!=before||!now.status||((k.texConfig^now.texConfig)&0xff00ffffu)||k.texShadow!=now.texShadow){
+        direct::status(s,now,k.texConfig,k.texShadow,directCounts);
+        applied.textureValid=0;
+    }
+    before=s.offset;
+    for(unsigned n=0;n<6;++n){
+        if(n!=k.fogStage){direct::stage(s,now,n,k.stages[n],directCounts);continue;}
+        auto words=k.stages[n];words[3]=replayFog;direct::stage(s,now,n,words,directCounts);
+    }
+    if(s.offset!=before)applied.environmentValid=0;
+#if !defined(__3DS__)
+    citro::follow(k.effect,k.texConfig,k.units,k.stages,k.fogStage,replayFog); // For the tests alone.
+#endif
 }
 // The fast world program's bools and i0 for the rows this draw set (every
 // row a bit reads is written by each world draw: 52, 53, 55, 63, 67, 68,
@@ -1591,6 +1747,7 @@ bool Renderer::drawIndexed(unsigned count,const std::uint16_t* indices){
 // Citro3D sends this draw: the rows staged for the direct path become
 // Citro3D dirty rows again, every flagged group goes out in its full form.
 void Renderer::directFallback(unsigned count,const std::uint16_t* indices){
+    ++rowSerial;
     for(unsigned at=0;at<96;++at)if(directRows[at>>5]>>(at&31)&1u)citro::markRowDirty(at);
     if(directBools)citro::markBools();
     if(directLoop)citro::markLoop();
@@ -1617,7 +1774,7 @@ bool Renderer::directDraw(unsigned count,const std::uint16_t* indices){
     // Worst case of this draw: every group in full (40+34+3*8+6+6*6 words),
     // 95 rows in two runs and the draw: 812 words. emit() reserved 8192.
     auto s=citro::span();
-    if(s.room()<1024){directFallback(count,indices);return true;}
+    if(s.room()<1024){if(replay)return false;directFallback(count,indices);return true;}
     // The first draws compare the context fields read here with the values
     // this renderer handed to the setters (the layout of a library it was
     // not built against would differ): on a mismatch the direct path stops.
@@ -1696,8 +1853,12 @@ bool Renderer::directDraw(unsigned count,const std::uint16_t* indices){
         ++directCounts.untouched;
         DUSK_EMIT_LAP(directLaps,groups);
     }
+    if(replay)replayState(s);
     {
-        const auto effect=citro::effect();
+        auto effect=citro::effect();
+        if(replay){ // What accessWords reads.
+            effect.fragOpMode=replay->effect[12];effect.depthTest=replay->effect[7];effect.alphaBlend=replay->effect[10];
+        }
         const auto wanted=direct::accessWords(effect,boundAccess,direct::accessLevel.load(std::memory_order_relaxed));
 #if defined(DUSK_GAME_DIAGNOSTICS)
         profile::countAccess(wanted!=directShadow.access,direct::accessWords(effect,boundAccess,3),boundAccess,count);
@@ -1771,7 +1932,8 @@ Renderer::DirectStatistics Renderer::takeDirectStatistics(){
 }
 // The vertices and, behind them, the indices where the GPU reads them; null: refused.
 const std::byte* Renderer::placeTransient(std::span<const Vertex> v,std::span<const std::uint16_t> ix,const DrawUniforms& u,GeometryInfo& info){
-    if(!inspectGeometry(v,ix,info)||!validateUniforms(u,info.highestBone)){fail(Error::invalidAsset);return nullptr;}
+    forgetRest();
+    if(!inspectGeometry(v,ix,info)||refusalOf(u,info.highestBone)){fail(Error::invalidAsset);return nullptr;}
     if(info.bytes>limits.transientBytes-stats.transientBytes){exhausted="Transient bytes";fail(Error::budget);return nullptr;}
     auto* data=transient+stats.transientBytes;
     std::memcpy(data,v.data(),v.size_bytes());std::memcpy(data+align16(v.size_bytes()),ix.data(),ix.size_bytes());
@@ -1785,7 +1947,8 @@ bool Renderer::drawTransient(std::span<const Vertex> v,std::span<const std::uint
     if(!open)return fail(Error::protocol);
     auto* material=lookup(materials,ph.value);if(!material)return fail(Error::invalidHandle);
     GeometryInfo info;const auto* data=placeTransient(v,ix,u,info);
-    return data&&emit(reinterpret_cast<const Vertex*>(data),reinterpret_cast<const std::uint16_t*>(data+align16(v.size_bytes())),info,material->payload,tx,u);
+    return data&&emit(reinterpret_cast<const Vertex*>(data),reinterpret_cast<const std::uint16_t*>(data+align16(v.size_bytes())),info,material->payload,tx,u,
+                      looseSamplers(material->payload,tx,u));
 }
 bool Renderer::drawTransient(std::span<const Vertex> v,std::span<const std::uint16_t> ix,MaterialHandle ph,const std::array<TextureHandle,3>& tx,DrawUniforms& u,std::span<const FlatPart> parts){
     if(parts.empty())return drawTransient(v,ix,ph,tx,u);
@@ -1882,10 +2045,10 @@ bool Renderer::drawTransientFilled(unsigned vertexCount,unsigned indexCount,Mate
     auto* ix=reinterpret_cast<std::uint16_t*>(data+align16(vertexBytes));
     if(!fill(context,v,ix))return fail(Error::invalidAsset);
     GeometryInfo info;
-    if(!inspectGeometry({v,vertexCount},{ix,indexCount},info)||info.bytes!=bytes||!validateUniforms(u,info.highestBone))return fail(Error::invalidAsset);
+    if(!inspectGeometry({v,vertexCount},{ix,indexCount},info)||info.bytes!=bytes||(forgetRest(),refusalOf(u,info.highestBone)))return fail(Error::invalidAsset);
     if(!publish(data,info.bytes))return fail(Error::publication);
     stats.transientBytes+=info.bytes;
-    return emit(v,ix,info,material->payload,tx,u);
+    return emit(v,ix,info,material->payload,tx,u,looseSamplers(material->payload,tx,u));
 }
 namespace {
 // The stage of a draw whose live register is below zero (signed_sum.hpp).
@@ -1929,10 +2092,117 @@ std::uint32_t constantFogFactor(const DrawUniforms& u){
     return std::uint32_t(std::lround(std::clamp(f,0.f,1.f)*255.f));
 }
 }
+// Everything emit does for a draw that differs from the ones before it in its
+// matrices, its mesh and a material met before: what of that material's words
+// the PICA does not hold, the matrices, the buffer, the draw. The ordinary way
+// goes through some 60 KB of code for each draw, and a core has 16 KB of
+// instruction cache. Every value it leaves behind is the one emit leaves
+// (Tools/3ds/test_native_engine.py compares the registers of both ways).
+bool Renderer::quick(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& info,Prepared& p,const std::array<TextureHandle,3>& tx,
+                     const DrawUniforms& u,const Samplers& samplers){
+    const auto& s=p.state;const auto& k=keptRows;
+    // The uniform rows that hold: all but the matrices (emit's sameRows).
+    const std::uint32_t restNow=restOf(u);
+    const auto no=[](unsigned reason){++keptCounts.not_[reason];return false;};
+    if(!restNow)return no(0);
+    if(k.variant!=applied.variant||k.fog!=p.fogRoute||k.rigid!=info.rigidFirst||info.billboard||info.motionWidth)return no(1);
+    if(k.textures!=s.textureMask||k.count!=u.palette.count||k.form!=u.palette.form||
+       k.matrices!=(info.matrices?info.matrices:(1u<<u.palette.count)-1))return no(2);
+    if(k.rest!=restNow)return no(3);
+    if(k.serial!=rowSerial)return no(4);
+    // What emit refuses, and what it does beside the kept state.
+    const auto& fog=u.linearFog;
+    if(((s.depthTest||s.depthWrite)&&!hasDepth)||(u.material.suppliedMask&p.parameterMask)!=p.parameterMask||(u.samplerMask&&&samplers!=&u.samplers)||s.perDrawFog!=fog.supplied||
+       s.fog||opacity!=255||dissolve||(fog.enabled&&(p.fogRoute==FogRoute::overlay||p.fogRoute==FogRoute::none)))return no(5);
+    if(!direct||!directRecognised||directChecks<256||!applied.fixed||direct::searchAll()||!directShadow.buffer||directBools||directLoop||
+       (!applied.boolsValid&&fastWorldProgram(unsigned(applied.variant)))||applied.samples||!applied.buffer||applied.attributes!=(info.zeroUV?2:0)||
+       !applied.combinerValid||!(applied.combiner==Applied::Combiner{s.bufferRgbMask,s.bufferAlphaMask,s.bufferColor,0u,s.fogDepthFlip?1u:0u,0u}))return no(6);
+    auto& flags=citro::flags();
+    if((flags&(citro::flagBufInfo|citro::flagEffect|citro::flagTexAll|citro::flagTexEnvAll|citro::flagVshCode))||citro::othersPending(flags))return no(7);
+    std::array<C3D_Tex*,3> bound{&unusedSampler,&unusedSampler,&unusedSampler};std::array<Texture*,3> images{};
+    void* linearOnly=nullptr;
+    for(unsigned n=0;n<3;++n)if(s.textureMask&(1u<<n)){
+        auto* t=lookup(textures,tx[n].value);
+        if(!t||t->payload.copy==Copy::undrawn)return no(8);
+        images[n]=&t->payload;bound[n]=&t->payload.value;
+        if(n==1&&t->payload.other&&!unitReadsVideo(n,t->payload.value.fmt))linearOnly=linearBytes(t->payload);
+    }
+    const bool fogConstant=fog.enabled&&p.fogRoute==FogRoute::constant,projected=u.projective.enabled&&(s.textureMask&1);
+    KeptState* const state=keptState(p,tx,&samplers==&u.samplers?&u.material:nullptr);
+    if(!state||!state->valid||state->material!=&p||state->serial!=p.serial)return no(9);
+    if(!sameState(*state,p,tx,bound,linearOnly,samplers,u,(!fog.enabled?0u:fogConstant?2u:1u)|(projected?keptProjected:0u)))return no(10);
+    auto out=citro::span();
+    if(out.room()<8192||(limits.countDraw?!limits.countDraw():limits.prepareDraw!=nullptr)||(applied.buffer!=v&&!citro::moveBuffer(seenByPica(v))))return no(11);
+    // From here on it is drawn.
+    for(auto* t:images)if(t)t->drawn=std::uint32_t(stats.frames);
+    if(applied.buffer!=v){
+        applied.buffer=v;
+        direct::buffers(out,directShadow,citro::bufferLocation(),citro::bufferTable(),citro::bufferUsed(),directCounts);
+        flags&=~citro::flagBufInfo;
+    }
+    if(state->fogStage<6){
+        const auto fogColor=s.fogBlack?fog.color&0xff000000u:fog.color;
+        replayFog=(fogColor&fogRgb)|(fogConstant?constantFogFactor(u)<<24:(state->fogStage<s.stageCount?state->stages[state->fogStage][3]:fogColor)&~fogRgb);
+    }
+    replay=state;replayState(out);replay=nullptr;
+    {
+        direct::Effect effect;effect.fragOpMode=state->effect[12];effect.depthTest=state->effect[7];effect.alphaBlend=state->effect[10];
+        direct::access(out,directShadow,direct::accessWords(effect,boundAccess,direct::accessLevel.load(std::memory_order_relaxed)),directCounts);
+    }
+    const unsigned location=unsigned(uniformLocations[unsigned(applied.variant)]);
+    const auto rows=[&](unsigned at,const Row* from){
+        for(const unsigned end=at+3;at<end;++at,++from){
+            auto& valid=applied.rowValid[at>>5];const std::uint32_t bit=1u<<(at&31);
+            if((valid&bit)&&sameWords(applied.rows[at],*from))continue;
+            citro::syncRow(at,*from);applied.rows[at]=*from;valid|=bit;directRows[at>>5]|=bit;++directCounts.matrixRows;
+        }
+    };
+    for(unsigned left=k.matrices;left;left&=left-1){
+        const unsigned first=3*unsigned(std::countr_zero(left));
+        rows(location+first,&u.palette.position[first]);
+        if(k.normals&&!k.posed)rows(location+24+first,&u.palette.normal[first]);
+    }
+    direct::uniforms(out,applied.rows,directRows,directCounts);directRows={};
+    citro::commit(out); // At most 40+34+3*8+6+6*6+95 rows: there was room.
+    directCounts.largeDraws+=u.palette.count>separateNormals;
+    directCounts.words[direct::groupDraw]+=dusk::native::pica_indexed::count;++directCounts.draws;++directCounts.untouched;
+#if !defined(__3DS__) || defined(DUSK_GAME_DIAGNOSTICS)
+    direct::directDraws.fetch_add(1,std::memory_order_relaxed);
+#endif
+    const auto issue=[&](unsigned count,const std::uint16_t* from){
+        if(auto* use=drawnMesh.use){
+            use->drawn[0]+=count;
+            if(const unsigned part=drawnPart(from);part<meshParts)use->drawn[part]+=count;
+        }
+        citro::issue(count,seenByPica(from),GPU_TRIANGLES);
+    };
+    stereoProjectionRow=int(location)+48;
+#if defined(__3DS__)
+    const bool scenePose=width==240 && height==400 &&
+        (u.viewProjection[3][2]!=0.f || u.viewProjection[3][0]!=0.f || u.viewProjection[3][1]!=0.f);
+    dusk::native::presentation::Scope pose(location,scenePose?k.matrices:0u,
+        u.palette.position.data(),reinterpret_cast<std::uintptr_t>(v),modelInstance);
+#endif
+    issue(info.indices,ix);
+    stereoProjectionRow=-1;
+    ++keptCounts.draws;++keptCounts.states;++keptCounts.rows;++keptCounts.quick;
+    if(info.rigidFirst)++stats.rigidDraws;else ++stats.weightedDraws;
+    if(k.uv)++stats.uvDraws;
+    if(projected)++stats.projectiveDraws;
+    emitted=passEmitted=true;++stats.draws;++stats.frameDraws;stats.triangles+=info.indices/3;failure=Error::none;return true;
+}
 bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& info,Prepared& p,const std::array<TextureHandle,3>& tx,const DrawUniforms& u,const Samplers* prepared,
                     const DeformStream* deformed){
     DUSK_EMIT_LAPS(laps);
     if(!open)return fail(Error::protocol);
+    if(keptDraws==1&&prepared&&!deformed&&stats.frameDraws<limits.drawsPerFrame
+       &&quick(v,ix,info,p,tx,u,*prepared)){
+        DUSK_EMIT_LAP(laps,draw);
+#if defined(DUSK_GAME_DIAGNOSTICS) && defined(__3DS__)
+        if(laps.on)profile::emitParts.emits.fetch_add(1,std::memory_order_relaxed);
+#endif
+        return true;
+    }
     const bool fogAlpha=u.linearFog.enabled&&p.fogRoute==FogRoute::vertexAlpha;
     const bool fogConstant=u.linearFog.enabled&&p.fogRoute==FogRoute::constant;
     // A depth-only pass draws into the main target only (an intermediate
@@ -1998,7 +2268,13 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
     constexpr bool together=true;
 #endif
     LightQuad lights;fast_world::Quad quad;
-    if(together&&info.rigidFirst&&!u.motionWidth&&packLights(u,lights)){
+    // The rows of the draw before this one, but for the matrices (KeptRows).
+    const std::uint32_t restNow=keptDraws&&prepared&&!info.billboard?restOf(u):0;
+    const bool sameRows=restNow&&keptRows.rest==restNow&&keptRows.serial==rowSerial&&keptRows.matrices==matrices&&keptRows.variant==applied.variant&&
+        keptRows.textures==p.state.textureMask&&keptRows.count==u.palette.count&&keptRows.fog==p.fogRoute&&keptRows.form==u.palette.form&&
+        keptRows.rigid==info.rigidFirst&&!secondFog&&(applied.boolsValid||!fastWorldProgram(unsigned(applied.variant)))&&!(citro::flags()&citro::flagVshCode);
+    const bool rowsKept=sameRows&&keptDraws==1;
+    if(!rowsKept&&together&&info.rigidFirst&&!u.motionWidth&&packLights(u,lights)){
         // A warp may change which units make a coordinate (warpStream).
         unsigned units=u.warpCount?7:0;
         for(unsigned n=0;n<3;++n)if((p.state.textureMask&(1u<<n))&&!u.uvTransforms[n].passthrough(n))units|=1u<<n;
@@ -2087,10 +2363,11 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
     }
     // Warped units read their per-vertex coordinates from a stream (a
     // deformed draw's second buffer is taken: no face is warped).
-    std::array<UvTransform,3> transforms=u.uvTransforms;
+    std::optional<std::array<UvTransform,3>> moved;
     WarpStream warped;
     if(u.warpCount&&deformed)warpStats.refused[unsigned(WarpRefusal::motion)].fetch_add(1,std::memory_order_relaxed);
-    else if(u.warpCount&&!warpStream(v,info,p.state.textureMask,shaderOffset,u,transforms,warped))warped={};
+    else if(u.warpCount&&!warpStream(v,info,p.state.textureMask,shaderOffset,u,moved.emplace(u.uvTransforms),warped))warped={};
+    const auto& transforms=moved?*moved:u.uvTransforms;
     // Unit 0's own coordinate goes the way of a warp's offset (u94.w).
     if(projected&&u.projective.ownUv)warped.projectedInput=1;
     // Billboards: the static corner numbers take the second stream's place.
@@ -2156,9 +2433,9 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
         applied.buffer=v;applied.samples=stream;
     }
     DUSK_EMIT_LAP(laps,check);
-    Row uvEnabled{};bool uvNeeded=false;
+    Row uvEnabled{};bool uvNeeded=rowsKept&&keptRows.uv;
     bool normals=false;
-    for(unsigned n=0;n<3;++n)if((p.state.textureMask&(1u<<n))&&!transforms[n].passthrough(n)){
+    for(unsigned n=0;!rowsKept&&n<3;++n)if((p.state.textureMask&(1u<<n))&&!transforms[n].passthrough(n)){
         const unsigned source=transforms[n].source;
         // 2 selects the normal-generated coordinate; w which normal: 1 the
         // posed one, 2 the vertex's own (uniformsRefusal: never both).
@@ -2181,8 +2458,9 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
     // of one matrix. An unlit draw that generates nothing from its normal
     // needs none, whatever its palette says. The same program alone takes
     // four lights at once.
-    const bool needsNormals=u.lit||normals,posed=needsNormals&&u.palette.form!=NormalForm::rows,fast=posed||quad.on;
-    if(fast){
+    const bool needsNormals=rowsKept?keptRows.normals:u.lit||normals,posed=needsNormals&&u.palette.form!=NormalForm::rows,fast=posed||quad.on;
+    if(rowsKept)variant=unsigned(applied.variant);
+    else if(fast){
         if(!info.rigidFirst)return fail(Error::invalidAsset);
         variant=fastWorldSlot;world=sendUV=true;
     }
@@ -2193,13 +2471,13 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
         profile::casterCalls.fetch_add(1,std::memory_order_relaxed);
         profile::casterIndices.fetch_add(info.indices,std::memory_order_relaxed);
     }
-    if(prepared && world && !fast && profile::distanceProgram.load(std::memory_order_relaxed) &&
+    if(prepared && world && !fast && !rowsKept && profile::distanceProgram.load(std::memory_order_relaxed) &&
        !profile::skipLighting.load(std::memory_order_relaxed) && profile::distanceEligible(u)){
         variant=info.rigidFirst?12u:11u;
         ++profile::distanceDraws;
         profile::distanceIndices+=info.indices;
     }
-    if(prepared && !fast && profile::keepProgram.load(std::memory_order_relaxed)){
+    if(prepared && !fast && !rowsKept && profile::keepProgram.load(std::memory_order_relaxed)){
         const auto keep=profile::reuseProgram(variant,applied.variant,info.indices,
                                              u.motionWidth||u.warpCount||u.channelMask==4);
         if(keep!=variant){
@@ -2222,7 +2500,7 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
     if(variant==1||variant==3||variant==10){++profile::longCalls;profile::longIndices+=info.indices;}
     // A/B "fastworld": the fast form of slot 8 (its bools and i0 are set
     // before each draw, setFastWorld).
-    if(fast||(variant==8&&profile::fastWorld.load(std::memory_order_relaxed))){
+    if(!rowsKept&&(fast||(variant==8&&profile::fastWorld.load(std::memory_order_relaxed)))){
         variant=fastWorldSlot;++profile::fastCalls;profile::fastIndices+=info.indices;
         // Without four at once every light goes as before all of this.
         if(profile::fogTable.load(std::memory_order_relaxed))variant=fogTableSlot;
@@ -2241,14 +2519,17 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
     if(applied.variant!=int(variant)){
         // A program switch reloads that program's constants into the uniform
         // file; trust no remembered row afterwards.
-        C3D_BindProgram(&programs[variant]);applied.variant=int(variant);applied.rowValid={};
+        C3D_BindProgram(&programs[variant]);applied.variant=int(variant);applied.rowValid={};++rowSerial;
     }
     const unsigned location=unsigned(uniformLocations[variant]);
+    unsigned rowsMoved=0; // Beside those of the matrices.
     auto put=[&](unsigned row,const Row& x){
         const unsigned at=location+row;const std::uint32_t bit=1u<<(at&31);auto& valid=applied.rowValid[at>>5];
         if((valid&bit)&&sameWords(applied.rows[at],x))return false;
-        setRow(at,x);applied.rows[at]=x;valid|=bit;return true;
+        setRow(at,x);applied.rows[at]=x;valid|=bit;++rowsMoved;return true;
     };
+    // Every row but those of the matrices comes from `rest` (KeptRows).
+    bool rowsOwn=!u.motionWidth;
     Row effects{};
     bool pair=false; // The first two lights together (setFastWorld).
     if(info.billboard){
@@ -2266,6 +2547,8 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
         if(needsNormals&&!posed)for(unsigned n=first;n<first+3;++n)directCounts.matrixRows+=put(24+n,u.palette.normal[n]);
     }
     directCounts.largeDraws+=u.palette.count>separateNormals;
+    rowsMoved=0;
+    if(!rowsKept){
     for(unsigned n=0;n<4;++n)put(48+n,u.viewProjection[n]);
     // w>0 lights the vertex; any w!=0 poses the normal (-1: for texgen only).
     bool lightVertex=u.lit;
@@ -2339,6 +2622,7 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
         const unsigned spotRows=spot?spotAt(n):0;
         const bool vertexSpot=spotRows!=0;
         float scale=spot&&!vertexSpot?foldedCone(u.palette,l):1.f;
+        if((spot&&!vertexSpot)||fixedFalloff)rowsOwn=false;
         // Avoid evaluating distance and angular falloff when both are
         // identically one. Preserve w=0 for directional or disabled lights.
         bool unit=!pair&&!vertexSpot&&l.falloff[0]==1.f&&l.falloff[1]==0.f&&l.falloff[2]==0.f;
@@ -2444,6 +2728,13 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
         put(67,secondFog||fogConstant||fogDropped?Row{effects[0],effects[1],0,0}:effects);
     }
     }
+    if(restNow){
+        if(rowsKept)++keptCounts.rows;
+        else if(sameRows&&rowsOwn){++keptCounts.checks;if(rowsMoved)++keptCounts.wrong;}
+        if(rowsOwn&&!secondFog)keptRows={restNow,rowSerial,matrices,int(variant),p.state.textureMask,u.palette.count,p.fogRoute,u.palette.form,info.rigidFirst,uvNeeded,needsNormals,posed};
+        else keptRows.rest=0;
+    }
+    }
     DUSK_EMIT_LAP(laps,uniforms);
 #if defined(DUSK_GAME_DIAGNOSTICS)
     if(profile::textureCensus.on.load(std::memory_order_relaxed))
@@ -2458,6 +2749,31 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
             c.video.fetch_add(1,std::memory_order_relaxed);c.videoIndices.fetch_add(info.indices,std::memory_order_relaxed);
         }
 #endif
+    // Fragment state, texture units and combiner stages as this material last
+    // left them with these images (KeptState).
+    const auto& s=p.state;
+    const bool inStage=u.linearFog.enabled&&!secondFog&&!fogDropped;
+    const unsigned fogStage=inStage?std::min(s.stageCount,5u):6u;
+    // Fog mixes towards its colour once, in the first of several passes.
+    const auto fogColor=s.fogBlack?u.linearFog.color&0xff000000u:u.linearFog.color;
+    const unsigned fogKind=(!u.linearFog.enabled?0u:fogDropped?3u:fogConstant?2u:1u)|(projected?keptProjected:0u);
+    KeptState* const state=keptDraws&&prepared&&direct&&directRecognised&&applied.fixed&&!s.fog&&opacity==255&&!secondFog&&
+        !u.sceneSnapshot&&!u.depthSnapshot&&!u.motionWidth&&!u.warpCount&&!dissolve?keptState(p,tx,prepared==&u.samplers?&u.material:nullptr):nullptr;
+    const bool stateSame=state&&!(citro::flags()&(citro::flagEffect|citro::flagTexAll|citro::flagTexEnvAll))&&sameState(*state,p,tx,bound,linearOnly,samplers,u,fogKind);
+    const bool stateKept=stateSame&&keptDraws==1;
+    if(stateSame&&fogStage<6)
+        replayFog=(fogColor&fogRgb)|(fogConstant?constantFogFactor(u)<<24:(fogStage<s.stageCount?state->stages[fogStage][3]:fogColor)&~fogRgb);
+    const auto combine=[&]{
+        const Applied::Combiner combiner{s.bufferRgbMask,s.bufferAlphaMask,s.bufferColor,s.fog?1u:0u,s.fogDepthFlip?1u:0u,s.fog?s.fogColor:0u};
+        if(!applied.combinerValid||!(applied.combiner==combiner)){
+            C3D_TexEnvBufUpdate(C3D_RGB,s.bufferRgbMask);C3D_TexEnvBufUpdate(C3D_Alpha,s.bufferAlphaMask);C3D_TexEnvBufColor(s.bufferColor);
+            C3D_FogGasMode(s.fog?GPU_FOG:GPU_NO_FOG,GPU_PLAIN_DENSITY,s.fogDepthFlip);
+            if(s.fog)C3D_FogColor(s.fogColor);
+            applied.combiner=combiner;applied.combinerValid=true;
+        }
+    };
+    if(stateKept)combine();
+    else{
     for(unsigned n=0;n<3;++n){
         // One image may be projected in unit0 and ordinary2D in unit1/2.
         // Citro3D rejects a non2D descriptor on those latter units. Retain
@@ -2563,10 +2879,7 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
         (p.state.blend==Blend::custom && blend.color==BlendEquation::add &&
          blend.colorSource==BlendFactor::sourceAlpha &&
          (blend.colorDestination==BlendFactor::oneMinusSourceAlpha || blend.colorDestination==BlendFactor::one));
-    const bool inStage=u.linearFog.enabled&&!secondFog&&!fogDropped;
-    const unsigned afterFog=p.state.stageCount+unsigned(inStage),fogStage=inStage?std::min(p.state.stageCount,5u):6u;
-    // Fog mixes towards its colour once, in the first of several passes.
-    const auto fogColor=p.state.fogBlack?u.linearFog.color&0xff000000u:u.linearFog.color;
+    const unsigned afterFog=p.state.stageCount+unsigned(inStage);
     for(unsigned n=0;n<6;++n){
         if(fade && byAlpha && n==afterFog){
             C3D_TexEnv env;C3D_TexEnvInit(&env);
@@ -2607,7 +2920,6 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
         for(unsigned n=0;n<6;++n)read|=direct::searchAll()?unitsOf(applied.environments[n]):applied.unitsRead[n];
         for(unsigned n=0;n<3;++n)if(!(read&(1u<<n))&&citro::bound(n)){citro::unbind(n);applied.texturePointers[n]=nullptr;}
     }
-    const auto& s=p.state;
     if(!applied.fixed){
         // The vertex shaders light the scene and no stage reads the PICA's
         // lighting unit. Citro3D ignores a bind of the environment it holds,
@@ -2617,13 +2929,7 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
         C3D_LightEnvBind(nullptr);citro::flags()|=citro::flagLightEnv;
         applied.fixed=true;
     }
-    const Applied::Combiner combiner{s.bufferRgbMask,s.bufferAlphaMask,s.bufferColor,s.fog?1u:0u,s.fogDepthFlip?1u:0u,s.fog?s.fogColor:0u};
-    if(!applied.combinerValid||!(applied.combiner==combiner)){
-        C3D_TexEnvBufUpdate(C3D_RGB,s.bufferRgbMask);C3D_TexEnvBufUpdate(C3D_Alpha,s.bufferAlphaMask);C3D_TexEnvBufColor(s.bufferColor);
-        C3D_FogGasMode(s.fog?GPU_FOG:GPU_NO_FOG,GPU_PLAIN_DENSITY,s.fogDepthFlip);
-        if(s.fog)C3D_FogColor(s.fogColor);
-        applied.combiner=combiner;applied.combinerValid=true;
-    }
+    combine();
     if(s.fog&&applied.fogTable!=&p.fog){C3D_FogLutBind(&p.fog);applied.fogTable=&p.fog;}
     Applied::Fragment fragment{};
     const Cull cull=cullOverride?Cull(cullOverride-1):s.cull;
@@ -2713,20 +3019,37 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
                        GPU_BLENDFACTOR(f.blend[4]),GPU_BLENDFACTOR(f.blend[5]));
         applied.fragment=fragment;applied.fragmentValid=true;
     }
+    }
     DUSK_EMIT_LAP(laps,combiner);
     // The control of A/B "eachlight" has no pair and says true (flags).
     const bool plain=pair||!pairedLights(variant);
-    if(fastWorldProgram(variant))setFastWorld(location,u.motionWidth!=0,u.palette.form,quad,plain);
+    if(!rowsKept&&fastWorldProgram(variant))setFastWorld(location,u.motionWidth!=0,u.palette.form,quad,plain);
     stereoProjectionRow=int(location)+48;
 #if defined(__3DS__)
     snapshot::projectedCopy=projected && u.sceneSnapshot && u.projective.source==PositionSource::posed;
 #endif
+#if defined(__3DS__)
+    const bool scenePose=!info.billboard && width==240 && height==400 &&
+        (u.viewProjection[3][2]!=0.f || u.viewProjection[3][0]!=0.f || u.viewProjection[3][1]!=0.f);
+    dusk::native::presentation::Scope pose(location,scenePose?matrices:0u,
+        u.palette.position.data(),reinterpret_cast<std::uintptr_t>(v),modelInstance);
+#endif
+    replay=stateKept?state:nullptr;
     const bool drawn=drawIndexed(info.indices,ix);
+    replay=nullptr;
 #if defined(__3DS__)
     snapshot::projectedCopy=false;
 #endif
     stereoProjectionRow=-1;
     if(!drawn)return fail(Error::backend);
+    if(keptDraws){
+        ++keptCounts.draws;
+        if(stateKept)++keptCounts.states;
+        else if(state){
+            if(stateSame){++keptCounts.checks;keptCounts.wrong+=!leftSame(*state);}
+            keepState(*state,p,tx,bound,linearOnly,samplers,u,fogKind,fogStage);
+        }
+    }
     if(secondFog){
         // Reuse the exact geometry, program, projection and cull state. The
         // overlay must not cover foreground pixels or modify alpha/depth.
