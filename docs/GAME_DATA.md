@@ -160,7 +160,7 @@ D-pad chooses a row and changes it, and B saves and goes back.
 - **60 FPS** is for the 3D slider all the way down. The game still thinks 30 times a second,
   like the original, and draws one more picture between two steps, with the models and the
   camera halfway. The text, the movies and some effects keep the original rate. With the
-  slider up the game runs at 30.
+  slider up the game aims at 30.
 - **Volume** over 100 % can distort loud passages.
 
 The options are in `sdmc:/3ds/zeldatp/options.cfg`, with the previous ones in `options.bak`.

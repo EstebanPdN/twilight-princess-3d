@@ -11,7 +11,7 @@ Uses the same `data.twilight` and the same save as v1.0: install it over the old
 New
 - Up to 60 FPS with the 3D slider down. The game draws a picture between two steps
   of its logic, with the models and the camera halfway; the speed of the game does
-  not change. With the slider up it runs at 30.
+  not change. With the slider up it aims at 30.
 - The picture fills the top screen, in 5:3, and shows more of the world on both
   sides. The hearts and the buttons moved towards the edges.
 - An options page in the pause menu, in the five languages, with three tabs.
