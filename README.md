@@ -18,7 +18,7 @@
 <p align="center">
   <a href="https://github.com/EstebanPdN/twilight-princess-3d/releases/latest"><img src="docs/badges/version.svg" alt="Stable: v1.1" height="22"></a>
   <a href="docs/COMPATIBILITY.md"><img src="docs/badges/platform.svg" alt="Platform: New Nintendo 3DS" height="22"></a>
-  <a href="#performance"><img src="docs/badges/speed.svg" alt="Speed: 30 FPS" height="22"></a>
+  <a href="#performance"><img src="docs/badges/speed.svg" alt="Speed: up to 60 FPS" height="22"></a>
   <a href="docs/legal/THIRD_PARTY_NOTICES.md"><img src="docs/badges/license.svg" alt="Component-specific licenses" height="22"></a>
 </p>
 
@@ -78,7 +78,9 @@ Glow, blurred backgrounds, heat haze, light shafts, water, fur and the particles
 
 ## Performance
 
-Measured on a real New Nintendo 3DS, walking and fighting in each room.
+v1.1 draws up to 60 pictures a second with the 3D slider down. On a real New Nintendo 3DS it averages **57 FPS** in 14 places, 45 in the slowest, and **29 FPS** with the 3D on, 27 in the slowest.
+
+The versions before it aim at 30. Measured on a real New Nintendo 3DS, walking and fighting in each room:
 
 | Version | Average per room | Rooms measured | Slowest room |
 | --- | --- | --- | --- |
