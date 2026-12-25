@@ -1359,15 +1359,15 @@ bool dMw_c::dMw_save_delete() {
 }
 
 void dMw_c::dMw_option_create() {
-    markMemSize();
-
-    mpMenuOption = JKR_NEW dMenu_Option_c(dComIfGp_getCollectResArchive(), mpStick);
-    JUT_ASSERT(2415, mpMenuOption != NULL);
-
     if (mpCapture == NULL) {
         mpCapture = JKR_NEW dDlst_MENU_CAPTURE_c();
         JUT_ASSERT(2420, mpCapture != NULL);
     }
+    // The shared pause capture can already exist on entry. Measure just
+    // the options allocation, with the same capture alive on both sides.
+    markMemSize();
+    mpMenuOption = JKR_NEW dMenu_Option_c(dComIfGp_getCollectResArchive(), mpStick);
+    JUT_ASSERT(2415, mpMenuOption != NULL);
 }
 
 bool dMw_c::dMw_option_delete() {
@@ -1380,12 +1380,12 @@ bool dMw_c::dMw_option_delete() {
         mpMenuOption = NULL;
     }
 
+    checkMemSize();
     if (mpCapture != NULL) {
         JKR_DELETE(mpCapture);
         mpCapture = NULL;
     }
 
-    checkMemSize();
     return true;
 }
 

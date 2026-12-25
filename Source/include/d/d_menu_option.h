@@ -237,6 +237,17 @@ public:
     /* 0x403 */ u8 field_0x403;
     /* 0x404 */ u8 field_0x404[4];
     /* 0x408 */ u8 field_0x408[4];
+#if defined(DUSK_TARGET_3DS)
+    enum Page : u8 { graphics, sound, controls };
+    Page page = graphics;
+    u8 lastRow[3]{};
+    u8 selection = 0, repeat = 0;
+    bool writeError = false;
+    void nativeMove();
+    void drawTabs();
+    void nativeRefresh();
+    void nativeAdjust(int direction);
+#endif
 };
 
 #endif /* D_MENU_D_MENU_OPTION_H */

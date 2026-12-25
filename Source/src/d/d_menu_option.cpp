@@ -37,6 +37,11 @@
 #include "dusk/version.hpp"
 #endif
 #include "../../platforms/3ds/runtime/companion_bridge.hpp"
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/player_options.hpp"
+#include "helpers/native_effects.h"
+#include "d_menu_option_3ds.inc"
+#endif
 
 typedef void (dMenu_Option_c::*initFunc)();
 static initFunc init[] = {
@@ -510,6 +515,9 @@ void dMenu_Option_c::_delete() {
 }
 
 void dMenu_Option_c::_move() {
+#if defined(DUSK_TARGET_3DS)
+    nativeMove();
+#else
     mpStick->checkTrigger();
     if (field_0x3ea != 0 && !isRumbleSupported()) {
         field_0x3ea = 0;
@@ -583,6 +591,7 @@ skip:
     }
     
     setHIO(false);
+#endif
 }
 
 void dMenu_Option_c::_draw() {
@@ -635,7 +644,11 @@ void dMenu_Option_c::_draw() {
         mpWarning->drawSelf();
         mpSelectScreen->draw(0.0f, 0.0f, ctx);
         if (field_0x3f3 != 1 && field_0x3f3 != 2 && field_0x3f3 != 3) {
+#if defined(DUSK_TARGET_3DS)
+            drawTabs();
+#else
             DUSK_PAUSE_GUIDE(mpScreenIcon->draw(0.0f, 0.0f, ctx));
+#endif
         }
     }
 }
@@ -646,7 +659,12 @@ void dMenu_Option_c::drawHaihai() {
     field_0x3f6 = 0;
     field_0x3f6 |= 1;
     field_0x3f6 |= 4;
-    if (selectType < OPTION_SELECT(PROC_CONFIRM_OPEN_MOVE_e) && field_0x3f6 != 0 && field_0x3f3 == 5 && field_0x3ef != OPTION_SELECT(PROC_CONFIRM_OPEN_MOVE_e) &&
+#if defined(DUSK_TARGET_3DS)
+    const int rowCount = 5;
+#else
+    const int rowCount = OPTION_SELECT(PROC_CONFIRM_OPEN_MOVE_e);
+#endif
+    if (selectType < rowCount && field_0x3f6 != 0 && field_0x3f3 == 5 && field_0x3ef != OPTION_SELECT(PROC_CONFIRM_OPEN_MOVE_e) &&
         field_0x3ef != OPTION_SELECT(PROC_CONFIRM_MOVE_MOVE_e) && field_0x3ef != OPTION_SELECT(PROC_CONFIRM_SELECT_MOVE_e) && field_0x3ef != OPTION_SELECT(PROC_CONFIRM_CLOSE_MOVE_e))
     {
         mpMeterHaihai->_execute(0);
@@ -728,6 +746,13 @@ bool dMenu_Option_c::_open() {
         mQuitStatus = 2;
         field_0x3ef = 0;
         atten_init();
+#if defined(DUSK_TARGET_3DS)
+        page = graphics;
+        selection = repeat = 0;
+        writeError = false;
+        setZButtonString(0);
+        nativeRefresh();
+#endif
         for (int i = 0; i < 5; i++) {
             f32 scale = field_0x380;
             mpParent[i]->scale(scale, scale);
@@ -2248,7 +2273,7 @@ void dMenu_Option_c::setSoundString() {
 }
 
 void dMenu_Option_c::setCursorPos(u8 i_index) {
-#if TARGET_PC || VERSION != VERSION_GCN_JPN
+#if !defined(DUSK_TARGET_3DS) && (TARGET_PC || VERSION != VERSION_GCN_JPN)
     IF_DUSK_BLOCK(!dusk::version::isRegionJpn())
     if (i_index == 4) {
         i_index = 5;
@@ -2304,6 +2329,9 @@ void dMenu_Option_c::setSelectColor(u8 param_0, bool param_1) {
 }
 
 u8 dMenu_Option_c::getSelectType() {
+#if defined(DUSK_TARGET_3DS)
+    return selection;
+#endif
     if (field_0x3ef < OPTION_SELECT(PROC_CHANGE_MOVE_e)) {
         return field_0x3ef;
     }
