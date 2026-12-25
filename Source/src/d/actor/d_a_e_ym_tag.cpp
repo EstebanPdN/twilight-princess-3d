@@ -4,6 +4,7 @@
  */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_e_ym_tag.h"
 #include "f_op/f_op_actor_mng.h"
@@ -25,7 +26,7 @@ static void* s_e_ym(void* i_actorP1, void* i_actorP2) {
 }
 
 int daE_YM_TAG_c::execute() {
-    daE_YM_c* shadow_insectP = (daE_YM_c*)fpcM_Search(s_e_ym,this);
+    daE_YM_c* shadow_insectP = (daE_YM_c*)fpcM_SearchNamed(s_e_ym, this, fpcNm_E_YM_e);
 
     if (shadow_insectP) {
         shadow_insectP->setTagPos(current.pos);

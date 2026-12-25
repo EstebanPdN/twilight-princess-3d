@@ -4,6 +4,7 @@
  */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_e_bug.h"
 #include "d/actor/d_a_player.h"
@@ -717,7 +718,7 @@ static int daE_Bug_Execute(e_bug_class* i_this) {
 
     i_this->field_0x580++;
     data_80697E8D = 0;
-    fpcM_Search(s_boom_sub, i_this);
+    fpcM_SearchNamed(s_boom_sub, i_this, fpcNm_BOOMERANG_e);
     fpcM_Search(s_bomb_sub, i_this);
 
     if (daPy_getPlayerActorClass()->checkSpinnerRide()) {

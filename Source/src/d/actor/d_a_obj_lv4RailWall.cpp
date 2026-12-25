@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_obj_lv4RailWall.h"
 #include "d/actor/d_a_obj_swspinner.h"
@@ -118,7 +119,7 @@ void daObjLv4Wall_c::mode_wait() {
         if (mRotCounter > 100) {
             mode_init_move();
 
-            daB_DS_c* boss = (daB_DS_c*)fpcM_Search(s_BossSearch, this);
+            daB_DS_c* boss = (daB_DS_c*)fpcM_SearchNamed(s_BossSearch, this, fpcNm_B_DS_e);
             boss->onDemo();
             return;
         }
@@ -182,7 +183,7 @@ void daObjLv4Wall_c::mode_move() {
     }
 
     if (is_target_height) {
-        daB_DS_c* boss = (daB_DS_c*)fpcM_Search(s_BossSearch, this);
+        daB_DS_c* boss = (daB_DS_c*)fpcM_SearchNamed(s_BossSearch, this, fpcNm_B_DS_e);
         boss->offDemo();
 
         fopAcM_seStart(this, Z2SE_OBJ_DS_CLMN_UP_ST, 0);

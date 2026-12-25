@@ -30,6 +30,7 @@
 #if defined(DUSK_TARGET_3DS)
 #include "d/d_meter2.h"
 #include "../../platforms/3ds/runtime/companion_bridge.hpp"
+#include "../../platforms/3ds/runtime/player_options.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -1100,6 +1101,11 @@ void dMeter2Draw_c::drawScreenWithCompanionPartition(J2DGrafContext* i_graf) {
 
 // See sCornerDX. The panes' global vertices are the ones this draw computed.
 void dMeter2Draw_c::measureCompanionCorner() {
+    static unsigned measuredAspect = ~0u;
+    if (measuredAspect != dusk::native::prefs::current.classic) {
+        measuredAspect = dusk::native::prefs::current.classic;
+        sCornerStable = sCornerTries = 0;
+    }
     if (sCornerStable >= 2 || sCornerTries >= 24 || mButtonsPosX != g_drawHIO.mMainHUDButtonsPosX + sCornerDX ||
         mButtonsPosY != g_drawHIO.mMainHUDButtonsPosY + sCornerDY)
     {

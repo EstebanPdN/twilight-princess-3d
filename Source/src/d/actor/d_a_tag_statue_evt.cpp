@@ -4,6 +4,7 @@
  */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 #include "helpers/platform_features.h"
 
 #include "d/actor/d_a_player.h"
@@ -216,7 +217,7 @@ cPhs_Step daTagStatue_c::create() {
 
 int daTagStatue_c::execute() {
     if (static_cast<u32>(mOwlStatueId + (1 << 16)) == 0xFFFF) {
-        base_process_class* found_owl_statue = fpcM_Search(s_s_sub, this);
+        base_process_class* found_owl_statue = fpcM_SearchNamed(s_s_sub, this, fpcNm_CSTAF_e);
         if (found_owl_statue) {
             mOwlStatueId = fopAcM_GetID(found_owl_statue);
             // "Sky Character tag: a stone statue was discovered!"
@@ -344,7 +345,7 @@ int daTagStatue_c::demoProc() {
                 if (mSkyCharacterEventBitIdIndex != TAG_LOCATION_GERUDO_DESERT &&
                     mSkyCharacterEventBitIdIndex != TAG_LOCATION_LAKE_HYLIA &&
                     mSkyCharacterEventBitIdIndex != TAG_LOCATION_RUINED_THEATRE) {
-                    found_owl_statue = reinterpret_cast<fopAc_ac_c*>(fpcM_Search(s_s_sub, this));
+                    found_owl_statue = reinterpret_cast<fopAc_ac_c*>(fpcM_SearchNamed(s_s_sub, this, fpcNm_CSTAF_e));
                     if (found_owl_statue) {
                         found_owl_statue->current.pos = l_statue_pos[mSkyCharacterEventBitIdIndex];
                         found_owl_statue->shape_angle.y = l_statue_ang[mSkyCharacterEventBitIdIndex];

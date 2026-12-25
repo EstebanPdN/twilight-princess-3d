@@ -9,6 +9,9 @@ typedef int (*fpcDw_HandlerFunc)(void*, void*);
 typedef int (*fpcDw_HandlerFuncFunc)(fpcDw_HandlerFunc);
 
 int fpcDw_Execute(base_process_class* i_proc);
+#if defined(DUSK_TARGET_3DS)
+void fpcDw_ExecuteTags();
+#endif
 int fpcDw_Handler(fpcDw_HandlerFuncFunc i_iterHandler, fpcDw_HandlerFunc i_func);
 
 #endif

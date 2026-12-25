@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_obj_gm.h"
 #include "d/d_cc_d.h"
@@ -543,9 +544,9 @@ static int daObj_Gm_Execute(obj_gm_class* i_this) {
 
     if (i_this->field_0x650 == NULL) {
         if (i_this->mType == 5) {
-            i_this->field_0x650 = fpcM_Search(s_tbox_sub, i_this);
+            i_this->field_0x650 = fpcM_SearchNamed(s_tbox_sub, i_this, fpcNm_TBOX_e);
         } else if (i_this->mType == 6) {
-            i_this->field_0x650 = fpcM_Search(s_so_sub, i_this);
+            i_this->field_0x650 = fpcM_SearchNamed(s_so_sub, i_this, fpcNm_OBJ_SO_e);
         }
     }
 

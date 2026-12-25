@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_kago.h"
 #include "d/d_camera.h"
@@ -3541,7 +3542,7 @@ void daKago_c::action() {
 
     u8 prevIsWaterfall = mIsWaterfall;
     mIsWaterfall = FALSE;
-    fpcM_Search(s_waterfall, this);
+    fpcM_SearchNamed(s_waterfall, this, fpcNm_Tag_WaterFall_e);
 
     if (mIsWaterfall) {
         if (!prevIsWaterfall) {

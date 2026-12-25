@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_b_bq.h"
 #include "d/d_com_inf_game.h"
@@ -1348,7 +1349,7 @@ static void demo_camera(b_bq_class* i_this) {
             }
 
             if (i_this->mDemoModeTimer < 190) {
-                fpcM_Search(s_fw_sub1, i_this);
+                fpcM_SearchNamed(s_fw_sub1, i_this, fpcNm_OBJ_FW_e);
                 cLib_addCalc2(&i_this->field_0x12a8, 10.0f, 1.0f, 1.05f);
             } else if (i_this->mDemoModeTimer == 190) {
                 dComIfGp_getVibration().StopQuake(31);
@@ -1357,7 +1358,7 @@ static void demo_camera(b_bq_class* i_this) {
                 dComIfGp_getVibration().StartQuake(8, 1, cXyz(0.0f, 1.0f, 0.0f));
                 data_805BAD70 = 0;
 
-                fpcM_Search(s_fw_sub2, i_this);
+                fpcM_SearchNamed(s_fw_sub2, i_this, fpcNm_OBJ_FW_e);
                 i_this->field_0x6f9 = 4;
                 daPy_getPlayerActorClass()->changeDemoMode(0x17, 1, 2, 0);
                 i_this->mColpatType = 3;
@@ -1390,7 +1391,7 @@ static void demo_camera(b_bq_class* i_this) {
             cLib_addCalc2(&i_this->mDemoCamFovy, 55.0f, 0.05f, i_this->field_0x129c);
             cLib_addCalc2(&i_this->field_0x129c, 0.1f, 1.0f, 0.005f);
         } else {
-            fpcM_Search(s_fw_sub0, i_this);
+            fpcM_SearchNamed(s_fw_sub0, i_this, fpcNm_OBJ_FW_e);
         }
 
         if (i_this->mDemoModeTimer == KREG_S(4) + 340) {

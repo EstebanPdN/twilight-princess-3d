@@ -1,3 +1,6 @@
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/player_options.hpp"
+#endif
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "d/d_native_lod.h"
 #if defined(DUSK_TARGET_3DS)
@@ -11184,6 +11187,10 @@ static void preparation(camera_process_class* i_this) {
     view_port_class* viewport = window->getViewPort();
     f32 aspect = mDoGph_gInf_c::getAspect();
 
+#if defined(DUSK_TARGET_3DS)
+    // Change the frustum before both culling and projection, preserving vertical FOV.
+    aspect = dusk::native::prefs::current.aspect();
+#endif
     camera->SetWindow(viewport->width, viewport->height);
     fopCamM_SetAspect((camera_class*)i_this, aspect);
 
@@ -11831,7 +11838,11 @@ static int init_phase2(camera_class* i_this) {
     fopCamM_SetNear(i_this, var_f31);
     fopCamM_SetFar(i_this, var_f30);
     fopCamM_SetFovy(i_this, 30.0f);
+#if defined(DUSK_TARGET_3DS)
+    fopCamM_SetAspect(i_this, dusk::native::prefs::current.aspect());
+#else
     fopCamM_SetAspect(i_this, mDoGph_gInf_c::getAspect());
+#endif
     fopCamM_SetCenter(i_this, player->current.pos.x, player->current.pos.y, player->current.pos.z);
     fopCamM_SetBank(i_this, 0);
 

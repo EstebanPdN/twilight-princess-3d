@@ -4,6 +4,7 @@
  */
 
 #include "d/dolzel_rel.h"  // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_npc_henna.h"
 
@@ -705,11 +706,11 @@ static void action(npc_henna_class* i_this) {
     if (i_this->field_0x709 != 0) {
         --i_this->field_0x709;
     }
-    fpcM_Search(s_du_sub, i_this);
+    fpcM_SearchNamed(s_du_sub, i_this, fpcNm_NPC_DU_e);
 
     fopAc_ac_c* sub_actor;
     if (i_this->cam_mode >= 80 && i_this->field_0x754 > 5) {
-        sub_actor = (fopAc_ac_c*)fpcM_Search(s_piro_sub, i_this);
+        sub_actor = (fopAc_ac_c*)fpcM_SearchNamed(s_piro_sub, i_this, fpcNm_NPC_INKO_e);
     } else {
         sub_actor = (fopAc_ac_c*)fpcM_Search(s_npc_sub, i_this);
         if (sub_actor == NULL) {
@@ -1769,7 +1770,7 @@ static void demo_camera_shop(npc_henna_class* i_this) {
     }
     case 70: {
         if (i_this->field_0x754 == 10) {
-            fshop_class* fshop = (fshop_class*)fpcM_Search(s_shop_sub, i_this);
+            fshop_class* fshop = (fshop_class*)fpcM_SearchNamed(s_shop_sub, i_this, fpcNm_FSHOP_e);
             if (fshop != NULL) {
                 fshop->field_0x4010 = 1;
             }
@@ -1782,7 +1783,7 @@ static void demo_camera_shop(npc_henna_class* i_this) {
             playerCamera->mCamera.SetTrimSize(1);
         }
         if (i_this->field_0x754 == 0xb) {
-            fshop_class* fshop = (fshop_class*)fpcM_Search(s_shop_sub, i_this);
+            fshop_class* fshop = (fshop_class*)fpcM_SearchNamed(s_shop_sub, i_this, fpcNm_FSHOP_e);
 
             i_this->field_0x76c = fshop->field_0x4014;
             i_this->field_0x76c.x += WREG_F(0);
@@ -1827,7 +1828,7 @@ static void demo_camera_shop(npc_henna_class* i_this) {
 
                 Z2GetAudioMgr()->subBgmStart(Z2BGM_KOROKORO_GAME);
 
-                fshop_class* fshop = (fshop_class*)fpcM_Search(s_shop_sub, i_this);
+                fshop_class* fshop = (fshop_class*)fpcM_SearchNamed(s_shop_sub, i_this, fpcNm_FSHOP_e);
                 fshop->field_0x4060 = fshop->field_0x4062 = 0;
 
                 fshop = (fshop_class*)fpcM_Search(s_koro2ball_sub, i_this);
@@ -1840,7 +1841,7 @@ static void demo_camera_shop(npc_henna_class* i_this) {
     }
     case 72: {
         if (i_this->field_0x7b9 == 0) {
-            fshop_class* fshop = (fshop_class*)fpcM_Search(s_shop_sub, i_this);
+            fshop_class* fshop = (fshop_class*)fpcM_SearchNamed(s_shop_sub, i_this, fpcNm_FSHOP_e);
             if (fshop != NULL && dTimer_isStart() != 0) {
                 fshop->field_0x4010 = 2;
                 i_this->field_0x7b9 = 1;
@@ -1857,7 +1858,7 @@ static void demo_camera_shop(npc_henna_class* i_this) {
     case 73: {
         fshop_class* koro_shop = (fshop_class*)fpcM_Search(s_koro2ball_sub, i_this);
         unkXyz_54 = koro_shop->actor.current.pos;
-        fshop_class* fshop = (fshop_class*)fpcM_Search(s_shop_sub, i_this);
+        fshop_class* fshop = (fshop_class*)fpcM_SearchNamed(s_shop_sub, i_this, fpcNm_FSHOP_e);
         cMtx_YrotS(*calc_mtx, fshop->field_0x4060);
         unkXyz_78.x = -500.0f;
         unkXyz_78.y = 600.0f;
@@ -1879,7 +1880,7 @@ static void demo_camera_shop(npc_henna_class* i_this) {
 
         if (i_this->cam_mode == 0x49) {
             if (i_this->field_0x754 == 2) {
-                fshop_class* fshop2 = (fshop_class*)fpcM_Search(s_shop_sub, i_this);
+                fshop_class* fshop2 = (fshop_class*)fpcM_SearchNamed(s_shop_sub, i_this, fpcNm_FSHOP_e);
                 if (fshop2 != NULL) {
                     fshop2->field_0x4010 = 1;
                 }
@@ -1916,7 +1917,7 @@ static void demo_camera_shop(npc_henna_class* i_this) {
                         dComIfGp_setItemRupeeCount(0xfffffffb);
                         i_this->cam_mode = 71;
                         i_this->field_0x754 = 0;
-                        fshop_class* fshop = (fshop_class*)fpcM_Search(s_shop_sub, i_this);
+                        fshop_class* fshop = (fshop_class*)fpcM_SearchNamed(s_shop_sub, i_this, fpcNm_FSHOP_e);
                         if (fshop != NULL) {
                             fshop->field_0x4020.x = fshop->field_0x4020.z = 0;
                         }
@@ -1936,7 +1937,7 @@ static void demo_camera_shop(npc_henna_class* i_this) {
     case 75: {
         i_this->cam_mode = 100;
         daPy_getPlayerActorClass()->offPlayerNoDraw();
-        fshop_class* fshop = (fshop_class*)fpcM_Search(s_shop_sub, i_this);
+        fshop_class* fshop = (fshop_class*)fpcM_SearchNamed(s_shop_sub, i_this, fpcNm_FSHOP_e);
         if (fshop != NULL) {
             fshop->field_0x4010 = 0;
             fshop->field_0x4020.y = cM_rndFX(2000.0f) + -16384.0f;
@@ -1951,7 +1952,7 @@ static void demo_camera_shop(npc_henna_class* i_this) {
     case 76: {
         if (i_this->field_0x754 == 2) {
             dComIfG_TimerDeleteRequest(6);
-            fshop_class* fshop = (fshop_class*)fpcM_Search(s_shop_sub, i_this);
+            fshop_class* fshop = (fshop_class*)fpcM_SearchNamed(s_shop_sub, i_this, fpcNm_FSHOP_e);
             if (fshop != NULL) {
                 fshop->field_0x4010 = 1;
             }
@@ -1998,7 +1999,7 @@ static void demo_camera_shop(npc_henna_class* i_this) {
     }
     case 77: {
         if (i_this->field_0x754 == 10) {
-            fshop_class* fshop = (fshop_class*)fpcM_Search(s_shop_sub, i_this);
+            fshop_class* fshop = (fshop_class*)fpcM_SearchNamed(s_shop_sub, i_this, fpcNm_FSHOP_e);
             if (fshop != NULL) {
                 fshop->field_0x4010 = 1;
             }
@@ -2008,7 +2009,7 @@ static void demo_camera_shop(npc_henna_class* i_this) {
             playerCamera->mCamera.SetTrimSize(1);
         }
         if (i_this->field_0x754 == 11) {
-            fshop_class* fshop = (fshop_class*)fpcM_Search(s_shop_sub, i_this);
+            fshop_class* fshop = (fshop_class*)fpcM_SearchNamed(s_shop_sub, i_this, fpcNm_FSHOP_e);
 
             i_this->field_0x76c = fshop->field_0x4014;
             i_this->field_0x76c.x += WREG_F(0);
@@ -2032,7 +2033,7 @@ static void demo_camera_shop(npc_henna_class* i_this) {
             i_this->cam_mode = 78;
             i_this->field_0x754 = 0;
             i_this->field_0x756 = 200;
-            fshop_class* fshop = (fshop_class*)fpcM_Search(s_shop_sub, i_this);
+            fshop_class* fshop = (fshop_class*)fpcM_SearchNamed(s_shop_sub, i_this, fpcNm_FSHOP_e);
             fshop->field_0x400c = unk_bss_5134;
         }
         break;
@@ -2075,7 +2076,7 @@ static void demo_camera_shop(npc_henna_class* i_this) {
         old_stick_x = mDoCPd_c::getStickX3D(0);
         old_stick_sx = mDoCPd_c::getSubStickX(0);
 
-        fshop_class* fshop = (fshop_class*)fpcM_Search(s_shop_sub, i_this);
+        fshop_class* fshop = (fshop_class*)fpcM_SearchNamed(s_shop_sub, i_this, fpcNm_FSHOP_e);
         fshop->field_0x400c = unk_bss_5134;
 
         if (i_this->field_0x754 >= 2) {
@@ -2113,7 +2114,7 @@ static void demo_camera_shop(npc_henna_class* i_this) {
 
                 Z2GetAudioMgr()->subBgmStart(Z2BGM_KOROKORO_GAME);
 
-                fshop_class* fshop = (fshop_class*)fpcM_Search(s_shop_sub, i_this);
+                fshop_class* fshop = (fshop_class*)fpcM_SearchNamed(s_shop_sub, i_this, fpcNm_FSHOP_e);
                 fshop->field_0x4060 = fshop->field_0x4062 = 0;
 
                 fshop = (fshop_class*)fpcM_Search(s_koro2ball_sub, i_this);
@@ -2381,7 +2382,7 @@ static int daNpc_Henna_Execute(npc_henna_class* i_this) {
         i_this->boat_id = fopAcM_GetID(boat);
     }
 
-    lrl = (dmg_rod_class*)fpcM_Search(s_rod_sub, i_this);
+    lrl = (dmg_rod_class*)fpcM_SearchNamed(s_rod_sub, i_this, fpcNm_MG_ROD_e);
 
     i_this->field_0x6a0++;
 
@@ -2495,7 +2496,7 @@ static int daNpc_Henna_Execute(npc_henna_class* i_this) {
             mDoMtx_stack_c::transM(-60.0f + VREG_F(3), 30.0f + VREG_F(4), 50.0f + VREG_F(5));
         } else {
             if (i_this->arg0 == 1) {
-                fshop_class* shop = (fshop_class*)fpcM_Search(s_shop_sub, i_this);
+                fshop_class* shop = (fshop_class*)fpcM_SearchNamed(s_shop_sub, i_this, fpcNm_FSHOP_e);
                 if (shop != NULL) {
                     s16 sp_0xe = shop->field_0x6b34 * cM_ssin(shop->field_0x6b34 * 6500) *
                                   (-50.0f + JREG_F(7));

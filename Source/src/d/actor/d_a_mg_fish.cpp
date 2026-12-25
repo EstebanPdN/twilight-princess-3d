@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_mg_fish.h"
 
@@ -208,7 +209,7 @@ bool fishSearchReady() {
         l_fishSearch.fish.count = 0;
         l_fishSearch.rod.count = 0;
         l_fishSearch.frog.count = 0;
-        fpcM_Search(fishSearchCollect, NULL);
+        fpcM_SearchNamed(fishSearchCollect, NULL, fpcNm_MG_FISH_e, fpcNm_MG_ROD_e, fpcNm_FR_e);
     }
     return l_fishSearch.usable;
 }
@@ -1345,6 +1346,21 @@ struct JointOffsets {
     f32 * const offsets[11];
 };
 
+#if defined(DUSK_TARGET_3DS)
+// dmcalc only transforms (0, 0, length). Keep the two multiplications
+// in YrotS -> XrotM -> MtxPosition order, including the final +0 from
+// the translation column so that a zero displacement stays positive.
+static inline cXyz fishChainOffset(s16 yaw, s16 pitch, f32 length) {
+    if (length == 0.0f) {
+        return cXyz(0.0f, 0.0f, 0.0f);
+    }
+    const f32 cp = cM_scos(pitch);
+    return cXyz(0.0f + (cM_ssin(yaw) * cp) * length,
+                0.0f + -cM_ssin(pitch) * length,
+                0.0f + (cM_scos(yaw) * cp) * length);
+}
+#endif
+
 static void dmcalc(mg_fish_class* i_this) {
     static f32 joint_offset_LM[3] = { 20.0f, 20.0f, 20.0f };
     static f32 joint_offset_BG[2] = { 20.0f, 20.0f };
@@ -1449,6 +1465,12 @@ static void dmcalc(mg_fish_class* i_this) {
     }
 
     mult = 1.0f;
+#if defined(DUSK_TARGET_3DS)
+    // Keep the last matrix and every visible pose on the original path.
+    const bool directLinks = !dNativeLogic::g_tickDraws && !l_fishSearchInCreate &&
+        i_this->mNumJoints > 1 && dComIfGp_roomControl_getStayNo() == 0 &&
+        std::strcmp(dComIfGp_getStartStageName(), "F_SP103") == 0;
+#endif
     i = 1;
     while (i <= i_this->mNumJoints) {
         if (i == 1) {
@@ -1464,10 +1486,16 @@ static void dmcalc(mg_fish_class* i_this) {
         yawOffset = cM_ssin(i_this->jointYaws2[1] + i * -yawScalar2) * yawOffsetScalar2 * yawOffsetScalar1;
         yaw += yawOffset;
         yawOffsetScalar1 *= yawScalar1;
-        cMtx_YrotS(*calc_mtx, yaw);
-        cMtx_XrotM(*calc_mtx, pitch);
-
-        MtxPosition(&sp20, &sp14);
+#if defined(DUSK_TARGET_3DS)
+        if (directLinks && i < i_this->mNumJoints) {
+            sp14 = fishChainOffset(yaw, pitch, sp20.z);
+        } else
+#endif
+        {
+            cMtx_YrotS(*calc_mtx, yaw);
+            cMtx_XrotM(*calc_mtx, pitch);
+            MtxPosition(&sp20, &sp14);
+        }
         trans[0].x = trans[-1].x + sp14.x;
         trans[0].y = trans[-1].y + sp14.y;
         trans[0].z = trans[-1].z + sp14.z;

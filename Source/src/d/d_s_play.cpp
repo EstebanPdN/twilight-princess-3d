@@ -20,6 +20,7 @@
 #include "d/d_msg_object.h"
 #include "d/d_save_HIO.h"
 #include "f_op/f_op_draw_iter.h"
+#include "f_pc/f_pc_draw.h"
 #include "f_op/f_op_msg_mng.h"
 #include "f_op/f_op_overlap_mng.h"
 #include "m_Do/m_Do_Reset.h"
@@ -719,10 +720,14 @@ static int dScnPly_Draw(dScnPly_c* i_this) {
     fapGm_HIO_c::printCpuTimer("");
     #endif
 
+#if defined(DUSK_TARGET_3DS)
+    fpcDw_ExecuteTags();
+#else
     for (create_tag_class* i = fopDwIt_Begin(); i != NULL; i = fopDwIt_Next(i)) {
         void* process = i->mpTagData;
         fpcM_Draw(process);
     }
+#endif
 
     #if DEBUG
     fapGm_HIO_c::startCpuTimer();
@@ -1780,8 +1785,15 @@ int dScnPly_LogicOnlyDraw(void* i_proc, void*) {
     // whose draw makes the view matrices the next tick's logic reads
     // (dCamera_LogicOnlyView, d_camera.cpp). Only that part of it runs here.
     if (((process_node_class*)proc)->unk_0x1A8 == 0) {
-        for (create_tag_class* i = fopDwIt_Begin(); i != NULL; i = fopDwIt_Next(i)) {
-            dCamera_LogicOnlyView(i->mpTagData);
+        // A process stands in the list of its draw priority, set once from its
+        // profile (fpcLf_Create): the cameras' two lists hold every camera. The
+        // walk of all two hundred tags cost 0.4 ms on the Old 3DS.
+        for (int priority : {int(fpcDwPi_CAMERA_e), int(fpcDwPi_CAMERA2_e)}) {
+            for (node_class* node = g_fopDwTg_Queue.mpLists[priority].mpHead; node != NULL;) {
+                node_class* const next = node->mpNextNode;
+                dCamera_LogicOnlyView(((create_tag_class*)node)->mpTagData);
+                node = next;
+            }
         }
         // logic.txt nodrawtick, off by default: the same walk reaches
         // the actors, whose fopAc_Draw sets the "not drawn" condition the

@@ -60,8 +60,12 @@ JUDGED = {
     'd/actor/d_a_mant.cpp::daMant_Create': 'a texture dirty flag instead of GXInitTlutObjData',
     'd/actor/d_a_mg_rod.cpp::line_control1_u': 'rodground (off by default): a kept ground height replaces only the '
                                                  'GroundCross call; the wind random draw above it is untouched',
+    'd/actor/d_a_mg_rod.cpp::play_camera': 'the view while the lure is in the water reads the C-Stick with the camera\'s options, where the rod '
+                                           'reads it without them; the random draws of the function are untouched',
     'd/actor/d_a_mg_fshop.cpp::daFshop_Execute': 'the weed loop (I-LOGIC-17) replaces fpcM_Search(s_fish_sub), which draws no random number',
     'd/actor/d_a_midna.cpp::daMidna_Execute': 'a timing wrapper around the same execute call',
+    'd/d_s_play.cpp::dScnPly_Draw': 'the same draw list in the same order (fpcDw_ExecuteTags does the tests of fpcM_Draw, fpcDw_Execute and '
+                                    'fpcLf_Draw for each entry)',
     'd/d_kankyo_rain.cpp::dKyr_drawRain': 'GX channel set-up of the rain quads',
     'd/d_kankyo_rain.cpp::dKyr_drawSnow': 'per-quad culling inside the quad loop; the random spin is the upstream line below',
     'd/d_kankyo_rain.cpp::dKyr_housi_move': 'weatherwork: kyrSporesDrift draws no random number; a spore whose tick draws some (a new one, '

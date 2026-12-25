@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_e_mk.h"
 #include "res/Object/E_mk.h"
@@ -2202,7 +2203,7 @@ static void demo_camera_r04(e_mk_class* i_this) {
             // fallthrough
         case 8:
             cLib_addCalc2(&i_this->camCenter.y, monkey_p->actor.current.pos.y + ZREG_F(19), 0.2f, 50.0f);
-            fpcM_Search(s_brg_sub, i_this);
+            fpcM_SearchNamed(s_brg_sub, i_this, fpcNm_OBJ_BRG_e);
 
             if (i_this->demoCamCounter == (s16)(XREG_S(0) + 65)) {
                 monkey_p->actor.current.pos.set(0.0f, 3310.0f, 3427.0f);

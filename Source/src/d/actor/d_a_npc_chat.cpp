@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h"
+#include "f_pc/f_pc_named_search.h"
 #include "d/actor/d_a_npc_chat.h"
 #include "Z2AudioLib/Z2Instances.h"
 
@@ -2943,7 +2944,7 @@ BOOL daNpcChat_c::searchGroup() {
             return FALSE;
 
         case 1:
-            fpcM_Search(s_sub, this);
+            fpcM_SearchNamed(s_sub, this, fpcNm_NPC_CHAT_e);
             int iVar1 = 0;
             for (int i = 0; i < 5; i++) {
                 if (mTalkMembers[i] != NULL) {

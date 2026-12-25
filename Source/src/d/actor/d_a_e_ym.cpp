@@ -4,6 +4,7 @@
  */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_e_ym.h"
 #include "c/c_damagereaction.h"
@@ -3009,7 +3010,7 @@ static void* s_ym_sub(void* main_p, void* other_p) {
 void daE_YM_c::checkFrinedSamePos() {
     if (mFriendFlag == 0) {
         setFriendFlag(0x80);
-        fpcM_Search(s_ym_sub, this);
+        fpcM_SearchNamed(s_ym_sub, this, fpcNm_E_YM_e);
     }
 }
 

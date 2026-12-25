@@ -6,6 +6,7 @@
 // Every function matches, but a Z2SoundObjSimple dtor is generated that should not exist
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "c/c_damagereaction.h"
 #include "d/actor/d_a_canoe.h"
@@ -1386,7 +1387,7 @@ static void do_help(do_class* i_this) {
 
         if (i_this->mTimer[2] == 0 && daPy_getLinkPlayerActorClass()->checkCanoeRide()) {
             cXyz vec1, vec2, vec3;
-            daCanoe_c* canoe = (daCanoe_c*)fpcM_Search(s_c_sub, i_this);
+            daCanoe_c* canoe = (daCanoe_c*)fpcM_SearchNamed(s_c_sub, i_this, fpcNm_CANOE_e);
             if (canoe != NULL) {
                 vec3 = i_this->field_0x68c;
                 MTXCopy(canoe->getModelMtx(), *calc_mtx);
@@ -1433,7 +1434,7 @@ static s8 do_boat(do_class* i_this) {
     i_this->mCcDisableTimer = 10;
     f32 fvar3;
 
-    daCanoe_c* canoe = (daCanoe_c*)fpcM_Search(s_c_sub, i_this);
+    daCanoe_c* canoe = (daCanoe_c*)fpcM_SearchNamed(s_c_sub, i_this, fpcNm_CANOE_e);
     if (canoe == NULL) {
         return 1;
     }

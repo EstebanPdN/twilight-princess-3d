@@ -4,6 +4,26 @@
 #include "JSystem/JKernel/JKRHeap.h"
 #include "JSystem/JParticle/JPAEmitter.h"
 #include "JSystem/JParticle/JPAParticle.h"
+#include "JSystem/JParticle/JPAResource.h"
+
+// The two rotations a field turns its direction by. On the 3DS the emitter's
+// matrices are made for the first who asks for them (JPAResource::
+// nativeWorkMatrices), and most fields ask only for the global one, which is a
+// copy of the emitter's own.
+#if defined(DUSK_TARGET_3DS)
+static MtxP fieldRotation(JPAEmitterWorkData* work) {
+    return work->mNativeMatricesOwed ? work->mpEmtr->mGlobalRot : work->mRotationMtx;
+}
+static MtxP emitterRotation(JPAEmitterWorkData* work) {
+    if (work->mNativeMatricesOwed) {
+        JPAResource::nativeWorkMatrices(work);
+    }
+    return work->mGlobalRot;
+}
+#else
+static MtxP fieldRotation(JPAEmitterWorkData* work) { return work->mRotationMtx; }
+static MtxP emitterRotation(JPAEmitterWorkData* work) { return work->mGlobalRot; }
+#endif
 
 void JPAFieldBase::calcAffect(JPAFieldBlock* block, JPABaseParticle* ptcl) {
     JGeometry::TVec3<f32> vec = mAccel;
@@ -42,7 +62,7 @@ void JPAFieldGravity::prepare(JPAEmitterWorkData* work, JPAFieldBlock* block) {
     if (block->checkStatus(2)) {
         mAccel.scale(block->getMag(), block->getDir());
     } else {
-        MTXMultVecSR(work->mRotationMtx, &block->getDir(), &mAccel);
+        MTXMultVecSR(fieldRotation(work), &block->getDir(), &mAccel);
         mAccel.scale(block->getMag());
     }
 }
@@ -57,7 +77,7 @@ void JPAFieldAir::prepare(JPAEmitterWorkData* work, JPAFieldBlock* block) {
     if (block->checkStatus(2)) {
         mAccel.scale(block->getMag(), vec);
     } else {
-        MTXMultVecSR(work->mRotationMtx, &vec, &mAccel);
+        MTXMultVecSR(fieldRotation(work), &vec, &mAccel);
         mAccel.scale(block->getMag());
     }
 }
@@ -74,7 +94,7 @@ void JPAFieldAir::calc(JPAEmitterWorkData* work, JPAFieldBlock* block, JPABasePa
 
 void JPAFieldMagnet::prepare(JPAEmitterWorkData* work, JPAFieldBlock* block) {
     mDir.sub(block->getPos(), work->mEmitterPos);
-    MTXMultVecSR(work->mRotationMtx, &mDir, &mDir);
+    MTXMultVecSR(fieldRotation(work), &mDir, &mDir);
 }
 
 void JPAFieldMagnet::calc(JPAEmitterWorkData* work, JPAFieldBlock* block, JPABaseParticle* ptcl) {
@@ -85,7 +105,7 @@ void JPAFieldMagnet::calc(JPAEmitterWorkData* work, JPAFieldBlock* block, JPABas
 
 void JPAFieldNewton::prepare(JPAEmitterWorkData* work, JPAFieldBlock* block) {
     mDir.sub(block->getPos(), work->mEmitterPos);
-    MTXMultVecSR(work->mRotationMtx, &mDir, &mDir);
+    MTXMultVecSR(fieldRotation(work), &mDir, &mDir);
     mCutoff = block->getVal1() * block->getVal1();
 }
 
@@ -101,7 +121,7 @@ void JPAFieldNewton::calc(JPAEmitterWorkData* work, JPAFieldBlock* block, JPABas
 }
 
 void JPAFieldVortex::prepare(JPAEmitterWorkData* work, JPAFieldBlock* block) {
-    MTXMultVecSR(work->mGlobalRot, &block->getDir(), &field_0x10);
+    MTXMultVecSR(emitterRotation(work), &block->getDir(), &field_0x10);
     field_0x10.normalize();
     field_0x1c = block->getPos().z * block->getPos().z;
     field_0x20 = 1.0f / field_0x1c;
@@ -128,7 +148,7 @@ void JPAFieldConvection::prepare(JPAEmitterWorkData* work, JPAFieldBlock* block)
     JGeometry::TVec3<f32> vec1, vec2;
     vec2.cross(block->getPos(), block->getDir());
     vec1.cross(block->getDir(), vec2);
-    MTXMultVecSR(work->mGlobalRot, &vec1, &field_0x10);
+    MTXMultVecSR(emitterRotation(work), &vec1, &field_0x10);
     MTXMultVecSR(work->mGlobalRot, &block->getDir(), &field_0x1c);
     MTXMultVecSR(work->mGlobalRot, &vec2, &field_0x28);
     field_0x10.normalize();
@@ -170,7 +190,7 @@ void JPAFieldDrag::calc(JPAEmitterWorkData* work, JPAFieldBlock* block, JPABaseP
 
 void JPAFieldSpin::prepare(JPAEmitterWorkData* work, JPAFieldBlock* block) {
     JGeometry::TVec3<f32> axis;
-    MTXMultVecSR(work->mGlobalRot, &block->getDir(), &axis);
+    MTXMultVecSR(emitterRotation(work), &block->getDir(), &axis);
     axis.normalize();
     Mtx mtx;
     MTXRotAxisRad(mtx, &axis, block->getMag());

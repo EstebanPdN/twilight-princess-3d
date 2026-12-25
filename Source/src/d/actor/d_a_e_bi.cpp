@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_e_bi.h"
 #include "d/d_cc_d.h"
@@ -673,7 +674,7 @@ static void ride_movebg_init(e_bi_class* i_this) {
     vec.y = dComIfG_Bgsp().GroundCross(&obj_gnd_chk);
     actor->current.pos.y = vec.y;
 
-    fopAc_ac_c* fw_p = (fopAc_ac_c*)fpcM_Search(s_fw_sub, actor);
+    fopAc_ac_c* fw_p = (fopAc_ac_c*)fpcM_SearchNamed(s_fw_sub, actor, fpcNm_OBJ_FW_e);
     if (fw_p != NULL) {
         mae = actor->current.pos - fw_p->current.pos;
         cMtx_YrotS(*calc_mtx, -fw_p->shape_angle.y);

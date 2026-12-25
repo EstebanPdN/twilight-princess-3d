@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_obj_key.h"
 #include "d/d_com_inf_game.h"
@@ -334,7 +335,7 @@ static void chain_control_01(obj_key_class* i_this) {
         actor->scale.x = 1.0f;
         actor->field_0x560 = 1;
         target_info_count = 0;
-        fpcM_Search(s_count_sub, i_this);
+        fpcM_SearchNamed(s_count_sub, i_this, fpcNm_OBJ_KEY_e);
     }
 
     i_this->key_s.pos[0] = spB8;

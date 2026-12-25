@@ -4,6 +4,7 @@
  */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_disappear.h"
 #include "d/d_com_inf_game.h"
@@ -102,7 +103,7 @@ static int daDisappear_Create(fopAc_ac_c* i_this) {
 #endif
     dKy_Sound_set(this_->current.pos, 120, fopAcM_GetID(this_), 10);
 
-    fpcM_Search(s_ks_sub, this_);
+    fpcM_SearchNamed(s_ks_sub, this_, fpcNm_NPC_KS_e);
 
 #if defined(DUSK_TARGET_3DS)
     const auto afterSearch = now();

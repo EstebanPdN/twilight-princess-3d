@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_npc_bouS.h"
 #if defined(DUSK_TARGET_3DS)
@@ -1272,7 +1273,7 @@ bool daNpcBouS_c::demo(void* param_1) {
 }
 
 fopAc_ac_c* daNpcBouS_c::searchInstructionTag() {
-    fopAc_ac_c* instructionTag = (fopAc_ac_c*)fpcM_Search(s_sub, this);
+    fopAc_ac_c* instructionTag = (fopAc_ac_c*)fpcM_SearchNamed(s_sub, this, fpcNm_Tag_Instruction_e);
     return instructionTag;
 }
 

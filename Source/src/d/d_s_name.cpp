@@ -31,6 +31,9 @@
 #include "dusk/settings.h"
 
 #define SHOW_TV_SETTINGS_SCREEN (this->mShowTvSettingsScreen)
+#elif defined(DUSK_TARGET_3DS)
+// The LCD has no TV calibration controls. Aspect ratio is in Options.
+#define SHOW_TV_SETTINGS_SCREEN (0)
 #else
 #define SHOW_TV_SETTINGS_SCREEN (1)
 #endif

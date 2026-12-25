@@ -1,6 +1,6 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "d/d_tick_profile.h"
-#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+#if defined(__3DS__)
 #include "../../platforms/3ds/runtime/logic_trial.hpp"
 #endif
 
@@ -662,7 +662,7 @@ int dAttention_c::SelectAttention(fopAc_ac_c* i_actor) {
 
     mPlayerAttentionFlags = mpPlayer->attention_info.flags;
 
-#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+#if defined(__3DS__)
     // Skip the polar conversion only when every available attention
     // category is impossible, including the player's action and check lists.
     auto& trial=dusk::native::logic_trial::attention;
@@ -702,7 +702,7 @@ int dAttention_c::SelectAttention(fopAc_ac_c* i_actor) {
     u32 attn_type=0;
     if ((i_actor->attention_info.flags & fopAc_AttnFlags_LOCK) && !chkFlag(0x4000)) {
         f32 weight = calcWeight('L', i_actor, globe.R(), angle.Val(), inv_angle.Val(), &attn_type);
-#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+#if defined(__3DS__)
         selected|=weight>0.f;
 #endif
         setList('L', i_actor, weight, globe.R(), angle, attn_type);
@@ -710,7 +710,7 @@ int dAttention_c::SelectAttention(fopAc_ac_c* i_actor) {
 
     if (i_actor->attention_info.flags & fopAc_AttnFlags_ACTION) {
         f32 weight = calcWeight('A', i_actor, globe.R(), angle.Val(), inv_angle.Val(), &attn_type);
-#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+#if defined(__3DS__)
         selected|=weight>0.f;
 #endif
         setList('A', i_actor, weight, globe.R(), angle, attn_type);
@@ -718,13 +718,13 @@ int dAttention_c::SelectAttention(fopAc_ac_c* i_actor) {
 
     if (i_actor->attention_info.flags & fopAc_AttnFlag_CHECK_e) {
         f32 weight = calcWeight('C', i_actor, globe.R(), angle.Val(), inv_angle.Val(), &attn_type);
-#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+#if defined(__3DS__)
         selected|=weight>0.f;
 #endif
         setList('C', i_actor, weight, globe.R(), angle, attn_type);
     }
 
-#if defined(__3DS__) && defined(DUSK_GAME_DIAGNOSTICS)
+#if defined(__3DS__)
     if(reject)trial.check(!selected);
 #endif
     return 0;

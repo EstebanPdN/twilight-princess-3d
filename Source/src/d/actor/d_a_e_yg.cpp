@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_e_yg.h"
 #include "d/d_cc_d.h"
@@ -265,7 +266,7 @@ static fopAc_ac_c* search_dokuro(e_yg_class* i_this) {
         target_info[i] = NULL;
     }
 
-    fpcM_Search(s_d_sub, i_this);
+    fpcM_SearchNamed(s_d_sub, i_this, fpcNm_Obj_Carry_e);
     f32 fVar1 = 100.0f;
 
     if (target_info_count != 0) {

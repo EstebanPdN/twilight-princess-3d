@@ -101,12 +101,22 @@ struct Lights {
     const J3DLightInfo* from[8];
     u32 pass, mask, count;
     pica::PointLight points[8];
+    u32 serial;  // Another one for other values.
 };
 struct Fog {
     u32 from[11];
     bool held;
     pica::LinearFog linear;
+    u32 serial;
 };
+// PassView::rest: the view, the head's words, the lights, the fog and the
+// coordinates of the slot before.
+struct Rest {
+    u32 id, view[16], head[10], lights, fog, sections;
+    float canvas[2];
+    u32 coordinates[(3 * sizeof(pica::UvTransform) + sizeof(pica::ProjectiveTransform)) / 4];
+};
+Rest heldRest;
 Joints heldJoints;
 Lights heldLights;
 Fog heldFog;
@@ -167,6 +177,9 @@ inline pica::JointTable::Group* joints(J3DModel* model, J3DModelData* data, cons
 // The lights under the colour's mask as nativeGameParameters takes them.
 [[gnu::noinline]] void takeLights(const J3DLightInfo* const* from, u32 mask, u32 pass) {
     Lights& held = heldLights;
+    pica::PointLight before[8];
+    const u32 had = held.count;
+    for (u32 i = 0; i < had; ++i) words<64>(reinterpret_cast<std::byte*>(before + i), held.points + i);
     held.pass = pass;
     held.mask = mask;
     held.count = 0;
@@ -197,6 +210,7 @@ inline pica::JointTable::Group* joints(J3DModel* model, J3DModelData* data, cons
         }
         ++held.count;
     }
+    if (had != held.count || std::memcmp(before, held.points, had * sizeof before[0]) != 0) ++held.serial;
 }
 inline const Lights& lights(const J3DLightInfo* const* from, u32 mask, u32 pass) {
     const Lights& held = heldLights;
@@ -214,6 +228,7 @@ inline const Lights& lights(const J3DLightInfo* const* from, u32 mask, u32 pass)
 [[gnu::noinline]] pica::LinearFog* convertFog(const J3DFogInfo& fog) {
     Fog& held = heldFog;
     held.held = false;
+    ++held.serial;
     if (fog.mAdjEnable > 1) return nullptr;
     auto& linear = held.linear;
     std::memset(static_cast<void*>(&linear), 0, sizeof linear);
@@ -256,6 +271,36 @@ inline pica::LinearFog* linearFog(const J3DFogInfo& fog) {
     return different ? convertFog(fog) : &held.linear;
 }
 }  // namespace plain
+
+// The number of what this slot holds beside its matrices and material; the
+// coordinates it brings are the `moved` words at `from`.
+inline u32 restOf(const dusk::pica::game::PassView& view, const dusk::pica::packed::Head& head, u32 lights, u32 fog,
+                  const std::byte* from, unsigned moved) {
+    plain::Rest& held = plain::heldRest;
+    const auto* rows = reinterpret_cast<const u32*>(view.rows);
+    const auto* words = reinterpret_cast<const u32*>(&head) + 3;  // From channelColor on.
+    static_assert(offsetof(dusk::pica::packed::Head, channelColor) == 12 && sizeof head == 52);
+    u32 different = !held.id | (held.lights ^ lights) | (held.fog ^ fog) | u32(held.canvas[0] != view.canvasWidth) |
+                    u32(held.canvas[1] != view.viewportWidth);
+    for (unsigned i = 0; i < 10; ++i) different |= held.head[i] ^ words[i];
+    for (unsigned i = 0; i < 16; ++i) different |= held.view[i] ^ rows[i];
+    const u32 sections = head.sections & (dusk::pica::packed::uv0 * 7 | dusk::pica::packed::projective);  // They give `moved`.
+    const auto* coordinates = reinterpret_cast<const u32*>(from);
+    if (different |= held.sections ^ sections; !different)
+        for (unsigned i = 0; i < moved; ++i) different |= held.coordinates[i] ^ coordinates[i];
+    if (different) {
+        if (!++held.id) ++held.id;
+        for (unsigned i = 0; i < 16; ++i) held.view[i] = rows[i];
+        for (unsigned i = 0; i < 10; ++i) held.head[i] = words[i];
+        held.lights = lights;
+        held.fog = fog;
+        held.canvas[0] = view.canvasWidth;
+        held.canvas[1] = view.viewportWidth;
+        held.sections = sections;
+        for (unsigned i = 0; i < moved; ++i) held.coordinates[i] = coordinates[i];
+    }
+    return held.id;
+}
 
 // game::ShapePose::plain. `at` has room for packed::maxBytes.
 std::byte* nativePlainRecord(const void* instance, const dusk::pica::UniformBinding& slot,
@@ -352,6 +397,7 @@ std::byte* nativePlainRecord(const void* instance, const dusk::pica::UniformBind
     to = words<48>(to, linear);
     to = words<24>(to, reinterpret_cast<const std::byte*>(linear) + 48);
     u32 sections = packed::viewProjection | packed::fog;
+    const std::byte* const coordinates = to;
 
     // Coordinates from a UV channel (nativeTexCoordinate). One that is the
     // unit's own channel unchanged does not travel.
@@ -399,12 +445,21 @@ std::byte* nativePlainRecord(const void* instance, const dusk::pica::UniformBind
             sections |= packed::uv0 << unit;
         }
         if (projection) {
-            to = words<48>(to, projection->getMtx());
+            if (post || J3DNativeOwnTexMtx(model)) {
+                to = words<48>(to, projection->getMtx());
+            } else {
+                // A shared list's, made without a model (J3DModel.cpp).
+                J3DTexMtx shared(projection->getTexMtxInfo());
+                shared.calcTexMtx(j3dDefaultMtx);
+                to = words<48>(to, shared.getMtx());
+            }
             part<u32>(to) = unsigned(post ? pica::PositionSource::posed : pica::PositionSource::object) | 1u << 8;  // Enabled.
             to += sizeof(u32);
             sections |= packed::projective;
         }
     }
+
+    const unsigned moved = unsigned(to - coordinates) / 4;
 
     // Registers and constants, and no indirect stage.
     const J3DTevBlock* stages = material->getTevBlock();
@@ -454,6 +509,8 @@ std::byte* nativePlainRecord(const void* instance, const dusk::pica::UniformBind
     }
     head.bytes = u32(to - at);
     head.sections = sections;
+    if (view.rest)
+        *view.rest = restOf(view, head, head.pointCount ? heldLights.serial : 0, linear == &noFog ? 0 : heldFog.serial, coordinates, moved);
     return to;
 }
 }  // namespace

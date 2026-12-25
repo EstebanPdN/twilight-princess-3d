@@ -4,6 +4,7 @@
  */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_e_ba.h"
 #include "JSystem/JKernel/JKRHeap.h"
@@ -711,7 +712,7 @@ static void e_ba_wolfbite(e_ba_class* i_this) {
 
 static void e_ba_wind(e_ba_class* i_this) {
     fopEn_enemy_c* a_this = &i_this->mEnemy;
-    fopAc_ac_c* boomerang = (fopAc_ac_c*)fpcM_Search(shot_b_sub, i_this);
+    fopAc_ac_c* boomerang = (fopAc_ac_c*)fpcM_SearchNamed(shot_b_sub, i_this, fpcNm_BOOMERANG_e);
     a_this->speedF = 0.0f;
 
     switch (i_this->mMode) {

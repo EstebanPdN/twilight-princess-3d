@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_obj_wood_statue.h"
 #include "d/actor/d_a_player.h"
@@ -290,7 +291,7 @@ int daObjWStatue_c::actionInitSwOnWait() {
 }
 
 int daObjWStatue_c::actionSwOnWait() {
-    base_process_class* iVar2 = fpcM_Search(s_sh_sub, this);
+    base_process_class* iVar2 = fpcM_SearchNamed(s_sh_sub, this, fpcNm_E_SH_e);
     switch (field_0x93a) {
     case 0:
         if (iVar2 == NULL) {

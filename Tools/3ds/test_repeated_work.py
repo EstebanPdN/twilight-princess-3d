@@ -415,8 +415,8 @@ def cut_searches():
     calls = 0
     for path in sorted((SOURCE / 'src/d').rglob('*.cpp')):
         text = path.read_text(errors='replace')
-        for judge, names in re.findall(r'fpcM_SearchNamed\(&?(\w+), \w+, ([^)]*)\)', text):
-            bodies = re.findall(r'^(?:static )?void\* (?:\w+::)?' + judge + r'\(void\* \w+, void\* \w+\) \{\n.*?^\}\n', text, re.M | re.S)
+        for judge, names in re.findall(r'fpcM_SearchNamed\(&?(?:\w+::)*(\w+), [^,]+, ([^)]*)\)', text):
+            bodies = re.findall(r'^(?:static )?void ?\* ?(?:\w+::)?' + judge + r'\((?:const )?void ?\* ?\w*, void ?\* ?\w*\)\s*\{\n.*?^\}', text, re.M | re.S)
             if len(bodies) != 1:
                 raise SystemExit(f'searches: {len(bodies)} judges {judge} in {path.name}')
             tested = set(re.findall(r'\bfpcNm_\w+_e\b', bodies[0]))
@@ -425,12 +425,14 @@ def cut_searches():
                     if definition not in read(header):
                         raise SystemExit(f'searches: {helper}) is no longer the test of {name}')
                     tested.add(name)
+            if names == 'mSrchName' and 'mSrchName == fopAcM_GetName(' in bodies[0]:  # daNpcT_c::srchActor: the name it was told
+                tested = {names}
             if tested != set(re.split(r',\s*', names)):
                 raise SystemExit(f'searches: {judge} ({path.name}) tests {sorted(tested)}, its search names {names}')
             if re.search(r'\bf(?:op|pc)\w+_(?:delete|\w*[cC]reate)\w*\(', bodies[0]):
                 raise SystemExit(f'searches: {judge} ({path.name}) creates or deletes a process')
             calls += 1
-        if text.count('fpcM_SearchNamed(') != len(re.findall(r'fpcM_SearchNamed\(&?\w+, \w+, [^)]*\)', text)):
+        if text.count('fpcM_SearchNamed(') != len(re.findall(r'fpcM_SearchNamed\(&?[\w:]+, [^,]+, [^)]*\)', text)):
             raise SystemExit(f'searches: a call in {path.name} that this check cannot read')
     print(f'searches: the judges of {calls} calls test the names their search gives')
     return {'f_pc_layer.cpp': read('src/f_pc/f_pc_layer.cpp'),

@@ -26,6 +26,8 @@
 #include <cstring>
 #if defined(DUSK_TARGET_3DS)
 #include "helpers/native_effects.h"
+#include "d/d_native_lod.h"
+#include "f_op/f_op_actor_mng.h"
 #if defined(DUSK_3DS_TITLE_MOVIE)
 #include "helpers/native_movie.h"
 #endif
@@ -2376,6 +2378,24 @@ int dComIfGd_setShadow(u32 param_0, s8 param_1, J3DModel* param_2, cXyz* param_3
         return 0;
     } else {
 
+#if defined(DUSK_TARGET_3DS)
+        if (dusk::native_effects::shadows == 1) {
+            // Reuse the NPC's own ground hit and its drawing rules. Do
+            // not turn a weapon, scenery or a model attachment into a caster.
+            auto* owner = (fopAc_ac_c*)dNativeLod::drawOwner;
+            if (owner && fopAcM_IsActor(owner) && fopAcM_GetGroup(owner) == fopAc_NPC_e &&
+                param_3 && param_8.ChkSetInfo()) {
+                const f32 above = param_3->y - param_7;
+                if (above > -80.f && above < 500.f) {
+                    const f32 radius = param_4 < 400.f ? 28.f : param_4 > 850.f ? 46.f : param_4 * 0.04f + 12.f;
+                    const f32 strength = 0.50f * (1.f - (above > 0 ? above : 0.f) / 500.f);
+                    dComIfGd_setSimpleShadow(param_3, param_7, radius, param_8, 0, -strength,
+                                             dDlst_shadowControl_c::getSimpleTex());
+                }
+            }
+            return 0;
+        }
+#endif
         param_0 = dComIfGd_setRealShadow(param_0, param_1, param_2, param_3, param_4,
                                          param_6 - param_7, param_9);
         return param_0;

@@ -6,6 +6,7 @@
  */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_e_yk.h"
 #include "c/c_damagereaction.h"
@@ -1082,7 +1083,7 @@ static void e_yk_wolfbite(e_yk_class* i_this) {
  * Continuously applies rotation around Y axis while in wind state.
  */
 static void e_yk_wind(e_yk_class* i_this) {
-    e_yk_class* yk = (e_yk_class*)fpcM_Search(shot_b_sub,i_this);
+    e_yk_class* yk = (e_yk_class*)fpcM_SearchNamed(shot_b_sub, i_this, fpcNm_BOOMERANG_e);
     i_this->speedF = 0.0f;
   
     switch(i_this->mActionPhase) {

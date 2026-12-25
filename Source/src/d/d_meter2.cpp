@@ -8,6 +8,9 @@
 #include "helpers/platform_features.h"
 
 #include "d/d_meter2.h"
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/player_options.hpp"
+#endif
 #include "JSystem/JKernel/JKRExpHeap.h"
 #include "d/d_camera.h"
 #include "d/d_demo.h"
@@ -770,8 +773,14 @@ void dMeter2_c::moveLife() {
     f32 life_gauge_x = g_drawHIO.mLifeGaugePosX;
     f32 life_gauge_y = g_drawHIO.mLifeGaugePosY;
 
-    if (mLifeGaugePosX != g_drawHIO.mLifeGaugePosX) {
-        mLifeGaugePosX = g_drawHIO.mLifeGaugePosX;
+#if defined(DUSK_TARGET_3DS)
+    // Eight LCD pixels in the 608-unit HUD. The companion mirrors the
+    // measured heart margin to place the whole action cluster.
+    if (!dusk::native::prefs::current.classic)
+        life_gauge_x -= (8.f * 608.f / 400.f) / std::max(g_drawHIO.mParentScale, 0.1f);
+#endif
+    if (mLifeGaugePosX != life_gauge_x) {
+        mLifeGaugePosX = life_gauge_x;
         draw_life = true;
     }
 
@@ -1495,6 +1504,11 @@ void dMeter2_c::moveButtonA() {
         var_f31 = 1.0f;
     }
 
+#if defined(DUSK_TARGET_3DS)
+    // Keep the right edge of the action verb clear of the button face.
+    if (dMeter2Info_getWindowStatus() == 0)
+        pos_x[1] -= 20.f;
+#endif
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
     for (int i = 0; i < 2; i++) {
         mPresentationTargets.buttonAX[i] = pos_x[i];
@@ -1707,6 +1721,11 @@ void dMeter2_c::moveButtonB() {
         draw_buttonB = true;
     }
 
+#if defined(DUSK_TARGET_3DS)
+    // Keep the right edge of the action verb clear of the button face.
+    if (dMeter2Info_getWindowStatus() == 0)
+        pos_x[1] -= 20.f;
+#endif
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
     for (int i = 0; i < 2; i++) {
         mPresentationTargets.buttonBX[i] = pos_x[i];

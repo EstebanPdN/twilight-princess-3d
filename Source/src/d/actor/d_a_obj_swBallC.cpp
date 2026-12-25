@@ -3,6 +3,7 @@
 //
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_obj_swBallC.h"
 #include "d/actor/d_a_obj_swBallB.h"
@@ -304,7 +305,7 @@ int daObjSwBallC_c::demoProc() {
 void daObjSwBallC_c::setLightOnSwB() {
     for (u8 i = 0; i < 6; i++) {
         field_0x582 = i;
-        daObjSwBallB_c* ball = (daObjSwBallB_c*)fpcM_Search(s_swb_sub, this);
+        daObjSwBallB_c* ball = (daObjSwBallB_c*)fpcM_SearchNamed(s_swb_sub, this, fpcNm_Obj_SwBallB_e);
         if (ball != NULL) {
             ball->setLightOn();
         }
@@ -314,7 +315,7 @@ void daObjSwBallC_c::setLightOnSwB() {
 void daObjSwBallC_c::setLightOffSwB() {
     for (u8 i = 0; i < 6; i++) {
         field_0x582 = i;
-        daObjSwBallB_c* ball = (daObjSwBallB_c*)fpcM_Search(s_swb_sub, this);
+        daObjSwBallB_c* ball = (daObjSwBallB_c*)fpcM_SearchNamed(s_swb_sub, this, fpcNm_Obj_SwBallB_e);
         if (ball != NULL) {
             ball->setLightOff();
         }
@@ -327,14 +328,14 @@ void daObjSwBallC_c::deleteLightBall() {
 }
 
 void daObjSwBallC_c::deleteLightBallA() {
-    fopAc_ac_c* ball = (fopAc_ac_c*)fpcM_Search(s_ballA_sub, this);
+    fopAc_ac_c* ball = (fopAc_ac_c*)fpcM_SearchNamed(s_ballA_sub, this, fpcNm_Obj_Carry_e);
     if (ball != NULL) {
         fopAcM_delete(ball);
     }
 }
 
 void daObjSwBallC_c::deleteLightBallB() {
-    fopAc_ac_c* ball = (fopAc_ac_c*)fpcM_Search(s_ballB_sub, this);
+    fopAc_ac_c* ball = (fopAc_ac_c*)fpcM_SearchNamed(s_ballB_sub, this, fpcNm_Obj_Carry_e);
     if (ball != NULL) {
         fopAcM_delete(ball);
     }
@@ -342,14 +343,14 @@ void daObjSwBallC_c::deleteLightBallB() {
 
 int daObjSwBallC_c::calcLightBallScale() {
     int uVar3 = 0;
-    fopAc_ac_c* ball = (fopAc_ac_c*)fpcM_Search(s_ballA_sub, this);
+    fopAc_ac_c* ball = (fopAc_ac_c*)fpcM_SearchNamed(s_ballA_sub, this, fpcNm_Obj_Carry_e);
     if (ball != NULL) {
         fopAcM_OnStatus(ball, fopAcStts_STAFF_EXTRA_e);
         uVar3 = cLib_chaseF(&ball->scale.x, 0.0f, 0.05f);
         ball->scale.y = ball->scale.x;
         ball->scale.z = ball->scale.x;
     }
-    ball = (fopAc_ac_c*)fpcM_Search(s_ballB_sub, this);
+    ball = (fopAc_ac_c*)fpcM_SearchNamed(s_ballB_sub, this, fpcNm_Obj_Carry_e);
     if (ball != NULL) {
         fopAcM_OnStatus(ball, fopAcStts_STAFF_EXTRA_e);
         uVar3 &= cLib_chaseF(&ball->scale.x, 0.0f, 0.05f);

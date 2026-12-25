@@ -1194,7 +1194,13 @@ bool nativeGameParameters(const void* instance, const dusk::pica::UniformBinding
                 auto& proj = next.projective;
                 proj.enabled = true;
                 proj.source = post ? dusk::pica::PositionSource::posed : dusk::pica::PositionSource::object;
-                const auto& m = matrix->getMtx();
+                // The matrix of a shared list was made without a model: the
+                // marks of the Bulblin gate stay on its wood, wherever in the
+                // world it stands. The entry has left the model's in this one.
+                J3DTexMtx shared(matrix->getTexMtxInfo());
+                const bool own = post || !entered || J3DNativeOwnTexMtx(entered);
+                if (!own) shared.calcTexMtx(j3dDefaultMtx);
+                const auto& m = own ? matrix->getMtx() : shared.getMtx();
                 for (unsigned a = 0; a < 3; ++a)
                     proj.rows[a] = {m[a][0],m[a][1],m[a][2],m[a][3]};
                 continue;

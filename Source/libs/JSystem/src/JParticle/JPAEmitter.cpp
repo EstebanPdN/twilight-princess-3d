@@ -63,6 +63,11 @@ JPABaseParticle* JPABaseEmitter::createParticle() {
     if (mpPtclPool->getNum() != 0) {
         JPANode<JPABaseParticle>* node = mpPtclPool->pop_front();
         mAlivePtclBase.push_front(node);
+#if defined(DUSK_TARGET_3DS)
+        if (mpEmtrMgr->pWd->mNativeMatricesOwed) {
+            JPAResource::nativeWorkMatrices(mpEmtrMgr->pWd);
+        }
+#endif
         pRes->getDyn()->calc(mpEmtrMgr->pWd);
         node->getObject()->init_p(mpEmtrMgr->pWd);
         return node->getObject();

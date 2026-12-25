@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 #include "helpers/platform_features.h"
 
 #include "d/actor/d_a_b_gm.h"
@@ -274,7 +275,7 @@ static void damage_check(b_gm_class* i_this) {
                         if (i_this->mHitCount >= 3) {
                             i_this->mMode = 20;
                             i_this->mDemoMode = 30;
-                            fpcM_Search(s_ko_del, i_this);
+                            fpcM_SearchNamed(s_ko_del, i_this, fpcNm_E_GM_e);
                             Z2GetAudioMgr()->bgmStop(0x1E, 0);
                         } else {
                             i_this->mMode = 10;
@@ -617,7 +618,7 @@ static void b_gm_kogoma(b_gm_class* i_this) {
         move_speed = 0.0f;
         if (i_this->mTimers[0] < 150 && i_this->mTimers[0] > 30 && (i_this->mTimers[0] & 3) == 0) {
             ko_ct = 0;
-            fpcM_Search(s_ko_sub, a_this);
+            fpcM_SearchNamed(s_ko_sub, a_this, fpcNm_E_GM_e);
             if (ko_ct < 100) {
                 csXyz angle(0, a_this->shape_angle.y, 0);
                 fopAcM_createChild(fpcNm_E_GM_e, fopAcM_GetID(a_this), 0, &kogoma_pos, fopAcM_GetRoomNo(a_this), &angle, NULL, -1, 0);
@@ -1393,11 +1394,11 @@ static void demo_camera(b_gm_class* i_this) {
         cLib_addCalc2(&i_this->field_0x1cdc, 0.02f, 1.0f, 0.001f);
 
         if (i_this->mDemoModeTimer == 60) {
-            fpcM_Search(s_ko2_move, i_this);
+            fpcM_SearchNamed(s_ko2_move, i_this, fpcNm_E_GM_e);
         }
 
         if (i_this->mDemoModeTimer == 230) {
-            fpcM_Search(s_ko_move, i_this);
+            fpcM_SearchNamed(s_ko_move, i_this, fpcNm_E_GM_e);
         }
 
         if (i_this->mDemoModeTimer == 290) {
@@ -1689,7 +1690,7 @@ static int daB_GM_Execute(b_gm_class* i_this) {
 
     if (i_this->mIsDisappear) {
         if (i_this->mDemoMode == 0) {
-            daE_GM_c* kogoma = (daE_GM_c*)fpcM_Search(s_ko2_get, a_this);
+            daE_GM_c* kogoma = (daE_GM_c*)fpcM_SearchNamed(s_ko2_get, a_this, fpcNm_E_GM_e);
             if (kogoma != NULL) {
                 fopAc_ac_c* ko_actor = kogoma;
                 i_this->field_0x1cec = ko_actor->current.pos;

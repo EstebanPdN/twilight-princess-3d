@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_e_zh.h"
 #include "d/actor/d_a_obj_carry.h"
@@ -1843,7 +1844,7 @@ void daE_ZH_c::executeDeadStop() {
 }
 
 void daE_ZH_c::executeEntryCheck() {
-    daObjCarry_c* s_Ball = (daObjCarry_c *)fpcM_Search(s_BallSearch_Tag, this);
+    daObjCarry_c* s_Ball = (daObjCarry_c *)fpcM_SearchNamed(s_BallSearch_Tag, this, fpcNm_Obj_Carry_e);
     if (s_Ball != NULL) {
         cXyz sp1c;
 
@@ -1868,7 +1869,7 @@ void daE_ZH_c::tagAction() {
 }
 
 void daE_ZH_c::action() {
-    mS_Ball = (daObjCarry_c*)fpcM_Search(s_BallSearch, this);
+    mS_Ball = (daObjCarry_c*)fpcM_SearchNamed(s_BallSearch, this, fpcNm_Obj_Carry_e);
     damage_check();
     mBallHosei.zero();
 
@@ -2106,7 +2107,7 @@ int daE_ZH_c::_delete() {
     }
 
     if (mActionMode == ACTION_EXECUTE_CATCH_FLY_MOVE && bitSw != 0xFF && !fopAcM_isSwitch(this, bitSw)) {
-        daObjCarry_c* s_Ball = (daObjCarry_c*)fpcM_Search(s_BallSearch, this);
+        daObjCarry_c* s_Ball = (daObjCarry_c*)fpcM_SearchNamed(s_BallSearch, this, fpcNm_Obj_Carry_e);
         if (s_Ball != NULL) {
             s_Ball->reset();
         }
@@ -2203,7 +2204,7 @@ cPhs_Step daE_ZH_c::create() {
                 field_0x778 = field_0x7ac * 10.0f;
             }
 
-            mS_Ball = (daObjCarry_c*)fpcM_Search(s_BallSearch_Tag, this);
+            mS_Ball = (daObjCarry_c*)fpcM_SearchNamed(s_BallSearch_Tag, this, fpcNm_Obj_Carry_e);
             if (mS_Ball == NULL) {
                 return cPhs_ERROR_e;
             }
@@ -2273,7 +2274,7 @@ cPhs_Step daE_ZH_c::create() {
             onWolfNoLock();
 
             if (arg0 == 0) {
-                mS_Ball = (daObjCarry_c*)fpcM_Search(s_BallSearch, this);
+                mS_Ball = (daObjCarry_c*)fpcM_SearchNamed(s_BallSearch, this, fpcNm_Obj_Carry_e);
                 if (mS_Ball != NULL) {
                     if (!fopAcM_checkCarryNow(mS_Ball)) {
                         mS_Ball->current.pos.set(current.pos);

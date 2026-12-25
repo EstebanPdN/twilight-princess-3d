@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_npc_ks.h"
 #include "d/actor/d_a_obj_kago.h"
@@ -545,7 +546,7 @@ static void npc_ks_pole_ori(npc_ks_class* i_this) {
     if (leader != NULL) {
         fopAc_ac_c* actor = &i_this->actor;
         if (i_this->mode == 0) {
-            cage = (obj_so_class*)fpcM_Search(s_ori_sub, i_this);
+            cage = (obj_so_class*)fpcM_SearchNamed(s_ori_sub, i_this, fpcNm_OBJ_SO_e);
             if (cage != NULL) {
                 actor->parentActorID = fopAcM_GetID(cage);
                 anm_init(i_this, 20, 5.0f, 2, 1.0f);
@@ -660,7 +661,7 @@ static int npc_ks_ori(npc_ks_class* i_this) {
                 i_this->mode = 11;
                 i_this->current_angle.y = i_this->target_angle;
                 fopAcM_setStageLayer(actor);
-                fpcM_Search(s_resq_sub, i_this);
+                fpcM_SearchNamed(s_resq_sub, i_this, fpcNm_NPC_KS_e);
             }
             break;
 
@@ -773,7 +774,7 @@ static int npc_ks_ori2(npc_ks_class* i_this) {
     obj_so_class* cage_p;
     int rv = 1;
     if (i_this->mode == 0) {
-        cage_p = (obj_so_class*)fpcM_Search(s_ori_sub, i_this);
+        cage_p = (obj_so_class*)fpcM_SearchNamed(s_ori_sub, i_this, fpcNm_OBJ_SO_e);
         if (cage_p != NULL) {
             actor->parentActorID = fopAcM_GetID(cage_p);
             anm_init(i_this, 20, 5.0f, 2, 1.0f);
@@ -1114,7 +1115,7 @@ static int npc_ks_demo_02(npc_ks_class* i_this) {
         return 0;
     }
     
-    daPillar_c* hasira_p = (daPillar_c*)fpcM_Search(s_ha_sub, i_this);
+    daPillar_c* hasira_p = (daPillar_c*)fpcM_SearchNamed(s_ha_sub, i_this, fpcNm_Obj_Pillar_e);
     if (hasira_p == NULL) {
         return 0;
     }
@@ -1405,7 +1406,7 @@ static int npc_ks_demo_022(npc_ks_class* i_this) {
     cXyz unused_cxyz_0, unused_cxyz_1;
     f32 speed = 0.0f;     // doesn't change
     BOOL rt = TRUE;     // doesn't change
-    daE_OC_c* bokoblin_p = (daE_OC_c*)fpcM_Search(s_dn_sub, i_this);
+    daE_OC_c* bokoblin_p = (daE_OC_c*)fpcM_SearchNamed(s_dn_sub, i_this, fpcNm_E_OC_e);
     int frame = i_this->model->getFrame();
 
     switch(i_this->mode) {
@@ -1420,7 +1421,7 @@ static int npc_ks_demo_022(npc_ks_class* i_this) {
                 i_this->mode = 20;
                 anm_init(i_this, 30, 3.0f, 2, 1.0f);
                 i_this->timer[0] = 90;
-                fpcM_Search(s_resq_sub, i_this);
+                fpcM_SearchNamed(s_resq_sub, i_this, fpcNm_NPC_KS_e);
             }
             break;
 
@@ -1446,7 +1447,7 @@ static int npc_ks_demo_022(npc_ks_class* i_this) {
                 i_this->mode = 20;
                 anm_init(i_this, 30, 3.0f, 2, 1.0f);
                 i_this->timer[0] = 90;
-                fpcM_Search(s_resq_sub, i_this);
+                fpcM_SearchNamed(s_resq_sub, i_this, fpcNm_NPC_KS_e);
             }
             break;
 
@@ -1949,7 +1950,7 @@ static void npc_ks_hang(npc_ks_class* i_this) {
             i_this->field_0x5fa = 0x4000;
             i_this->field_0x60c = 8000.0f;
             if (i_this->timer[0] == s16(8 + BREG_S(7))) {
-                fpcM_Search(s_next_get_sub, i_this);
+                fpcM_SearchNamed(s_next_get_sub, i_this, fpcNm_NPC_KS_e);
                 i_this->sound.startCreatureVoice(Z2SE_KOSARU_V_THROW, -1);
             }
 
@@ -1981,7 +1982,7 @@ static void npc_ks_hang(npc_ks_class* i_this) {
             if (mDoCPd_c::getTrigA(0) != 0) {
                 if (i_this->timer[1] <= 9 && i_this->field_0x604 < 0 && i_this->field_0x602 < 0) {
                     leader->field_0x92c = 1;
-                    fpcM_Search(s_next_do_sub, i_this);
+                    fpcM_SearchNamed(s_next_do_sub, i_this, fpcNm_NPC_KS_e);
                     if (i_this->order == sw_p->field_0x91c -1) {
                         i_this->mode = 5;
                     } else {
@@ -3307,7 +3308,7 @@ static void demo_camera(npc_ks_class* i_this) {
             }
 
             if (i_this->demo_camera_no == 178) {
-                fpcM_Search(s_fsdown_sub, i_this);
+                fpcM_SearchNamed(s_fsdown_sub, i_this, fpcNm_E_FS_e);
             }
 
             if (i_this->demo_camera_no == 180) {
@@ -3335,7 +3336,7 @@ static void demo_camera(npc_ks_class* i_this) {
             }
 
             if (i_this->demo_camera_no == 110) {
-                fpcM_Search(s_fsdown_sub, i_this);
+                fpcM_SearchNamed(s_fsdown_sub, i_this, fpcNm_E_FS_e);
             }
 
             if (i_this->demo_camera_no > 160) {
@@ -3347,7 +3348,7 @@ static void demo_camera(npc_ks_class* i_this) {
 
             if (i_this->demo_camera_no == 230) {
                 i_this->demo_mode = 100;
-                fpcM_Search(s_fsdown_sub, i_this);
+                fpcM_SearchNamed(s_fsdown_sub, i_this, fpcNm_E_FS_e);
                 /* dSv_event_flag_c::F_0544 - Faron Woods - Watched cutscene of monkey girl running away after being attacked by puppet */
                 dComIfGs_onEventBit(u16(dSv_event_flag_c::saveBitLabels[0x220]));
             }
@@ -5815,7 +5816,7 @@ static int npc_ks_fsdemo(npc_ks_class* i_this) {
             if (dComIfGs_isEventBit(dSv_event_flag_c::saveBitLabels[0x220])) {
                 i_this->mode = 40;
             } else {
-                fpcM_Search(s_fs_sub, i_this);
+                fpcM_SearchNamed(s_fs_sub, i_this, fpcNm_E_FS_e);
                 actor->current.pos.set(-39906.0f, 21962.0f, -24243.0f);
                 rv = 0;
 
@@ -6745,7 +6746,7 @@ static int daNpc_Ks_Execute(npc_ks_class* i_this) {
     i_this->model->modelCalc();
 
     if (i_this->res_id == 34) {
-        daObj_Kago_c* kago = (daObj_Kago_c*)fpcM_Search(s_kago_sub, i_this);
+        daObj_Kago_c* kago = (daObj_Kago_c*)fpcM_SearchNamed(s_kago_sub, i_this, fpcNm_OBJ_KAGO_e);
         if (kago != NULL) {
             MTXCopy(i_this->model->getModel()->getAnmMtx(14), mDoMtx_stack_c::get());
             mDoMtx_stack_c::YrotM(VREG_S(0) - 2000);

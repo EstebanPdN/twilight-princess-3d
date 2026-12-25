@@ -4,6 +4,7 @@
  */
 
 #include "d/dolzel_rel.h"  // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_npc_soldierB.h"
 #include "d/actor/d_a_npc.h"
@@ -808,7 +809,7 @@ int daNpc_SoldierB_c::wait(void* param_1) {
         // fallthrough
     case 2:
         if (mActorMngrs[2].getActorP() == NULL) {
-            fopAc_ac_c* actor_p = (fopAc_ac_c*)fpcM_Search(s_sub, this);
+            fopAc_ac_c* actor_p = (fopAc_ac_c*)fpcM_SearchNamed(s_sub, this, fpcNm_NPC_SOLDIERa_e);
             if (actor_p != NULL) {
                 mActorMngrs[2].entry(actor_p);
                 setLookMode(LOOK_ATTN);
@@ -893,7 +894,7 @@ int daNpc_SoldierB_c::ECut_listenLake(int i_staffId) {
         switch (prm) {
         case 0:
             if (mActorMngrs[2].getActorP() == NULL) {
-                fopAc_ac_c* actor_p = (fopAc_ac_c*)fpcM_Search(s_sub, this);
+                fopAc_ac_c* actor_p = (fopAc_ac_c*)fpcM_SearchNamed(s_sub, this, fpcNm_NPC_SOLDIERa_e);
                 if (actor_p != NULL) {
                     mActorMngrs[2].entry(actor_p);
                     setLookMode(LOOK_ATTN);

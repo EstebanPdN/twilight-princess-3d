@@ -510,7 +510,7 @@ static void damage_check(e_s1_class* i_this) {
                                 fail_id = 0;
                                 same_id = 0;
 
-                                fpcM_Search(s_last_sub, a_this);
+                                fpcM_SearchNamed(s_last_sub, a_this, fpcNm_E_S1_e);
 
                                 OS_REPORT("////////// SAME ID %d\n", same_id);
                                 OS_REPORT("////////// FAIL ID %d\n", fail_id);
@@ -966,7 +966,7 @@ static void* s_allfail_sub(void* i_actor, void* i_data) {
 }
 
 static void all_fail(e_s1_class* i_this) {
-    fpcM_Search(s_allfail_sub, i_this);
+    fpcM_SearchNamed(s_allfail_sub, i_this, fpcNm_E_S1_e);
 }
 
 static void* s_allwakeup_sub(void* i_actor, void* i_data) {
@@ -1239,7 +1239,7 @@ static void e_s1_shout(e_s1_class* i_this) {
             a_this->current.angle.y = 0;
 
             s_check = 0;
-            fpcM_Search(s_posrevise_sub, i_this);
+            fpcM_SearchNamed(s_posrevise_sub, i_this, fpcNm_E_S1_e);
         }
         break;
     case 1:
@@ -1254,7 +1254,7 @@ static void e_s1_shout(e_s1_class* i_this) {
         }
 
         if (i_this->mTimers[1] == 1) {
-            fpcM_Search(s_allwakeup_sub, i_this);
+            fpcM_SearchNamed(s_allwakeup_sub, i_this, fpcNm_E_S1_e);
         }
 
         if (i_this->mpMorf->isStop()) {

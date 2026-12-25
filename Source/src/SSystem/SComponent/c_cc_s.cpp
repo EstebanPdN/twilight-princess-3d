@@ -150,10 +150,60 @@ bool cCcS::ChkNoHitAtTg(cCcD_Obj* pat_obj, cCcD_Obj* ptg_obj) {
                          pat_obj->GetStts()->GetGStts(), ptg_obj->GetStts()->GetGStts());
 }
 
+#if defined(DUSK_TARGET_3DS)
+namespace {
+// The same four bits as GetAtGrp/GetTgGrp. A 32-bit word holds 32 targets,
+// in their original order. Only skip the pairs ChkNoHitAtTg rejects before
+// any shape test, including for reverse-hit colliders.
+struct TargetGroups {
+    u32 groups[0x300 / 32][4];
+    unsigned words;
+    void build(cCcD_Obj* const* targets, unsigned count) {
+        words = (count + 31) / 32;
+        std::memset(groups, 0, words * sizeof(groups[0]));
+        for (unsigned i = 0; i < count; ++i) {
+            if (!targets[i]) continue;
+            const u32 bits = targets[i]->GetTgGrp();
+            const u32 bit = 1u << (i & 31);
+            auto& row = groups[i >> 5];
+            if (bits & 2) row[0] |= bit;
+            if (bits & 4) row[1] |= bit;
+            if (bits & 8) row[2] |= bit;
+            if (bits & 16) row[3] |= bit;
+        }
+    }
+    struct Cursor {
+        u32 mask, left;
+        unsigned word;
+        unsigned next(const TargetGroups& index, unsigned end) {
+            while (!left) {
+                if (word == index.words) return end;
+                const auto& row = index.groups[word++];
+                if (mask & 2) left |= row[0];
+                if (mask & 4) left |= row[1];
+                if (mask & 8) left |= row[2];
+                if (mask & 16) left |= row[3];
+            }
+            const unsigned next = (word - 1) * 32 + __builtin_ctz(left);
+            left &= left - 1;
+            return next;
+        }
+    };
+};
+} // namespace
+#endif
+
 void cCcS::ChkAtTg() {
     cCcD_Obj** objTgEnd = mpObjTg + mObjTgCount;
     ClrAtHitInf();
     ClrTgHitInf();
+#if defined(DUSK_TARGET_3DS)
+    const auto mode = dNativeLogic::config().atGroups;
+    const unsigned count = unsigned(objTgEnd - mpObjTg);
+    TargetGroups index;
+    bool indexed = mode != dNativeLogic::Off && mObjAtCount >= 8 && count >= 24 && count <= 0x300;
+    if (indexed) index.build(mpObjTg, count);
+#endif
     for (cCcD_Obj** pat_obj = mpObjAt; pat_obj < mpObjAt + mObjAtCount; ++pat_obj) {
         if (*pat_obj == NULL || !(*pat_obj)->ChkAtSet())
             continue;
@@ -164,7 +214,29 @@ void cCcS::ChkAtTg() {
 #if defined(DUSK_TARGET_3DS)
         dNativeLogic::census.ccAtTgPairs += objTgEnd - mpObjTg;
 #endif
+#if defined(DUSK_TARGET_3DS)
+        TargetGroups::Cursor cursor{indexed ? (*pat_obj)->GetAtGrp() : 0u, 0, 0};
+        unsigned candidate = 0;
+#endif
         for (cCcD_Obj** ptg_obj = mpObjTg; ptg_obj < objTgEnd; ++ptg_obj) {
+#if defined(DUSK_TARGET_3DS)
+            if (indexed) {
+                const unsigned i = unsigned(ptg_obj - mpObjTg);
+                auto& counts = dNativeLogic::census;
+                if (i == 0 || i > candidate) {
+                    candidate = cursor.next(index, count);
+                    counts.groupPassedOver += candidate - i;
+                    counts.groupPairs += candidate - i + unsigned(candidate < count);
+                }
+                if (mode == dNativeLogic::On) {
+                    if (candidate == count) break;
+                    ptg_obj = mpObjTg + candidate;
+                } else {
+                    const bool matches = *ptg_obj && ((*ptg_obj)->GetTgGrp() & (*pat_obj)->GetAtGrp());
+                    if ((i == candidate) != matches) ++counts.groupWrong;
+                }
+            }
+#endif
             if (*ptg_obj == NULL || !(*ptg_obj)->ChkTgSet())
                 continue;
             if (!(*pat_obj)->GetPDivideInfo()->Chk(*(*ptg_obj)->GetPDivideInfo()))
@@ -174,6 +246,11 @@ void cCcS::ChkAtTg() {
 #endif
             if (ChkNoHitAtTg(*pat_obj, *ptg_obj))
                 continue;
+#if defined(DUSK_TARGET_3DS)
+            // Do not retain a snapshot over a shape test or a hit callback.
+            // A callback can change either group, replace or remove a target.
+            indexed = false;
+#endif
 #if defined(DUSK_TARGET_3DS)
             dNativeLogic::census.ccAtTgShape++;
 #endif
