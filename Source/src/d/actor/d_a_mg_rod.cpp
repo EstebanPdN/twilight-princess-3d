@@ -4,6 +4,7 @@
 */
 
 #include "d/dolzel_rel.h" // IWYU pragma: keep
+#include "f_pc/f_pc_named_search.h"
 
 #include "d/actor/d_a_mg_rod.h"
 #include "d/d_com_inf_game.h"
@@ -24,6 +25,9 @@
 #include "Z2AudioLib/Z2Instances.h"
 #include <cmath>
 #include <cstring>
+#if defined(DUSK_TARGET_3DS)
+#include "../../../platforms/3ds/runtime/fishing_stick.hpp"
+#endif
 #if TARGET_PC
 #include "dusk/version.hpp"
 #endif
@@ -1639,7 +1643,7 @@ static void* s_wd_sub(void* i_actor, void* i_data) {
 
 static wd_ss* wd_check(dmg_rod_class* i_this) {
     fopAc_ac_c* actor = &i_this->actor;
-    obj_lp_class* obj_lp = (obj_lp_class*)fpcM_Search(s_wd_sub, i_this);
+    obj_lp_class* obj_lp = (obj_lp_class*)fpcM_SearchNamed(s_wd_sub, i_this, fpcNm_OBJ_LP_e);
 
     if (obj_lp != NULL) {
         wd_ss* wd_p = obj_lp->mWdSs;
@@ -4436,13 +4440,13 @@ static void uki_main(dmg_rod_class* i_this) {
             mgfish->mCurAction = 71;
             mgfish->mActionPhase = 0;
 
-            e_sg_class* sg = (e_sg_class*)fpcM_Search(s_sg_sub, i_this);
+            e_sg_class* sg = (e_sg_class*)fpcM_SearchNamed(s_sg_sub, i_this, fpcNm_E_SG_e);
             if (sg != NULL) {
                 mgfish->mSkullfishId = fopAcM_GetID(sg);
                 mgfish->mCaughtType = MG_CATCH_SG;
                 sg->mInactive = 1;
             } else {
-                fopAc_ac_c* bb = (fopAc_ac_c*)fpcM_Search(s_bb_sub, i_this);
+                fopAc_ac_c* bb = (fopAc_ac_c*)fpcM_SearchNamed(s_bb_sub, i_this, fpcNm_E_BG_e);
                 if (bb != NULL) {
                     mgfish->mCaughtType = MG_CATCH_BB;
                 }
@@ -4656,8 +4660,14 @@ static void play_camera(dmg_rod_class* i_this) {
     dBgS_GndChk gndChk;
     dBgS_ObjGndChk_Spl sp1F0;
     int sp70 = 0;
+#if defined(DUSK_TARGET_3DS)
+    // The view while the lure is in the water: the C-Stick with the camera's options.
+    i_this->field_0x13b0 = mDoCPd_c::getSubStickY(PAD_1);
+    i_this->field_0x13ac = mDoCPd_c::getSubStickX(PAD_1);
+#else
     i_this->field_0x13b0 = i_this->rod_substick_y;
     i_this->field_0x13ac = i_this->rod_substick_x;
+#endif
 
     cXyz sp174;
     cXyz sp168;
@@ -5489,8 +5499,14 @@ static void play_camera_u(dmg_rod_class* i_this) {
     fopAc_ac_c* mgfish_a = fopAcM_SearchByID(i_this->mg_fish_id);
     camera_process_class* camera = dComIfGp_getCamera(dComIfGp_getPlayerCameraID(0));
 
+#if defined(DUSK_TARGET_3DS)
+    // The view while the lure is in the water: the C-Stick with the camera's options.
+    i_this->field_0x13b0 = mDoCPd_c::getSubStickY(PAD_1);
+    i_this->field_0x13ac = mDoCPd_c::getSubStickX(PAD_1);
+#else
     i_this->field_0x13b0 = i_this->rod_substick_y;
     i_this->field_0x13ac = i_this->rod_substick_x;
+#endif
 
     cXyz spCC;
     cXyz spC0;
@@ -5987,6 +6003,26 @@ static int dmg_rod_Execute(dmg_rod_class* i_this) {
 #endif
     i_this->prev_rod_substick_y = i_this->rod_substick_y;
     i_this->rod_substick_y = mDoCPd_c::getSubStickY(PAD_1);
+#if defined(DUSK_TARGET_3DS)
+    {
+        // The Circle Pad works the rod too wherever it has no other use.
+        using namespace dusk::native::fishing;
+        static Rod l_rod;
+        Use use = Use::none;
+        if (i_this->kind == MG_ROD_KIND_LURE) {
+            if (i_this->action == ACTION_LURE_STANDBY) {
+                use = Use::pull;
+            }
+        } else if (i_this->action == ACTION_UKI_STANDBY) {
+            use = Use::pull;
+        } else if (i_this->action == ACTION_UKI_HIT) {
+            use = Use::fight;
+        }
+        const Stick rod = l_rod.take(use, physical, {mDoCPd_c::getStickX(PAD_1), mDoCPd_c::getStickY(PAD_1)});
+        i_this->rod_substick_x = rod.x;
+        i_this->rod_substick_y = rod.y;
+    }
+#endif
 
     #if TARGET_PC && !defined(DUSK_TARGET_3DS)
     if (dusk::getSettings().game.buttonFishing) {
@@ -6583,7 +6619,7 @@ static int dmg_rod_Create(fopAc_ac_c* i_this) {
         rod->sound.init(&i_this->current.pos, &i_this->current.pos, 3, 1);
         rod->cast_bob_timer = 20;
 
-        fopAc_ac_c* boat_actor = (fopAc_ac_c*)fpcM_Search(s_boat_sub, rod);
+        fopAc_ac_c* boat_actor = (fopAc_ac_c*)fpcM_SearchNamed(s_boat_sub, rod, fpcNm_CANOE_e);
         rod->boat_actor_id = fopAcM_GetID(boat_actor);
 
         if (rod->kind == MG_ROD_KIND_UKI) {
