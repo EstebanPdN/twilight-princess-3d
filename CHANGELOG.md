@@ -27,7 +27,8 @@ New
   whatever passes close to the camera stay near its surface.
 - The logo of the title and its words are flat, with the scenery behind
   them.
-- The banner of the HOME menu is 5 % smaller and no longer touches the edges.
+- The banner of the HOME menu is 10 % smaller and a little lower, so that its top is
+  not cut off.
 
 Shadows
 - Up to eight characters cast their shadow at once, five before, and those out of
@@ -41,6 +42,7 @@ Fixed
 - A frog that was being eaten went on moving by itself.
 - The logo of the title appeared huge for one picture when a button was pressed
   during the opening.
+- The Nintendo and Dolby logos at the start are no longer stretched.
 - A piece of music could leave its track in use by two owners.
 
 Speed

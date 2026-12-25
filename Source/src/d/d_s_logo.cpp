@@ -9,6 +9,7 @@
 #include "../../platforms/3ds/runtime/tour_load_cost.hpp"
 #include "../../platforms/3ds/runtime/clock.hpp"
 #include "../../platforms/3ds/runtime/gx_profile.hpp"
+#include "../../platforms/3ds/runtime/player_options.hpp"
 #if defined(DUSK_PICA_GAME_DRAW)
 #include "../../platforms/3ds/native/model_requests.hpp"
 #include "../../platforms/3ds/native/stage_key.hpp"
@@ -1451,7 +1452,16 @@ void dScnLogo_c::logoInitWii() {
 #else
 void dScnLogo_c::logoInitGC() {
     ResTIMG* nintendoImg = (ResTIMG*)dComIfG_getObjectRes(LOGO_ARC, 4);
+#if defined(DUSK_TARGET_3DS)
+    // Both logos are laid out for a 4:3 picture. In 5:3 the same 608 units are a
+    // quarter wider, so they take four fifths of them about the same centre, 305.
+    const bool fullWidth = !dusk::native::prefs::current.classic;
+    const s16 nintendoWidth = fullWidth ? 300 : 376;
+    const s16 dolbyWidth = fullWidth ? 186 : 232;
+    mNintendoLogo = JKR_NEW dDlst_2D_c(nintendoImg, 305 - nintendoWidth / 2, 154, nintendoWidth, 104, 255);
+#else
     mNintendoLogo = JKR_NEW dDlst_2D_c(nintendoImg, 117, 154, 376, 104, 255);
+#endif
 #if VERSION == VERSION_GCN_JPN
     mNintendoLogo->getPicture()->setWhite(JUtility::TColor(0, 70, 255, 255));
 #else
@@ -1459,7 +1469,11 @@ void dScnLogo_c::logoInitGC() {
 #endif
 
     ResTIMG* dolbyImg = (ResTIMG*)dComIfG_getObjectRes(LOGO_ARC, 3);
+#if defined(DUSK_TARGET_3DS)
+    mDolbyLogo = JKR_NEW dDlst_2D_c(dolbyImg, 305 - dolbyWidth / 2, 150, dolbyWidth, 112, 255);
+#else
     mDolbyLogo = JKR_NEW dDlst_2D_c(dolbyImg, 189, 150, 232, 112, 255);
+#endif
 
 #if TARGET_PC
     if (isRegionPal()) {
