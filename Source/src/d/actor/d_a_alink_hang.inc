@@ -12,16 +12,24 @@
 #include "d/actor/d_a_obj_lv5yiblltray.h"
 #include "d/actor/d_a_obj_swhang.h"
 
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/fastClimbing.h"
+#endif
+
+static inline bool fastClimbingEnabled() {
+#if defined(DUSK_TARGET_3DS)
+    return dusk::options::fastClimbing;
+#else
+    return ALINK_DESKTOP_ORIGINAL(dusk::getSettings().game.fastClimbing, false);
+#endif
+}
+
 f32 daAlink_c::getHangMoveAnmSpeed() {
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    return getAnmSpeedStickRate(
-        dusk::getSettings().game.fastClimbing ? 2.0f : mpHIO->mWallHang.mWallMove.m.mMinAnmSpeed,
-        dusk::getSettings().game.fastClimbing ? 2.0f : mpHIO->mWallHang.mWallMove.m.mMaxAnmSpeed
-    );
-    #else
+    if (fastClimbingEnabled()) {
+        return getAnmSpeedStickRate(2.0f, 2.0f);
+    }
     return getAnmSpeedStickRate(mpHIO->mWallHang.mWallMove.m.mMinAnmSpeed,
                                 mpHIO->mWallHang.mWallMove.m.mMaxAnmSpeed);
-    #endif
 }
 
 int daAlink_c::getHangDirectionFromAngle() {
@@ -1220,12 +1228,7 @@ void daAlink_c::setLadderPos(int param_0) {
 
 f32 daAlink_c::getLadderMoveAnmSpeed() {
     return getAnmSpeedStickRate(mpHIO->mLadder.m.mMoveMinASpeed,
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        dusk::getSettings().game.fastClimbing ? 1.575f : mpHIO->mLadder.m.mMoveMaxSpeed
-        #else
-        mpHIO->mLadder.m.mMoveMaxSpeed
-        #endif
-    );
+                                fastClimbingEnabled() ? 1.575f : mpHIO->mLadder.m.mMoveMaxSpeed);
 }
 
 int daAlink_c::changeLadderMoveProc(int param_0) {
@@ -1321,11 +1324,7 @@ int daAlink_c::procLadderUpStartInit() {
     speedF = 0.0f;
 
     setSingleAnimeBaseSpeed(ANM_LADDER_UP_START,
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        dusk::getSettings().game.fastClimbing ? 1.8f : mpHIO->mLadder.m.mClimbUpStartASpeed,
-        #else
-        mpHIO->mLadder.m.mClimbUpStartASpeed,
-        #endif
+        fastClimbingEnabled() ? 1.8f : mpHIO->mLadder.m.mClimbUpStartASpeed,
         mpHIO->mLadder.m.mClimbUpStartInterp);
 
     field_0x2f99 = 0x10;
@@ -1377,11 +1376,7 @@ int daAlink_c::procLadderUpEndInit(BOOL param_0) {
     }
 
     setSingleAnimeBaseSpeed(anm_id,
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        dusk::getSettings().game.fastClimbing ? 1.765f : mpHIO->mLadder.m.mClimbUpEndASpeed,
-        #else
-        mpHIO->mLadder.m.mClimbUpEndASpeed,
-        #endif
+        fastClimbingEnabled() ? 1.765f : mpHIO->mLadder.m.mClimbUpEndASpeed,
         mpHIO->mLadder.m.mClimbUpEndInterp);
 
     field_0x2f99 = 14;
@@ -1442,11 +1437,7 @@ int daAlink_c::procLadderDownStartInit() {
     current.angle.y = field_0x306e;
 
     setSingleAnimeBaseSpeed(ANM_LADDER_DOWN_START,
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        dusk::getSettings().game.fastClimbing ? 1.8f : mpHIO->mLadder.m.mClimbDownStartASpeed,
-        #else
-        mpHIO->mLadder.m.mClimbDownStartASpeed,
-        #endif
+        fastClimbingEnabled() ? 1.8f : mpHIO->mLadder.m.mClimbDownStartASpeed,
         mpHIO->mLadder.m.mClimbDownStartInterp);
 
     field_0x2f99 = 0x10;
@@ -1504,11 +1495,7 @@ int daAlink_c::procLadderDownEndInit(BOOL param_0) {
     }
 
     setSingleAnimeBaseSpeed(anm_id,
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        dusk::getSettings().game.fastClimbing ? 1.8f : mpHIO->mLadder.m.mClimbDownEndASpeed,
-        #else
-        mpHIO->mLadder.m.mClimbDownEndASpeed,
-        #endif
+        fastClimbingEnabled() ? 1.8f : mpHIO->mLadder.m.mClimbDownEndASpeed,
         mpHIO->mLadder.m.mClimbDownEndInterp);
 
     field_0x2f99 = 14;
@@ -1642,22 +1629,12 @@ int daAlink_c::procLadderMove() {
 
 f32 daAlink_c::getClimbMoveUpDownAnmSpeed() {
     return getAnmSpeedStickRate(mpHIO->mLadder.m.mWallVerticalMinAnmSpeed,
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        dusk::getSettings().game.fastClimbing ? 1.875f : mpHIO->mLadder.m.mWallVerticalMaxAnmSpeed
-        #else
-        mpHIO->mLadder.m.mWallVerticalMaxAnmSpeed
-        #endif
-   );
+                                fastClimbingEnabled() ? 1.875f : mpHIO->mLadder.m.mWallVerticalMaxAnmSpeed);
 }
 
 f32 daAlink_c::getClimbMoveSideAnmSpeed() {
     return getAnmSpeedStickRate(mpHIO->mLadder.m.mWallHorizontalMinAnmSpeed,
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        dusk::getSettings().game.fastClimbing ? 2.0f : mpHIO->mLadder.m.mWallHorizontalMaxAnmSpeed
-        #else
-        mpHIO->mLadder.m.mWallHorizontalMaxAnmSpeed
-        #endif
-    );
+                                fastClimbingEnabled() ? 2.0f : mpHIO->mLadder.m.mWallHorizontalMaxAnmSpeed);
 }
 
 BOOL daAlink_c::checkClimbCode(cBgS_PolyInfo& i_polyinfo) {
