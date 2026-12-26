@@ -68,6 +68,9 @@
 #include "d/actor/d_a_canoe.h"
 #include "d/actor/d_a_ni.h"
 #include "d/d_s_play.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/fastRoll.h"
+#endif
 
 #if TARGET_PC
 #include "res/Object/Alink.h"
@@ -16223,10 +16226,20 @@ int daAlink_c::procSlideLand() {
     return 1;
 }
 
+#if TARGET_PC
+static f32 getRollSpeedMultiplier() {
+#if defined(DUSK_TARGET_3DS)
+    return dusk::options::fastRoll ? 2.0f : 1.0f;
+#else
+    return dusk::getSettings().game.fastRoll ? 2.0f : 1.0f;
+#endif
+}
+#endif
+
 int daAlink_c::procFrontRollInit() {
     BOOL is_guard_anime = checkUpperGuardAnime();
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    const f32 fastRollMultiplier = dusk::getSettings().game.fastRoll ? 2.0f : 1.0f;
+#if TARGET_PC
+    const f32 fastRollMultiplier = getRollSpeedMultiplier();
 #endif
 
     if (mProcID == PROC_FRONT_ROLL && mDemo.getDemoMode() == daPy_demo_c::DEMO_FRONT_ROLL_e) {
@@ -16244,8 +16257,8 @@ int daAlink_c::procFrontRollInit() {
     }
 
     setSingleAnime(ANM_FRONT_ROLL,
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-                   mpHIO->mFrontRoll.m.mRollAnm.mSpeed * fastRollMultiplier, 
+#if TARGET_PC
+                   mpHIO->mFrontRoll.m.mRollAnm.mSpeed * fastRollMultiplier,
 #else
                    mpHIO->mFrontRoll.m.mRollAnm.mSpeed,
 #endif
@@ -16275,7 +16288,7 @@ int daAlink_c::procFrontRollInit() {
         mNormalSpeed *= mHeavySpeedMultiplier;
     }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
     mNormalSpeed *= fastRollMultiplier;
 #endif
 
@@ -16509,8 +16522,8 @@ int daAlink_c::procFrontRollSuccess() {
 
 int daAlink_c::procSideRollInit(int param_0) {
     BOOL is_prev_guardAnm = checkUpperGuardAnime();
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    const f32 fastRollMultiplier = dusk::getSettings().game.fastRoll ? 2.0f : 1.0f;
+#if TARGET_PC
+    const f32 fastRollMultiplier = getRollSpeedMultiplier();
 #endif
 
     if (!commonProcInitNotSameProc(PROC_SIDE_ROLL)) {
@@ -16529,7 +16542,7 @@ int daAlink_c::procSideRollInit(int param_0) {
     }
 
     setSingleAnime(anmID, 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
                    mpHIO->mGuard.mTurnMove.m.mSideRollAnmSpeed * fastRollMultiplier,
 #else
                    mpHIO->mGuard.mTurnMove.m.mSideRollAnmSpeed,
@@ -16549,7 +16562,7 @@ int daAlink_c::procSideRollInit(int param_0) {
     } else if (checkHeavyStateOn(TRUE, TRUE)) {
         mNormalSpeed *= mHeavySpeedMultiplier;
     }
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
     mNormalSpeed *= fastRollMultiplier;
 #endif
 
