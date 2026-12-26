@@ -4568,7 +4568,8 @@ static void damage_check(e_rd_class* i_this) {
 
                     s16 cur_health = enemy->health; // unused
                     OS_REPORT(" HIT AT  %d\n", i_this->at_info.mAttackPower);
-                    if (i_this->one_hit_kill != 0 && (i_this->at_info.mpCollider->ChkAtType(AT_TYPE_SLINGSHOT) || 
+                    const bool invincible = cc_3ds_invincible_enemy(enemy);
+                    if (!invincible && i_this->one_hit_kill != 0 && (i_this->at_info.mpCollider->ChkAtType(AT_TYPE_SLINGSHOT) ||
                         (i_this->at_info.mHitType != 1 && i_this->at_info.mHitType != 16 && i_this->at_info.mHitType != 2))) {
                         i_this->damage_timer = 1000;
                         i_this->action = ACTION_DROP;
@@ -4578,7 +4579,7 @@ static void damage_check(e_rd_class* i_this) {
                         return;
                     }
 
-                    if (i_this->at_info.mHitType == 15) {
+                    if (!invincible && i_this->at_info.mHitType == 15) {
                         enemy->health = 0;
                         if (i_this->ride_mode == RIDE_MODE_OFF) {
                             i_this->action = ACTION_A_DAMAGE;
@@ -4591,7 +4592,7 @@ static void damage_check(e_rd_class* i_this) {
                     }
 
                     cc_at_check(enemy, &i_this->at_info);
-                    if (daPy_getPlayerActorClass()->getCutType() == daPy_py_c::CUT_TYPE_HEAD_JUMP) {
+                    if (!invincible && daPy_getPlayerActorClass()->getCutType() == daPy_py_c::CUT_TYPE_HEAD_JUMP) {
                         enemy->health = 0;
                     }
 

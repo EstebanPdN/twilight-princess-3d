@@ -281,7 +281,8 @@ static void damage_check(e_yk_class* i_this) {
                 cc_at_check(i_this,&i_this->mAtColliderInfo);
                 
                 // If keese was hit by Clawshot or Slingshot, subtract 1 from health
-                if (i_this->mAtColliderInfo.mpCollider->ChkAtType(AT_TYPE_HOOKSHOT) || i_this->mAtColliderInfo.mpCollider->ChkAtType(AT_TYPE_SLINGSHOT)) {
+                if (i_this->mAtColliderInfo.mpCollider->ChkAtType(AT_TYPE_HOOKSHOT | AT_TYPE_SLINGSHOT)
+                    && !cc_3ds_invincible_enemy(i_this)) {
                     i_this->health--;
                 }
 

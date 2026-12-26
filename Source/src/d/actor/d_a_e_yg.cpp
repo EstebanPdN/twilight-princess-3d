@@ -804,11 +804,9 @@ static void damage_check(e_yg_class* i_this) {
             i_this->mAtInfo.mpCollider = i_this->mSph1.GetTgHitObj();
             cc_at_check(actor, &i_this->mAtInfo);
 
-            if (
-                i_this->mAtInfo.mpCollider->ChkAtType(AT_TYPE_HOOKSHOT) ||
-                i_this->mAtInfo.mpCollider->ChkAtType(AT_TYPE_SLINGSHOT) ||
-                i_this->mAtInfo.mpCollider->ChkAtType(AT_TYPE_2000000)
-            ) {
+            const bool invincible = cc_3ds_invincible_enemy(actor);
+            if (i_this->mAtInfo.mpCollider->ChkAtType(AT_TYPE_HOOKSHOT | AT_TYPE_SLINGSHOT | AT_TYPE_2000000) &&
+                !invincible) {
                 actor->health = 0;
             }
 
@@ -832,7 +830,7 @@ static void damage_check(e_yg_class* i_this) {
 
             if (actor->health != 0 && i_this->mAtInfo.mHitType == HIT_TYPE_STUN) {
                 actor->health = 1;
-            } else {
+            } else if (!invincible) {
                 i_this->mSound.startCreatureVoice(Z2SE_EN_YG_V_DEATH, -1);
             }
         }
