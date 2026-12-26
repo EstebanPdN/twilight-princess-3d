@@ -7,6 +7,9 @@
 #include "d/d_com_inf_game.h"
 #include "d/actor/d_a_npc_wrestler.h"
 #include "d/actor/d_a_boomerang.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/holdToMash.h"
+#endif
 
 BOOL daAlink_c::checkSumouVsActor() {
     mCargoCarryAcKeep.setActor();
@@ -185,7 +188,11 @@ int daAlink_c::procSumouMove() {
         return 1;
     }
 
+#if defined(DUSK_TARGET_3DS)
+    const bool holdToMash = dusk::options::holdToMash;
+#else
     const bool holdToMash = ALINK_DESKTOP_ORIGINAL(dusk::getSettings().game.holdToMash, false);
+#endif
     daNpcWrestler_c* wrestler_p = (daNpcWrestler_c*)mCargoCarryAcKeep.getActor();
     daPy_frameCtrl_c* frameCtrl_p = mUnderFrameCtrl;
     f32 sp8;

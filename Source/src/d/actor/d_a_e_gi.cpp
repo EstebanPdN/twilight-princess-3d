@@ -10,6 +10,9 @@
 #include "d/d_com_inf_game.h"
 #include "f_op/f_op_actor_enemy.h"
 #include "f_op/f_op_camera_mng.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/holdToMash.h"
+#endif
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "dusk/settings.h"
 #endif
@@ -751,7 +754,11 @@ void daE_GI_c::PushButtonCount() {
             mPushButtonCount++;
         }
 
+#if defined(DUSK_TARGET_3DS)
+        const bool holdToMash = dusk::options::holdToMash;
+#else
         const bool holdToMash = DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.holdToMash, false);
+#endif
 
         if (holdToMash ? mDoCPd_c::getHoldA(PAD_1) : mDoCPd_c::getTrigA(PAD_1)) {
             mPushButtonCount += 2;

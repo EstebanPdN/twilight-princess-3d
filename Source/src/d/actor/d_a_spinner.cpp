@@ -13,6 +13,9 @@
 #include "Z2AudioLib/Z2Instances.h"
 #include "SSystem/SComponent/c_math.h"
 #include "m_Do/m_Do_controller_pad.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/holdToMash.h"
+#endif
 
 static u8 const lit_3768[12] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -754,7 +757,11 @@ int daSpinner_c::execute() {
         } else {
             current.pos = field_0xaa4;
 
+#if defined(DUSK_TARGET_3DS)
+            const bool holdToMash = dusk::options::holdToMash;
+#else
             const bool holdToMash = DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.holdToMash, false);
+#endif
             if (mSpinnerTag != TAG_END) {
                 if (!dComIfGp_event_runCheck() && (holdToMash ? mDoCPd_c::getHoldA(PAD_1) : mTrigJump)) {
                     field_0xa82 += 0x200;

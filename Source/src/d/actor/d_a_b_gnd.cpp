@@ -17,6 +17,9 @@
 #include "d/actor/d_a_mg_rod.h"
 
 #include "Z2AudioLib/Z2Instances.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/holdToMash.h"
+#endif
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "dusk/achievements.h"
@@ -2906,7 +2909,11 @@ static void demo_camera(b_gnd_class* i_this) {
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
     const s16 entry_demo_cam_mode = i_this->mDemoCamMode;
 #endif
+#if defined(DUSK_TARGET_3DS)
+    const bool holdToMash = dusk::options::holdToMash;
+#else
     const bool holdToMash = DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.holdToMash, false);
+#endif
     switch (i_this->mDemoCamMode) {
     case 0:
         break;
