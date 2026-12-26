@@ -51,6 +51,9 @@ f32 dGetUserHudScale() {
 
 #include "d_meter2_vdt.inc"
 #endif
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/infiniteRupees.h"
+#endif
 
 int dMeter2_c::_create() {
 #if defined(DUSK_TARGET_3DS)
@@ -1170,6 +1173,13 @@ void dMeter2_c::moveRupee() {
     temp_r5 = dComIfGs_getRupeeMax();
     s16 r29 = 0;
     bool draw_rupee = false;
+
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::options::infiniteRupees && dusk::options::inGameplay()) {
+        dComIfGp_clearItemRupeeCount();
+        dComIfGs_setRupee(temp_r5);
+    }
+#endif
 
     if (dComIfGp_getItemRupeeCount() != 0) {
         r29 = dComIfGs_getRupee() + dComIfGp_getItemRupeeCount();
