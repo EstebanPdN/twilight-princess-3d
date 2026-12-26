@@ -8,11 +8,15 @@
 namespace dusk::native::prefs {
 // Game-thread state. Audio reads a single published word per subframe.
 // Separate from the region-specific, interchangeable GameCube save.
+inline constexpr unsigned gameplaySlots = 64, multiplierSlot = 39;
 struct Settings {
     unsigned classic = 0, unlocked = 1, shadows = 2, counter = 1;
     unsigned volume = 100, mono = 0, gyro = 100, stick = 100, invert = 0, aim = 1;
+    unsigned char gameplay[gameplaySlots]{};
     bool operator==(const Settings&) const = default;
     bool valid() const {
+        for (unsigned i = 0; i < gameplaySlots; ++i)
+            if (gameplay[i] > (i == multiplierSlot ? 3 : 1)) return false;
         return classic <= 1 && unlocked <= 1 && shadows <= 2 && counter <= 1 &&
                volume <= 200 && !(volume % 10) && mono <= 1 &&
                aim <= 1 && gyro >= 10 && gyro <= 200 && !(gyro % 10) && stick >= 30 && stick <= 200 &&
@@ -37,24 +41,32 @@ inline constexpr char backup[] = "sdmc:/3ds/zeldatp/options.bak";
 inline bool read(const char* name, Settings& out) {
     FILE* f = std::fopen(name,"rb");
     if (!f) return false;
-    char text[96]{};
+    char text[96 + gameplaySlots]{};
     const auto n = std::fread(text,1,sizeof(text)-1,f);
     const bool ok = std::feof(f) && !std::ferror(f);
     std::fclose(f);
     Settings s;
     int end = 0;
-    if (!ok || std::sscanf(text,"TP1 %3u %3u %3u %3u %3u %3u %3u %3u %3u %3u END%n",
+    if (!ok || (text[2] != '1' && text[2] != '2') ||
+        std::sscanf(text,"TP%*c %3u %3u %3u %3u %3u %3u %3u %3u %3u %3u %n",
             &s.classic,&s.unlocked,&s.shadows,&s.counter,&s.volume,&s.mono,
-            &s.gyro,&s.stick,&s.invert,&s.aim,&end) != 10 || end+1 != int(n) || text[end]!='\n' || !s.valid())
-        return false;
+            &s.gyro,&s.stick,&s.invert,&s.aim,&end) != 10) return false;
+    if (text[2] == '2') {
+        if (end + gameplaySlots + 5 != n) return false;
+        for (auto& value : s.gameplay) value = text[end++] - '0';
+        if (text[end++] != ' ') return false;
+    }
+    if (end + 4 != int(n) || std::memcmp(text + end, "END\n", 4) || !s.valid()) return false;
     out = s;
     return true;
 }
 inline bool write(const Settings& s) {
     FILE* f = std::fopen(temp,"wb");
     if (!f) return false;
-    int n = std::fprintf(f,"TP1 %u %u %u %u %u %u %u %u %u %u END\n",s.classic,s.unlocked,
-        s.shadows,s.counter,s.volume,s.mono,s.gyro,s.stick,s.invert,s.aim);
+    char flags[gameplaySlots + 1]{};
+    for (unsigned i = 0; i < gameplaySlots; ++i) flags[i] = '0' + s.gameplay[i];
+    int n = std::fprintf(f,"TP2 %u %u %u %u %u %u %u %u %u %u %s END\n",s.classic,s.unlocked,
+        s.shadows,s.counter,s.volume,s.mono,s.gyro,s.stick,s.invert,s.aim,flags);
     Settings check;
     if (std::fclose(f) || n <= 0 || !read(temp,check) || !(check == s)) return false;
     if (read(path,check)) {
