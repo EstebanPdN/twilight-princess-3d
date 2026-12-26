@@ -26,6 +26,8 @@
 #include <cmath>
 #include <cstring>
 #if defined(DUSK_TARGET_3DS)
+#include "helpers/options/buttonFishing.h"
+#include "../../../platforms/3ds/runtime/companion_bridge.hpp"
 #include "../../../platforms/3ds/runtime/fishing_stick.hpp"
 #endif
 #if TARGET_PC
@@ -6024,16 +6026,25 @@ static int dmg_rod_Execute(dmg_rod_class* i_this) {
     }
 #endif
 
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::options::buttonFishing) {
+        const u8 slots = dusk::companion::slotHoldBits();
+#else
     if (dusk::getSettings().game.buttonFishing) {
+#endif
         if ((item_any_fishing_rod(dComIfGp_getSelectItem(0)) && mDoCPd_c::getHoldX(PAD_1)) ||
             (item_any_fishing_rod(dComIfGp_getSelectItem(1)) && mDoCPd_c::getHoldY(PAD_1)) ||
+#if defined(DUSK_TARGET_3DS)
+            ((slots & 1) && item_any_fishing_rod(dComIfGp_getSelectItem(2))) ||
+            ((slots & 2) && item_any_fishing_rod(dComIfGp_getSelectItem(3))) ||
+#endif
             (i_this->action == ACTION_LURE_STANDBY && mDoCPd_c::getTrigB(PAD_1))) {
             i_this->rod_stick_y = -1.0f;
             i_this->rod_substick_y = -1.0f;
         }
     }
-    #endif
+#endif
 
     i_this->reel_speed = 5.0f;
     i_this->reel_btn_flags = mDoCPd_c::getHoldB(PAD_1) | mDoCPd_c::getHoldDown(PAD_1);
