@@ -21,7 +21,9 @@
 #include "f_op/f_op_camera_mng.h"
 #include "f_pc/f_pc_named_search.h"
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/fastTears.h"
+#elif TARGET_PC
 #include "dusk/settings.h"
 #endif
 
@@ -233,6 +235,16 @@ int daObjDrop_c::modeNoParent() {
     return 1;
 }
 
+static bool fastTearsEnabled() {
+#if defined(DUSK_TARGET_3DS)
+    return dusk::options::fastTears;
+#elif TARGET_PC
+    return dusk::getSettings().game.fastTears;
+#else
+    return false;
+#endif
+}
+
 int daObjDrop_c::modeParentWait() {
     fopAc_ac_c* pparent = fopAcM_SearchByID(parentActorID);
     if (pparent != NULL) {
@@ -253,7 +265,7 @@ int daObjDrop_c::modeParentWait() {
     }
 
     switch (mModeAction) {
-    case 0:
+    case 0: {
         current.angle.set(0, 0, 0);
 
         for (int i = 0; i < 3; i++) {
@@ -267,19 +279,12 @@ int daObjDrop_c::modeParentWait() {
 
         mModeAction = 1;
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        mModeTimer = dusk::getSettings().game.fastTears ? 0 : 40;
-        if (dusk::getSettings().game.fastTears) {
-            current.pos.y += 100.0f;
-        } else {
-            current.pos.y += 300.0f;
-        }
-#else
-        mModeTimer = 40;
-        current.pos.y += 300.0f;
-#endif
+        const bool fast = fastTearsEnabled();
+        mModeTimer = fast ? 0 : 40;
+        current.pos.y += fast ? 100.0f : 300.0f;
         mSound.startSound(Z2SE_OBJ_LIGHTDROP_APPEAR, 0, -1);
         break;
+    }
     case 1:
         if (cLib_calcTimer<s8>(&mModeTimer) == 0) {
             mModeAction = 2;
@@ -287,11 +292,7 @@ int daObjDrop_c::modeParentWait() {
         break;
     case 2:
         createBodyEffect();
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        mModeTimer = dusk::getSettings().game.fastTears ? 0 : 45;
-#else
-        mModeTimer = 45;
-#endif
+        mModeTimer = fastTearsEnabled() ? 0 : 45;
         mModeAction = 0;
         setMode(MODE_WAIT_e);
         break;
@@ -300,7 +301,7 @@ int daObjDrop_c::modeParentWait() {
     return 1;
 }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
 static inline BOOL checkGetCargoRide() {
     if (daPy_getPlayerActorClass()->checkCargoCarry() &&
         strcmp(dComIfGp_getStartStageName(), "F_SP112") == 0 &&
@@ -334,16 +335,13 @@ int daObjDrop_c::modeWait() {
     case 1:
     case 2:
     case 50:
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        if (dusk::getSettings().game.fastTears) {
-            f32 player_dist = current.pos.abs(daPy_getPlayerActorClass()->current.pos);
-            f32 home_dist = current.pos.abs(home.pos);
-
-            if (checkGetCargoRide() && player_dist < 1000.0f) {
+#if TARGET_PC
+        if (fastTearsEnabled()) {
+            if (checkGetCargoRide() && current.pos.abs(pplayer->current.pos) < 1000.0f) {
                 mTargetPos = pplayer->current.pos;
                 mTargetPos.y += 100.0f;
 
-                f32 temp = 3000.0f - home_dist;
+                f32 temp = 3000.0f - current.pos.abs(home.pos);
                 if (temp < 0.0f) {
                     temp = 0.0f;
                 }
@@ -353,12 +351,11 @@ int daObjDrop_c::modeWait() {
                 mTargetPos = home.pos;
                 cLib_chaseF(&speedF, 2.0f, 0.5f);
             }
-        } else {
+        } else
+#endif
+        {
             cLib_chaseF(&speedF, 7.5f, 0.4f);
         }
-        #else
-        cLib_chaseF(&speedF, 7.5f, 0.4f);
-        #endif
 
         if (mModeAction == 1) {
             cLib_chasePos(&current.pos, mTargetPos, speedF);
