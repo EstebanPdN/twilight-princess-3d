@@ -5,6 +5,8 @@
 #include "rando_storage.hpp"
 #include <algorithm>
 #include <cerrno>
+#include <ctime>
+#include <fstream>
 #include <cstdio>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -114,11 +116,14 @@ std::string generate(Config& config) {
         if (errno != EEXIST || std::remove(file.c_str()) || std::rename(dataPath.c_str(), file.c_str()))
             throw std::runtime_error("Cannot publish seed.dat");
     }
+    // Keep the request, not the current menu values or the most recent hash.
+    const auto snapshot = YAML::Dump(config.SettingsToYaml());
+    replaceFile(id + "/settings.yaml", snapshot.data(), snapshot.size());
     replaceFile(store::path(id), bytes.data(), bytes.size());
     activate(id);
     return data.mHash;
 }
-struct Run { std::string id, name; };
+struct Run { std::string id, name; std::time_t created; };
 std::vector<Run> library() {
     std::vector<Run> runs;
     DIR* dir = opendir(".");
@@ -133,11 +138,15 @@ std::vector<Run> library() {
         const bool ok = std::fread(&n, sizeof(n), 1, f) == 1 && n && n < sizeof(label) &&
                         std::fread(label, 1, n, f) == n;
         std::fclose(f);
-        if (ok && std::all_of(label, label + n, [](char c) { return c >= ' ' && c <= '~'; }))
-            runs.push_back({id, label});
+        struct stat info{};
+        if (ok && std::all_of(label, label + n, [](char c) { return c >= ' ' && c <= '~'; }) &&
+            stat(store::path(id).c_str(), &info) == 0)
+            runs.push_back({id, label, info.st_mtime});
     }
     closedir(dir);
-    std::ranges::sort(runs, {}, &Run::name);
+    std::ranges::sort(runs, [](const Run& a, const Run& b) {
+        return a.created != b.created ? a.created > b.created : a.id < b.id;
+    });
     return runs;
 }
 constexpr const char* presets[] = {"Standard", "Quick start", "Shops and dungeons", "Wide item pool"};
@@ -246,6 +255,44 @@ void profiles(Config& config) {
     }
 }
 
+void inspectRun(const Run& run) {
+    std::ifstream input(run.id + "/settings.yaml");
+    if (!input) return notice("NO SNAPSHOT", "Older run. No settings were recorded.");
+    std::vector<std::string> lines;
+    std::string row;
+    while (std::getline(input, row) && lines.size() < 4096) {
+        for (char& ch : row) if (ch < ' ' || ch > '~') ch = '?';
+        while (row.size() > 46) {
+            lines.push_back(row.substr(0, 46));
+            row.erase(0, 46);
+        }
+        lines.push_back(row);
+    }
+    constexpr int height = 22;
+    const int pages = std::max(1, (int(lines.size()) + height - 1) / height);
+    int page = 0;
+    bool redraw = true;
+    while (aptMainLoop()) {
+        if (redraw) {
+            top("RUN SETTINGS");
+            for (int i = 0; i < height && page * height + i < int(lines.size()); ++i)
+                std::printf("\x1b[%d;2H%s", i + 4, lines[page * height + i].c_str());
+            bottom();
+            std::printf("%s\n  %s\n\n  L/R  Page %d/%d\n  B    Back", run.name.c_str(), run.id.c_str(), page + 1, pages);
+            present();
+            redraw = false;
+        }
+        gspWaitForVBlank();
+        hidScanInput();
+        const auto keys = hidKeysDown();
+        if (keys & KEY_B) return;
+        if (keys & (KEY_L | KEY_R | KEY_LEFT | KEY_RIGHT)) {
+            page = (page + pages + (keys & (KEY_L | KEY_LEFT) ? -1 : 1)) % pages;
+            redraw = true;
+        }
+    }
+}
+
 void chooseRun() {
     auto runs = library();
     if (runs.empty()) return notice("SAVED RUNS", "Generate a seed first.");
@@ -261,7 +308,7 @@ void chooseRun() {
                             i == pos ? "\x1b[33;1m" : "", active == runs[i].id ? '*' : ' ',
                             runs[i].name.c_str(), runs[i].id.c_str());
             bottom();
-            std::printf("* Current run\n\n  %s\n  %s\n\n  A  Use this run\n  B  Cancel", runs[pos].name.c_str(), runs[pos].id.c_str());
+            std::printf("* Current run  /  Newest first\n\n  %s\n  %s\n\n  A  Use this run\n  X  Inspect settings\n  B  Cancel", runs[pos].name.c_str(), runs[pos].id.c_str());
             present();
         }
         gspWaitForVBlank();
@@ -273,6 +320,7 @@ void chooseRun() {
             activate(runs[pos].id);
             return;
         }
+        if (keys & KEY_X) inspectRun(runs[pos]);
         if (keys & (KEY_UP | KEY_DOWN)) pos = (pos + int(runs.size()) + (keys & KEY_UP ? -1 : 1)) % int(runs.size());
     }
 }
