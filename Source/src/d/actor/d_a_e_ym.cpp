@@ -19,7 +19,9 @@
 
 #if TARGET_PC
 #include "dusk/game_clock.h"
-#if !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/fastTears.h"
+#else
 #include "dusk/settings.h"
 #endif
 #endif
@@ -1005,6 +1007,16 @@ void daE_YM_c::executeEscape() {
     current.angle.y = shape_angle.y;
 }
 
+static f32 downAnimationSpeed() {
+#if defined(DUSK_TARGET_3DS)
+    return dusk::options::fastTears ? 2.0f : 1.0f;
+#elif TARGET_PC
+    return dusk::getSettings().game.fastTears ? 2.0f : 1.0f;
+#else
+    return 1.0f;
+#endif
+}
+
 void daE_YM_c::executeDown() {
     field_0x6f4 = 10;
     field_0x6dc = 0.0f;
@@ -1074,11 +1086,7 @@ void daE_YM_c::executeDown() {
             }
             if (mAcch.ChkGroundHit()) {
                 if (mFlyType != 1) {
-                    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-                    bckSet(6, 0, 0.0f, dusk::getSettings().game.fastTears ? 2.0f : 1.0f);
-                    #else
-                    bckSet(6, 0, 0.0f, 1.0f);
-                    #endif
+                    bckSet(6, 0, 0.0f, downAnimationSpeed());
                 }
                 if (mMode == 1) {
                     mSound.startCreatureSound(Z2SE_EN_YM_LAND, 0, -1);
@@ -1098,11 +1106,7 @@ void daE_YM_c::executeDown() {
             if (current.pos.y < gnd_cross) {
                 mSound.startCreatureSound(Z2SE_CM_BODYFALL_WATER_M, 0, -1);
                 mSound.startCreatureSound(Z2SE_EN_YM_MOGAKU, 0, -1);
-                #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-                bckSet(6, 0, 0.0f, dusk::getSettings().game.fastTears ? 2.0f : 1.0f);
-                #else
-                bckSet(6, 0, 0.0f, 1.0f);
-                #endif
+                bckSet(6, 0, 0.0f, downAnimationSpeed());
                 speedF = 0.0f;
                 speed.y = gravity = 0.0f;
                 current.pos.y = gnd_cross;
@@ -1120,11 +1124,7 @@ void daE_YM_c::executeDown() {
                     || dComIfG_Bgsp().GetGroundCode(gnd_chk) == 4 || dComIfG_Bgsp().GetGroundCode(gnd_chk) == 10
                     || dComIfG_Bgsp().GetGroundCode(gnd_chk) == 5)
             {
-                    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-                    bckSet(6, 0, 0.0f, dusk::getSettings().game.fastTears ? 2.0f : 1.0f);
-                    #else
-                    bckSet(6, 0, 0.0f, 1.0f);
-                    #endif
+                    bckSet(6, 0, 0.0f, downAnimationSpeed());
                     mMode = 3;
                     speedF = 0.0f;
                     shape_angle.x = -0x8000;
