@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 ALLOWED = {'README.md', 'AI_DEVELOPMENT.md', 'LICENSE.md', 'CONTRIBUTING.md',
            'CHANGELOG.md', '.gitignore', '.gitattributes', '.github', 'Source', 'Tools', 'docs', 'assets'}
-FORBIDDEN = {'.iso', '.gcm', '.rvz', '.wia', '.twilight', '.sav', '.gci', '.raw',
+FORBIDDEN = {'.iso', '.gcm', '.rvz', '.wia', '.twilight', '.sav', '.gci', '.raw', '.pending',
              '.dna', '.dnp', '.dnt', '.dnm', '.dnl', '.dps', '.lod', '.bmd', '.bdl',
              '.dmp', '.log', '.wav', '.cia', '.cxi', '.3dsx', '.elf', '.o', '.pyc', '.pem', '.key'}
 FIRMWARE = 'Source/platforms/3ds/vendor/opendsp/opendsp.cdc'
@@ -37,7 +37,10 @@ def main():
             errors.append('Unexpected submodule: ' + name)
         if path.parts[0] not in ALLOWED or '.git' in path.parts or '__pycache__' in path.parts:
             errors.append('Unexpected tracked path: ' + name)
-        if path.suffix.lower() in FORBIDDEN or path.name in {'.env', '.DS_Store'} or path.name.startswith('.env.'):
+        # card.cpp retains damaged, formatted, backup and migrated saves beside the active file.
+        name_lower = path.name.lower()
+        if (path.suffix.lower() in FORBIDDEN or '.gci.' in name_lower or 'native-card0.' in name_lower
+                or path.name in {'.env', '.DS_Store'} or path.name.startswith('.env.')):
             errors.append('Private/generated file: ' + name)
         full = ROOT / path
         if not full.is_file():

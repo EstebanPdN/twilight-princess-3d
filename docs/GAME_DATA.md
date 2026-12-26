@@ -17,10 +17,13 @@ The disc decides the languages. The European one has English, German, French,
 Spanish and Italian, and the game takes the language of the console, English if
 the console has another one. The USA disc has only English texts.
 
-On Windows, macOS and Linux, the desktop app Forge 3DS Converter does it with
-nothing else installed: open it, choose Twilight Princess 3D and drop the ISO or
-RVZ on it ([Tools/converter](../Tools/converter/README.md)). The rest of this section is
-the command behind it.
+On Windows, macOS or Linux, open [Forge 3DS Converter](https://github.com/EstebanPdN/forge-3ds-converter/releases/latest)
+2.2 or later, choose **Twilight Princess 3D** and drop your ISO or RVZ into the app.
+Copy `data.twilight` to `SD:/3ds/zeldatp/`.
+
+### Command-line conversion
+
+The script takes a plain ISO. For RVZ, use the desktop app above.
 
 ```sh
 python3 -I Tools/3ds/data_twilight.py --iso /path/to/your/game.iso \
@@ -104,9 +107,9 @@ that is on the card to the backup and then the new save, both in place, and the
 first eight bytes of a file last (`DSVCARD0` until then): when a write fails or the
 power goes, one of the two is complete. A start that finds no complete
 GCI file uses the backup, so deleting only that file does not start
-over: delete the backup too. A change is only written over the save that it was
-made from: when the card shows another one than the game read, the save is
-refused and the game reads the card again.
+over. To start fresh, move both files to a safe place off the card. If the
+save on the card has changed since the game read it, the game reads it again
+and stops the write to protect your progress.
 
 Whatever the card does, the game's own save and file select windows say when a
 save, copy, erase, new file or format did not happen, and the next try starts
@@ -114,8 +117,10 @@ from what is on the card. The first save after an update needs about 33 KB for
 the backup; a card without room for it keeps the old save and the game says that
 there is insufficient space.
 
-The USA and the European disc keep their saves apart, each in its own folder. A save of one
-is not converted for the other.
+The game keeps USA and European saves in separate folders. To use a USA beta
+save with European game data, back up the original first. In Forge 3DS
+Converter 2.2 or later, choose **Twilight Princess 3D → Convert your save data**
+and select `3ds/DuskLight/saves/native-card0.bin` on the SD card.
 
 ## Controls
 

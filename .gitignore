@@ -53,6 +53,8 @@ CMakeFiles/
 *.bti
 *.sav
 *.gci
+*.gci.*
+*native-card0.*
 *.raw
 *.dmp
 *.log
