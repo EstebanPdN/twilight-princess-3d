@@ -28,6 +28,9 @@
 #include "d/d_meter_string.h"
 #include "f_op/f_op_msg_mng.h"
 #include "d/actor/d_a_horse.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/infiniteOil.h"
+#endif
 #include <cstring>
 #if TARGET_PC
 #include "dusk/memory.h"
@@ -840,6 +843,14 @@ void dMeter2_c::moveKantera() {
         dComIfGp_clearItemMaxOilCount();
         draw_kantera = true;
     }
+
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::options::infiniteOil && dusk::options::inGameplay() &&
+        dComIfGs_getItem(SLOT_1, true) == dItemNo_KANTERA_e) {
+        dComIfGp_clearItemOilCount();
+        dComIfGs_setOil(dComIfGs_getMaxOil());
+    }
+#endif
 
     if (dComIfGp_getItemOilCount() != 0) {
         if (draw_kantera == 0) {
