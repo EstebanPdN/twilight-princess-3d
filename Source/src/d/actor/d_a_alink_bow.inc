@@ -8,6 +8,10 @@
 #include "d/actor/d_a_arrow.h"
 #include "d/actor/d_a_horse.h"
 
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/aimingReticle.h"
+#endif
+
 void daAlink_c::getArrowFlyData(f32* o_distance, f32* o_speed, BOOL i_forceCharge) const {
     if (mEquipItem == dItemNo_PACHINKO_e) {
         *o_distance = mpHIO->mItem.mBow.m.mSlingshotDistance;
@@ -551,10 +555,17 @@ void daAlink_c::setBowSight() {
         getArrowFlyData(&dist, &speed, TRUE);
         checkSightLine(dist, &sight_pos);
         mSight.setPos(&sight_pos);
-        ALINK_DESKTOP_ORIGINAL(dusk::getSettings().game.aimingReticle ? mSight.onDrawFlg() : mSight.offDrawFlg(), mSight.offDrawFlg());
-    } else {
-        mSight.offDrawFlg();
+#if defined(DUSK_TARGET_3DS)
+        const bool showReticle = dusk::options::aimingReticle;
+#else
+        const bool showReticle = ALINK_DESKTOP_ORIGINAL(dusk::getSettings().game.aimingReticle, false);
+#endif
+        if (showReticle) {
+            mSight.onDrawFlg();
+            return;
+        }
     }
+    mSight.offDrawFlg();
 }
 
 int daAlink_c::procBowSubjectInit() {
