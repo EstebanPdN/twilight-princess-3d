@@ -3,6 +3,9 @@
  * Player Swim action handling
  */
 
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/invertAirSwimX.h"
+#endif
 #include "d/actor/d_a_alink.h"
 #include "d/d_com_inf_game.h"
 #include "f_op/f_op_kankyo_mng.h"
@@ -216,7 +219,12 @@ void daAlink_c::setSpeedAndAngleSwim() {
             if (checkEventRun()) {
                 var_r28 = mMoveAngle;
             } else {
+#if defined(DUSK_TARGET_3DS)
+                const f32 turn = 16384.0f * cM_ssin(mStickAngle);
+                var_r28 = shape_angle.y + (dusk::options::invertAirSwimX ? -turn : turn);
+#else
                 var_r28 = shape_angle.y + (16384.0f * cM_ssin(mStickAngle) IF_ALINK_DESKTOP(* (dusk::getSettings().game.invertAirSwimX ? -1.0f : 1.0f)));
+#endif
             }
 
             cLib_addCalcAngleS(&shape_angle.y, var_r28, mpHIO->mSwim.m.mUnderwaterTurnRate, mpHIO->mSwim.m.mUnderwaterMaxTurn, mpHIO->mSwim.m.mUnderwaterMinTurn);
