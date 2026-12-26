@@ -1,5 +1,8 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "d/d_tick_profile.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/recordingMode.h"
+#endif
 #if defined(__3DS__)
 #include "../../platforms/3ds/runtime/logic_trial.hpp"
 #endif
@@ -1647,6 +1650,17 @@ void dAttDraw_c::alphaAnm() {
 }
 
 void dAttDraw_c::draw(cXyz& i_pos, Mtx i_mtx) {
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::options::recordingMode) {
+        // A wolf jump needs its landing marker. Other cursors can advance
+        // their lock/release animation without submitting a model.
+        fopAc_ac_c* target = dComIfGp_getAttention()->LockonTarget(0);
+        if (!target || fopAcM_GetName(target) != fpcNm_Tag_Wljump_e) {
+            DUSK_EACH_TICK alphaAnm();
+            return;
+        }
+    }
+#endif
     J3DModelData* modelData = mModel[mDrawType]->getModelData();
 
     mDoMtx_stack_c::transS(i_pos.x, i_pos.y + mCursorOffsetY, i_pos.z);

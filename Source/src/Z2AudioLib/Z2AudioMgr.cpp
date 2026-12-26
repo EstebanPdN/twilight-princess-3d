@@ -14,6 +14,9 @@
 #include "Z2AudioLib/Z2AudioMgr.h"
 #include "Z2AudioLib/Z2Param.h"
 #include "Z2AudioLib/Z2SoundHandles.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/recordingMode.h"
+#endif
 
 #if PLATFORM_WII || PLATFORM_SHIELD
 #include "Z2AudioCS/Z2AudioCS.h"
@@ -170,6 +173,18 @@ void Z2AudioMgr::zeldaGFrameWork() {
 }
 
 void Z2AudioMgr::gframeProcess() {
+#if defined(DUSK_TARGET_3DS)
+    // Silence only the music buses, without stopping their clocks or muting
+    // voice, effects or low-health warnings. Release them once on exit.
+    static bool wasRecording = false;
+    const bool recording = dusk::options::recordingMode != 0;
+    if (recording || wasRecording) {
+        const f32 volume = recording ? 0.0f : Z2Param::VOL_BGM_DEFAULT;
+        mSoundMgr.getSeqMgr()->getParams()->moveVolume(volume, 0);
+        mSoundMgr.getStreamMgr()->getParams()->moveVolume(volume, 0);
+        wasRecording = recording;
+    }
+#endif
     zeldaGFrameWork();
 
     if (mResettingFlag && mAudioReseter.checkDone()) {
