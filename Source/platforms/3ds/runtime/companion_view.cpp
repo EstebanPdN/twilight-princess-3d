@@ -764,10 +764,17 @@ void dashboard(const Snapshot& s, bool timed) {
         std::snprintf(title, sizeof(title), "%s    %d/%d found     %d/%d", Tracker::labels[tracker.view],
                       tracker.done, tracker.total, tracker.page + 1, tracker.pages);
         drawFit(title, 16, 37, W - 116, TEXT_ACCENT);
-        if (!tracker.names[0]) drawText("No checks here", W / 2, 200, TEXT_M, TEXT_DIM, alignCenter);
-        for (int i = 0; i < Tracker::rows && tracker.names[i]; ++i) {
+        const bool lines = tracker.view == Tracker::entrances;
+        if (lines ? !tracker.lines[0][0] : !tracker.names[0])
+            drawText(lines ? "No shuffled entrances" : "No checks here", W / 2, 200, TEXT_M, TEXT_DIM, alignCenter);
+        for (int i = 0; i < Tracker::rows; ++i) {
+            if (lines ? !tracker.lines[i][0] : !tracker.names[i]) break;
             const float y = 82 + i * 32;
             if (i % 2 == 0) fillRect(0, y - 24, W, y + 7, rgba(26, 34, 33));
+            if (lines) {
+                drawFit(tracker.lines[i], 16, y, W - 32, i % 2 ? TEXT_ACCENT : TEXT_MAIN);
+                continue;
+            }
             drawText(tracker.complete[i] ? "+" : "-", 18, y, TEXT_M, tracker.complete[i] ? TEXT_ACCENT : TEXT_DIM);
             drawFit(tracker.names[i], 50, y, W - 64, tracker.complete[i] ? TEXT_ACCENT : TEXT_MAIN);
         }

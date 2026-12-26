@@ -44,6 +44,14 @@ def runtime(src, out, sdk):
     body = section(source, 'RandomizerState g_randomizerState;', 'bool randomizer_IsActive()')
     body += section(source, 'int randomizer_getItemAtLocation(', 'stage_tgsc_data_class parseObjData(')
     body = body.replace('        mods::log::debug("Skipping next entrance override");\n', '')
+    # Record only the official lookup's hits (including layer -1 fallback).
+    anchor = '        // If this is our starting spawn'
+    if body.count(anchor) != 1:
+        raise ValueError('Missing entrance transition hook')
+    body = body.replace(anchor, '        pendingEntrance(override, newOverride, pointNo);\n' + anchor)
+    stage_enum = section((src / 'src/stages.h').read_text(), 'Lakebed_Temple =', '}')
+    names = [row.split('=')[0].strip().replace('_', ' ') for row in stage_enum.split(',') if row.strip()]
+    (out / 'src/stage_names.inc').write_text(',\n'.join(map(json.dumps, names)))
     (out / 'src/context.inc').write_text(body)
     shutil.copyfile(src / 'generator/utility/crc32.hpp', out / 'src/crc32.hpp')
 

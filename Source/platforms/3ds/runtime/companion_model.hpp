@@ -65,8 +65,9 @@ struct Ui {
 #if defined(DUSK_RANDO)
 struct Tracker {
     static constexpr int rows = 10;
-    enum View { closed, overview, checks, remaining, collected, gear, end } view = closed;
-    static constexpr const char* labels[end] = {"", "Run statistics", "All checks", "Remaining", "Collected", "Gear acquired"};
+    enum View { closed, overview, checks, remaining, collected, gear, entrances, end } view = closed;
+    static constexpr const char* labels[end] = {"", "Run statistics", "All checks", "Remaining", "Collected", "Gear acquired", "Entrances"};
+    char lines[rows][80]{};
     unsigned seconds = 0;
     int dungeons = 0, acquired = 0, equipmentCount = 0;
     int page = 0, pages = 1, done = 0, total = 0;

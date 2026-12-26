@@ -24,6 +24,54 @@
 #include "d/d_msg_class.h"
 #include "m_Do/m_Do_audio.h"
 
+namespace {
+using Portal = RandomizerContext::EntranceOverride;
+constexpr const char* stageNames[] = {
+#include "stage_names.inc"
+};
+static_assert(std::size(stageNames) == std::size(allStages));
+struct Route {
+    Portal original, destination;
+    bool visited = false;
+};
+std::vector<Route> routes;
+int pending = -1;
+int arrivalPoint;
+
+void pendingEntrance(const Portal& from, const Portal& to, int point) {
+    pending = -1;
+    for (size_t i = 0; i < routes.size(); ++i) {
+        if (routes[i].original == from && routes[i].destination == to) {
+            pending = int(i);
+            arrivalPoint = point;
+            break;
+        }
+    }
+}
+
+void readEntrances(dusk::companion::Tracker& t) {
+    constexpr int perPage = t.rows / 2;
+    t.total = int(routes.size());
+    t.done = std::count_if(routes.begin(), routes.end(), [](const Route& r) { return r.visited; });
+    t.pages = std::max(1, (t.total + perPage - 1) / perPage);
+    t.page = std::clamp(t.page, 0, t.pages - 1);
+    for (int i = 0; i < t.rows; ++i) {
+        auto& line = t.lines[i];
+        line[0] = 0;
+        const int index = t.page * perPage + i / 2;
+        if (index >= t.total) continue;
+        const auto& route = routes[index];
+        if (i % 2 && !route.visited) {
+            std::snprintf(line, sizeof(line), "    Not visited");
+            continue;
+        }
+        const auto& portal = i % 2 ? route.destination : route.original;
+        std::snprintf(line, sizeof(line), "%s%s   R%d  P%d  L%d", i % 2 ? " -> " : "",
+                      stageNames[portal.stageId], portal.roomNo, portal.pointNo, portal.mapLayer);
+    }
+}
+}
+
 #include "context.inc"
 void loadRandomizerSeed(RandomizerContext&);
 
@@ -46,6 +94,16 @@ void loadFile() {
     if (context.mHash.empty()) {
         loadRandomizerSeed(context);
         if (!initMessages()) native::fatal("Randomizer: invalid messages or flows");
+    }
+    if (!playing) {
+        routes.clear();
+        routes.reserve(context.mEntranceOverrides.size());
+        for (const auto& [from, to] : context.mEntranceOverrides)
+            routes.push_back({from, to});
+        std::sort(routes.begin(), routes.end(), [](const Route& a, const Route& b) {
+            return std::memcmp(&a.original, &b.original, sizeof(Portal)) < 0;
+        });
+        pending = -1;
     }
     dusk::mods::item_give_queue_clear();
     g_randomizerState = {};
@@ -71,6 +129,15 @@ void leaveFile() {
 
 void tick() {
     if (!playing) return;
+    if (pending >= 0) {
+        auto& route = routes[pending];
+        const auto& to = route.destination;
+        if (dComIfGp_getStartStageRoomNo() == to.roomNo && dComIfGp_getStartStagePoint() == arrivalPoint &&
+            !std::strcmp(dComIfGp_getStartStageName(), allStages[to.stageId])) {
+            route.visited = true;
+            pending = -1;
+        }
+    }
     if (!g_randomizerState.mInitialized) g_randomizerState._create();
     g_randomizerState.execute();
 }
@@ -98,6 +165,7 @@ void received(const char* name) {
 
 namespace dusk::companion {
 void readTracker(Tracker& t) {
+    if (t.view == Tracker::entrances) return readEntrances(t);
     enum class Kind : u8 { chest, switchBit, item, event, gear };
     struct Check { const char* name; Kind kind; u8 stage; u16 flag; };
     static constexpr Check checks[] = {

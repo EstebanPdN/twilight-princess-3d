@@ -187,6 +187,9 @@ time spent generating the seed. Each quest log has its own progress.
 Tap a category for all, remaining or collected checks or gear. Tap **Overview**
 to return. Completion includes unshuffled flag-backed locations;
 it does not reveal rewards. **Prev** and **Next** page through each list.
+**Entrances** pairs each original destination with its replacement after
+you arrive there. Room, spawn point and layer distinguish similar doors.
+Discoveries last until you leave the quest. Reverse routes count separately.
 Tap the header to close. The tracker reads the active quest's save flags,
 including starting grants and checks set by the prologue skip.
 
