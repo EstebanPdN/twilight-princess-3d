@@ -13,6 +13,9 @@
 #include "d/d_com_inf_game.h"
 #include <cstring>
 #include "Z2AudioLib/SpotName.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/fastTransitions.h"
+#endif
 
 Z2SceneMgr::Z2SceneMgr() : JASGlobalInstance<Z2SceneMgr>(true) {
     sceneNum = -1;
@@ -76,7 +79,7 @@ void Z2SceneMgr::setFadeOutStart(u8 fadeType) {
     Z2GetSeMgr()->seMoveVolumeAll(0.0f, 33);
     Z2GetSeqMgr()->setBattleBgmOff(true);
 #if defined(DUSK_TARGET_3DS)
-    load1stWait = 40;
+    load1stWait = dusk::options::fastTransitions ? 1 : 40;
 #else
     load1stWait = IF_DUSK(dusk::getSettings().game.fastTransitions ? 1 :) 40;
 #endif
@@ -1779,10 +1782,16 @@ void Z2SceneMgr::_load1stWaveInner_1() {
     }
 
     if (field_0x1a && Z2GetSeqMgr()->checkBgmPlaying()) {
-        OS_REPORT("[Z2SceneMgr::load1stDynamicWave]bgm StopCount = %d\n", 15);
-        Z2GetSeqMgr()->bgmStop(15, 0);
 #if defined(DUSK_TARGET_3DS)
-        load1stWait = -15;
+        // Finish the outgoing fade before replacing its wave bank.
+        const int stopFrames = dusk::options::fastTransitions ? 1 : 15;
+#else
+        const int stopFrames = 15;
+#endif
+        OS_REPORT("[Z2SceneMgr::load1stDynamicWave]bgm StopCount = %d\n", stopFrames);
+        Z2GetSeqMgr()->bgmStop(stopFrames, 0);
+#if defined(DUSK_TARGET_3DS)
+        load1stWait = -stopFrames;
 #else
         load1stWait = IF_DUSK(dusk::getSettings().game.fastTransitions.getValue() ? -1 :) -15;
 #endif
