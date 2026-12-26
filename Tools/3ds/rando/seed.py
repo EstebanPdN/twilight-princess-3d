@@ -1,7 +1,7 @@
 """Pack the v1.0.5 RandomizerContext for the native game, not a spoiler log.
 
-Keep YAML, the world graph, and the generator off the 3DS. This private build
-input comes from the official seeds/<hash>/seed.dat, never from the SD card.
+The fixed build reads seeds/<hash>/seed.dat here. The New 3DS companion
+packs the same fields directly from the generated context in host/pack.cpp.
 """
 import base64
 import hashlib

@@ -1,6 +1,9 @@
 #include <dolphin/card.h>
 #include "card_batch.hpp"
 #include "tour_card.hpp"
+#if defined(DUSK_RANDO_ON_DEVICE)
+#include "helpers/rando.h"
+#endif
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -36,10 +39,14 @@ extern "C" void OSReport(const char*,...);
 namespace {
 constexpr char cardFileName[]="gczelda2"; // the one file the game keeps
 #if defined(DUSK_RANDO)
+#if defined(DUSK_RANDO_ON_DEVICE)
+char normalRoot[64], tourRoot[80];
+#else
 constexpr std::string_view seedId=DUSK_RANDO_ID;
 static_assert(seedId.size()==16&&seedId.find_first_not_of("0123456789abcdefABCDEF")==std::string_view::npos);
 constexpr char normalRoot[]="sdmc:/3ds/zeldatp/randomizer/" DUSK_RANDO_ID;
 constexpr char tourRoot[]="sdmc:/3ds/zeldatp/randomizer/" DUSK_RANDO_ID "/tour-card";
+#endif
 // No pre-GCI file belongs to a seed, including during recovery and formatting.
 constexpr std::array<const char*,0> oldFolders{};
 #else
@@ -375,6 +382,14 @@ s32 mirror(){
 }
 bool owner(const CARDFileInfo* f){return mounted&&f&&f->chan==0&&f->fileNo==0;}
 }
+#if defined(DUSK_RANDO_ON_DEVICE)
+// Set once by the boot thread, before any card request or worker.
+void dusk::rando::selectCard(const char* id) {
+    std::snprintf(normalRoot, sizeof(normalRoot), "sdmc:/3ds/zeldatp/randomizer/%.16s", id);
+    std::snprintf(tourRoot, sizeof(tourRoot), "%s/tour-card", normalRoot);
+}
+#endif
+
 namespace dusk::native {
 void useTourCard(){tourCardRequested.store(true,std::memory_order_relaxed);}
 bool takeOlderSaveLoaded(){return olderSaveLoaded.load(std::memory_order_relaxed)&&olderSaveLoaded.exchange(false,std::memory_order_relaxed);}

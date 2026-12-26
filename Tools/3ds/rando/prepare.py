@@ -37,7 +37,7 @@ def runtime(src, out, sdk):
     (out / 'src/session.inc').write_text(types + resolver + setup)
 
     # Keep the upstream goal checks, time, respawns, entrance logic and traps.
-    # Seed I/O and generation remain on the host. The session owns activation.
+    # The host or the companion generates the seed. The session owns activation.
     source = (src / 'src/randomizer_context.cpp').read_text()
     body = section(source, 'RandomizerState g_randomizerState;', 'bool randomizer_IsActive()')
     body += section(source, 'int randomizer_getItemAtLocation(', 'stage_tgsc_data_class parseObjData(')
@@ -54,7 +54,8 @@ def prepare(src, sdk, path, out, game):
     for file in ('randomizer_context.hpp', 'flags.cpp', 'flags.h', 'item_ids.h', 'item.hpp',
                  'stages.h', 'stages.cpp', 'verify_item_functions.h', 'verify_item_functions.cpp'):
         shutil.copyfile(src / 'src' / file, target / file)
-    seed.generate(path, target)
+    if path:
+        seed.generate(path, target)
     items.generate(src, out)
     hooks.generate(src, out)
     messages.generate(src, out, sdk)
@@ -63,4 +64,4 @@ def prepare(src, sdk, path, out, game):
 
 
 if __name__ == '__main__':
-    prepare(*(Path(arg).resolve() for arg in sys.argv[1:]))
+    prepare(*(Path(arg).resolve() if arg else None for arg in sys.argv[1:]))

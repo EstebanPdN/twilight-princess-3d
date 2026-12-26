@@ -6,7 +6,20 @@ set(RANDO_SRC "" CACHE PATH "Dusklight Randomizer v1.0.5 checkout")
 set(DUSKLIGHT_DIR "" CACHE PATH "Dusklight v2.0.2 checkout")
 find_package(Git REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-find_package(fmt CONFIG REQUIRED)
+include(FetchContent)
+if(CMAKE_SYSTEM_PROCESSOR STREQUAL "armv6k")
+    set(on_device ON)
+    set(DEVKITPRO "$ENV{DEVKITPRO}" CACHE PATH "devkitPro SDK root")
+    if(NOT EXISTS "${DEVKITPRO}/libctru/include/3ds.h")
+        message(FATAL_ERROR "Set DEVKITPRO to an SDK with libctru")
+    endif()
+    add_compile_options(-O2 -ffunction-sections -fdata-sections -mword-relocations)
+    FetchContent_Declare(fmt URL https://codeload.github.com/fmtlib/fmt/tar.gz/refs/tags/12.2.0
+        URL_HASH SHA256=8b852bb5aa6e7d8564f9e81394055395dd1d1936d38dfd3a17792a02bebd7af0)
+    FetchContent_MakeAvailable(fmt)
+else()
+    find_package(fmt CONFIG REQUIRED)
+endif()
 
 function(check_revision dir revision)
     execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${dir}" rev-parse HEAD
@@ -29,7 +42,11 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/pre
     "${tree}" "${DUSKLIGHT_DIR}" COMMAND_ERROR_IS_FATAL ANY)
 
 # Override upstream's git fetches with the same release archives, hash checked.
-include(FetchContent)
+if(on_device)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS arm.py)
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/arm.py" "${tree}"
+        COMMAND_ERROR_IS_FATAL ANY)
+endif()
 FetchContent_Declare(yaml-cpp URL https://codeload.github.com/jbeder/yaml-cpp/tar.gz/refs/tags/yaml-cpp-0.9.0
     URL_HASH SHA256=25cb043240f828a8c51beb830569634bc7ac603978e0f69d6b63558dadefd49a)
 FetchContent_Declare(base64pp URL https://codeload.github.com/matheusgomes28/base64pp/tar.gz/refs/tags/v0.2.0-rc0
@@ -37,10 +54,31 @@ FetchContent_Declare(base64pp URL https://codeload.github.com/matheusgomes28/bas
 FetchContent_Declare(battery-embed URL https://codeload.github.com/TwilitRealm/embed/tar.gz/refs/tags/twilit-v2
     URL_HASH SHA256=b8eb8514cc8a267d74ab3caa057489175f1b2595c8fc924e8b226b072e9d9af1)
 add_subdirectory("${tree}" generator-build)
-target_sources(dusk_seed PRIVATE main.cpp "${tree}/src/stages.cpp" "${tree}/src/writer.cpp")
+target_sources(dusk_seed PRIVATE "${tree}/src/stages.cpp" "${tree}/src/writer.cpp")
 target_include_directories(dusk_seed PRIVATE "${tree}" "${DUSKLIGHT_DIR}/sdk/include"
     "${DUSKLIGHT_DIR}/extern/aurora/include" "${DUSKLIGHT_DIR}/extern/aurora/include/dolphin"
     "${DUSKLIGHT_DIR}/include")
 target_compile_definitions(dusk_seed PRIVATE RANDOMIZER_ONLY TARGET_PC=1
     FULL_RANDOMIZER_VERSION="v1.0.5-HEAD-275ed87" RANDO_DATA_PATH="generator/data/" SOURCE_PATH_SIZE=0)
 set_target_properties(dusk_seed PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+if(on_device)
+    set(native "${CMAKE_CURRENT_SOURCE_DIR}/../../../../Source/platforms/3ds")
+    target_sources(dusk_seed PRIVATE device.cpp settings.cpp pack.cpp "${native}/native/game_source.cpp")
+    # The desktop SDK's endian.h doesn't recognise little-endian ARM32.
+    target_include_directories(dusk_seed BEFORE PRIVATE "${native}/../../include"
+        "${native}/runtime" "${DEVKITPRO}/libctru/include")
+    target_link_directories(dusk_seed PRIVATE "${DEVKITPRO}/libctru/lib")
+    target_link_options(dusk_seed PRIVATE -specs=3dsx.specs -Wl,--gc-sections)
+    target_link_libraries(dusk_seed PRIVATE ctru m)
+    set_target_properties(dusk_seed PROPERTIES SUFFIX ".elf")
+    find_program(SMDHTOOL smdhtool HINTS "${DEVKITPRO}/tools/bin" REQUIRED)
+    find_program(THREEDSXTOOL 3dsxtool HINTS "${DEVKITPRO}/tools/bin" REQUIRED)
+    add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/dusk_seed.3dsx"
+        COMMAND "${SMDHTOOL}" --create "Dusklight Seeds" "Generate and choose a randomizer run"
+            "3DS port" "${DEVKITPRO}/libctru/default_icon.png" "${CMAKE_CURRENT_BINARY_DIR}/dusk_seed.smdh"
+        COMMAND "${THREEDSXTOOL}" "$<TARGET_FILE:dusk_seed>" "${CMAKE_CURRENT_BINARY_DIR}/dusk_seed.3dsx"
+            "--smdh=${CMAKE_CURRENT_BINARY_DIR}/dusk_seed.smdh" DEPENDS dusk_seed VERBATIM)
+    add_custom_target(seed_3dsx ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/dusk_seed.3dsx")
+else()
+    target_sources(dusk_seed PRIVATE main.cpp)
+endif()

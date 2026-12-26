@@ -1,5 +1,10 @@
 #include <dolphin/card.h>
 #include "../runtime/tour_card.hpp"
+#if defined(DUSK_RANDO_ON_DEVICE)
+#include "helpers/rando.h"
+#include "../runtime/rando_storage.hpp"
+#define DUSK_RANDO_ID "ba7816bf8f01cfea"
+#endif
 #include "../runtime/aram_profile.hpp"
 #include "../runtime/ram_cuts.hpp"
 #include <dolphin/ar.h>
@@ -117,6 +122,29 @@ int main(int argc,char** argv){
     }
     // Only this test's working directory is touched; no user/game save input.
     assert(mkdir("sdmc:",0777)==0);assert(mkdir("sdmc:/3ds",0777)==0);
+#if defined(DUSK_RANDO_ON_DEVICE)
+    namespace runs = dusk::rando::storage;
+    assert(mkdir("sdmc:/3ds/zeldatp",0777)==0 && mkdir(runs::root,0777)==0);
+    assert(mkdir(CARD_TEST_ROOT,0777)==0);
+    assert(runs::selected().empty());
+    for(const std::string line:{"../0000000000000\n", DUSK_RANDO_ID, DUSK_RANDO_ID "\nextra"}){
+        writeBytes(runs::active,{line.begin(),line.end()});
+        assert(runs::selected().empty());
+    }
+    const std::string line=DUSK_RANDO_ID "\n";
+    writeBytes(runs::active,{line.begin(),line.end()});
+    const auto id=runs::selected();
+    assert(id==DUSK_RANDO_ID);
+    runs::Bytes data;
+    assert(!runs::load(id,data));
+    writeBytes(CARD_TEST_ROOT "/run.bin",{'a','b'});
+    assert(!runs::load(id,data));
+    writeBytes(CARD_TEST_ROOT "/run.bin",{'a','b','c'});
+    assert(runs::load(id,data) && data==runs::Bytes({'a','b','c'}));
+    dusk::rando::selectCard(id.c_str());
+    // Changing active.txt while playing must not redirect an open game's saves.
+    writeBytes(runs::active,{'x'});
+#endif
     for(const char* game:{"GZ2E","GZ2P"}){
     containerPath=!std::strcmp(game,"GZ2E")?usaPath:palPath;
     const auto formatted=std::string(containerPath)+".formatted",backup=std::string(containerPath)+".backup";

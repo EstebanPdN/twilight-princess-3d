@@ -21,10 +21,11 @@ content or to every third-party file in this tree.
 [Twilit Realm lists Dusklight Randomizer v1.0.5 as MIT](https://twilitrealm.dev/mods/dev.twilitrealm.randomizer/).
 The [source repository's license notice remains unresolved](https://github.com/TwilitRealm/dusklight-randomizer/issues/100).
 The separate checkout is a build input, not a CC0 contribution to this repository.
-A compiled seed build contains randomizer code and data even though this repository
+Both the seed generator and the game contain randomizer code and data even though this repository
 does not vendor those inputs. Confirm the scope of permission and the correct
 copyright and license notices before redistributing sources, binaries or seed data.
-Keep the notices of the host generator's dependencies as well.
+Keep the generator dependencies' notices as well, including fmt, yaml-cpp,
+base64pp and battery-embed.
 
 ## Embedded open-source firmware
 

@@ -25,11 +25,12 @@ part of the base game's dependencies above.
 
 | External source | Use |
 | --- | --- |
-| [Dusklight Randomizer v1.0.5](https://github.com/TwilitRealm/dusklight-randomizer/tree/275ed8740969f9f418d187f3a333f558cd399874) | Host generation and version 3 seed codec; native progression, items, hooks, messages and stage data |
+| [Dusklight Randomizer v1.0.5](https://github.com/TwilitRealm/dusklight-randomizer/tree/275ed8740969f9f418d187f3a333f558cd399874) | New 3DS and host generation, settings and version 3 seed codec; native progression, items, hooks, messages and stage data |
 | [Dusklight v2.0.2](https://github.com/TwilitRealm/dusklight/tree/b245c6bef8b4a370afb2453104a585dd41c97676) | Matching service records, flow definitions and on-disc formats |
 
 [Build instructions](BUILDING.md#optional-dusklight-randomizer-build) describe the inputs.
-Generated code and data stay inside the selected build directory.
+Build-time exports stay inside the selected build directory. The New 3DS
+companion writes settings and generated runs to the player's SD card.
 
 ## What the port adds
 

@@ -17,7 +17,7 @@ execute_process(COMMAND "${DUSK_SHADER_PYTHON}" -B "${rando_tools}/prepare.py"
     COMMAND_ERROR_IS_FATAL ANY)
 include("${rando_out}/sites.cmake")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    ${adapters} "${DUSK_RANDO_SEED}" ${DUSK_RANDO_ORIGINALS})
+    ${adapters} ${DUSK_RANDO_ORIGINALS})
 
 set(unbound ${DUSK_RANDO_ORIGINALS})
 foreach(target dusk_native_kernel dusk_original_environment dusk_original_gameplay dusklight-native)
@@ -43,7 +43,13 @@ endforeach()
 if(unbound)
     message(FATAL_ERROR "Unbound randomizer hook sources: ${unbound}")
 endif()
-set_property(SOURCE runtime/card.cpp APPEND PROPERTY COMPILE_OPTIONS -include "${rando_src}/seed_id.h")
+if(DUSK_RANDO_ON_DEVICE)
+    set_property(SOURCE main.cpp runtime/card.cpp runtime/rando_seed.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS DUSK_RANDO_ON_DEVICE=1)
+else()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${DUSK_RANDO_SEED}")
+    set_property(SOURCE runtime/card.cpp APPEND PROPERTY COMPILE_OPTIONS -include "${rando_src}/seed_id.h")
+endif()
 set(rando_units runtime/rando.cpp runtime/rando_seed.cpp runtime/rando_messages.cpp
     "${rando_src}/item.cpp" "${rando_src}/flags.cpp" "${rando_src}/stages.cpp"
     "${rando_src}/tools.cpp" "${rando_src}/verify_item_functions.cpp" "${rando_src}/hooks.cpp")

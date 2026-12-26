@@ -2,6 +2,10 @@
 
 #if defined(DUSK_RANDO)
 namespace dusk::rando {
+#if defined(DUSK_RANDO_ON_DEVICE)
+bool loadSelection();
+void selectCard(const char* id);
+#endif
 bool active();
 const char* seedName();
 void newFile();

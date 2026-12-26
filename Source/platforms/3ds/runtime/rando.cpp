@@ -40,7 +40,7 @@ const char* seedName() { return randomizer_GetContext().mHash.c_str(); }
 
 void loadFile() {
     auto& context = randomizer_GetContext();
-    // A build has one immutable seed. Keep its maps across file changes; the
+    // Each boot has one immutable seed. Keep its maps across file changes; the
     // official state and live item tables, unlike the seed, belong to a file.
     if (context.mHash.empty()) {
         loadRandomizerSeed(context);
