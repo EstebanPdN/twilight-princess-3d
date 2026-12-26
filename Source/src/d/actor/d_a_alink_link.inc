@@ -9,6 +9,9 @@
 #include "d/actor/d_a_kytag05.h"
 #include "d/actor/d_a_tag_mstop.h"
 #include "d/actor/d_a_tag_mhint.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/invertFirstPersonXAxis.h"
+#endif
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "dusk/action_bindings.h"
@@ -122,7 +125,12 @@ BOOL daAlink_c::setBodyAngleToCamera() {
                 var_f31 /= dComIfGp_getCameraZoomScale(field_0x317c);
             }
 
+#if defined(DUSK_TARGET_3DS)
+            const f32 yaw = var_f31 * cM_ssin(mStickAngle);
+            shape_angle.y = shape_angle.y + (dusk::options::invertFirstPersonXAxis ? -yaw : yaw);
+#else
             shape_angle.y = shape_angle.y + (var_f31 * cM_ssin(mStickAngle) IF_ALINK_DESKTOP(* (dusk::getSettings().game.invertFirstPersonXAxis ? -1.0f : 1.0f)));
+#endif
 #if defined(DUSK_TARGET_3DS)
             // Up and down of the Circle Pad are inverted in first person; the gyroscope below is not.
             sp8 = mBodyAngle.x - (var_f31 * cM_scos(mStickAngle));
