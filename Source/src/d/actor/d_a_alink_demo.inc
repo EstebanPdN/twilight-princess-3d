@@ -23,6 +23,10 @@
 #include "d/actor/d_a_npc_tkc.h"
 #include <cstring>
 
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/noReturnRupees.h"
+#endif
+
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "dusk/game_mode.hpp"
 #include "dusk/imgui/ImGuiConsole.hpp"
@@ -2247,11 +2251,15 @@ void daAlink_c::setGetSubBgm(int i_itemNo) {
 }
 
 BOOL daAlink_c::checkTreasureRupeeReturn(int i_itemNo) const {
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::options::noReturnRupees) {
+        return FALSE;
+    }
+#elif TARGET_PC
     if (dusk::getSettings().game.noReturnRupees) {
         return FALSE;
     }
-    #endif
+#endif
 
     static const int dummy = 0;
 
