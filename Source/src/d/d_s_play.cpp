@@ -49,6 +49,8 @@
 #endif
 #if defined(DUSK_TARGET_3DS)
 #include "../../platforms/3ds/runtime/game_startup.hpp"
+#include "helpers/gameplay_options.h"
+#include "helpers/options/noHitStun.h"
 #include "d/d_native_logic.h"
 #include "d/d_tick_profile.h"
 #include "f_pc/f_pc_layer.h"
@@ -149,6 +151,15 @@ void dScnPly_preLoad_HIO_c::genMessage(JORMContext* mctx) {
     mctx->genComboBoxItem("しない", 0);
     mctx->genComboBoxItem("する", 1);
     mctx->endComboBox();
+}
+#endif
+
+#if defined(DUSK_TARGET_3DS)
+void dScnPly_c::setPauseTimer(s8 time) {
+    if (time && dusk::options::noHitStun && dusk::options::inGameplay()) {
+        return;
+    }
+    nextPauseTimer = time;
 }
 #endif
 
