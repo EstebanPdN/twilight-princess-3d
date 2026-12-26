@@ -7,6 +7,9 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 
 #include "d/d_map_path_dmap.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/removeQuestMapMarkers.h"
+#endif
 #include "d/actor/d_a_player.h"
 #include "d/d_com_inf_game.h"
 #include "d/d_map_path.h"
@@ -58,6 +61,13 @@ bool dMapInfo_n::chkGetCompass() {
 bool dMapInfo_n::chkGetMap() {
     return dComIfGs_isDungeonItemMap() ? true : false;
 }
+
+#if defined(DUSK_TARGET_3DS)
+bool dMapInfo_n::hideQuestMarkers() {
+    return dusk::options::removeQuestMapMarkers &&
+           dComIfGs_isEventBit(dSv_event_flag_c::saveBitLabels[0x190]);
+}
+#endif
 
 bool dMapInfo_n::isVisitedRoom(int i_roomNo) {
     return g_fmapHIO.mAllRegionsUnlocked || dComIfGs_isVisitedRoom(i_roomNo);

@@ -954,7 +954,11 @@ bool renderingAmap_c::isDrawIconSingle2(dTres_c::data_s const* i_data, bool para
         }
         break;
     case 5:
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+        if (dMapInfo_n::hideQuestMarkers()) {
+            break;
+        }
+#elif TARGET_PC
         if (dusk::getSettings().game.removeQuestMapMarkers &&
             dComIfGs_isEventBit(dSv_event_flag_c::saveBitLabels[0x190]))
         {
