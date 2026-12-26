@@ -7,7 +7,9 @@
 #include "d/actor/d_a_b_gnd.h"
 #include "SSystem/SComponent/c_math.h"
 
-#if !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/noSwordRecoil.h"
+#else
 #include "dusk/settings.h"
 #endif
 
@@ -379,7 +381,11 @@ BOOL daAlink_c::changeCutReverseProc(daAlink_c::daAlink_ANM i_anmID) {
         return procCutReverseInit(i_anmID);
     }
 
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
+    #if defined(DUSK_TARGET_3DS)
+    if (dusk::options::noSwordRecoil) {
+        return FALSE;
+    }
+    #elif TARGET_PC
     if (dusk::getSettings().game.noSwordRecoil) {
         return FALSE;
     }
