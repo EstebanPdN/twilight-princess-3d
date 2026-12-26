@@ -13,6 +13,9 @@
 #include "f_op/f_op_actor_enemy.h"
 #include "f_op/f_op_camera_mng.h"
 #include <cstring>
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/restoreWiiGlitches.h"
+#endif
 
 class daE_SM2_HIO_c : public fOpAcm_HIO_entry_c {
 public:
@@ -866,8 +869,13 @@ static void damage_check(e_sm2_class* i_this) {
                         sm_hit_actor->mode = 10;
 
                         u8 new_color_type = new_col_d[(sm_hit_actor->type * 7) + i_this->type];
-                        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-                        if (dusk::getSettings().game.restoreWiiGlitches &&
+                        #if TARGET_PC
+                        #if defined(DUSK_TARGET_3DS)
+                        const bool restoreWiiGlitches = dusk::options::restoreWiiGlitches;
+                        #else
+                        const bool restoreWiiGlitches = dusk::getSettings().game.restoreWiiGlitches;
+                        #endif
+                        if (restoreWiiGlitches &&
                             ((sm_hit_actor->type == TYPE_BLUE && i_this->type == TYPE_YELLOW) ||
                                 (sm_hit_actor->type == TYPE_YELLOW && i_this->type == TYPE_BLUE)))
                         {

@@ -5,6 +5,9 @@
 
 #include "d/actor/d_a_alink.h"
 #include "d/actor/d_a_tag_magne.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/restoreWiiGlitches.h"
+#endif
 
 void daAlink_c::concatMagneBootMtx() {
     if (checkMagneBootsOn()) {
@@ -348,7 +351,9 @@ int daAlink_c::procMagneBootsFly() {
      * Fixed in GCN and Wii KOR versions by adding a checkEquipHeavyBoots check
      */
     if (dComIfG_Bgsp().ChkPolySafe(mPolyInfo2)
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
+        #if defined(DUSK_TARGET_3DS)
+        && (dusk::options::restoreWiiGlitches || checkEquipHeavyBoots())
+        #elif TARGET_PC
         && (dusk::getSettings().game.restoreWiiGlitches || checkEquipHeavyBoots())
         #elif PLATFORM_GCN || VERSION == VERSION_WII_KOR
         && checkEquipHeavyBoots()
