@@ -13,6 +13,9 @@
 #include "Z2AudioLib/Z2Instances.h"
 #include "SSystem/SComponent/c_math.h"
 #include "m_Do/m_Do_controller_pad.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/fastSpinner.h"
+#endif
 
 static u8 const lit_3768[12] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -701,6 +704,11 @@ int daSpinner_c::execute() {
     }
 
     bool sp10 = player->checkSpinnerRideOwn(this);
+#if defined(DUSK_TARGET_3DS)
+    if (sp10 && dusk::options::fastSpinner && mDoCPd_c::getHoldR(PAD_1) && speedF < 60.0f) {
+        speedF += 2.0f;
+    }
+#endif
     mRotY += field_0xa82 * field_0xa76;
     if (reflectAccept()) {
         mRotY += field_0xa76 * 2000;
