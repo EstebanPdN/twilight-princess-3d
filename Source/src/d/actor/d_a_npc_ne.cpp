@@ -13,6 +13,7 @@
 #include "f_pc/f_pc_name.h"
 #if defined(DUSK_TARGET_3DS)
 #include "f_pc/f_pc_layer.h"
+#include "helpers/options/no2ndFishForCat.h"
 #endif
 #include "d/actor/d_a_mg_rod.h"
 #include "d/actor/d_a_mg_fish.h"
@@ -721,6 +722,16 @@ static void* s_fish_sub(void* i_proc, void* i_this) {
     return NULL;
 }
 
+static bool canTakeFish() {
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::options::no2ndFishForCat) {
+        return true;
+    }
+#endif
+    return DUSK_DESKTOP_ONLY(dusk::getSettings().game.no2ndFishForCat ||)
+           dComIfGs_isEventBit(dSv_event_flag_c::saveBitLabels[470]);
+}
+
 static void npc_ne_tame(npc_ne_class* i_this) {
     fopAc_ac_c* _this = static_cast<fopAc_ac_c*>(i_this);
     if (i_this->mNoFollow) {
@@ -964,8 +975,7 @@ static void npc_ne_tame(npc_ne_class* i_this) {
 
         i_this->mpMorf->setPlaySpeed(i_this->mAnmSpeed);
 
-            /* dSv_event_flag_c::F_0470 - Fishing Pond - Reserved for fishing */
-        if (DUSK_DESKTOP_ONLY(dusk::getSettings().game.no2ndFishForCat ||) dComIfGs_isEventBit(dSv_event_flag_c::saveBitLabels[470])) {
+        if (canTakeFish()) {
             if (fpcEx_Search(s_fish_sub, _this) != NULL) {
                 i_this->mAction = npc_ne_class::ACT_HOME;
                 i_this->mMode = 10;
@@ -2944,8 +2954,7 @@ static int daNpc_Ne_Execute(npc_ne_class* i_this) {
     i_this->mCounter++;
 
     if (i_this->mWantsFish && (i_this->mCounter & 0xf) == 0) {
-            /* dSv_event_flag_c::F_0470 - Fishing Pond - Reserved for fishing */
-        if ((DUSK_DESKTOP_ONLY(dusk::getSettings().game.no2ndFishForCat ||) dComIfGs_isEventBit(dSv_event_flag_c::saveBitLabels[470])) && i_this->mDistToTarget < 1500.0f) {
+        if (canTakeFish() && i_this->mDistToTarget < 1500.0f) {
             if (fopAcM_SearchByName(fpcNm_MG_ROD_e) != NULL) {
                 i_this->mNoFollow = false;
             } else {
