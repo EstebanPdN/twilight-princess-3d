@@ -35,7 +35,7 @@ struct Pages {
             const auto& row = rows[i];
             if (row.slot >= native::prefs::gameplaySlots || (i && rows[i-1].slot == row.slot)) return false;
             for (auto label : row.label) if (!label || !*label) return false;
-            for (auto choice : row.choices) if (bool(choice) != (row.slot == native::prefs::multiplierSlot)) return false;
+            for (auto choice : row.choices) if (bool(choice) != native::prefs::hasFourChoices(row.slot)) return false;
         }
         return true;
     }
