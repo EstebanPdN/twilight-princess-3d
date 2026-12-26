@@ -121,6 +121,12 @@ profile. Choose a new name each time; profiles are not overwritten.
 **A** applies the highlighted settings, keeping your seed name and existing
 runs. **B** cancels. Custom profiles live under `randomizer/profiles/`.
 
+To reuse just a starting loadout, set quantities in **R → X → Starting
+inventory**, save with **B**, then **SELECT → X** to name the preset.
+Highlight any saved preset and press **Y** to replace only starting items.
+Rules, exclusions, mixed pools, spoiler logging and the seed stay unchanged.
+**Y** on Standard clears custom starting items.
+
 Open **L → Saved runs** and press **X** to inspect the highlighted run's
 original settings without applying them. Page with **L/R**, return with **B**.
 Runs are sorted by the SD timestamp on `run.bin`. Older runs without a

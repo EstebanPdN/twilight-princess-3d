@@ -1,5 +1,6 @@
 #include <bit>
 #include "generator/randomizer.hpp"
+#include "generator/logic/item_pool.hpp"
 #include "generator/seedgen/seed.hpp"
 #include "src/randomizer_context.hpp"
 #include "rando_storage.hpp"
@@ -205,7 +206,7 @@ void profiles(Config& config) {
                 "Quick start + shuffled shops and\n  dungeon entrances",
                 "Quick start + NPCs, shops, bugs,\n  skills and sky characters",
             };
-            std::printf("%s\n\n  A  Apply settings\n  X  Save current as new profile\n  B  Cancel\n\n  Your seed name and selected run\n  will not change.",
+            std::printf("%s\n\n  A  Apply all settings\n  X  Save current as new profile\n  Y  Equip starting items only\n  B  Cancel\n\n  Your seed name and selected run\n  will not change.",
                         custom ? "Saved rules, inventory and exclusions" : details[pos]);
             present();
             redraw = false;
@@ -237,7 +238,7 @@ void profiles(Config& config) {
             replaceFile(path, text.data(), text.size());
             names.emplace_back(name);
             pos = total;
-        } else if (keys & KEY_A) {
+        } else if (keys & (KEY_A | KEY_Y)) {
             Config next;
             if (custom) {
                 next.LoadFromFile("profiles/" + names[pos - builtins] + ".yaml", "preferences.yaml", false, false);
@@ -256,6 +257,21 @@ void profiles(Config& config) {
                     for (auto name : {"Gifts From NPCs", "Shop Items", "Golden Bugs", "Hidden Skills", "Sky Characters"})
                         rules.at(name).SetCurrentOption("On");
                 }
+            }
+            if (keys & KEY_Y) {
+                const auto& limits = randomizer::logic::item_pool::GetValidStartingInventoryItems();
+                const auto& items = next.GetSettings().GetStartingInventory();
+                for (const auto& [name, count] : items) {
+                    if (!limits.contains(name) || count < 1 || count > limits.at(name))
+                        throw std::runtime_error("Invalid equipment in profile: " + name);
+                }
+                const auto count = items.size();
+                Config equipped = config;
+                equipped.GetSettings().GetModifiableStartingInventory() = items;
+                saveConfig(equipped);
+                config = std::move(equipped);
+                notice("EQUIPMENT APPLIED", std::to_string(count) + " starting item types.\n  Other settings unchanged.");
+                return;
             }
             next.SetSeed(config.GetSeed());
             saveConfig(next);
