@@ -140,6 +140,15 @@ python3 Tools/3ds/build_public.py --profile game --build-dir Build/seed-game \
 Use `Build/seed-game/dusklight-native.3dsx` for that seed. Its ID is printed
 at configure time. This build ignores the companion's selection.
 
+### Track a run
+
+Tap **Track** (the seed name at the top of the lower screen) during play.
+**Filter / Gear** cycles through all flag-backed checks, remaining checks,
+collected checks and acquired equipment. This includes unshuffled locations;
+it does not reveal rewards. **Prev** and **Next** page through each list.
+Tap the header to close. The tracker reads the active quest's save flags,
+including starting grants and checks set by the prologue skip.
+
 ### Saves and compatibility
 
 In either mode all three files use the same run. The lower screen shows the

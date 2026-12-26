@@ -1,5 +1,7 @@
 """Prepare the external v1.0.5 runtime inside a private ARM build directory."""
 from pathlib import Path
+import json
+import yaml
 import shutil
 import subprocess
 import sys
@@ -46,6 +48,37 @@ def runtime(src, out, sdk):
     shutil.copyfile(src / 'generator/utility/crc32.hpp', out / 'src/crc32.hpp')
 
 
+def tracker(src, target):
+    # Same precedence as v1.0.5 isLocationMetadataObtained. Only include
+    # checks with a real completion flag, never portals or logic-only nodes.
+    rows = []
+    for location in yaml.safe_load((src / 'generator/data/locations.yaml').read_bytes()):
+        name, meta = location['Name'], location['Metadata']
+        if 'None' in meta:
+            continue
+        for field, kind in [('Chest', 'chest'), ('Poe', 'switchBit'), ('Freestanding Item', 'item'),
+                            ('Event Flag', 'event'), ('Golden Wolf', 'event'), ('Switch Flag', 'switchBit'),
+                            ('Item Flag', 'item'), ('Twilit Insect', 'chest')]:
+            if field not in meta:
+                continue
+            value = meta[field]
+            if isinstance(value, list):
+                value = value[0]
+            if name == 'Forest Temple Big Baba Key':
+                kind = 'chest'
+            stage = 0 if kind == 'event' else value['Stage']
+            flag = value if field == 'Event Flag' else value['Tbox Id' if field == 'Chest' else 'Flag']
+            lo, hi = {'event': (0, 65535), 'chest': (0, 63), 'item': (128, 159),
+                      'switchBit': (0, 127)}[kind]
+            if not lo <= flag <= hi:
+                raise ValueError(f'Bad {field} flag: {name}')
+            rows.append(f'{{{json.dumps(name)}, Kind::{kind}, {stage}, {flag}}},\n')
+            break
+        else:
+            raise ValueError(f'Unknown tracker metadata: {name}')
+    (target / 'tracker.inc').write_text(''.join(rows))
+
+
 def prepare(src, sdk, path, out, game):
     require_revision(src, '275ed8740969f9f418d187f3a333f558cd399874')
     require_revision(sdk, 'b245c6bef8b4a370afb2453104a585dd41c97676')
@@ -56,6 +89,7 @@ def prepare(src, sdk, path, out, game):
         shutil.copyfile(src / 'src' / file, target / file)
     if path:
         seed.generate(path, target)
+    tracker(src, target)
     items.generate(src, out)
     hooks.generate(src, out)
     messages.generate(src, out, sdk)

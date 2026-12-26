@@ -814,6 +814,30 @@ void readTouch() {
     const auto& in = dusk::native::nativeGameInput();
     const bool down = (in.held & KEY_TOUCH) != 0;
     const float x = float(in.touchX) / K, y = float(in.touchY) / K;
+#if defined(DUSK_RANDO)
+    auto& tracker = gState.tracker;
+    if (!dusk::rando::active()) tracker = {};
+    if (tracker.view != Tracker::closed) {
+        if (down && !gTouch.wasDown) {
+            if (y < 62) tracker = {};
+            else if (y > CANVAS_H - 62) {
+                if (x < CANVAS_W / 3) tracker.page = (tracker.page + tracker.pages - 1) % tracker.pages;
+                else if (x > CANVAS_W * 2 / 3) tracker.page = (tracker.page + 1) % tracker.pages;
+                else {
+                    tracker.view = tracker.view == Tracker::gear ? Tracker::checks : Tracker::View(tracker.view + 1);
+                    tracker.page = 0;
+                }
+            }
+        }
+        gTouch.wasDown = down;
+        return;
+    }
+    if (down && !gTouch.wasDown && y <= TOPBAR_H && x > CANVAS_W / 2 && dusk::rando::active()) {
+        tracker.view = Tracker::checks;
+        gTouch.wasDown = true;
+        return;
+    }
+#endif
     if (down && !gTouch.wasDown) {
         gTouch.downX = x;
         gTouch.downY = y;
@@ -898,7 +922,8 @@ void readState() {
     }
 #if defined(DUSK_RANDO)
     if (dusk::rando::active()) {
-        std::snprintf(gState.release, sizeof(gState.release), "R: %.28s", dusk::rando::seedName());
+        std::snprintf(gState.release, sizeof(gState.release), "Track: %.24s", dusk::rando::seedName());
+        if (gState.tracker.view != Tracker::closed) readTracker(gState.tracker);
     } else
 #endif
     // The release in capitals and the room being played (stage code and

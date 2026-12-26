@@ -734,6 +734,30 @@ void dashboard(const Snapshot& s, bool timed) {
     setAlpha(1);
     staticLayer();
     mark(0);
+#if defined(DUSK_RANDO)
+    const auto& tracker = s.tracker;
+    if (tracker.view != Tracker::closed) {
+        constexpr const char* views[] = {"", "All checks", "Remaining", "Collected", "Gear acquired"};
+        char title[72];
+        std::snprintf(title, sizeof(title), "%s    %d/%d found     %d/%d", views[tracker.view],
+                      tracker.done, tracker.total, tracker.page + 1, tracker.pages);
+        fillRect(0, 0, W, H, rgba(14, 19, 20));
+        drawFit(title, 16, 37, W - 116, TEXT_ACCENT);
+        drawText("Close", W - 18, 37, TEXT_M, TEXT_MAIN, alignRight);
+        if (!tracker.names[0]) drawText("No checks here", W / 2, 200, TEXT_M, TEXT_DIM, alignCenter);
+        for (int i = 0; i < Tracker::rows && tracker.names[i]; ++i) {
+            const float y = 82 + i * 32;
+            if (i % 2 == 0) fillRect(0, y - 24, W, y + 7, rgba(26, 34, 33));
+            drawText(tracker.complete[i] ? "+" : "-", 18, y, TEXT_M, tracker.complete[i] ? TEXT_ACCENT : TEXT_DIM);
+            drawFit(tracker.names[i], 50, y, W - 64, tracker.complete[i] ? TEXT_ACCENT : TEXT_MAIN);
+        }
+        fillRect(0, H - 62, W, H, rgba(57, 49, 35));
+        drawText("< Prev", W / 6, H - 23, TEXT_M, TEXT_MAIN, alignCenter);
+        drawText("Filter / Gear", W / 2, H - 23, TEXT_M, TEXT_ACCENT, alignCenter);
+        drawText("Next >", W * 5 / 6, H - 23, TEXT_M, TEXT_MAIN, alignCenter);
+        return;
+    }
+#endif
     topBar(s);
     mark(1);
     contentWindow(s);

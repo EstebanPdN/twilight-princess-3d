@@ -62,10 +62,24 @@ struct Ui {
     int bodyScroll = 0;
 };
 
+#if defined(DUSK_RANDO)
+struct Tracker {
+    static constexpr int rows = 10;
+    enum View { closed, checks, remaining, collected, gear } view = closed;
+    int page = 0, pages = 1, done = 0, total = 0;
+    const char* names[rows]{}; // Only immutable labels cross to the painter.
+    bool complete[rows]{};
+};
+void readTracker(Tracker&);
+#endif
+
 struct Snapshot {
     // Header
     float fps = 0;
     char release[32] = "";
+#if defined(DUSK_RANDO)
+    Tracker tracker;
+#endif
     Meter meter = Meter::none;
     float meterFrac = 0;
     bool meterLow = false;

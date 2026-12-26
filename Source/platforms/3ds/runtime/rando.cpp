@@ -2,6 +2,7 @@
 #include "helpers/rando.h"
 #include "helpers/rando_checks.h"
 #include "bootstrap.hpp"
+#include "companion_model.hpp"
 #include <bit>
 #include <cstdlib>
 #include <cstring>
@@ -92,6 +93,71 @@ void received(const char* name) {
     if (!playing || !name) return;
     const randomizer::session::ItemGiveInfo info{name};
     randomizer::session::observe_give(&info);
+}
+}
+
+namespace dusk::companion {
+void readTracker(Tracker& t) {
+    enum class Kind : u8 { chest, switchBit, item, event, gear };
+    struct Check { const char* name; Kind kind; u8 stage; u16 flag; };
+    static constexpr Check checks[] = {
+#include "tracker.inc"
+    };
+    static constexpr Check equipment[] = {
+        {"Wooden Sword", Kind::gear, 0, dItemNo_WOOD_STICK_e},
+        {"Ordon Sword", Kind::gear, 0, dItemNo_SWORD_e},
+        {"Master Sword", Kind::gear, 0, dItemNo_MASTER_SWORD_e},
+        {"Light Sword", Kind::gear, 0, dItemNo_LIGHT_SWORD_e},
+        {"Ordon Shield", Kind::gear, 0, dItemNo_SHIELD_e},
+        {"Wooden Shield", Kind::gear, 0, dItemNo_WOOD_SHIELD_e},
+        {"Hylian Shield", Kind::gear, 0, dItemNo_HYLIA_SHIELD_e},
+        {"Zora Armor", Kind::gear, 0, dItemNo_WEAR_ZORA_e},
+        {"Magic Armor", Kind::gear, 0, dItemNo_ARMOR_e},
+        {"Lantern", Kind::gear, 0, dItemNo_KANTERA_e},
+        {"Slingshot", Kind::gear, 0, dItemNo_PACHINKO_e},
+        {"Fishing Rod", Kind::gear, 0, dItemNo_FISHING_ROD_1_e},
+        {"Gale Boomerang", Kind::gear, 0, dItemNo_BOOMERANG_e},
+        {"Iron Boots", Kind::gear, 0, dItemNo_HVY_BOOTS_e},
+        {"Hero's Bow", Kind::gear, 0, dItemNo_BOW_e},
+        {"Hawkeye", Kind::gear, 0, dItemNo_HAWK_EYE_e},
+        {"Bomb Bag", Kind::gear, 0, dItemNo_BOMB_BAG_LV1_e},
+        {"Giant Bomb Bag", Kind::gear, 0, dItemNo_BOMB_BAG_LV2_e},
+        {"Clawshot", Kind::gear, 0, dItemNo_HOOKSHOT_e},
+        {"Double Clawshots", Kind::gear, 0, dItemNo_W_HOOKSHOT_e},
+        {"Spinner", Kind::gear, 0, dItemNo_SPINNER_e},
+        {"Ball and Chain", Kind::gear, 0, dItemNo_IRONBALL_e},
+        {"Dominion Rod", Kind::gear, 0, dItemNo_COPY_ROD_e},
+        {"Coral Earring", Kind::gear, 0, dItemNo_ZORAS_JEWEL_e},
+    };
+    const auto obtained = [](const Check& c) -> bool {
+        if (c.kind == Kind::gear) return dComIfGs_isItemFirstBit(c.flag);
+        if (c.kind == Kind::event) return tracker_isEventBit(c.flag);
+        const int save = getStageSaveId(c.stage);
+        if (save < 0 || save == 0xff) return false;
+        if (c.kind == Kind::chest) return dComIfGs_isStageTbox(save, c.flag);
+        if (c.kind == Kind::switchBit) return tracker_isStageSwitch(save, c.flag);
+        return tracker_isStageItem(save, c.flag);
+    };
+    const bool gear = t.view == Tracker::gear;
+    const Check* list = gear ? equipment : checks;
+    t.total = gear ? std::size(equipment) : std::size(checks);
+    // Rebuild from the current file, never a log of grants or a spoiler list.
+    const Check* visible[std::size(checks)];
+    int count = 0;
+    t.done = 0;
+    for (int i = 0; i < t.total; ++i) {
+        const bool done = obtained(list[i]);
+        t.done += done;
+        if (done ? t.view != Tracker::remaining : t.view != Tracker::collected)
+            visible[count++] = &list[i];
+    }
+    t.pages = std::max(1, (count + Tracker::rows - 1) / Tracker::rows);
+    t.page = std::clamp(t.page, 0, t.pages - 1);
+    for (int i = 0; i < Tracker::rows; ++i) {
+        const int index = t.page * Tracker::rows + i;
+        t.names[i] = index < count ? visible[index]->name : nullptr;
+        t.complete[i] = index < count && obtained(*visible[index]);
+    }
 }
 }
 
