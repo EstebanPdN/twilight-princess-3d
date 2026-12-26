@@ -5,6 +5,9 @@
 
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "helpers/platform_features.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/noHeartDrops.h"
+#endif
 
 #include "d/actor/d_a_obj_item.h"
 #include "SSystem/SComponent/c_math.h"
@@ -256,7 +259,11 @@ int daItem_c::_daItem_create() {
     }
 
     m_itemNo = daItem_prm::getItemNo(this);
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::options::noHeartDrops && isHeart(m_itemNo)) {
+        return cPhs_ERROR_e;
+    }
+#elif TARGET_PC
     if (dusk::getSettings().game.noHeartDrops && isHeart(m_itemNo)) {
         return cPhs_ERROR_e;
     }
