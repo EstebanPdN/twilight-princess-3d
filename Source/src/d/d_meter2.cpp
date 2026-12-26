@@ -1168,7 +1168,12 @@ void dMeter2_c::moveRupee() {
     s32 temp_r0;
 
     temp_r5 = dComIfGs_getRupeeMax();
+#if defined(DUSK_TARGET_3DS)
+    // Clamp before narrowing: Magic Armor can absorb an instant-death hit.
+    s32 r29 = 0;
+#else
     s16 r29 = 0;
+#endif
     bool draw_rupee = false;
 
     if (dComIfGp_getItemRupeeCount() != 0) {

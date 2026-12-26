@@ -17,6 +17,10 @@
 #include "d/d_s_menu.h"
 #endif
 
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/instantDeath.h"
+#endif
+
 s16 daAlink_c::getFreezeR() const {
     return mpHIO->mDamage.m.mFreezeR;
 }
@@ -146,6 +150,12 @@ bool daAlink_c::setThrowDamage(s16 param_0, f32 param_1, f32 param_2, int param_
 }
 
 f32 daAlink_c::damageMagnification(BOOL i_checkZoraMag, int param_1) {
+    #if defined(DUSK_TARGET_3DS)
+    if (dusk::options::instantDeath) {
+        return 9999.0f;
+    }
+    #endif
+
     f32 base_mag;
 
     if (param_1 == 0 && checkNoResetFlg3(FLG3_UNK_40000000) &&
