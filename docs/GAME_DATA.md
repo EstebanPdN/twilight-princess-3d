@@ -196,5 +196,9 @@ The options are in `sdmc:/3ds/zeldatp/options.cfg`, with the previous ones in `o
 If the main file is unreadable, the game tries the backup, then `options.tmp` from an
 interrupted save. To restore the defaults, close the game and move all three options
 files out of this folder. Leave the saves and item shortcuts in place.
+
+Turning on Lock-on Gyro adds a field to the options file. If you plan to go back to
+v1.1, turn it off and save the options in v1.2 first so the older game can read them.
+
 Lock-on Type is kept in the save of the game. An empty file `gyro-off.txt` in the same
 folder makes Gyro Aim start switched off when there is no `options.cfg` yet.

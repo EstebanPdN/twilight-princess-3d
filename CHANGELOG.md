@@ -4,6 +4,22 @@ The versions of the game, newest first. Each one names its release on GitHub. Th
 builds in between, which the source mentions by names such as `Alpha 21`, are in
 [the history of the test builds](docs/history/TEST_BUILDS.md).
 
+## v1.2
+
+Install the [v1.2 CIA](https://github.com/EstebanPdN/twilight-princess-3d/releases/download/v1.2/Twilight-Princess-3D-v1.2.cia) over v1.0 or v1.1. Keep the same game data, saves and options.
+
+- **Map.** The zoom buttons are larger. Zoom in to follow Link, then drag to explore. Five seconds after you let go, the map glides back to Link without changing the zoom.
+- **Items.** Each save slot remembers the items on I and II, even if you leave a button empty. In human form, hold **ZL** and press **X** or **Y** to use them.
+- **Lock-on Gyro.** This setting is off by default. Enable it in **Options → Controls** to move the view with the console while locked on with **L**.
+- **Smoother movement.** Shadows move with the characters at up to 60 FPS in 2D. The 60 FPS setting now works on New 2DS XL too.
+- **Picture.** Fixed black strips in water in 4:3 mode and dark silhouettes in some conversations. Adjusted the depth of water, stars, mist and dialogue in 3D. Grass now hides rupees, small stones and pots as you approach.
+- **Sound.** Loud effects are less likely to crackle. Fixed playback of effects that start partway through a sound.
+- **Startup.** If the console gives the game too little memory, you can retry or exit. The game also checks the data file before opening your save and can recover settings after an interrupted write.
+- Choose letters with the D-pad or Circle Pad and move the cursor with L and R when entering a name.
+- The HOME Menu and launcher show the title *Twilight Princess 3D*.
+- Improved frame pacing when the frame rate changes and made the opening respect the selected frame limit.
+- Improved the view of the monkey from the hawk grass in Ordon.
+
 ## v1.1
 
 Uses the same `data.twilight` and the same save as v1.0: install it over the old version.
