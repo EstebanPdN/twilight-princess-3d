@@ -5,6 +5,9 @@
 
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "helpers/platform_features.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/fastTransitions.h"
+#endif
 
 #include "JSystem/J2DGraph/J2DOrthoGraph.h"
 #include "d/d_ovlp_fade3.h"
@@ -136,6 +139,14 @@ void dOvlpFd3_dlst_c::draw() {
     graf_ctx->setup2D();
 }
 
+static bool fastTransitionsEnabled() {
+#if defined(DUSK_TARGET_3DS)
+    return dusk::options::fastTransitions;
+#else
+    return DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.fastTransitions.getValue(), false);
+#endif
+}
+
 dOvlpFd3_c::dOvlpFd3_c() {
     setExecute(&dOvlpFd3_c::execFirstSnap);
     dComIfGp_2dShowOff();
@@ -149,7 +160,7 @@ dOvlpFd3_c::dOvlpFd3_c() {
     dCam_getBody()->Stop();
     // Native rendering starts its fade only once the old view is frozen.
 #if !defined(DUSK_PICA_GAME_DRAW)
-    const int time = DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.fastTransitions.getValue() ? 0 : 90, 90);
+    const int time = fastTransitionsEnabled() ? DUSK_DESKTOP_ORIGINAL(0, 1) : 90;
     mDoGph_gInf_c::startFadeOut(XREG_S(3) + (field_0x11f >> 1) + time);
 #endif
 }
@@ -179,7 +190,7 @@ void dOvlpFd3_c::execFadeOut() {
     JUTFader* fader = JFWDisplay::getManager()->getFader();
     if (mTimer < 0) {
         if (fader->getStatus() == JUTFader::Wait) {
-            fader->startFadeOut(XREG_S(1) + 75);
+            fader->startFadeOut(fastTransitionsEnabled() ? 1 : XREG_S(1) + 75);
         }
         if (fader->getStatus() != JUTFader::None) return;
         // The opaque picture has been painted. Only now let the engine
@@ -205,9 +216,9 @@ void dOvlpFd3_c::execFadeOut() {
 
     if (mTimer < 0) {
         if (++mTimer == 0) {
-            if (DUSK_DESKTOP_ORIGINAL(!dusk::getSettings().game.fastTransitions, true)) {
-            mDoGph_gInf_c::startFadeOut(XREG_S(1) + 75);
-            mTimer = XREG_S(2) + 90;
+            if (!fastTransitionsEnabled()) {
+                mDoGph_gInf_c::startFadeOut(XREG_S(1) + 75);
+                mTimer = XREG_S(2) + 90;
             }
             mDoAud_setFadeOutStart(0);
         }
