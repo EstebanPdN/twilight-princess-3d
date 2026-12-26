@@ -5,6 +5,9 @@
 
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "helpers/platform_features.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/disableRupeeCutscenes.h"
+#endif
 #if TARGET_PC
 #include "dusk/memory.h"
 #include "dusk/game_clock.h"
@@ -385,11 +388,15 @@ void dScnName_c::doPreLoadSetup() {
     field_0x41f = 0;
     mProc = dScnName_PROC_ChangeGameScene;
 
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::options::disableRupeeCutscenes) {
+        return;
+    }
+#elif TARGET_PC
     if (dusk::getSettings().game.disableRupeeCutscenes) {
         return;
     }
-    #endif
+#endif
 
     // Reset rupee "first-time collection" flags so the collection cutscene will play again
     dComIfGs_offItemFirstBit(dItemNo_GREEN_RUPEE_e);
