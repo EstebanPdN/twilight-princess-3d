@@ -22,6 +22,9 @@
 #include "d/actor/d_a_obj_tks.h"
 #include "d/actor/d_a_npc_tkc.h"
 #include <cstring>
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/restoreWiiGlitches.h"
+#endif
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "dusk/game_mode.hpp"
@@ -4441,7 +4444,9 @@ bool daAlink_c::checkAcceptWarp() {
      * Fixed in versions above Wii USA Rev 0 by checking FLG0_WATER_IN_MOVE
      */
     if (mLinkAcch.ChkGroundHit() && !checkModeFlg(MODE_PLAYER_FLY)
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
+        #if defined(DUSK_TARGET_3DS)
+        && (dusk::options::restoreWiiGlitches || !checkNoResetFlg0(FLG0_WATER_IN_MOVE))
+        #elif TARGET_PC
         && (dusk::getSettings().game.restoreWiiGlitches || !checkNoResetFlg0(FLG0_WATER_IN_MOVE))
         #elif VERSION != VERSION_WII_USA_R0
         && !checkNoResetFlg0(FLG0_WATER_IN_MOVE)
@@ -4452,7 +4457,9 @@ bool daAlink_c::checkAcceptWarp() {
          * Fixed in versions above Wii USA Rev 0 by checking getSlidePolygon
          */
         if (
-            #if TARGET_PC && !defined(DUSK_TARGET_3DS)
+            #if defined(DUSK_TARGET_3DS)
+            (dusk::options::restoreWiiGlitches || !getSlidePolygon(&plane)) &&
+            #elif TARGET_PC
             (dusk::getSettings().game.restoreWiiGlitches || !getSlidePolygon(&plane)) &&
             #elif VERSION != VERSION_WII_USA_R0
             !getSlidePolygon(&plane) &&
