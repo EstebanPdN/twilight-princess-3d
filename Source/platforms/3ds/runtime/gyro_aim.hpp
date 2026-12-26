@@ -140,16 +140,14 @@ public:
     // Drop what is pending (test input owns the pad, the dump screen is up).
     void drop() {
         pendingYaw = pendingPitch = 0.0f;
-        rolling = false;
     }
 
     // One neutral pose per round. Project pitch relative to the starting
     // posture, so the lower screen need not lie flat.
-    BoardTilt rollgoal(bool playing) {
-        if (!playing || !hasGravity) {
-            rolling = false;
-            return {};
-        }
+    BoardTilt rollgoal(bool playing, bool samplesReady = true) {
+        if (!playing) rolling = false;
+        // A stalled sensor mutes tilt, but only ending the round resets its origin.
+        if (!playing || !hasGravity || !samplesReady) return {};
         if (!rolling) {
             for (int i = 0; i < 3; ++i) board[i] = neutral[i] = gravityUnit[i];
             rolling = true;

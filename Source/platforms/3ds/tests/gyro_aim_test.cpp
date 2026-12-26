@@ -66,8 +66,16 @@ int main() {
         run(t, {}, down, 2.0, yaw, pitch);
         near(t.rollgoal(true).forward, 0.28, 0.002, "held board tilt is relative to the initial grip");
         near(t.rollgoal(true).right, 0, 0.002, "Rollgoal roll returns to rest");
-        t.rollgoal(false);
-        near(t.rollgoal(true).forward, 0, 0.001, "new round recenters the board");
+        t.gap();
+        near(t.rollgoal(true).forward, 0.28, 0.002, "long picture preserves held tilt");
+        t.drop();
+        near(t.rollgoal(true, false).forward, 0, 0.001, "idle sensor contributes no tilt");
+        near(t.rollgoal(true).forward, 0.28, 0.002, "sensor recovery preserves the original grip");
+        run(t, {}, held, 2.0, yaw, pitch);
+        near(t.rollgoal(true).forward, 0, 0.002, "return to the original grip is level");
+        t.rollgoal(false, false);
+        run(t, {}, down, 2.0, yaw, pitch);
+        near(t.rollgoal(true).forward, 0, 0.001, "round ended while idle still recenters");
     }
     {
         // Lying flat: 30 deg/s around the vertical for one second turns 30 degrees left.

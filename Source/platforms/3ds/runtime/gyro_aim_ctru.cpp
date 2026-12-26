@@ -121,13 +121,10 @@ void gyroAimScan(bool gameOwnsPad) {
     if (!count) {
         // No new gyroscope entry for about two seconds: ask HID again (after
         // HOME or sleep the sensors may have been switched off).
-        if (++idlePictures >= 60) {
-            idlePictures = 0;
-            if (reenables < 8) {
-                ++reenables;
-                enableSensors();
-                OSReport("Native gyro aim: no new gyroscope entries; enabled the sensors again (%u)\n", reenables);
-            }
+        if (++idlePictures % 60 == 0 && reenables < 8) {
+            ++reenables;
+            enableSensors();
+            OSReport("Native gyro aim: no new gyroscope entries; enabled the sensors again (%u)\n", reenables);
         }
         tracker.addBatch(nullptr, 0, 0.0f, accel);
         lastWall = wall;
@@ -171,7 +168,7 @@ void gyroAimScan(bool gameOwnsPad) {
 }
 
 gyro::BoardTilt gyroRollgoal(bool playing) {
-    return tracker.rollgoal(playing && enabled && idlePictures < 6);
+    return tracker.rollgoal(playing && enabled, idlePictures < 6);
 }
 
 bool gyroAimTake(float& yawLeft, float& pitchDown) {
