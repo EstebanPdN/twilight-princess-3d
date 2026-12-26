@@ -1945,6 +1945,19 @@ static dJntColData_c l_wolfJntColData[] = {
 
 #include "d/actor/d_a_alink_cut.inc"
 
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/armorRupeeDrain.h"
+namespace {
+enum MagicArmorMode3DS : unsigned {
+    ARMOR_NORMAL = 0,
+    ARMOR_ON_DAMAGE = 1,
+    ARMOR_DOUBLE_DEFENSE = 2,
+    ARMOR_INVINCIBLE = 3,
+    ARMOR_COSMETIC = 4,
+};
+}
+#endif
+
 #include "d/actor/d_a_alink_damage.inc"
 
 #include "d/actor/d_a_alink_guard.inc"
@@ -12825,6 +12838,9 @@ BOOL daAlink_c::checkMagicArmorHeavy() const {
         case dusk::MagicArmorMode::COSMETIC:
             return false;
     }
+#elif defined(DUSK_TARGET_3DS)
+    return dusk::options::armorRupeeDrain == ARMOR_NORMAL && checkMagicArmorWearAbility() &&
+           dComIfGs_getRupee() == 0;
 #else
     return checkMagicArmorWearAbility() && dComIfGs_getRupee() == 0;
 #endif
@@ -18952,6 +18968,9 @@ int daAlink_c::execute() {
             // This handles rupee drain and transitions between rupees/no rupees
             // We can skip all of that if the magic armor doesn't use rupees
             if (dusk::getSettings().game.armorRupeeDrain.getValue() == dusk::MagicArmorMode::NORMAL && checkMagicArmorWearAbility() && mClothesChangeWaitTimer == 0) {
+#elif defined(DUSK_TARGET_3DS)
+            if (dusk::options::armorRupeeDrain == ARMOR_NORMAL && checkMagicArmorWearAbility() &&
+                mClothesChangeWaitTimer == 0) {
 #else
             if (checkMagicArmorWearAbility() && mClothesChangeWaitTimer == 0) {
 #endif
