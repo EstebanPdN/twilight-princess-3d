@@ -165,6 +165,8 @@ void received(const char* name) {
 
 namespace dusk::companion {
 void readTracker(Tracker& t) {
+    t.race = dusk::rando::race();
+    if (t.view == Tracker::hints || t.view == Tracker::spoilers) return readGuide(t);
     if (t.view == Tracker::entrances) return readEntrances(t);
     enum class Kind : u8 { chest, switchBit, item, event, gear };
     struct Check { const char* name; Kind kind; u8 stage; u16 flag; };

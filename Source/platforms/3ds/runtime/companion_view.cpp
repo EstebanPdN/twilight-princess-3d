@@ -761,10 +761,13 @@ void dashboard(const Snapshot& s, bool timed) {
             }
             return;
         }
-        std::snprintf(title, sizeof(title), "%s    %d/%d found     %d/%d", Tracker::labels[tracker.view],
-                      tracker.done, tracker.total, tracker.page + 1, tracker.pages);
+        const bool guide = tracker.view == Tracker::hints || tracker.view == Tracker::spoilers;
+        if (guide) std::snprintf(title, sizeof(title), "%s    %d/%d", Tracker::labels[tracker.view],
+                                tracker.page + 1, tracker.pages);
+        else std::snprintf(title, sizeof(title), "%s    %d/%d found     %d/%d", Tracker::labels[tracker.view],
+                           tracker.done, tracker.total, tracker.page + 1, tracker.pages);
         drawFit(title, 16, 37, W - 116, TEXT_ACCENT);
-        const bool lines = tracker.view == Tracker::entrances;
+        const bool lines = tracker.view == Tracker::entrances || guide;
         if (lines ? !tracker.lines[0][0] : !tracker.names[0])
             drawText(lines ? "No shuffled entrances" : "No checks here", W / 2, 200, TEXT_M, TEXT_DIM, alignCenter);
         for (int i = 0; i < Tracker::rows; ++i) {

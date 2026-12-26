@@ -824,8 +824,11 @@ void readTouch() {
                 if (y >= 184 && y < 440) {
                     const int view = Tracker::checks + 2 * int((y - 184) / 64) + (x >= CANVAS_W / 2);
                     if (view < Tracker::end) tracker.view = Tracker::View(view);
+                    tracker.reveal = false;
                     tracker.page = 0;
                 }
+            } else if (tracker.view == Tracker::spoilers && !tracker.race && y < 112) {
+                tracker.reveal = true;
             } else if (y > CANVAS_H - 62) {
                 if (x < CANVAS_W / 3) tracker.page = (tracker.page + tracker.pages - 1) % tracker.pages;
                 else if (x > CANVAS_W * 2 / 3) tracker.page = (tracker.page + 1) % tracker.pages;

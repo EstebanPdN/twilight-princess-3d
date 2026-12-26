@@ -3,8 +3,17 @@
 #include <span>
 #include <cstring>
 #include "bootstrap.hpp"
+#include "companion_model.hpp"
+#include <algorithm>
+#include <array>
+#include <cstdio>
 #include "randomizer_context.hpp"
 #include "tools.h"
+
+namespace {
+using GuideLine = std::array<char, 48>;
+std::vector<GuideLine> hints, spoilers;
+}
 
 #if defined(DUSK_RANDO_ON_DEVICE)
 #include "helpers/rando.h"
@@ -13,12 +22,27 @@
 namespace {
 dusk::rando::storage::Bytes seedBytes;
 bool protectedRun;
+void loadGuide(const std::string& file, std::vector<GuideLine>& pages) {
+    auto* f = std::fopen(file.c_str(), "rb");
+    if (!f) return;
+    GuideLine line{};
+    while (pages.size() < 4096 && std::fgets(line.data(), line.size(), f)) {
+        line[std::strcspn(line.data(), "\r\n")] = 0;
+        if (line[0]) pages.push_back(line);
+    }
+    std::fclose(f);
+}
 }
 bool dusk::rando::loadSelection() {
     const auto id = storage::selected();
     if (!storage::load(id, seedBytes) || seedBytes.size() < 2) return false;
     protectedRun = (seedBytes[1] & (storage::raceBit >> 8)) != 0;
     seedBytes[1] &= ~(storage::raceBit >> 8);
+    if (!protectedRun) {
+        const auto base = std::string(storage::root) + '/' + id;
+        loadGuide(base + "/hints.txt", hints);
+        loadGuide(base + "/spoilers.txt", spoilers);
+    }
     selectCard(id.c_str());
     return true;
 }
@@ -38,6 +62,23 @@ bool race() {
     return false;
 #endif
 }
+}
+
+void dusk::companion::readGuide(Tracker& t) {
+    const bool full = t.view == Tracker::spoilers;
+    const auto& rows = full ? spoilers : hints;
+    const bool blocked = t.race || rows.empty() || (full && !t.reveal);
+    t.pages = blocked ? 1 : (int(rows.size()) + t.rows - 1) / t.rows;
+    t.page = std::clamp(t.page, 0, t.pages - 1);
+    for (int i = 0; i < t.rows; ++i) {
+        const auto index = size_t(t.page * t.rows + i);
+        t.lines[i][0] = 0;
+        if (!blocked && index < rows.size())
+            std::snprintf(t.lines[i], sizeof(t.lines[i]), "%s", rows[index].data());
+    }
+    if (blocked) std::snprintf(t.lines[0], sizeof(t.lines[0]), "%s",
+        t.race ? "Locked for race runs" : rows.empty() ? "No guide. Generate with spoiler logging on."
+        : "Spoilers reveal rewards. Tap here to confirm.");
 }
 
 namespace {

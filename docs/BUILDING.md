@@ -202,6 +202,10 @@ it does not reveal rewards. **Prev** and **Next** page through each list.
 **Entrances** pairs each original destination with its replacement after
 you arrive there. Room, spawn point and layer distinguish similar doors.
 Discoveries last until you leave the quest. Reverse routes count separately.
+**Hints** shows generated clues; **Spoilers** requires a second tap on the
+warning before showing placements, the playthrough and shuffled routes.
+Both require a new on-device run with spoiler logging enabled. Neither
+viewer is available in a race.
 Tap the header to close. The tracker reads the active quest's save flags,
 including starting grants and checks set by the prologue skip.
 

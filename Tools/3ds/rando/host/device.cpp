@@ -105,6 +105,43 @@ void activate(const std::string& id) {
     replaceFile(store::active, line.data(), line.size());
     if (store::selected() != id) throw std::runtime_error("SD selection readback failed");
 }
+// Freeze each guide beside its run. The three-word display name alone is
+// not unique, and a later generation can replace the desktop-format log.
+void saveGuide(const std::filesystem::path& path, const std::string& id) {
+    std::ifstream log(path);
+    if (!log) throw std::runtime_error("Cannot open generated spoiler log");
+    std::string line, hints, spoilers;
+    std::string* output = nullptr;
+    while (std::getline(log, line)) {
+        if (line.starts_with("# Settings")) break;
+        if (line.starts_with("All Starting Items:")) output = &spoilers;
+        if (line.starts_with("Hints:")) output = &hints;
+        if (!output) continue;
+        std::string clean;
+        bool markup = false;
+        for (char c : line) {
+            if (c == '<') markup = true;
+            else if (markup) markup = c != '>';
+            else if (c >= ' ' && c <= '~' && (c != ' ' || (!clean.empty() && clean.back() != ' ')))
+                clean += c;
+        }
+        if (clean.ends_with(" |-")) clean.resize(clean.size() - 3);
+        for (size_t pos = 0; pos < clean.size();) {
+            size_t end = std::min(clean.size(), pos + 45);
+            if (end < clean.size()) {
+                const auto word = clean.rfind(' ', end);
+                if (word != clean.npos && word > pos) end = word;
+            }
+            output->append(clean, pos, end - pos);
+            *output += '\n';
+            pos = end + (end < clean.size() && clean[end] == ' ');
+        }
+    }
+    if (log.bad() || spoilers.empty()) throw std::runtime_error("Incomplete spoiler log");
+    replaceFile(id + "/hints.txt", hints.data(), hints.size());
+    replaceFile(id + "/spoilers.txt", spoilers.data(), spoilers.size());
+}
+
 std::string generate(Config& config) {
     saveConfig(config);
     randomizer::Randomizer world(".");
@@ -137,6 +174,8 @@ std::string generate(Config& config) {
         if (errno != EEXIST || std::remove(file.c_str()) || std::rename(dataPath.c_str(), file.c_str()))
             throw std::runtime_error("Cannot publish seed.dat");
     }
+    if (world.GetConfig().IsGeneratingSpoilerLog())
+        saveGuide(world.GetSeedOutputPath() / (data.mHash + " Spoiler Log.txt"), id);
     // Keep the request, not the current menu values or the most recent hash.
     const auto snapshot = YAML::Dump(config.SettingsToYaml());
     replaceFile(id + "/settings.yaml", snapshot.data(), snapshot.size());
