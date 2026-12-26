@@ -824,8 +824,16 @@ BOOL daAlink_c::checkDownAttackState() {
     return false;
 }
 
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/alwaysGreatspin.h"
+#endif
+
 BOOL daAlink_c::checkCutLargeTurnState() const {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::options::alwaysGreatspin) {
+        return TRUE;
+    }
+#elif TARGET_PC
     const auto alwaysGreatspinMode = dusk::getSettings().game.alwaysGreatspin.getValue();
     if (alwaysGreatspinMode == dusk::AlwaysGreatspinMode::ALWAYS) {
         return TRUE;
