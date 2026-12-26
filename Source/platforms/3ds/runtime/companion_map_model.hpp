@@ -112,11 +112,18 @@ inline std::uint16_t mapRasterTag(bool dungeon, int floor) {
 namespace maplayout {
 constexpr float SQ_Y = 36, SQ = 360;                      // the map square
 constexpr float SQ_X_FIELD = 118.5f, SQ_X_DUNGEON = 119.5f;
-constexpr float BTN_Y0 = 366, BTN_Y1 = 392;               // bottom button row
-constexpr float OOCCOO_X0 = 104, OOCCOO_X1 = 216;
-constexpr float ZOOM_OUT_X0 = 365, ZOOM_OUT_X1 = 391, ZOOM_IN_X0 = 395, ZOOM_IN_X1 = 421;
-constexpr float RESET_X0 = 427, RESET_X1 = 493;
-constexpr float CAPTION_X = 114, CAPTION_Y = 360;
+// Visual zoom keys are about 19 px square (formerly 14). The 4-unit
+// padding makes a 23-24 px touch target and stops exactly at the tabs.
+constexpr float BTN_Y0 = 356, BTN_Y1 = 392, BTN_PAD = 4;
+constexpr float OOCCOO_X0 = 104, OOCCOO_X1 = 234;
+constexpr float ZOOM_OUT_X0 = 325, ZOOM_OUT_X1 = 361, ZOOM_IN_X0 = 369, ZOOM_IN_X1 = 405;
+constexpr float RESET_X0 = 413, RESET_X1 = 493;
+constexpr float CAPTION_X = 114, CAPTION_Y = 349;
+static_assert(OOCCOO_X1+2*BTN_PAD <= ZOOM_OUT_X0 && ZOOM_OUT_X1+2*BTN_PAD <= ZOOM_IN_X0 &&
+              ZOOM_IN_X1+2*BTN_PAD <= RESET_X0 && BTN_Y1+BTN_PAD <= SQ_Y+SQ);
+inline bool buttonHit(float x, float y, float x0, float x1) {
+    return x >= x0-BTN_PAD && x < x1+BTN_PAD && y >= BTN_Y0-BTN_PAD && y < BTN_Y1+BTN_PAD;
+}
 // Floor picker: the context tab (6,186)-(96,230) grows into a column of rows.
 constexpr float ROW_X0 = 6, ROW_X1 = 96, ROW_Y0 = 186, ROW_H = 44, ROW_GAP = 2, ROW_PAD = 4;
 constexpr float LIST_Y0 = 32, LIST_Y1 = 442;

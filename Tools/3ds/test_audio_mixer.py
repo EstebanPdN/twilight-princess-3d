@@ -50,13 +50,23 @@ def main():
     run([compiler, "-std=gnu++20", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-Wno-multichar",
          "-fsyntax-only", *game[1:], TESTS / "audio_mixer_test.cpp"])
     sanitized = [compiler, "-w", "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", *game]
-    run(sanitized + [*sources, "-o", out / "mixer-sanitized"])
+    # Test the same entry point a game track uses. Only the SDK lock
+    # assertion is absent in this single-threaded fixture.
+    interface = SOURCE / "libs/JSystem/src/JAudio2/JASDSPInterface.cpp"
+    impl = interface.read_text()
+    method = impl[impl.index("void JASDsp::TChannel::setWaveInfo("):impl.index("void JASDsp::TChannel::setOscInfo(")]
+    wave = out / "seek.cpp"
+    wave.write_text('#include "dusk/audio/DuskDsp.cpp"\n#include "JSystem/JAudio2/JASWaveInfo.h"\n'
+                    '#undef JUT_ASSERT\n#define JUT_ASSERT(...)\nu32 JASWaveInfo::one = 1;\n' + method +
+                    (TESTS / "audio_seek_test.inc").read_text())
+    run(sanitized + ["-DDUSK_TEST_WAVE_SEEK", sources[0], wave, *sources[2:], "-o", out / "mixer-sanitized"])
     lines = [run([out / "mixer-sanitized", "equivalence"]).strip()]
     if not args.no_benchmark:
         run([compiler, "-w", "-O2", *game, *sources, "-o", out / "mixer-o2"])
         lines.append(run([out / "mixer-o2", "benchmark"]).strip())
     print("\n".join(lines))
-    hashed = sources + [Path(__file__).resolve(), SOURCE / "src/dusk/audio/DuskDsp.hpp", SOURCE / "src/dusk/audio/Adpcm.hpp"]
+    hashed = sources + [Path(__file__).resolve(), interface, TESTS / "audio_seek_test.inc",
+                        SOURCE / "src/dusk/audio/DuskDsp.hpp", SOURCE / "src/dusk/audio/Adpcm.hpp"]
     receipt = {"result": "pass", "native_build": False, "emulator_run": False, "physical_audio_verified": False,
                "output": lines,
                "sources_sha256": {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in hashed}}

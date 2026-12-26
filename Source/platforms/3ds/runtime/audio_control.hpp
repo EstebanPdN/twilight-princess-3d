@@ -32,6 +32,23 @@ inline std::int16_t nativePcm16Scaled(float scaled) {
     const int value=static_cast<int>(scaled);
     return static_cast<std::int16_t>(value<-32768?-32768:value>32767?32767:value);
 }
+
+// Owned by the mixer, including the initial prefill. Delay one JAS subframe
+// so even a peak at sample zero can be approached with a continuous gain.
+class AudioPcmOutput {
+public:
+    static constexpr unsigned frames = 80;
+    void reset(unsigned rate);
+    // Left/right are planar, movie PCM and destination are interleaved.
+    // Returns false before integer conversion on a nonfinite mix.
+    bool render(const float* left, const float* right, const float* movie,
+                unsigned settings, float dspLevel, std::int16_t* out);
+private:
+    float buffers_[2][frames * 2]{};
+    unsigned next_{}, hold_{}, holdSubframes_{};
+    float release_{}, gain_{}, mono_{}, limit_{1.0f}, pendingSafe_{1.0f};
+};
+
 inline constexpr char audioPcmConfigPath[]="sdmc:/3ds/zeldatp/audio-pcm.txt";
 inline constexpr char audioPcmWavePath[]="sdmc:/3ds/zeldatp/audio-pcm.wav";
 inline constexpr char audioPcmJsonPath[]="sdmc:/3ds/zeldatp/audio-pcm.json";

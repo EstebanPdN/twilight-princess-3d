@@ -32,6 +32,7 @@
 
 #define SHOW_TV_SETTINGS_SCREEN (this->mShowTvSettingsScreen)
 #elif defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/companion_game.hpp"
 // The LCD has no TV calibration controls. Aspect ratio is in Options.
 #define SHOW_TV_SETTINGS_SCREEN (0)
 #else
@@ -378,6 +379,9 @@ void dScnName_c::brightCheck() {
 }
 
 void dScnName_c::doPreLoadSetup() {
+#if defined(DUSK_TARGET_3DS)
+    dusk::companion::loadItemBindings((dComIfGs_getNewFile() & 128) != 0);
+#endif
     dComIfGs_setSaveTotalTime(dComIfGs_getTotalTime());
     dComIfGs_setSaveStartTime(OSGetTime());
     mDoAud_bgmStop(45);

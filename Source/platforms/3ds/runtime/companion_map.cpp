@@ -731,14 +731,15 @@ void tabPlate(float x0, float y0, float x1, float y1, bool selected) {
 void zoomPlate(float x0, float x1, bool plus, bool enabled) {
     tabPlate(x0, BTN_Y0, x1, BTN_Y1, false);
     const Rgba c = enabled ? TEXT_MAIN : withAlpha(TEXT_DIM, 80);
-    const float cx = (x0 + x1) * 0.5f, cy = (BTN_Y0 + BTN_Y1) * 0.5f, arm = 6.5f, bar = 1.6f;
+    const float cx = (x0 + x1) * 0.5f, cy = (BTN_Y0 + BTN_Y1) * 0.5f, arm = 9.0f, bar = 2.0f;
     fillRect(cx - arm, cy - bar, cx + arm, cy + bar, c);
     if (plus) {
         fillRect(cx - bar, cy - arm, cx + bar, cy - bar, c);
         fillRect(cx - bar, cy + bar, cx + bar, cy + arm, c);
     }
 }
-constexpr float BTN_BASELINE = BTN_Y1 - 8;
+constexpr float BTN_BASELINE = (BTN_Y0 + BTN_Y1) * 0.5f + 6;
+constexpr float BTN_FONT = TEXT_S * 1.18f;
 void ooccooButton(const Snapshot& s) {
     const MapSnapshot& m = s.map;
     if (!m.ooccoo) {
@@ -746,10 +747,10 @@ void ooccooButton(const Snapshot& s) {
     }
     tabPlate(OOCCOO_X0, BTN_Y0, OOCCOO_X1, BTN_Y1, false);
     // The inventory icon, which tells Sr. (0x25) from Jr. (0x27); the dmap one cannot.
-    icon(m.ooccooJr ? 0x27 : 0x25, OOCCOO_X0 + 3, BTN_Y0 + 3, 20);
+    icon(m.ooccooJr ? 0x27 : 0x25, OOCCOO_X0 + 5, BTN_Y0 + 5, 26);
     const char* label = m.ooccooJr ? "Ooccoo Jr." : "Ooccoo";
-    const float lx0 = OOCCOO_X0 + 26, lx1 = OOCCOO_X1 - 4;
-    drawText(label, (lx0 + lx1) * 0.5f, BTN_BASELINE, TEXT_S, TEXT_DIM, alignCenter);
+    const float lx0 = OOCCOO_X0 + 32, lx1 = OOCCOO_X1 - 4;
+    drawText(label, (lx0 + lx1) * 0.5f, BTN_BASELINE, BTN_FONT, TEXT_DIM, alignCenter);
 }
 void mapButtons(const Snapshot& s) {
     const MapSnapshot& m = s.map;
@@ -757,7 +758,7 @@ void mapButtons(const Snapshot& s) {
     zoomPlate(ZOOM_OUT_X0, ZOOM_OUT_X1, false, m.canZoomOut);
     zoomPlate(ZOOM_IN_X0, ZOOM_IN_X1, true, m.canZoomIn);
     tabPlate(RESET_X0, BTN_Y0, RESET_X1, BTN_Y1, m.viewMoved);
-    drawText("Reset", (RESET_X0 + RESET_X1) * 0.5f, BTN_BASELINE, TEXT_S, m.viewMoved ? TEXT_TAB_ACTIVE : TEXT_DIM,
+    drawText("Reset", (RESET_X0 + RESET_X1) * 0.5f, BTN_BASELINE, BTN_FONT, m.viewMoved ? TEXT_TAB_ACTIVE : TEXT_DIM,
              alignCenter);
 }
 // Equip/warp refusals (companion_pages.cpp:1429), above the button row here.

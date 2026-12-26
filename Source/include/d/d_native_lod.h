@@ -540,6 +540,14 @@ inline unsigned grassOpacity(const Config& c, float distance, int index) {
     return unsigned(255.0f * fadeRamp(distance, limit, c.actorFade) + 0.5f);
 }
 
+// New 3DS grass only. Stretch the default tuft fade by 8/7 so that
+// the nearest cutoffs no longer thin the cover just beyond Link.
+// Keep explicit LOD choices, the frustum and the flower simulation intact.
+inline float grassDrawDistance(const Config& c, float distance) {
+    return c.grass[0] == 600.f && c.grass[1] == 1400.f && c.grass[2] == 2800.f
+        ? distance * 0.875f : distance;
+}
+
 // The flower update uses the original density boundary to free animation slots.
 inline unsigned tuftVisualOpacity(const Config& c, float distance, unsigned tuft, float clipEnd) {
     if (clipEnd >= 1.e9f || tuft == 0) return tuft;
@@ -811,7 +819,8 @@ inline unsigned foliageDrawOpacity(const Mtx view, const Vec& pos, int index, bo
         const f32 y = view[1][0] * pos.x + view[1][1] * pos.y + view[1][2] * pos.z + view[1][3];
         const f32 z = view[2][0] * pos.x + view[2][1] * pos.y + view[2][2] * pos.z + view[2][3];
         const float distance = std::sqrt(x * x + y * y + z * z);
-        const unsigned tuft = grassOpacity(config(), distance * nearer, index);
+        const float seen = distance * nearer;
+        const unsigned tuft = grassOpacity(config(), perTuft ? grassDrawDistance(config(), seen) : seen, index);
         opacity = perTuft ? tuft : (foliageThinned(config(), distance * nearer, index) ? 0u : 255u);
         if (drawOpacity) *drawOpacity = u8(tuftVisualOpacity(config(), distance, tuft, clipEnd));
     } else {

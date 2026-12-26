@@ -178,6 +178,15 @@ static void* searched(fpcLyIt_JudgeFunc judge, void* data) {
 }
 base_process_class* fpcEx_Search(fpcLyIt_JudgeFunc judge, void* data) { return static_cast<base_process_class*>(searched(judge, data)); }
 void* fopAcIt_Judge(fopAcIt_JudgeFunc judge, void* data) { return searched(judge, data); }
+// The shop now requests one profile. Preserve creation order in the fixture
+// and leave the real search index to repeated_work_searches_test.
+static void* fpcM_SearchNamed(fpcLyIt_JudgeFunc judge, void* data, s16 name) {
+    struct Query { fpcLyIt_JudgeFunc judge; void* data; s16 name; } query{judge, data, name};
+    return searched([](void* p, void* arg) -> void* {
+        auto* q = static_cast<Query*>(arg);
+        return static_cast<base_process_class*>(p)->name == q->name ? q->judge(p, q->data) : nullptr;
+    }, &query);
+}
 void* fpcSch_JudgeForPName(void* process, void* name) {
     return static_cast<base_process_class*>(process)->name == *static_cast<s16*>(name) ? process : NULL;
 }

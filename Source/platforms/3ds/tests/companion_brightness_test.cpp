@@ -1,5 +1,6 @@
 #include "../runtime/companion_brightness.hpp"
 #include "../runtime/companion_bridge.hpp"
+#include "../runtime/pad_mapping.hpp"
 #include <cassert>
 #include <cstdio>
 using namespace dusk::companion;
@@ -12,6 +13,38 @@ int main() {
     assert(playerHasControl());
     beginFrame();
     assert(!playerHasControl());
+
+    using namespace dusk::native;
+    auto pad = [](std::uint32_t held, unsigned expected, unsigned triggers) {
+        mapItemShortcuts(held);
+        beginFrame();
+        assert(slotHoldBits() == expected && slotTriggerBits() == triggers);
+        return held;
+    };
+    setShortcutContext(true,3);
+    assert(!pad(nativeZL,0,0));
+    assert(!pad(nativeZL | nativeX,1,1));
+    assert(!pad(nativeZL | nativeX,1,0));
+    assert(!pad(nativeX,0,0));  // ZL released first: do not fire X
+    assert(!pad(0,0,0));
+    assert(!pad(nativeZL | nativeY,2,2));
+    assert(!pad(nativeZL,0,0));
+    assert(!pad(0,0,0));      // releasing the chord cannot call Midna
+    assert(!pad(nativeZL,0,0));
+    assert(pad(0,0,0) == nativeZL);
+    assert(pad(nativeZR,0,0) == nativeZR);
+    assert(pad(nativeX,0,0) == nativeX);
+    assert(pad(nativeX|nativeZL,0,0) == (nativeX|nativeZL));
+    pad(0,0,0);
+    setShortcutContext(true,2);
+    assert(!pad(nativeZL|nativeX,0,0)); // unassigned I
+    assert(!pad(0,0,0));
+    assert(!pad(nativeZL|nativeY,2,2));
+    setShortcutContext(false,0);
+    assert(!pad(nativeZL|nativeY,0,0));
+    assert(!pad(0,0,0));
+    assert(pad(nativeZL | nativeY,0,0) == (nativeZL | nativeY));
+    pad(0,0,0);
 
     Light b;
     const auto play = [&]{ return b.update(false, false, 0, true, false); };

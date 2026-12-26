@@ -165,6 +165,28 @@ void tables(const std::string& path) {
 }
 // Files damaged at random, by themselves or under right sums, are refused or read,
 // and no byte outside a buffer is. Without right sums a read never gives wrong bytes.
+void waveBanks(const std::string& path) {
+    DataFile image;
+    Bytes samples(128*1024,0x5a);
+    const auto bank=image.file("Epona.AW",samples,true);
+    const auto other=image.file("Village.aw",samples,true);
+    image.save(path);
+    Disc disc;
+    DiscFile file;
+    assert(disc.open(path.c_str())==DiscStatus::ready);
+    Bytes out(samples.size());
+    assert(disc.openFile(bank,file)==DiscFileStatus::ready);
+    data::testCard.spoil=1;
+    assert(disc.readFile(file,0,out.data(),out.size()) && out==samples);
+    assert(disc.openFile(other,file)==DiscFileStatus::ready);
+    data::testCard.spoil=2;
+    assert(!disc.readFile(file,0,out.data(),out.size()) && disc.currentStatus()==DiscStatus::malformed);
+    assert(data::testCard.spoil==0);
+    assert(disc.readFile(file,0,out.data(),out.size()) && out==samples);
+    data::close();
+    std::puts("PASS: wave banks retry silent corruption and reject a second bad block");
+}
+
 void damagedFiles(const std::string& path) {
     constexpr std::uint32_t largest = 8u << 20; // a caller could not allocate more
     std::mt19937 random(20261222);
@@ -373,6 +395,7 @@ int main(int argc, char** argv) {
     const auto path = std::string(argv[1]) + "/disc-files-test.twilight";
     lookups(path);
     tables(path);
+    waveBanks(path);
     damagedFiles(path);
     readingAhead(path);
     driveState(path);

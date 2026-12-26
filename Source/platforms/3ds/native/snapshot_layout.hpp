@@ -25,7 +25,7 @@ struct Eyes {
 inline Eyes eyes;
 inline thread_local bool projectedCopy=false;
 #endif
-struct Layout { float x, y; };
+struct Layout { float x, y; bool classic = false; };
 constexpr Layout layout(unsigned width,unsigned height) {
     return width==imageW && height==imageH ? Layout{scaleX,scaleY} : Layout{1,1};
 }
@@ -51,7 +51,16 @@ constexpr Layout smaller(Size size) {
 }
 // A copy's horizontal coordinate over one unit of clip space: half its image.
 // It grows against clip Y (the left eye's row, gpu_canary_ctru.cpp).
-constexpr float perNdc(const Layout& copy) {return -.5f*imageW*copy.x/storageW;}
+// In 4:3 the game still produces UVs in [0,1]. The copied image must
+// cover just the 320 active columns. The pillarboxes are never scene data.
+constexpr unsigned inset(bool classic) { return classic ? 40u : 0u; }
+constexpr unsigned span(bool classic) { return lcdW - 2*inset(classic); }
+constexpr float sourceX(float x, float canvas, bool classic) {
+    return inset(classic) + x * span(classic) / canvas;
+}
+constexpr float perNdc(const Layout& copy) {
+    return -.5f*imageW*copy.x/storageW * (float(lcdW)/span(copy.classic));
+}
 #if defined(DUSK_GAME_DIAGNOSTICS)
 // A/B "snapshothalf": B takes the first one as large as the screen too. So does
 // B of "snapshotsize", whose A takes it at the disc's 304 x 224.

@@ -9,6 +9,9 @@
 #include "d/dolzel_rel.h" // IWYU pragma: keep
 
 #include "d/actor/d_a_obj_stone.h"
+#if defined(DUSK_TARGET_3DS)
+#include "d/actor/d_grass_cover.h"
+#endif
 #include "d/actor/d_a_player.h"
 #include "d/d_lib.h"
 #include "f_op/f_op_kankyo_mng.h"
@@ -974,6 +977,12 @@ void daObjStone_c::effect_delete(bool param_1) {
 }
 
 int daObjStone_c::draw() {
+#if defined(DUSK_TARGET_3DS)
+    // modeWait and modePutWait in mode_proc_call.
+    const bool resting = mStoneType == OBJ_STONE_TYPE_SMALL && !mIsInWater &&
+                         (field_0x0907 == 0 || field_0x0907 == 3);
+    const dNativeLod::ScopedActorOpacity cover(resting ? dNativeLod::grassCoverOpacity(this, l_r[mStoneType]) : 255);
+#endif
     g_env_light.settingTevStruct(8, &current.pos, &tevStr);
     g_env_light.setLightTevColorType_MAJI(mpModel, &tevStr);
     mDoExt_modelUpdateDL(mpModel);

@@ -112,6 +112,7 @@ enum class Id { farFade };
 bool on(Id) { return false; }
 }  // namespace dusk::native::features
 namespace dNativeLod {
+unsigned drawPhase = 1;
 const Config& config() {
     static const Config c{};
     return c;
@@ -264,6 +265,7 @@ struct dFlower_packet_c : Flowers { void update(); };
 #include "cut_sway.inc"
 }  // namespace original
 namespace console {
+static unsigned l_grassPhase = ~0u;
 struct dGrass_packet_c : Grass { void update(); void draw(); };
 struct dFlower_packet_c : Flowers { void update(); void draw(); };
 #define DUSK_TARGET_3DS 1

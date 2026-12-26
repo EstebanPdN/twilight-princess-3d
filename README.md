@@ -10,13 +10,13 @@
   <a href="#features">Features</a> ·
   <a href="#performance">Performance</a> ·
   <a href="#documentation">Documentation</a> ·
-  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="CHANGELOG.md#v12">Changelog</a> ·
   <a href="CONTRIBUTING.md">Contribute</a> ·
   <a href="#community-and-bug-reports">Community</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/EstebanPdN/twilight-princess-3d/releases/latest"><img src="docs/badges/version.svg" alt="Stable: v1.1" height="22"></a>
+  <a href="https://github.com/EstebanPdN/twilight-princess-3d/releases/tag/v1.2"><img src="docs/badges/version.svg" alt="Stable: v1.2" height="22"></a>
   <a href="docs/COMPATIBILITY.md"><img src="docs/badges/platform.svg" alt="Platform: New Nintendo 3DS" height="22"></a>
   <a href="#performance"><img src="docs/badges/speed.svg" alt="Speed: up to 60 FPS" height="22"></a>
   <a href="docs/legal/THIRD_PARTY_NOTICES.md"><img src="docs/badges/license.svg" alt="Component-specific licenses" height="22"></a>
@@ -49,11 +49,11 @@ No disc image or extracted Nintendo game assets are distributed with this projec
 
 <table>
   <tr>
-    <td width="50%" valign="top"><strong>Up to 60 FPS</strong><br>Twice the pictures of the original with the 3D slider down, and 30 FPS in 3D, with a renderer written for the GPU of the New 3DS.</td>
+    <td width="50%" valign="top"><strong>Up to 60 FPS</strong><br>Play at up to 60 FPS on New 2DS XL or with the 3D slider down. In 3D the game aims for 30 FPS.</td>
     <td width="50%" valign="top"><strong>Stereoscopic 3D</strong><br>The whole game in 3D. The 3D slider sets the depth.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><strong>Aim by moving the console</strong><br>The gyroscope aims the bow, also on horseback, the slingshot, the clawshot, the Gale Boomerang, the Ball and Chain, the Dominion Rod and the hawk.</td>
+    <td width="50%" valign="top"><strong>Aim by moving the console</strong><br>The gyroscope aims the bow, also on horseback, the slingshot, the clawshot, the Gale Boomerang, the Ball and Chain, the Dominion Rod and the hawk. You can also turn the view while locked on.</td>
     <td width="50%" valign="top"><strong>Made for two screens</strong><br>Map, items and collection under your finger, with your rupees, the time of day and Midna always in sight.</td>
   </tr>
   <tr>
@@ -68,9 +68,9 @@ No disc image or extracted Nintendo game assets are distributed with this projec
   <img src="docs/images/lower-screen.webp" alt="The three pages of the lower screen: map, items and collection" width="990">
 </p>
 
-* **Map:** the area around you with zoom, the floors of a dungeon, and warping.
-* **Items:** drag an item onto X, Y, I or II. I and II are two more buttons, on the touch screen.
-* **Collection:** sword, shield, clothes, Pieces of Heart, Poe Souls and the rest of what you have found.
+* **Map** · Zoom in to follow Link. Drag to look around. Five seconds after you let go, the map glides back to Link. You can also change floors in dungeons and warp.
+* **Items** · Drag an item onto X, Y, I or II. Each save slot remembers I and II. Tap them on the screen or use **ZL + X** and **ZL + Y** in human form.
+* **Collection** · Check your sword, shield, clothes, Pieces of Heart, Poe Souls and the rest of what you have found.
 
 ### The picture
 
@@ -78,9 +78,11 @@ Glow, blurred backgrounds, heat haze, light shafts, water, fur and the particles
 
 ## Performance
 
-v1.1 draws up to 60 pictures a second with the 3D slider down. On a real New Nintendo 3DS it averages **57 FPS** in 14 places, 45 in the slowest, and **29 FPS** with the 3D on, 27 in the slowest.
+In v1.2, the camera, characters and their shadows move together at up to 60 FPS in 2D. Game logic still runs at 30 steps per second.
 
-The versions before it aim at 30. Measured on a real New Nintendo 3DS, walking and fighting in each room:
+For reference, v1.1 averaged **57 FPS** in 2D across 14 locations on a New Nintendo 3DS, with a low of 45. With 3D on, it averaged **29 FPS**, with a low of 27.
+
+Earlier versions aimed for 30 FPS. We measured them on a New Nintendo 3DS while walking and fighting in each room.
 
 | Version | Average per room | Rooms measured | Slowest room |
 | --- | --- | --- | --- |
@@ -116,7 +118,7 @@ You need:
 * an ISO or RVZ of your own *Twilight Princess* **GameCube disc, revision 0**: the **European** one (`GZ2P01`) for the five languages, or the **USA** one (`GZ2E01`), only in English;
 * about 1.3 GB free on the SD card, or 2.6 GB for the first start if the card is very fragmented.
 
-1. Download the CIA from the [latest release](https://github.com/EstebanPdN/twilight-princess-3d/releases/latest) and install it with FBI, or scan the QR code of the release with FBI.
+1. Install the [v1.2 CIA](https://github.com/EstebanPdN/twilight-princess-3d/releases/download/v1.2/Twilight-Princess-3D-v1.2.cia) with FBI or use FBI to scan the QR code on the [v1.2 release page](https://github.com/EstebanPdN/twilight-princess-3d/releases/tag/v1.2).
 
 2. Make `data.twilight` from your disc image with [Forge 3DS Converter](https://github.com/EstebanPdN/forge-3ds-converter/releases/latest) 2.2 or later, on Windows, macOS or Linux: choose Twilight Princess 3D and drop the ISO or RVZ on it. It takes from 3 to 20 minutes, depending on your computer. [Game data](docs/GAME_DATA.md) has the command behind it.
 
@@ -126,9 +128,9 @@ You need:
 sdmc:/3ds/zeldatp/data.twilight
 ```
 
-### Coming from v1.0
+### Coming from v1.0 or v1.1
 
-Install the CIA over it. Your `data.twilight` and your save stay as they are.
+Install the new CIA over the old one. Keep your `data.twilight`, saves and options on the SD card. You can skip the conversion.
 
 ### Coming from a beta
 
@@ -148,7 +150,7 @@ Miscellaneous options > Dump DSP firmware
 
 ### 3D and gyroscope
 
-The 3D slider sets the depth, and all the way down the game runs at up to 60 FPS. The gyroscope can be switched off in the pause menu: **Options > Controls**. [Game data and controls](docs/GAME_DATA.md#options) lists every option.
+The 3D slider sets the depth, and all the way down the game runs at up to 60 FPS. In **Options → Controls**, **Gyro Aim** controls aiming and **Lock-on Gyro** lets you look around while locked on with L. Lock-on Gyro is off by default. [Game data and controls](docs/GAME_DATA.md#options) lists every option.
 
 ## Diagnostics
 

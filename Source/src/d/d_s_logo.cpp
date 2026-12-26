@@ -1923,7 +1923,7 @@ static int dScnLogo_IsDelete(dScnLogo_c* i_this) {
 
 #if TARGET_PC || VERSION == VERSION_GCN_PAL || PLATFORM_WII || PLATFORM_SHIELD
 u8 dScnLogo_c::getPalLanguage() {
-    u8 language;
+    u8 language = 0;  // English for an unavailable or unknown system language.
 
     #if PLATFORM_WII || PLATFORM_SHIELD
     switch (SCGetLanguage()) {

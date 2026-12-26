@@ -18,7 +18,7 @@ Source/platforms/3ds/runtime/dev_console.cpp	notifyPowerOff\(\);flushNativeLog\(
 Source/platforms/3ds/runtime/game_startup.cpp	dusk::native::flushNativeLog\(\);	diagnostics	duskNativeZeroNormalize: a DUSK_GAME_DIAGNOSTICS block during the test cadence, fatal() follows
 Source/platforms/3ds/runtime/game_startup.cpp	^flushNativeLog\(\);$ @after observeDeveloperRetainedDepth	diagnostics	the picture loop under detailedDiagnostics (diagnostics.txt) every 30 pictures; ordinary play takes flushNativeLogPeriodic instead
 Source/platforms/3ds/runtime/game_startup.cpp	^flushNativeLog\(\);$ @after Native frame telemetry	shutdown	after the game loop, the GPU completed and the workers stopped (shutdown sequence)
-Source/platforms/3ds/runtime/gpu_canary_ctru.cpp	void write\(const char\* text\)const\{durableSlotWrite\(sessionSlot,text\);\}	inner	SessionIo::write, the only session-slot write of runtime/session_record.hpp (I-THR-20): called by finalSessionWrite (its callers are judged below) and by gpuCanaryWriteSessionRecord (its callers, writer and refused-writer, are judged in main.cpp)
+Source/platforms/3ds/runtime/gpu_canary_ctru.cpp	void write\(const char\* text\)const\{writeSession\(text\);\}	inner	SessionIo::write, the serialized write of runtime/session_record.hpp (I-THR-20): called by finalSessionWrite (its callers are judged below) and by gpuCanaryWriteSessionRecord (its callers, writer and refused-writer, are judged in main.cpp)
 Source/platforms/3ds/runtime/gpu_canary_ctru.cpp	running frame=0 stage=boot	boot	initializeGpuCanary from the game start (game_startup), before the picture loop
 Source/platforms/3ds/runtime/gpu_canary_ctru.cpp	Native GPU guard: %s",note\);flushNativeLog\(\);	fatal	gpuHang: [[noreturn]], the PICA is still stopped from the last start
 Source/platforms/3ds/runtime/gpu_canary_ctru.cpp	^flushNativeLog\(\);$ @after Native GPU hang	fatal	gpuHang: [[noreturn]], the evidence of a GPU stop before restartAfterGpuHang
@@ -28,3 +28,6 @@ Source/platforms/3ds/runtime/gpu_canary_ctru.cpp	^if\(!finalSessionWrite\(record
 Source/platforms/3ds/main.cpp	^flushNativeLog\(\);$ @after Native assertion: 	fatal	__wrap___assert_func: newlib assertion; __real___assert_func (abort) follows, the process ends
 Source/platforms/3ds/main.cpp	prepareData\(\)\)\{logText\(	boot	main, before the game starts: the player closed it while data.twilight was copied, svcExitProcess next
 Source/platforms/3ds/main.cpp	tev_probe::run\(	boot	main, before Citro3D and the game start; only in a build with DUSK_GAME_DIAGNOSTICS
+Source/platforms/3ds/runtime/gpu_canary_ctru.cpp	durableSlotWrite\(sessionSlot,tagged\)	inner	writeSession stores the bounded record and release together. The only callers are the serialized writer and startup (I-THR-20).
+Source/platforms/3ds/main.cpp	Native entry: data check failed:	boot	The data check reports an SD error before gameplay or the save subsystem can start.
+Source/platforms/3ds/main.cpp	Native entry: left data check	boot	START at the data check flushes the last message before process exit.

@@ -1,10 +1,11 @@
 #include "audio_control.hpp"
+#include <bit>
+#include <cmath>
 #if defined(DUSK_TARGET_3DS)
 #include <JSystem/JAudio2/JASAiCtrl.h>
 #include <dolphin/ai.h>
 #include <dolphin/os.h>
 #include <atomic>
-#include <cmath>
 namespace {std::atomic<float> mixerLevel{4.f};}
 float dusk::native::nativeDspMixerLevel(){return mixerLevel.load(std::memory_order_acquire)/4.f;}
 void DsetMixerLevel(float value){
@@ -29,6 +30,96 @@ bool space(char c){return c==' '||c=='\n'||c=='\r'||c=='\t'||c=='\v'||c=='\f';}
 void put16(unsigned char* p,std::uint16_t v){p[0]=v;p[1]=v>>8;}
 void put32(unsigned char* p,std::uint32_t v){put16(p,v);put16(p+2,v>>16);}
 }
+void AudioPcmOutput::reset(unsigned rate) {
+    *this = {};
+    holdSubframes_ = rate / (100 * frames); // 10 ms
+    release_ = (frames * 10.0f) / rate; // recover full gain in at most 100 ms
+}
+
+bool AudioPcmOutput::render(const float* left, const float* right, const float* movie,
+                            unsigned settings, float dspLevel, std::int16_t* out) {
+    const float gain = dspLevel * ((settings & 255) / 100.0f);
+    const float mono = (settings & 256) ? 1.0f : 0.0f;
+    auto* current = buffers_[next_];
+    const auto* pending = buffers_[next_ ^ 1];
+    // Positive IEEE-754 bit patterns sort by magnitude, with Inf and NaN
+    // above all finite peaks. Avoid a VFP comparison per channel/sample.
+    std::uint32_t peakBits = 0;
+    const auto store = [&](unsigned i, float l, float r) {
+        current[2*i] = l;
+        current[2*i+1] = r;
+        peakBits = std::max(peakBits, std::bit_cast<std::uint32_t>(l) & 0x7fffffffu);
+        peakBits = std::max(peakBits, std::bit_cast<std::uint32_t>(r) & 0x7fffffffu);
+    };
+    if (gain == gain_ && mono == mono_) {
+        if (mono == 0) {
+            for (unsigned i = 0; i < frames; ++i) {
+                const float l = left[i] + (movie ? movie[2*i] : 0);
+                const float r = right[i] + (movie ? movie[2*i+1] : 0);
+                store(i, l * gain, r * gain);
+            }
+        } else {
+            for (unsigned i = 0; i < frames; ++i) {
+                const float l = left[i] + (movie ? movie[2*i] : 0);
+                const float r = right[i] + (movie ? movie[2*i+1] : 0);
+                const float sample = (l + r) * (0.5f * gain);
+                store(i, sample, sample);
+            }
+        }
+    } else {
+        // The UI publishes one word per subframe. Interpolate from the
+        // previous setting, including transitions to mute and mono.
+        const float gainStep = (gain - gain_) / frames;
+        const float monoStep = (mono - mono_) / frames;
+        for (unsigned i = 0; i < frames; ++i) {
+            const float l = left[i] + (movie ? movie[2*i] : 0);
+            const float r = right[i] + (movie ? movie[2*i+1] : 0);
+            const float scale = gain_ + i * gainStep;
+            const float blend = mono_ + i * monoStep;
+            const float mid = (l + r) * 0.5f;
+            const float side = (l - r) * (0.5f * (1.0f - blend));
+            store(i, (mid + side) * scale, (mid - side) * scale);
+        }
+    }
+    const float peak = std::bit_cast<float>(peakBits);
+    if (!std::isfinite(peak)) return false;
+    gain_ = gain;
+    mono_ = mono;
+    next_ ^= 1;
+
+    // Link both channels. Reach the next peak's safe gain by the end
+    // of the pending buffer. Hold through the peak, then release slowly.
+    constexpr float ceiling = 0.98f;
+    const float safe = peak > ceiling ? ceiling / peak : 1.0f;
+    float end = limit_;
+    if (safe <= limit_) {
+        end = safe;
+        hold_ = holdSubframes_;
+    } else if (hold_) {
+        --hold_;
+    } else {
+        end = std::min(safe, limit_ + release_);
+    }
+    // A smaller peak during release may still need protection at its
+    // last sample. Both ends of this ramp must be safe for pending.
+    end = std::min(end, pendingSafe_);
+    pendingSafe_ = safe;
+    if (end == limit_) {
+        const float scale = limit_ * 32768.0f;
+        for (unsigned i = 0; i < 2 * frames; ++i)
+            out[i] = nativePcm16Scaled(pending[i] * scale);
+    } else {
+        const float step = (end - limit_) / frames;
+        for (unsigned i = 0; i < frames; ++i) {
+            const float scale = (limit_ + i * step) * 32768.0f;
+            out[2*i] = nativePcm16Scaled(pending[2*i] * scale);
+            out[2*i+1] = nativePcm16Scaled(pending[2*i+1] * scale);
+        }
+    }
+    limit_ = end;
+    return true;
+}
+
 bool parseAudioPcmConfig(const char* text,std::size_t size,std::uint32_t frames,AudioPcmConfig& out){
     if(!text||!frames||frames>(audioPcmMaxBytes-44)/4)return false;
     std::size_t at=0;std::uint32_t fields[2]{};

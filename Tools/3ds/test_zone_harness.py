@@ -55,6 +55,8 @@ def check_start_points(g):
     assert sp('F_SP118', 3, [point(0, 5, 3), point(4, 0), point(5, 0)]) == 5
     assert sp('F_SP115', 0, [point(2, 0), point(3, 0)]) == 3
     assert sp('D_MN08', 10, [point(0), point(1)]) == 1
+    assert sp('F_SP109', 0, [point(0, 5), point(2, 0)]) == 0
+    assert sp('F_SP109', 0, [point(0, 5, 4), point(2, 0)]) == 2
     # Nothing usable at all: still a point of the room.
     assert sp('F_SP118', 3, [point(4, 0)]) == 4
 

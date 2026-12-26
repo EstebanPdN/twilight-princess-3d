@@ -338,12 +338,23 @@ J3DModelData* dRes_info_c::loaderBasicBmd(u32 i_tag, void* i_data) {
 #if defined(DUSK_PICA_GAME_DRAW)
 // The archive's models are read ahead of their first draw. One that will take
 // images from the stage (mDoExt_setupStageTexture) is announced with them.
-static void holdNativeModel(dRes_info_c* i_info, dusk::pica::SourceIdentity i_source) {
+static void holdNativeModel(dRes_info_c* i_info, dusk::pica::SourceIdentity i_source, u32 index) {
     dRes_info_c* stage = dComIfG_getStageResInfo("Stg_00");
     if (stage != NULL && stage->getArchive() != NULL && dusk::pica::knownSources.staged) {
         dusk::pica::knownSources.staged(i_source, stage->getArchive()->mEntryNum);
     }
-    dusk::pica::models::hold(i_info, i_source, strncmp(i_info->getArchiveName(), "Demo", 4) == 0);
+    // The splash and wolf can first be requested on the very tick they
+    // become visible after travel. Give just those two the same read-ahead
+    // priority as a cutscene. They can still be evicted under pressure.
+    const char* archive = i_info->getArchiveName();
+    bool priority = strncmp(archive, "Demo", 4) == 0;
+    if (!stricmp(archive, "Always") || !stricmp(archive, "Wmdl")) {
+        const auto* arc = i_info->getArchive();
+        const auto* entry = i_info->getArchive()->findIdxResource(index);
+        const char* file = arc->mStringTable + (entry->type_flags_and_name_offset & 0xFFFFFF);
+        priority = !stricmp(file, "ef_mizubashira.bmd") || !stricmp(file, "wl.bmd");
+    }
+    dusk::pica::models::hold(i_info, i_source, priority);
 }
 #endif
 
@@ -584,7 +595,7 @@ int dRes_info_c::loadResource() {
                 mRes[fileIndex] = res;
 #if defined(DUSK_PICA_GAME_DRAW)
                 if (nativeSource.bytes && res) {
-                    holdNativeModel(this, nativeSource);
+                    holdNativeModel(this, nativeSource, fileIndex);
                 }
 #endif
             }

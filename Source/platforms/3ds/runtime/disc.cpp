@@ -303,6 +303,15 @@ bool Disc::fill(void* disc, std::uint32_t file, std::uint32_t offset, void* outp
     const auto start = svcGetSystemTick();
 #endif
     data::ReadCost cost{};
+    // Wave banks are stored verbatim. A bad sector can otherwise be
+    // accepted as ADPCM and replayed on every use of a sound in this area.
+    // The validated FST maps the file number to its own entry.
+    if (file < self.entryCount) {
+        const auto row = rowAt(self.table,file);
+        const auto* name = self.table.data()+std::size_t(self.entryCount)*12+row.name;
+        const auto n = std::strlen(reinterpret_cast<const char*>(name));
+        cost.verifyBank = n>3 && name[n-3]=='.' && fold(name[n-2])==fold('a') && fold(name[n-1])==fold('w');
+    }
     const auto elsewhere = discReadElsewhere.load(std::memory_order_acquire);
     const auto [there, right] = elsewhere ? elsewhere(file, offset, output, size, cost) : DiscReadElsewhere{};
     const bool ok = there ? right : data::read(file, offset, output, size, cost);

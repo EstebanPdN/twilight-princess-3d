@@ -23,7 +23,7 @@ extern "C" void OSReport(const char*, ...);
 namespace dusk::native {
 namespace {
 gyro::Tracker tracker;
-bool enabled{}, primed{};
+bool enabled{}, primed{}, gameInput{};
 u32 lastIndex{};
 u64 lastWall{};
 float rawPerDps = 14.375f;  // Azahar's hardware-test value; the console's own is asked at start
@@ -85,7 +85,7 @@ void gyroAimStart(bool on) {
     // despite the name; accept the inverse too.
     if (R_SUCCEEDED(asked) && coefficient > 1.0f && coefficient < 100.0f) rawPerDps = coefficient;
     else if (R_SUCCEEDED(asked) && coefficient > 0.01f && coefficient < 1.0f) rawPerDps = 1.0f / coefficient;
-    OSReport("Native gyro aim: on in first-person aim modes; %.3f raw units per degree per second (HID %08lx said %.4f)\n",
+    OSReport("Native gyro aim: sensors ready for aiming and lock-on; %.3f raw units per degree per second (HID %08lx said %.4f)\n",
              double(rawPerDps), static_cast<unsigned long>(asked), double(coefficient));
     s16 zero[3]{};
     const bool stored = storedZero(zero);
@@ -99,6 +99,7 @@ void gyroAimStart(bool on) {
 
 void gyroAimScan(bool gameOwnsPad) {
     tracker.beginPicture();
+    gameInput = gameOwnsPad && enabled;
     if (!enabled) return;
     ++pictures;
     const volatile u8* gyroBase = section(gyroSection);
@@ -142,6 +143,7 @@ void gyroAimScan(bool gameOwnsPad) {
     // (loading, HOME, a long picture) may have wrapped it, so it is dropped.
     if (away > 0.25) {
         tracker.addBatch(nullptr, 0, 0.0f, accel);
+        gameInput = false;
         tracker.gap();
         return;
     }
@@ -170,15 +172,21 @@ void gyroAimScan(bool gameOwnsPad) {
     }
 }
 
+bool gyroLockTake(float& yawLeft, float& pitchDown) {
+    yawLeft = pitchDown = 0.f;
+    if (!gameInput || !prefs::current.lockGyro) return false;
+    tracker.take(yawLeft, pitchDown);
+    const float gain = prefs::current.gyro / 100.f;
+    yawLeft *= gain;
+    pitchDown *= gain;
+    return true;
+}
+
 bool gyroAimTake(float& yawLeft, float& pitchDown) {
     yawLeft = pitchDown = 0.0f;
-    if (!enabled) return false;
+    if (!enabled || !prefs::current.aim) return false;
     static bool announced;
     const bool moved = tracker.take(yawLeft, pitchDown);
-    if (!prefs::current.aim) {
-        yawLeft = pitchDown = 0.f;
-        return false;
-    }
     const float gain = prefs::current.gyro / 100.f;
     yawLeft *= gain;
     pitchDown *= gain;

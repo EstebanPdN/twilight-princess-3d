@@ -96,7 +96,13 @@ std::uint32_t find(const char* name);        // entry of a named bank, or `none`
 bool read(std::uint32_t entry, std::uint32_t offset, void* out, std::size_t bytes);
 // The same, and what it took is added to `cost`: waiting for the card and
 // unpacking (system ticks; 0 on the host), its requests and what they brought.
-struct ReadCost { std::uint64_t card, unpack; std::uint32_t requests, bytes; };
+struct ReadCost {
+    std::uint64_t card, unpack;
+    std::uint32_t requests, bytes;
+    // For uncompressed banks read into audio memory. Follows this request
+    // to the reader thread, never changes the policy for other readers.
+    bool verifyBank = false;
+};
 bool read(std::uint32_t entry, std::uint32_t offset, void* out, std::size_t bytes, ReadCost& cost);
 // Why the last read failed, for the message that says so: ioError (the card gave
 // no answer), malformed (damagedBlock) or noMemory (128 KiB, to unpack a block of

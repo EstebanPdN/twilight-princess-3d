@@ -2,6 +2,7 @@
 // turning, yaw around the real vertical however the console is tilted, bias
 // learned at rest, small motion tightened, untaken motion dropped.
 #include "../runtime/gyro_aim.hpp"
+#include "../runtime/lock_gyro.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -48,7 +49,44 @@ void run(Tracker& t, Rate rate, const float gravity[3], double seconds, double& 
 }
 }  // namespace
 
+static void lockOn() {
+    struct Point {float x,y,z;};
+    const Point eye{80,30,-20}, up{0,1,0}, target{80,30,-120};
+    dusk::native::gyro::LockView motion;
+    auto view=[&](bool active,float left,float down,float fov=45.f) {
+        Point aim=target;
+        if(motion.step(active,left,down,fov))motion.turn(eye,aim,up);
+        return aim;
+    };
+    near(view(false,.1f,.1f).x,80,0,"free camera ignores motion");
+    near(view(true,.1f,.1f).y,30,0,"acquisition is neutral");
+    const auto a=view(true,.05f,.04f);
+    expect(a.x<80 && a.y<30 && a.z<0,"left and down",a.x,80);
+    near(std::hypot(a.x-eye.x,a.y-eye.y,a.z-eye.z),100,.00003,"view distance unchanged");
+    Point peak{};
+    for(int i=0;i<90;++i)peak=view(true,1.f,1.f);
+    expect(peak.x>58 && peak.y>15 && peak.x<a.x,"motion bounded",peak.x,58);
+    const auto back=view(true,-.06f,-.05f);
+    expect(back.x>peak.x && back.y>peak.y,"back from limit immediately",back.x,peak.x);
+    float last=back.x;
+    for(int i=0;i<24;++i){
+        const Point b=view(false,1.f,1.f);
+        expect(b.x>=last && b.x<=80,"smooth release",b.x,last);
+        last=b.x;
+    }
+    near(last,80,0,"release recentres exactly");
+    view(true,0,0);
+    auto right=view(true,-.1f,-.1f);
+    expect(right.x>80 && right.y>30,"right and up",right.x,80);
+    motion.reset();
+    near(view(true,0,0).x,80,0,"no motion after pause or scene change");
+    near(view(true,NAN,0).x,80,0,"nonfinite rejected");
+    Point vertical{80,80,-20};
+    motion.turn(eye,vertical,up);
+    near(vertical.y,80,0,"vertical camera untouched");
+}
 int main() {
+    lockOn();
     const float flat[3] = {0.0f, -1.0f, 0.0f};
     double yaw, pitch;
     {

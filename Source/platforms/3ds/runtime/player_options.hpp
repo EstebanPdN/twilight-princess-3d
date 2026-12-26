@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 
@@ -10,12 +11,12 @@ namespace dusk::native::prefs {
 // Separate from the region-specific, interchangeable GameCube save.
 struct Settings {
     unsigned classic = 0, unlocked = 1, shadows = 2, counter = 1;
-    unsigned volume = 100, mono = 0, gyro = 100, stick = 100, invert = 0, aim = 1;
+    unsigned volume = 100, mono = 0, gyro = 100, stick = 100, invert = 0, aim = 1, lockGyro = 0;
     bool operator==(const Settings&) const = default;
     bool valid() const {
         return classic <= 1 && unlocked <= 1 && shadows <= 2 && counter <= 1 &&
                volume <= 200 && !(volume % 10) && mono <= 1 &&
-               aim <= 1 && gyro >= 10 && gyro <= 200 && !(gyro % 10) && stick >= 30 && stick <= 200 &&
+               aim <= 1 && lockGyro <= 1 && gyro >= 10 && gyro <= 200 && !(gyro % 10) && stick >= 30 && stick <= 200 &&
                !(stick % 10) && invert <= 3;
     }
     float aspect() const { return classic ? 4.f/3 : 5.f/3; }
@@ -34,61 +35,105 @@ inline void publishAudio() { mix.store(current.volume | (current.mono << 8),std:
 inline constexpr char path[] = "sdmc:/3ds/zeldatp/options.cfg";
 inline constexpr char temp[] = "sdmc:/3ds/zeldatp/options.tmp";
 inline constexpr char backup[] = "sdmc:/3ds/zeldatp/options.bak";
-inline bool read(const char* name, Settings& out) {
+enum class Result { missing, unusable, ioError, ready };
+inline Result inspect(const char* name, Settings& out) {
     FILE* f = std::fopen(name,"rb");
-    if (!f) return false;
+    if (!f) return errno == ENOENT ? Result::missing : Result::ioError;
     char text[96]{};
     const auto n = std::fread(text,1,sizeof(text)-1,f);
-    const bool ok = std::feof(f) && !std::ferror(f);
-    std::fclose(f);
+    const bool eof = std::feof(f), error = std::ferror(f);
+    if (std::fclose(f) || error) return Result::ioError;
     Settings s;
     int end = 0;
-    if (!ok || std::sscanf(text,"TP1 %3u %3u %3u %3u %3u %3u %3u %3u %3u %3u END%n",
+    // Legacy TP1 has no lock-on motion preference. A partial TP2 must
+    // not masquerade as a valid TP1 setting after an interrupted write.
+    const bool legacy = !std::strncmp(text,"TP1 ",4);
+    if (!eof || (!legacy && std::strncmp(text,"TP2 ",4))) return Result::unusable;
+    int numbers = 0;
+    if (std::sscanf(text+4,"%3u %3u %3u %3u %3u %3u %3u %3u %3u %3u %n",
             &s.classic,&s.unlocked,&s.shadows,&s.counter,&s.volume,&s.mono,
-            &s.gyro,&s.stick,&s.invert,&s.aim,&end) != 10 || end+1 != int(n) || text[end]!='\n' || !s.valid())
-        return false;
+            &s.gyro,&s.stick,&s.invert,&s.aim,&numbers) != 10 || numbers <= 0) return Result::unusable;
+    const char* tail = text+4+numbers;
+    if (!legacy) {
+        if ((tail[0]!='0' && tail[0]!='1') || tail[1]!=' ') return Result::unusable;
+        s.lockGyro = unsigned(tail[0]-'0');
+        tail += 2;
+    }
+    end = int(tail-text) + 3;
+    if (std::strncmp(tail,"END",3) ||
+        !((end+1 == int(n) && text[end]=='\n') ||
+          (end+2 == int(n) && text[end]=='\r' && text[end+1]=='\n')) || !s.valid())
+        return Result::unusable;
     out = s;
-    return true;
+    return Result::ready;
 }
+inline bool read(const char* name, Settings& out) { return inspect(name,out)==Result::ready; }
 inline bool write(const Settings& s) {
+    if (!s.valid()) return false;
+    Settings check;
+    const Result main = inspect(path,check);
+    if (main == Result::ioError) return false;
+    // Never truncate the only readable settings after an interrupted rename.
+    if (main != Result::ready) {
+        const auto old = inspect(backup,check);
+        const auto pending = inspect(temp,check);
+        if (old == Result::ioError || pending == Result::ioError) return false;
+        if (old != Result::ready && pending == Result::ready) {
+            // FAT does not replace an existing destination on rename.
+            if (old == Result::unusable && std::remove(backup)) return false;
+            if (std::rename(temp,backup)) return false;
+        }
+    }
     FILE* f = std::fopen(temp,"wb");
     if (!f) return false;
-    int n = std::fprintf(f,"TP1 %u %u %u %u %u %u %u %u %u %u END\n",s.classic,s.unlocked,
-        s.shadows,s.counter,s.volume,s.mono,s.gyro,s.stick,s.invert,s.aim);
-    Settings check;
+    // Keep writing the original format while the new option is off.
+    int n = std::fprintf(f,"%s %u %u %u %u %u %u %u %u %u %u %sEND\n",
+        s.lockGyro ? "TP2" : "TP1",s.classic,s.unlocked,s.shadows,s.counter,s.volume,
+        s.mono,s.gyro,s.stick,s.invert,s.aim,s.lockGyro ? "1 " : "");
     if (std::fclose(f) || n <= 0 || !read(temp,check) || !(check == s)) return false;
-    if (read(path,check)) {
+    if (main == Result::ready) {
         std::remove(backup);
         if (std::rename(path,backup)) return false;
-    } else std::remove(path);
+    } else if (main == Result::unusable && std::remove(path)) return false;
     if (std::rename(temp,path)) {
-        std::rename(backup,path);
+        if (main == Result::ready) std::rename(backup,path);
         return false;
     }
     return true;
 }
-// Returns true when this console had no usable options and got the defaults
-// (full screen, 60 FPS, full shadows, gyro aiming) written to its SD card.
+inline unsigned preferredShadows = 2;
+// Recover in memory. Until the player explicitly saves, preserve unreadable,
+// newer or partial files (and any good backup) exactly as found.
 inline bool load(unsigned shadows, bool gyroAllowed, bool guard) {
     current = {};
-    current.shadows = shadows;
+    current.shadows = std::min(shadows,2u);
+    current.aim = gyroAllowed;
     bool created = false;
-    if (!read(path,current) && !read(backup,current)) {
-        // The old gyro-off switch seeds the menu until a preference is saved.
-        if (!gyroAllowed) current.aim = 0;
-        created = write(current);
+    const Result main = inspect(path,current);
+    if (main != Result::ready) {
+        const Result old = inspect(backup,current);
+        if (old != Result::ready) {
+            const Result pending = inspect(temp,current);
+            if (main == Result::missing && old == Result::missing && pending == Result::missing)
+                created = write(current);
+        }
     }
+    // A GPU safety limit applies to this run. Changing e.g. volume should
+    // not persist that limit as the player's choice on the next release.
+    preferredShadows = current.shadows;
     shadowLimit = guard ? 1 : 2;
-    current.shadows = std::min(current.shadows,shadowLimit);
+    current.shadows = std::min(preferredShadows,shadowLimit);
     saved = current;
     publishAudio();
     return created;
 }
 inline bool save() {
-    const Settings s = current;
-    if (s == saved) return true;
-    if (!s.valid() || !write(s)) return false;
-    saved = s;
+    if (current == saved) return true;
+    Settings s = current;
+    if (s.shadows == saved.shadows) s.shadows = preferredShadows;
+    if (!write(s)) return false;
+    preferredShadows = s.shadows;
+    saved = current;
     return true;
 }
 }

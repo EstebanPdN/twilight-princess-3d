@@ -529,11 +529,8 @@ option(DUSK_GAME_DIAGNOSTICS "Boot the game with the test console on the lower s
 set(release_header "${CMAKE_CURRENT_SOURCE_DIR}/runtime/release.hpp")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${release_header}")
 if(DUSK_GAME_STARTUP)
-    file(STRINGS "${release_header}" release_name REGEX "^#define DUSKLIGHT_RELEASE_UPPER ")
-    string(REPLACE "#define DUSKLIGHT_RELEASE_UPPER " "" release_name "${release_name}")
-    string(REPLACE "\"" "" release_name "${release_name}")
     set(smdh_title "Twilight Princess 3D")
-    set(smdh_description "${release_name}")
+    set(smdh_description "${smdh_title}")
     if(DUSK_GAME_DIAGNOSTICS)
         set(smdh_description "START+SELECT: Test everything, A: capture")
     endif()
@@ -543,7 +540,7 @@ else()
 endif()
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/dusklight-native.smdh"
     COMMAND "${SMDHTOOL}" --create "${smdh_title}" "${smdh_description}"
-        "Twilit Realm / local port" "${ICON}" "${CMAKE_CURRENT_BINARY_DIR}/dusklight-native.smdh"
+        "" "${ICON}" "${CMAKE_CURRENT_BINARY_DIR}/dusklight-native.smdh"
     DEPENDS "${ICON}" "${release_header}" "${CMAKE_CURRENT_LIST_FILE}" VERBATIM)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/dusklight-native.3dsx"
     COMMAND "${THREEDSXTOOL}" "$<TARGET_FILE:dusklight-native>"
@@ -838,6 +835,7 @@ if(DUSK_GAME_STARTUP)
         "${DUSK_ROOT}/src/Z2AudioLib/Z2AudioArcLoader.cpp")
     target_include_directories(dusk_native_kernel PRIVATE "${DUSK_ROOT}/libs/freeverb/include" "${DUSK_ROOT}/libs/freeverb/include/freeverb")
     target_compile_definitions(dusklight-native PRIVATE DUSK_GAME_STARTUP=1)
+    target_sources(dusklight-native PRIVATE runtime/boot_memory_ctru.cpp)
     # Second-core worker (runtime/gx_worker.hpp): the drawing side runs on
     # another core while the game thread issues the picture. Every variable
     # both can reach is listed from the objects just built and must have a

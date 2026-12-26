@@ -410,7 +410,7 @@ bool readEntry(std::uint32_t number, std::uint32_t offset, void* out, std::size_
     if (!bytes) return true;
     if (!out || !writable(out, bytes)) return false;
     auto* const to = static_cast<unsigned char*>(out);
-    if (entry.blocks == none && !doubtful()) {
+    if (entry.blocks == none && !(cost && cost->verifyBank) && !doubtful()) {
         // Without the sums: 0.14 to 0.20 ms for 128 KiB, 1.1 to 1.5 % of their read.
         for (std::size_t done = 0; done < bytes;) {
             // The first request ends on a sector, so every other one starts on it.

@@ -233,7 +233,7 @@ static bool SameState(const MixerSnapshot& a, const MixerSnapshot& b, std::strin
         const size_t head = offsetof(ChannelAuxData, decodeBuf), tail = offsetof(ChannelAuxData, decodeBufCount);
         if (std::memcmp(&x, &y, head) != 0 ||
             std::memcmp(reinterpret_cast<const u8*>(&x) + tail, reinterpret_cast<const u8*>(&y) + tail, sizeof(ChannelAuxData) - tail) != 0 ||
-            std::memcmp(x.decodeBuf, y.decodeBuf, std::clamp(x.decodeBufCount, 0, ChannelAuxData::DECODE_BUF_SIZE) * sizeof(s16)) != 0) {
+            std::memcmp(x.decoded(), y.decoded(), std::clamp(x.decodeBufCount, 0, ChannelAuxData::DECODE_BUF_SIZE) * sizeof(s16)) != 0) {
             where = "voice state " + std::to_string(i);
             return false;
         }
@@ -390,6 +390,9 @@ static double TimeMixer(std::mt19937& random, int rate, bool fixed, int subframe
     return seconds / subframes;
 }
 
+#if defined(DUSK_TEST_WAVE_SEEK)
+void CheckWaveSeek(const u8* input, unsigned samples, const s16* reference);
+#endif
 int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "equivalence";
     std::mt19937 random(0x5EED);
@@ -401,6 +404,13 @@ int main(int argc, char** argv) {
     DspInit();
     if (mode == "equivalence") {
         CheckDecoder(random);
+#if defined(DUSK_TEST_WAVE_SEEK)
+        constexpr unsigned samples=4096;
+        std::vector<s16> reference(samples);
+        s16 h2=0,h1=0;
+        ReferenceAdpcm(aram.data(),samples/16*9,reference.data(),samples,h2,h1);
+        CheckWaveSeek(aram.data(),samples,reference.data());
+#endif
         CheckMix(random, 32000, 6000);
         CheckMix(random, 48000, 3000);
         return 0;

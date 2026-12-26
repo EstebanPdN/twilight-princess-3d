@@ -29,6 +29,9 @@
 #include <cstdint>
 
 namespace dusk::native::stereo {
+// A star is a direction in the sky. Its small model radius is not a viewing
+// distance. A negative value is distinct from reset (0) and real depths.
+inline constexpr float skyAtInfinity = -1.f;
 struct Eye {
     float separation{}; // NDC, at infinity
     float convergence{}; // view depth at the screen

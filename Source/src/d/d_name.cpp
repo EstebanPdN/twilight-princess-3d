@@ -230,11 +230,6 @@ dName_c::~dName_c() {
 void dName_c::_create() {
     stick = JKR_NEW STControl(5, 2, 2, 1, 0.9f, 0.5f, 0, 0x800);
     stick->setFirstWaitTime(5);
-#if defined(DUSK_TARGET_3DS)
-    // The original's D-pad left/right move the name cursor (_move); the TARGET_PC D-pad steering of the
-    // stick would move the letter grid in the same press. The grid follows the Circle Pad alone, as on GameCube.
-    stick->mStickOnly = true;
-#endif
     nameIn.font = mDoExt_getMesgFont();
     g_nmHIO.field_0x4 = -1;
     screenSet();
@@ -371,10 +366,14 @@ void dName_c::_move() {
         }
     } else {
     #endif
-// The desktop dropped the D-pad name cursor (its D-pad steers the grid through STControl); no replacement is
-// compiled on 3DS, so the original runs there (I-BUILD-3) and the grid's STControl reads the stick only.
+// On 3DS both the Circle Pad and D-pad steer the grid through STControl.
+// Use the two shoulders to edit earlier letters without also moving the grid.
 #if !TARGET_PC || defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+    if (mDoCPd_c::getTrigR(PAD_1)) {
+#else
     if (mDoCPd_c::getTrigRight(PAD_1)) {
+#endif
         // BUG: this check only fails if the cursor is at exactly 7
         // setMoji allows the cursor to reach 8, which is out of bounds here
 #if AVOID_UB
@@ -389,7 +388,11 @@ void dName_c::_move() {
             mCurPos++;
             nameCursorMove();
         }
+#if defined(DUSK_TARGET_3DS)
+    } else if (mDoCPd_c::getTrigL(PAD_1)) {
+#else
     } else if (mDoCPd_c::getTrigLeft(PAD_1)) {
+#endif
         if (mCurPos != 0) {
             mDoAud_seStart(Z2SE_SY_DUMMY, 0, 0, 0);
             mLastCurPos = mCurPos;

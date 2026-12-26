@@ -23,6 +23,7 @@
 #include "d/d_debug_viewer.h"
 #include "f_op/f_op_kankyo_mng.h"
 #if defined(DUSK_TARGET_3DS)
+#include "d/actor/d_grass_cover.h"
 #include "d/d_native_logic.h"
 #endif
 
@@ -2093,6 +2094,10 @@ int daObjCarry_c::draw() {
         return 1;
     }
 
+#if defined(DUSK_TARGET_3DS)
+    const bool smallPot = mMode == MODE_WAIT && (mType == TYPE_TSUBO || mType == TYPE_TSUBO_2);
+    const dNativeLod::ScopedActorOpacity cover(smallPot ? dNativeLod::grassCoverOpacity(this, mCyl.GetR()) : 255);
+#endif
     g_env_light.settingTevStruct(8, &current.pos, &tevStr);
     g_env_light.setLightTevColorType_MAJI(mpModel, &tevStr);
 

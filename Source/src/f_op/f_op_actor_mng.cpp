@@ -1057,8 +1057,21 @@ static s32 fopAcM_lodCullingCheck(fopAc_ac_c const* i_actor) {
     return dNativeLod::tooSmall(mtx_p, sphere->center, sphere->radius, dNativeLod::config().actorPixels);
 }
 
+// The monkey holding the cradle is a generic actor (Kozaru type 22).
+// The hawk grass is about 5,000 units away, beyond the 3,500-unit prop
+// fade. Keep both halves of the target visible without changing the
+// frustum or the "not drawn" flag, which the original simulation reads.
+static bool nativeLongViewTarget(const fopAc_ac_c* actor) {
+    const auto profile = fopAcM_GetProfName(actor);
+    if (profile == fpcNm_OBJ_USAKU_e || profile == fpcNm_Obj_Cowdoor_e) return true;
+    if (profile == fpcNm_NPC_KS_e) return (fopAcM_GetParam(actor) & 0xff) == 22;
+    if (profile != fpcNm_OBJ_KAGO_e || fopAcM_GetRoomNo(actor) != 0) return false;
+    const auto* stage = dComIfGp_getStartStageName();
+    return stage && !strcmp(stage, "F_SP103");
+}
+
 bool fopAcM_nativeLodTiny(fopAc_ac_c const* i_actor) {
-    if (dNativeLod::config().actorPixels <= 0.0f || fopAcM_GetGroup(i_actor) == fopAc_NPC_e ||
+    if (dNativeLod::config().actorPixels <= 0.0f || fopAcM_GetGroup(i_actor) == fopAc_NPC_e || nativeLongViewTarget(i_actor) ||
         i_actor == dComIfGp_getPlayer(0) ||
         i_actor == (fopAc_ac_c*)dComIfGp_getHorseActor() || dComIfGp_event_runCheck() ||
         !fopAcM_lodCullingCheck(i_actor))
@@ -1090,7 +1103,10 @@ u8 fopAcM_nativeLodOpacity(fopAc_ac_c const* i_actor) {
             scriptedView = false;
     }
 #endif
-    const bool farOnly = fopAcM_GetGroup(i_actor) == fopAc_NPC_e || scriptedView ||
+    // A gap in the fence looks like a way through it. Keep the horse
+    // fences and the stable doors visible as far as the herd itself.
+    const bool farOnly = nativeLongViewTarget(i_actor) ||
+        fopAcM_GetGroup(i_actor) == fopAc_NPC_e || scriptedView ||
         (dComIfGp_getAttention() != NULL && dComIfGp_getAttention()->LockonTarget(0) == i_actor);
     // Rule "farfade": where fopAcM_cullingCheck's far plane cuts this actor
     // (the clipper's, times the actor's own cull distance factor).

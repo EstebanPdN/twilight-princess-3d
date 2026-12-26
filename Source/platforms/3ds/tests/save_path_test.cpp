@@ -257,6 +257,7 @@ static void mDoMemCdRWm_BuildHeader(mDoMemCdRWm_HeaderData* header) { std::memse
 mDoMemCd_Ctrl_c g_mDoMemCd_control;
 #include "memcard_layout.inc"
 #include "memcard_methods.inc"
+namespace dusk::companion { void saveItemBindings() {} }
 namespace menu {
 #define printf NO_SOUND
 #include "save_menu.inc"

@@ -1,4 +1,6 @@
 #include "companion_bridge.hpp"
+#include "item_shortcuts.hpp"
+#include "pad_mapping.hpp"
 
 // Game-thread state shared between the game hooks and the lower-screen
 // companion. The companion (companion_*.cpp) fills the requests; the game hooks
@@ -24,7 +26,23 @@ bool consumeZPress() {
     return z;
 }
 std::uint8_t slotTriggerBits() { return slotTrig; }
-std::uint8_t slotHoldBits() { return slotHold; }
+static ItemShortcuts shortcuts;
+static bool shortcutGameplay{};
+static unsigned shortcutMask{};
+void setShortcutContext(bool gameplay, unsigned available) {
+    shortcutGameplay = gameplay;
+    shortcutMask = available;
+}
+void mapItemShortcuts(std::uint32_t& held) {
+    using namespace dusk::native;
+    const unsigned face = unsigned(bool(held & nativeX)) | (unsigned(bool(held & nativeY)) << 1);
+    const auto result = shortcuts.update(held & nativeZL, face, shortcutGameplay, shortcutMask);
+    if (result.suppressed & 1) held &= ~nativeX;
+    if (result.suppressed & 2) held &= ~nativeY;
+    if (result.hideZL) held &= ~nativeZL;
+    if (result.tap) held |= nativeZL;
+}
+std::uint8_t slotHoldBits() { return slotHold ? slotHold : shortcutGameplay ? shortcuts.active : 0; }
 static bool playerControl = false;
 void notePlayerControl() { playerControl = true; }
 bool playerHasControl() { return playerControl; }
@@ -35,8 +53,9 @@ void beginFrame() {
     if (frameHook) {
         frameHook();
     }
-    slotTrig = slotHold & ~slotHoldPrev;
-    slotHoldPrev = slotHold;
+    const auto held = slotHoldBits();
+    slotTrig = held & ~slotHoldPrev;
+    slotHoldPrev = held;
 }
 bool consumeTransformRequest() {
     const bool r = transformReq;

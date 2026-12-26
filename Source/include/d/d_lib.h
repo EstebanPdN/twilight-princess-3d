@@ -71,8 +71,7 @@ public:
     /* 0x2C */ s16 field_0x2c;
 #if TARGET_PC
     // Port only: the D-pad hold also steers checkTrigger while the stick rests (TARGET_PC). A screen whose
-    // original reads the D-pad as its own buttons sets this to read the stick alone, as the GameCube did
-    // (3DS name entry: D-pad left/right move the name cursor).
+    // original reads the D-pad as its own buttons sets this to read the stick alone, as the GameCube did.
     bool mStickOnly = false;
 #endif
 };  // Size = 0x30 (GameCube)

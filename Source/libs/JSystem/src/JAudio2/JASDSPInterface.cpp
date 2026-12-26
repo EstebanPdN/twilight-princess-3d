@@ -599,9 +599,14 @@ void JASDsp::TChannel::setWaveInfo(JASWaveInfo const& waveInfo, u32 aramAddress,
             case WAVE_FORMAT_ADPCM4:
             case WAVE_FORMAT_ADPCM2:
                 mSamplePosition = skipSamples;
+                // The native mixer derives the ADPCM block address from
+                // mSamplePosition. Keep all offsets relative to the original
+                // wave, including loop points before the requested start.
+#if !defined(DUSK_TARGET_3DS)
                 mWaveAramAddress += skipSamples * mBytesPerBlock >> 4;
                 mLoopStartSample -= skipSamples;
                 mEndSample -= skipSamples;
+#endif
                 break;
             case WAVE_FORMAT_PCM8:
             case WAVE_FORMAT_PCM16:

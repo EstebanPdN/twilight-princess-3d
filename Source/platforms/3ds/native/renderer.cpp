@@ -1311,6 +1311,12 @@ void Renderer::rememberCaster(MeshHandle mh,const DrawUniforms& u,const DeformSt
     const unsigned rows=u.palette.count*3;
     if(casterCount==casterParts.size()||rows>casterRows.size()-casterRowCount){casterStats.overflow.fetch_add(1,std::memory_order_relaxed);return;}
     casterParts[casterCount++]={mh,std::uint16_t(casterRowCount),std::uint8_t(u.palette.count),std::uint8_t(casterSlot&~shadowOnly),deformed?*deformed:DeformStream{}};
+    // Shadow tiles are assigned anew every picture. Preserve the identity
+    // of the original colour draw even if the order of the tiles changes.
+    const auto& pose=dusk::native::presentation::poses;
+    auto& part=casterParts[casterCount-1];
+    part.poseInstance=pose.key?pose.key:modelInstance;
+    part.poseShape=pose.key?pose.shape:0;
     std::copy_n(u.palette.position.begin(),rows,casterRows.begin()+casterRowCount);
     casterRowCount+=rows;casterStats.remembered.fetch_add(1,std::memory_order_relaxed);
 }
@@ -1458,6 +1464,7 @@ bool Renderer::drawCasters(C3D_RenderTarget* image,std::span<const ShadowTile> t
         // A deformed part casts the shape its colour pass drew (the stream
         // lives as long as the picture's arena).
         const auto* deformed=part.deformed.data?&part.deformed:nullptr;
+        const dusk::native::presentation::ModelPose owner(part.poseInstance,part.poseShape);
         const bool again=fast&&primed&&applied.variant==variant&&!m.info.motionWidth&&!deformed&&emitCaster(vertices,indices,info,u);
         if(!again){
             if(!emit(vertices,indices,info,material->payload,{},u,nullptr,deformed)){
@@ -1541,6 +1548,11 @@ bool Renderer::emitCaster(const Vertex* v,const std::uint16_t* ix,const Geometry
     for(unsigned n=0;n<4;++n)put(48+n,u.viewProjection[n]);
     put(52,{u.ambient[0],u.ambient[1],u.ambient[2],0.f});
     stereoProjectionRow=int(location)+48;
+#if defined(__3DS__)
+    const unsigned matrices=info.matrices?info.matrices:(1u<<u.palette.count)-1;
+    dusk::native::presentation::Scope pose(location,matrices,u.palette.position.data(),
+        reinterpret_cast<std::uintptr_t>(v),0,true);
+#endif
     const bool drawn=drawIndexed(info.indices,ix);
     stereoProjectionRow=-1;
     if(!drawn)return fail(Error::backend);
@@ -3031,8 +3043,9 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
 #if defined(__3DS__)
     const bool scenePose=!info.billboard && width==240 && height==400 &&
         (u.viewProjection[3][2]!=0.f || u.viewProjection[3][0]!=0.f || u.viewProjection[3][1]!=0.f);
-    dusk::native::presentation::Scope pose(location,scenePose?matrices:0u,
-        u.palette.position.data(),reinterpret_cast<std::uintptr_t>(v),modelInstance);
+    const bool casting=&u==&casterUniforms;
+    dusk::native::presentation::Scope pose(location,(scenePose||casting)?matrices:0u,
+        u.palette.position.data(),reinterpret_cast<std::uintptr_t>(v),modelInstance,casting);
 #endif
     replay=stateKept?state:nullptr;
     const bool drawn=drawIndexed(info.indices,ix);

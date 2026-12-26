@@ -262,11 +262,12 @@ def main():
                 env={**os.environ,'ASAN_OPTIONS':'halt_on_error=1:abort_on_error=1','UBSAN_OPTIONS':'halt_on_error=1:print_stacktrace=1','DUSK_DIRECT':mode,'DUSK_ACCESS':'0','DUSK_DIRECT_LOG':str(logs[mode])})
             (out/f'host-diagnostic-run-direct-{mode}.log').write_text(run.stdout+run.stderr);run.check_returncode()
             if mode=='0':print(run.stdout,end='')
-        citro,direct=(logs[m].read_text().splitlines() for m in ('0','1'))
-        if len(citro)<3 or citro[0]!=direct[0] or citro[2:]!=direct[2:]:
+        # Keep the regular direct log as the reference for the planted faults below.
+        citro,diagnostic_direct=(logs[m].read_text().splitlines() for m in ('0','1'))
+        if len(citro)<3 or citro[0]!=diagnostic_direct[0] or citro[2:]!=diagnostic_direct[2:]:
             raise RuntimeError('diagnostic build: direct PICA commands left a different register state than Citro3D')
         receipt['diagnostic_mesh_copies']=mesh_copies('native-engine-diagnostic-test',[],'host-diagnostic-run-mesh-copies.log',('draws',))
-        receipt['diagnostic_direct_commands']={'draws':int(citro[0].split()[1]),'citro3d_words':words(citro[1]),'direct_words':words(direct[1])}
+        receipt['diagnostic_direct_commands']={'draws':int(citro[0].split()[1]),'citro3d_words':words(citro[1]),'direct_words':words(diagnostic_direct[1])}
         print(f"PASS diagnostic build direct PICA commands: {citro[0].split()[1]} draws leave the same registers, uniform rows, bools and i0 as Citro3D")
         # The image bank and the console packers against the GX decoder they replace.
         image_command=['clang++','-std=c++20','-O1','-g','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-fno-omit-frame-pointer',
@@ -418,7 +419,7 @@ def main():
             print(f"PASS {len(controls)} planted faults found: "+', '.join(c[0] for c in controls))
         assert before=={str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in files},'Inputs changed during verification'
         receipt['status']='pass'
-    except (OSError,subprocess.SubprocessError,AssertionError) as error:
+    except (OSError,subprocess.SubprocessError,AssertionError,RuntimeError) as error:
         receipt.update(status='fail',error=str(error));raise
     finally:
         receipt['source_sha256']=before

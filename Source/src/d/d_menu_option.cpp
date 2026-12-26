@@ -2330,7 +2330,7 @@ void dMenu_Option_c::setSelectColor(u8 param_0, bool param_1) {
 
 u8 dMenu_Option_c::getSelectType() {
 #if defined(DUSK_TARGET_3DS)
-    return selection;
+    return selection>4 ? 4 : selection;
 #endif
     if (field_0x3ef < OPTION_SELECT(PROC_CHANGE_MOVE_e)) {
         return field_0x3ef;

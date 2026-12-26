@@ -1,5 +1,6 @@
 #include "audio_host.hpp"
 #include "audio_control.hpp"
+#include "player_options.hpp"
 #include "bootstrap.hpp"
 #include "os_thread.hpp"
 #include <filesystem>
@@ -76,6 +77,27 @@ int main(int argc,char** argv){
     fs::create_directories("sdmc:/3ds/zeldatp");
     const std::string mode=argv[2];
     if(mode.rfind("place-",0)==0){fs::create_directories("sdmc:/3ds/zeldatp");placement(mode);return 0;}
+    if (mode == "movie32" || mode == "movie48") {
+        if (mode == "movie48") std::ofstream("sdmc:/3ds/zeldatp/mixer-48k.txt") << "\n";
+        std::ofstream(audioPcmConfigPath) << "1 4\n";
+        prefs::current.volume = 200;
+        prefs::publishAudio();
+        JASDriver::extMixCallback = [](u32 count) -> s16* {
+            assert(count == (RenderRate == 32000 ? 80u : 160u));
+            static s16 input[320];
+            for (unsigned i = 0; i < count; ++i) {
+                input[2*i] = 16384;
+                input[2*i+1] = 4096;
+            }
+            return input;
+        };
+        Initialize();
+        waitFilled(8);
+        Shutdown();
+        assert(liveLinear == 0 && fs::exists(audioPcmWavePath));
+        std::printf("PASS: %s mix with interleaved movie PCM at 200%%\n", mode.c_str());
+        return 0;
+    }
     if(mode=="logging"){
         Initialize();waitFilled(12);
         // Block the logger long enough to overflow the report queue. The

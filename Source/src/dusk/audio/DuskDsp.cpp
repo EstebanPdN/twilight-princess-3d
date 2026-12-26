@@ -108,13 +108,10 @@ static void ValidateChannel(const JASDsp::TChannel& channel) {
 }
 
 static u32 ConvertSamplesToDataLength(const JASDsp::TChannel& channel, u32 samples) {
-    if (samples % channel.mSamplesPerBlock != 0) {
-        // Ensure we round up.
-        samples += channel.mSamplesPerBlock;
-        //CRASH("Indivisible sample count: %d\n", samples);
-    }
-
-    return (samples / channel.mSamplesPerBlock) * BlockBytes(channel);
+    // ValidateChannel accepts PCM16 and 16-sample ADPCM frames. Avoid
+    // variable division in the decoder on ARM11 (no integer divide).
+    if (channel.mSamplesPerBlock == 1) return samples * 2;
+    return (samples / AdpcmSampleCount + (samples % AdpcmSampleCount != 0)) * Adpcm4FrameSize;
 }
 
 /**
@@ -127,6 +124,32 @@ static void ResetChannel(JASDsp::TChannel& channel, ChannelAuxData& aux) {
 
     aux.hist0 = 0;
     aux.hist1 = 0;
+#if defined(DUSK_TARGET_3DS)
+    // A seek into ADPCM needs the predictor just before the containing
+    // block. ReadChannelSamplesChunk consumes its leading nibbles once.
+    if ((channel.mWaveAramAddress || channel.mAramBaseAddress) &&
+        channel.mSamplesPerBlock == AdpcmSampleCount && channel.mBytesPerBlock == Adpcm4FrameSize &&
+        channel.mSamplePosition && channel.mSamplePosition < channel.mEndSample) {
+        if (channel.mLoopFlag && channel.mSamplePosition == channel.mLoopStartSample) {
+            aux.hist0 = channel.mpLast;
+            aux.hist1 = channel.mpPenult;
+        } else {
+            auto* base = static_cast<const u8*>(channel.mAramBaseAddress ?
+                         channel.mAramBaseAddress : ARGetStorageAddress()) + channel.mWaveAramAddress;
+            const u32 end = channel.mSamplePosition / AdpcmSampleCount;
+            // Predictor 0 ignores both preceding samples. The last such
+            // block is enough, even when starting far into a long wave.
+            u32 at = end;
+            while (at && (base[--at * Adpcm4FrameSize] & 15)) {}
+            while (at < end) {
+                const u32 frames = std::min<u32>(end-at,ChannelAuxData::DECODE_BUF_SIZE/AdpcmSampleCount);
+                Adpcm4ToPcm16(base+at*Adpcm4FrameSize,frames*Adpcm4FrameSize,
+                              aux.decoded(),frames*AdpcmSampleCount,aux.hist1,aux.hist0);
+                at += frames;
+            }
+        }
+    }
+#endif
 
     aux.decodeBufCount = 0;
     aux.resamplePos = 0.0;
@@ -291,7 +314,7 @@ static void ReadSampleData(
             // PCM16
             assert(reinterpret_cast<uintptr_t>(data) % 2 == 0 && "PCM data must be aligned");
             assert(dataLength % 2 == 0 && "Data length must be multiple of 2");
-            assert(dataLength * 2 >= pcmLength && "Input too small!");
+            assert(dataLength / 2 >= pcmLength && "Input too small!");
 
             auto srcPcm = reinterpret_cast<const BE(s16)*>(data);
             for (size_t i = 0; i < pcmLength; i++) {
@@ -327,7 +350,7 @@ static int ReadChannelSamplesChunk(
     aramBase += channel.mWaveAramAddress;
 
     auto curSamplePosition = channel.mSamplePosition;
-    u32 skipSamples = curSamplePosition % channel.mSamplesPerBlock;
+    u32 skipSamples = curSamplePosition & (channel.mSamplesPerBlock - 1);
     if (skipSamples != 0) {
         // We need to start reading in the middle of a block. This can happen thanks to loops.
         // So we move back to the start of the block and keep track that those samples should
@@ -416,7 +439,7 @@ static void FillDecodeBuf(JASDsp::TChannel& channel, ChannelAuxData& aux, int ne
 
         aux.decodeBufCount += ReadChannelSamplesChunk(
             channel, aux, std::min(remainingDecodeSpace, needed - aux.decodeBufCount),
-            aux.decodeBuf + aux.decodeBufCount, remainingDecodeSpace
+            aux.decoded() + aux.decodeBufCount, remainingDecodeSpace
         );
     }
 
@@ -516,7 +539,7 @@ static void RenderChannel(
 
     f32 pos = aux.resamplePos;
     s16 prev = aux.resamplePrev;
-    s16 next = aux.decodeBufCount > 0 ? aux.decodeBuf[0] : prev;
+    s16 next = aux.decodeBufCount > 0 ? aux.decoded()[0] : prev;
     int srcIdx = 0;
 
     // linear resampling and f32 conversion. The two source samples are
@@ -532,7 +555,7 @@ static void RenderChannel(
                 pos -= 1.0f;
                 prev = next;
                 srcIdx++;
-                next = srcIdx < aux.decodeBufCount ? aux.decodeBuf[srcIdx] : prev;
+                next = srcIdx < aux.decodeBufCount ? aux.decoded()[srcIdx] : prev;
             } while (pos >= 1.0f);
             prevF = static_cast<f32>(prev);
             diffF = static_cast<f32>(next - prev);
@@ -581,7 +604,7 @@ static void RenderChannel(
     // move any remaining samples in the decode buf to the beginning
     int remainingDecodeBuf = aux.decodeBufCount - srcIdx;
     if (remainingDecodeBuf > 0) {
-        memmove(aux.decodeBuf, aux.decodeBuf + srcIdx, remainingDecodeBuf * sizeof(s16));
+        memmove(aux.decoded(), aux.decoded() + srcIdx, remainingDecodeBuf * sizeof(s16));
     }
 
     aux.decodeBufCount = std::max(0, remainingDecodeBuf);
@@ -756,7 +779,7 @@ static void CalcSurroundChannelVolumes(
 }
 
 // The start and target volume of every output channel for this subframe.
-static void CalcVoiceVolumes(const JASDsp::TChannel& voice, VolumeArray& volumes) {
+static void CalcVoiceVolumes(const JASDsp::TChannel& voice, VolumeArray& volumes, bool needInit = true) {
     if (voice.mAutoMixerBeenSet) {
         if (OutChannelCount > 2) {
             CalcSurroundChannelVolumes(voice, volumes);
@@ -780,8 +803,8 @@ static void CalcVoiceVolumes(const JASDsp::TChannel& voice, VolumeArray& volumes
 
             if (ch) {
                 auto& v = volumes[static_cast<size_t>(*ch)];
-                v.Target = VolumeFromU16(outChannel.mTargetVolume);
-                v.Init = VolumeFromU16(outChannel.mCurrentVolume);
+                v.Target = outChannel.mTargetVolume ? VolumeFromU16(outChannel.mTargetVolume) : 0.0f;
+                if (needInit) v.Init = VolumeFromU16(outChannel.mCurrentVolume);
             }
         }
     }
@@ -1047,6 +1070,7 @@ static void RenderSubframe(OutputSubframe& subframe, bool direct) {
         }
     }
 
+    if (PrevMasterVolume == 1.0f && MasterVolume == 1.0f) return;
     for (int i = 0; i < OutChannelCount; i++) {
         auto& channel = subframe.channels[i];
         ApplyVolume(channel, channel, PrevMasterVolume, MasterVolume);
@@ -1066,7 +1090,7 @@ static constexpr f32 kFixedRampScale = kFixedVolumeOne / DSP_SUBFRAME_SIZE;
 static constexpr f32 kFixedToFloat = 1.0f / 33554432.0f;                  // 2^-25 = 2^-10 / 32768
 // Largest source index one subframe can read: pitch below 0x8000 (8 input
 // samples per output sample), a start below one sample, and the next sample.
-static constexpr int kFixedSourceSamples = DSP_SUBFRAME_SIZE * 8 + 4;
+static_assert(DSP_SUBFRAME_SIZE * 8 + 2 <= ChannelAuxData::DECODE_BUF_SIZE);
 
 // acc + round(a * b / 2^32): one ARMv6 SMMLAR (no 64-bit accumulator).
 static inline s32 MulHighRoundAdd(s32 acc, s32 a, s32 b) {
@@ -1085,21 +1109,18 @@ static inline s32 MulHighRoundAdd(s32 acc, s32 a, s32 b) {
 // `position` is in 1/4096 of a source sample (below 4096), `pitch` the step.
 // The volumes move by `leftStep`/`rightStep` per sample (the float path's
 // linear ramp from the previous volume to the target).
-static void MixVoiceFixed(s32* mix, const s32* source, u32 position, u32 pitch,
+static void MixVoiceFixed(s32* mix, const s16* source, u32 position, u32 pitch,
                           s32 left, s32 leftStep, s32 right, s32 rightStep) {
-    // The position as a source index and a fraction in the top 12 bits: the
-    // carry out of the fraction is the next source sample (ADDS/ADC).
-    u32 index = 0;
-    u32 fraction = position << 20;
-    const u32 fractionStep = pitch << 20;
-    const u32 indexStep = pitch >> 12;
-    for (int i = 0; i < DSP_SUBFRAME_SIZE; i++) {
+    // At most 80 steps below 0x8000: position stays in one word.
+    for (int i = 0; i < DSP_SUBFRAME_SIZE; i++, position += pitch) {
+        const u32 index = position >> 12;
+        const u32 fraction = position & 0xFFF;
         const s32 first = source[index];
         const u32 diff = static_cast<u32>(source[index + 1] - first);
         // first * 65536 + diff * fraction * 16: the float path's
         // prev + pos * (next - prev), times 65536. The products may wrap in
         // 32 bits; the sum lies between the two samples, so it is exact.
-        const s32 sample = static_cast<s32>((static_cast<u32>(first) << 16) + diff * (fraction >> 16));
+        const s32 sample = static_cast<s32>((static_cast<u32>(first) << 16) + diff * (fraction << 4));
         const s32 mixedLeft = mix[0];
         const s32 mixedRight = mix[1];
         mix[0] = MulHighRoundAdd(mixedLeft, sample, left);
@@ -1107,9 +1128,6 @@ static void MixVoiceFixed(s32* mix, const s32* source, u32 position, u32 pitch,
         mix += 2;
         left += leftStep;
         right += rightStep;
-        const u32 next = fraction + fractionStep;
-        index += indexStep + (next < fraction ? 1u : 0u);
-        fraction = next;
     }
 }
 
@@ -1136,13 +1154,9 @@ static void RenderChannelFixed(JASDsp::TChannel& channel, ChannelAuxData& aux, s
         // source[k] is the k-th sample after resamplePrev; past the end of a
         // source that ran dry the last sample repeats (RenderChannel's
         // `next = prev`). Every index up to needed - 1 is read at most.
-        s32 source[kFixedSourceSamples];
+        auto* source = aux.decodeBuf;
         source[0] = aux.resamplePrev;
-        const int copied = std::min(count, needed);
-        for (int k = 0; k < copied; k++) {
-            source[k + 1] = aux.decodeBuf[k];
-        }
-        for (int k = copied + 1; k <= needed; k++) {
+        for (int k = count + 1; k <= needed; k++) {
             source[k] = source[k - 1];
         }
         MixVoiceFixed(mix, source, from, pitch, start[0], step[0], start[1], step[1]);
@@ -1151,15 +1165,15 @@ static void RenderChannelFixed(JASDsp::TChannel& channel, ChannelAuxData& aux, s
     aux.resamplePos = static_cast<f32>(to & 0xFFF) * (1.0f / 4096.0f);
     if (advance > 0) {
         if (advance <= count) {
-            aux.resamplePrev = aux.decodeBuf[advance - 1];
+            aux.resamplePrev = aux.decoded()[advance - 1];
         } else if (count > 0) {
-            aux.resamplePrev = aux.decodeBuf[count - 1];
+            aux.resamplePrev = aux.decoded()[count - 1];
         }
     }
 
     const int remainingDecodeBuf = count - advance;
     if (remainingDecodeBuf > 0) {
-        memmove(aux.decodeBuf, aux.decodeBuf + advance, remainingDecodeBuf * sizeof(s16));
+        memmove(aux.decoded(), aux.decoded() + advance, remainingDecodeBuf * sizeof(s16));
     }
     aux.decodeBufCount = std::max(0, remainingDecodeBuf);
 }
@@ -1212,7 +1226,9 @@ static void RenderSubframeFixed(OutputSubframe& subframe) {
         // ApplyPanning's volumes (they depend on the channel table only),
         // with the first render's NaN resolved and stored as it does.
         VolumeArray volumes = {};
-        CalcVoiceVolumes(voice, volumes);
+        // Bus volumes divide by the DSP level. Only a newly reset
+        // voice needs its initial levels as well as the two targets.
+        CalcVoiceVolumes(voice, volumes, std::isnan(aux.prevVolume[0]) || std::isnan(aux.prevVolume[1]));
         f32 from[2], to[2];
         bool silent = true, inRange = true;
         for (int c = 0; c < 2; c++) {
@@ -1224,6 +1240,10 @@ static void RenderSubframeFixed(OutputSubframe& subframe) {
             to[c] = volumes[c].Target;
             silent = silent && from[c] == 0 && to[c] == 0;
             inRange = inRange && from[c] >= 0.0f && from[c] <= 1.0f && to[c] >= 0.0f && to[c] <= 1.0f;
+        }
+        if (silent) {
+            RenderChannelFixed(voice, aux, nullptr, nullptr, nullptr);
+            continue;
         }
         if (!inRange) {
             DspSubframe monoBuf;
@@ -1237,7 +1257,7 @@ static void RenderSubframeFixed(OutputSubframe& subframe) {
             start[c] = static_cast<s32>(from[c] * kFixedVolumeOne + 0.5f);
             step[c] = from[c] == to[c] ? 0 : static_cast<s32>(lrintf((to[c] - from[c]) * kFixedRampScale));
         }
-        RenderChannelFixed(voice, aux, silent ? nullptr : mix, start, step);
+        RenderChannelFixed(voice, aux, mix, start, step);
         // A channel at zero before and after keeps its value (ApplyPanning
         // skips it); every other one ends at its target.
         for (int c = 0; c < 2; c++) {
@@ -1245,7 +1265,7 @@ static void RenderSubframeFixed(OutputSubframe& subframe) {
                 aux.prevVolume[c] = to[c];
             }
         }
-        anyFixed = anyFixed || !silent;
+        anyFixed = true;
     }
 
     if (anyFixed) {
@@ -1257,6 +1277,7 @@ static void RenderSubframeFixed(OutputSubframe& subframe) {
         }
     }
 
+    if (PrevMasterVolume == 1.0f && MasterVolume == 1.0f) return;
     for (int i = 0; i < OutChannelCount; i++) {
         auto& channel = subframe.channels[i];
         ApplyVolume(channel, channel, PrevMasterVolume, MasterVolume);
@@ -1289,7 +1310,7 @@ static void CopyAux(ChannelAuxData& to, const ChannelAuxData& from) {
     memcpy(reinterpret_cast<u8*>(&to), reinterpret_cast<const u8*>(&from), head);
     memcpy(reinterpret_cast<u8*>(&to) + tail, reinterpret_cast<const u8*>(&from) + tail, sizeof(ChannelAuxData) - tail);
     const int count = std::clamp(from.decodeBufCount, 0, ChannelAuxData::DECODE_BUF_SIZE);
-    memcpy(to.decodeBuf, from.decodeBuf, count * sizeof(s16));
+    memcpy(to.decoded(), from.decoded(), count * sizeof(s16));
 }
 
 static void SaveMixerState(MixerState& state) {

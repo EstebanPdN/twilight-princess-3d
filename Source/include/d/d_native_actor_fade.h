@@ -70,9 +70,10 @@ float actorBoxDistance(const float view[][4], const Point& lo, const Point& hi) 
 #include "JSystem/J3DGraphBase/J3DSys.h"
 
 namespace dNativeLod {
-inline bool actorTransitionEnabled(fopAc_ac_c* actor) {
+inline bool actorTransitionEnabled(fopAc_ac_c* actor, bool entranceWalk = false) {
     return dusk::native::features::on(dusk::native::features::Id::fade) &&
-           config().actorFade > 0.f && !fopAcM_CheckStatus(actor, fopAcStts_NOPAUSE_e) && !dComIfGp_event_runCheck() &&
+           config().actorFade > 0.f && !fopAcM_CheckStatus(actor, fopAcStts_NOPAUSE_e) &&
+           (entranceWalk || !dComIfGp_event_runCheck()) &&
            (!dComIfGp_getAttention() || dComIfGp_getAttention()->LockonTarget(0) != actor);
 }
 

@@ -10,7 +10,7 @@ console, so one made by the game thread in ordinary play is a stall.
 
 The gate lists every call that writes the log (flushNativeLog(),
 durableLogAppend(sdLog, ...)) or the session record (the heartbeat:
-gpuCanaryWriteSessionRecord(), durableSlotWrite(sessionSlot, ...),
+gpuCanaryWriteSessionRecord(), writeSession(), durableSlotWrite(sessionSlot, ...),
 finalSessionWrite(...)) in Source/platforms/3ds (tests excluded) and matches
 it with Tools/3ds/sd_writer_sites_judged.tsv: file, line regex (optionally
 `<line regex> @after <regex>`, searched in the three code lines before the
@@ -49,11 +49,12 @@ WRITES = [
     re.compile(r'\bdurableLogAppend\s*\(\s*sdLog\b'),
     re.compile(r'\bgpuCanaryWriteSessionRecord\s*\(\s*\)'),
     re.compile(r'\bdurableSlotWrite\s*\(\s*sessionSlot\b'),
+    re.compile(r'\bwriteSession\s*\('),
     re.compile(r'\bfinalSessionWrite\s*\('),
 ]
 # A definition or declaration of one of the functions above, not a call.
 DEFINITION = re.compile(r'^\s*(?:\[\[noreturn\]\]\s*)?(?:void|bool)\s+(?:dusk::native::)?'
-                        r'(?:flushNativeLog|gpuCanaryWriteSessionRecord|finalSessionWrite)\s*\([^)]*\)\s*[;{]')
+                        r'(?:flushNativeLog|gpuCanaryWriteSessionRecord|writeSession|finalSessionWrite)\s*\([^)]*\)\s*[;{]')
 
 
 def code_lines(path):

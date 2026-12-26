@@ -1,5 +1,7 @@
 #if defined(DUSK_TARGET_3DS)
 #include "../../platforms/3ds/runtime/player_options.hpp"
+#include "../../platforms/3ds/runtime/gyro_aim.hpp"
+#include "../../platforms/3ds/runtime/lock_gyro.hpp"
 #endif
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "d/d_native_lod.h"
@@ -11266,6 +11268,36 @@ static void validateNativeView(camera_process_class* process) {
 }
 #endif
 
+#if defined(DUSK_TARGET_3DS)
+static void lockGyroView(dCamera_c& camera, bool demo, const cXyz& eye, cXyz& center,
+                         const cXyz& up, f32 fovy) {
+    static dusk::native::gyro::LockView motion;
+    static const dCamera_c* lastCamera;
+    if (lastCamera != &camera) {
+        motion.reset();
+        lastCamera = &camera;
+    }
+    // Modes 1 and 2 are the behind-Link and targeted views. Use the
+    // game's attention state so that both Hold and Switch work, and
+    // scripted locks or the boomerang camera cannot take over the gyro.
+    const int mode = camera.Mode();
+    auto* attention = dComIfGp_getAttention();
+    if (!dusk::native::prefs::current.lockGyro || !camera.Active() || camera.CheckFlag(1) ||
+        demo || !attention || dComIfGp_event_runCheck() || dComIfGp_isPauseFlag() ||
+        dComIfGp_isEnableNextStage() || (mode != 0 && mode != 1 && mode != 2)) {
+        motion.reset();
+        return;
+    }
+    const bool locked = (mode == 1 || mode == 2) && attention->Lockon();
+    float yaw=0.f, pitch=0.f;
+    if (locked && !dusk::native::gyroLockTake(yaw,pitch)) {
+        motion.reset();
+        return;
+    }
+    if (motion.step(locked,yaw,pitch,fovy)) motion.turn(eye,center,up);
+}
+#endif
+
 static void store(camera_process_class* i_camera) {
     camera_process_class* process = (camera_process_class*)i_camera;
     camera_class* camera = (camera_class*)i_camera;
@@ -11350,6 +11382,7 @@ static void store(camera_process_class* i_camera) {
     }
 
 #if defined(DUSK_TARGET_3DS)
+    if (camera_id == 0) lockGyroView(*dCamera, error || demoCamera != NULL, eye, center, up, fovy);
     // Developer log of the camera handed to the renderer (SD switch camera-log.txt).
     if (&duskNativeCameraLog && duskNativeCameraLog) {
         OSReport("CAMLOG store demo=%d frame=%d eye=%.1f %.1f %.1f center=%.1f %.1f %.1f fovy=%.2f bank=%d\n",

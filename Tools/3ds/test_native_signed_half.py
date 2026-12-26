@@ -2,9 +2,10 @@
 """Signed TEV registers under the GX 1/2 scale (Alink.arc ef_shippu.bmd):
 the native lowering (j3d_native_materials.signed_half) against a GX stage
 model with signed 11-bit registers, low-byte A/B/C reads and the 1/2 scale.
-Every output channel must be within half a byte (the PICA half is 128/255,
-the same bound halve() states); registers stay inside -255..255, where the
-positive part is an exact byte."""
+Every channel must be within half a byte (the PICA half is 128/255).
+Check the TEV alpha before the native alpha window and its gated output
+separately. Registers stay inside -255..255, where the positive part is
+an exact byte."""
 import argparse
 import copy
 import random
@@ -13,7 +14,7 @@ from pathlib import Path
 from j3d_material_source import materials
 from j3d_native_materials import compile_material
 from list_stage_spawns import read_fst, rarc_files, yaz0
-from test_j3d_native_materials import native_eval
+from test_native_tev_lowering import native_eval, wire
 
 HALF_BYTE = 1/510 + 1e-9
 
@@ -68,6 +69,24 @@ def vectors(source):
     return out
 
 
+def check_alpha_band(source, record, bindings):
+    """Sweep the full product range, including the three dimmer edge bytes."""
+    assert tuple(source['states']['alpha'][:5]) == (4, 50, 0, 1, 200)  # 50 < A < 200
+    assert (record['alpha'], record['alpha_reference']) == ('greaterEqual', 51)
+    assert record.get('buffer_alpha_mask') == 1 << 2
+    full = copy.deepcopy(source)
+    full['registers'][1] = (*full['registers'][1][:3], 255)
+    program = wire(record, full)
+    samples = {(b['image'], b['coordinate']): [1]*4 for b in bindings}
+    for a in range(256):
+        primary = [1, 1, 1, a/255]
+        assert round(gx_eval(full, samples, primary)[3]*255) == a
+        out = native_eval(program, bindings, samples, primary, quantize=True)[3]*255
+        # The six-stage program has only 64x gain at the upper edge.
+        expected = a if a <= 196 else {197: 148, 198: 99, 199: 50}.get(a, 0)
+        assert out == expected and (out >= 51) == (51 <= a <= 198), (a, out, expected)
+
+
 def check(iso):
     rng = random.Random(1812)
     with iso.open('rb') as stream:
@@ -81,9 +100,11 @@ def check(iso):
     assert stage['rgb_op'][2] == 3; stage['rgb_op'] = (1,) + tuple(stage['rgb_op'][1:])
     sources.append(('0-subtract', subtract))
     for index, source in sources:
-        compiled, info = compile_material(source, allow_normalized_arithmetic=True, preserve_color_parameters=True,
-                                          allow_native_temporaries=True, allow_multipass=True)
-        record = compiled if 'stages' in compiled else compiled
+        record, info = compile_material(source, allow_normalized_arithmetic=True, preserve_color_parameters=True,
+                                        allow_native_temporaries=True, allow_multipass=True)
+        if index == '3':
+            check_alpha_band(source, record, info['bindings'])
+            before_band = dict(record, stages=record['stages'][:3])
         worst = 0.0
         for case in range(4096):
             source['registers'][:3] = [tuple(rng.randrange(-255, 256) for _ in range(3)) + (rng.randrange(256),)
@@ -99,7 +120,16 @@ def check(iso):
             samples = {(b['image'], b['coordinate']): [rng.randrange(256)/255 for _ in range(4)] for b in info['bindings']}
             primary = [rng.randrange(256)/255 for _ in range(4)]
             expected = gx_eval(source, samples, primary)
-            actual = native_eval(record, info['bindings'], samples, primary)
+            actual = native_eval(record, info['bindings'], samples, primary, quantize=False)
+            if index == '3':
+                # GX tests alpha after TEV. PICA saves that alpha then folds
+                # the upper cutoff into the last three stages (4 x 8 x 2).
+                raw = native_eval(before_band, info['bindings'], samples, primary, quantize=False)[3]
+                a = expected[3]
+                gate = min(1, max(0, (200/255 - a)*64))
+                expected = [*expected, a*gate]
+                actual = [*actual[:3], raw, actual[3]]
+            assert len(expected) == len(actual)
             error = max(abs(x-y) for x, y in zip(expected, actual))
             worst = max(worst, error)
             assert error <= HALF_BYTE, (index, case, expected, actual)

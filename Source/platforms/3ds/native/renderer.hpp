@@ -641,7 +641,8 @@ private:
     bool beginChain();
     bool composeChain(DrawUniforms&,std::array<TextureHandle,3>&);
     // Remembered caster parts (drawCasters); drawing side only.
-    struct CasterPart {MeshHandle mesh{};std::uint16_t firstRow{};std::uint8_t bones{},slot{};DeformStream deformed{};};
+    struct CasterPart {MeshHandle mesh{};std::uint16_t firstRow{};std::uint8_t bones{},slot{};DeformStream deformed{};
+        std::uint32_t poseInstance{},poseShape{};};
     std::uint8_t casterSlot{};
     // Drawing side: which model the parts drawn now are of, for the lists of
     // fewer triangles it takes; 0: it is drawn whole.
