@@ -4,6 +4,9 @@
 #include "d/d_s_play.h"
 #include <cstring>
 #include "Z2AudioLib/SpotName.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/noLowHpSound.h"
+#endif
 
 Z2StatusMgr::Z2StatusMgr() : JASGlobalInstance(true) {
     mHour = 0;
@@ -35,6 +38,11 @@ void Z2StatusMgr::processHeartGaugeSound() {
         if (!dScnPly_c::isPause()) {
             mHeartGaugeOn--;
         }
+#if defined(DUSK_TARGET_3DS)
+        if (dusk::options::noLowHpSound) {
+            return;
+        }
+#endif
 
         if (Z2GetLink() == NULL) {
             return;
