@@ -7,6 +7,10 @@
 #include <cstring>
 
 #include "dusk/version.hpp"
+#include "helpers/platform_features.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/midnasLamentNonStop.h"
+#endif
 
 Z2SoundObjMgr::Z2SoundObjMgr() : JASGlobalInstance<Z2SoundObjMgr>(true) {
     ghostEnemyState_ = 0;
@@ -109,9 +113,9 @@ static Z2EnemyInfo mEnemyInfo[64] = {
 void Z2SoundObjMgr::searchEnemy() {
     twilightBattle_ = 0;
 
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    if (Z2GetSeqMgr()->checkBgmIDPlaying(Z2BGM_MIDNA_SOS) &&
-        dusk::getSettings().game.midnasLamentNonStop)
+    #if TARGET_PC
+    if (DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.midnasLamentNonStop, dusk::options::midnasLamentNonStop) &&
+        Z2GetSeqMgr()->checkBgmIDPlaying(Z2BGM_MIDNA_SOS))
     {
         Z2GetSeqMgr()->changeSubBgmStatus(0);
         return;
