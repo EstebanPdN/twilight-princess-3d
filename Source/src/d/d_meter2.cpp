@@ -20,6 +20,9 @@
 #include "d/d_menu_window_HIO.h"
 #include "d/d_meter2_draw.h"
 #include "d/d_meter2_info.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/infiniteSeeds.h"
+#endif
 #include "d/d_meter_HIO.h"
 #include "d/d_meter_button.h"
 #include "d/d_meter_haihai.h"
@@ -2903,7 +2906,13 @@ void dMeter2_c::moveArrowNum() {
 }
 
 void dMeter2_c::movePachinkoNum() {
-    if (g_mwHIO.getPachinkoFlag()) {
+    bool refill = g_mwHIO.getPachinkoFlag();
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::options::infiniteSeeds && dusk::options::inGameplay()) {
+        refill = refill || dComIfGs_getItem(SLOT_23, true) == dItemNo_PACHINKO_e;
+    }
+#endif
+    if (refill) {
         if (dComIfGs_getPachinkoNum() != dComIfGs_getPachinkoMax()) {
             u8 max = dComIfGs_getPachinkoMax();
             dComIfGp_setItemPachinkoNumCount(max);
