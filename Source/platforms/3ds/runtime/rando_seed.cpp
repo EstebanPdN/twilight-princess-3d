@@ -4,11 +4,14 @@
 #include <cstring>
 #include "bootstrap.hpp"
 #include "companion_model.hpp"
+#include "rando_logic.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdio>
 #include "randomizer_context.hpp"
 #include "tools.h"
+
+std::vector<dusk::rando::logic::Word> dusk::rando::logic::rules;
 
 namespace {
 using GuideLine = std::array<char, 48>;
@@ -42,6 +45,15 @@ bool dusk::rando::loadSelection() {
         const auto base = std::string(storage::root) + '/' + id;
         loadGuide(base + "/hints.txt", hints);
         loadGuide(base + "/spoilers.txt", spoilers);
+        if (FILE* f = std::fopen((base + "/logic.bin").c_str(), "rb")) {
+            const auto size = std::fseek(f, 0, SEEK_END) == 0 ? std::ftell(f) : -1L;
+            if (size > 0 && size <= long(storage::maxBytes) && size % sizeof(logic::Word) == 0 &&
+                std::fseek(f, 0, SEEK_SET) == 0) {
+                logic::rules.resize(size / sizeof(logic::Word));
+                if (std::fread(logic::rules.data(), 1, size, f) != size_t(size)) logic::rules.clear();
+            }
+            std::fclose(f);
+        }
     }
     selectCard(id.c_str());
     return true;

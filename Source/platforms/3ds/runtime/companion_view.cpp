@@ -764,11 +764,16 @@ void dashboard(const Snapshot& s, bool timed) {
         const bool guide = tracker.view == Tracker::hints || tracker.view == Tracker::spoilers;
         if (guide) std::snprintf(title, sizeof(title), "%s    %d/%d", Tracker::labels[tracker.view],
                                 tracker.page + 1, tracker.pages);
+        else if (tracker.view == Tracker::reachable)
+            std::snprintf(title, sizeof(title), "Reachable    %d open    %d/%d", tracker.done, tracker.page + 1, tracker.pages);
         else std::snprintf(title, sizeof(title), "%s    %d/%d found     %d/%d", Tracker::labels[tracker.view],
                            tracker.done, tracker.total, tracker.page + 1, tracker.pages);
         drawFit(title, 16, 37, W - 116, TEXT_ACCENT);
         const bool lines = tracker.view == Tracker::entrances || guide;
-        if (lines ? !tracker.lines[0][0] : !tracker.names[0])
+        if (tracker.view == Tracker::reachable && !tracker.hasLogic)
+            drawText(tracker.race ? "Locked for race runs" : "Generate a new run with logic enabled",
+                     W / 2, 200, TEXT_S, TEXT_DIM, alignCenter);
+        else if (lines ? !tracker.lines[0][0] : !tracker.names[0])
             drawText(lines ? "No shuffled entrances" : "No checks here", W / 2, 200, TEXT_M, TEXT_DIM, alignCenter);
         for (int i = 0; i < Tracker::rows; ++i) {
             if (lines ? !tracker.lines[i][0] : !tracker.names[i]) break;

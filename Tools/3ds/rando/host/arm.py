@@ -1,5 +1,7 @@
 """Platform glue for the single-threaded 3DS generator, in the private export only."""
 from pathlib import Path
+import json
+import yaml
 import re
 import sys
 
@@ -35,6 +37,9 @@ def prepare(root):
             text = text[:first] + new + text[last:]
         path.write_text(text)
 
+    locations = yaml.safe_load((root / 'generator/data/locations.yaml').read_bytes())
+    (root / 'src/logic_names.inc').write_text(',\n'.join(
+        json.dumps(row['Name']) for row in locations if 'None' not in row['Metadata']))
     optimize_graph(root)
     adapt('randomizer.cpp', ('namespace randomizer\n{', None, 'extern bool seedRace;\nnamespace randomizer\n{'),
           ('        // Set permalink now', None,

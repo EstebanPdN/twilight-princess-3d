@@ -1,6 +1,7 @@
 """Prepare the external v1.0.5 runtime inside a private ARM build directory."""
 from pathlib import Path
 import json
+import re
 import yaml
 import shutil
 import subprocess
@@ -85,6 +86,22 @@ def tracker(src, target):
         else:
             raise ValueError(f'Unknown tracker metadata: {name}')
     (target / 'tracker.inc').write_text(''.join(rows))
+
+    # The upstream tracker walks the live inventory and adds world item
+    # pointers. Accumulate the identical item IDs without retaining a World.
+    tools = (src / 'src/tools.cpp').read_text()
+    inventory = section(tools, '    // Item wheel items', '    return pool;')
+    ids = {row['Name']: row['Id'] for row in yaml.safe_load((src / 'generator/data/items.yaml').read_bytes())}
+    inventory = re.sub(r'"([^"]+)"', lambda m: str(ids[m[1]]), inventory)
+    inventory = inventory.replace('std::unordered_map<int, std::string>', 'const std::pair<int, int>')
+    inventory = inventory.replace('RegionItemNameMap = {', 'RegionItemNameMap[] = {')
+    inventory = re.sub(r'pool\.push_back\(world->GetItem\((\w+), true\)\);', r'++counts[\1];', inventory)
+    inventory = inventory.replace('isTempleBigKeyFound(stage)', 'dComIfGs_isDungeonItemBossKey(stage)')
+    inventory = inventory.replace('i < dItemNo_Randomizer_F_MAYFLY_e', 'i <= dItemNo_Randomizer_F_MAYFLY_e')
+    inventory = inventory.replace('i < dItemNo_Randomizer_HORSE_FLUTE_e', 'i <= dItemNo_Randomizer_HORSE_FLUTE_e')
+    if 'world->' in inventory:
+        raise ValueError('Unbound tracker item')
+    (target / 'inventory.inc').write_text(inventory)
 
 
 def prepare(src, sdk, path, out, game):

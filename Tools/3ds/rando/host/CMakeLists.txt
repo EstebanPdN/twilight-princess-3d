@@ -5,7 +5,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(RANDO_SRC "" CACHE PATH "Dusklight Randomizer v1.0.5 checkout")
 set(DUSKLIGHT_DIR "" CACHE PATH "Dusklight v2.0.2 checkout")
 find_package(Git REQUIRED)
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
+# Match the game build's python3 on PATH (the ARM exporter needs PyYAML).
+find_program(DUSK_SHADER_PYTHON python3 REQUIRED)
 include(FetchContent)
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "armv6k")
     set(on_device ON)
@@ -39,13 +40,13 @@ execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${RANDO_SRC}" archive HEAD CMake
     OUTPUT_FILE "${CMAKE_CURRENT_BINARY_DIR}/rando.tar" COMMAND_ERROR_IS_FATAL ANY)
 file(ARCHIVE_EXTRACT INPUT "${CMAKE_CURRENT_BINARY_DIR}/rando.tar" DESTINATION "${tree}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS prepare.py)
-execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/prepare.py"
+execute_process(COMMAND "${DUSK_SHADER_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/prepare.py"
     "${tree}" "${DUSKLIGHT_DIR}" COMMAND_ERROR_IS_FATAL ANY)
 
 # Override upstream's git fetches with the same release archives, hash checked.
 if(on_device)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS arm.py)
-    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/arm.py" "${tree}"
+    execute_process(COMMAND "${DUSK_SHADER_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/arm.py" "${tree}"
         COMMAND_ERROR_IS_FATAL ANY)
 endif()
 FetchContent_Declare(yaml-cpp URL https://codeload.github.com/jbeder/yaml-cpp/tar.gz/refs/tags/yaml-cpp-0.9.0
@@ -73,7 +74,7 @@ if(on_device)
         "${quirc_SOURCE_DIR}/lib/decode.c" "${quirc_SOURCE_DIR}/lib/version_db.c")
     target_include_directories(dusk_seed PRIVATE "${qrgen_SOURCE_DIR}/c" "${quirc_SOURCE_DIR}/lib")
     set(native "${CMAKE_CURRENT_SOURCE_DIR}/../../../../Source/platforms/3ds")
-    target_sources(dusk_seed PRIVATE device.cpp settings.cpp pack.cpp)
+    target_sources(dusk_seed PRIVATE device.cpp settings.cpp pack.cpp logic.cpp)
     # The desktop SDK's endian.h doesn't recognise little-endian ARM32.
     target_include_directories(dusk_seed BEFORE PRIVATE "${native}/../../include"
         "${native}/runtime" "${DEVKITPRO}/libctru/include")

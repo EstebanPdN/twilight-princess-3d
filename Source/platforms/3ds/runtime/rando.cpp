@@ -3,6 +3,8 @@
 #include "helpers/rando_checks.h"
 #include "bootstrap.hpp"
 #include "companion_model.hpp"
+#include "rando_logic.hpp"
+#include <algorithm>
 #include <bit>
 #include <cstdlib>
 #include <cstring>
@@ -164,6 +166,14 @@ void received(const char* name) {
 }
 
 namespace dusk::companion {
+static void inventoryCounts(rando::logic::Inventory& counts) {
+#include "inventory.inc"
+    if (haveItem(dItemNo_Randomizer_LAKE_HYLIA_PORTAL_e)) ++counts[dItemNo_Randomizer_LAKE_HYLIA_PORTAL_e];
+    counts[rando::logic::hearts] = dComIfGs_getMaxLife() / 5;
+    for (int bug = dItemNo_Randomizer_M_BEETLE_e; bug <= dItemNo_Randomizer_F_MAYFLY_e; ++bug)
+        counts[rando::logic::bugs] += counts[bug];
+}
+
 void readTracker(Tracker& t) {
     t.race = dusk::rando::race();
     if (t.view == Tracker::hints || t.view == Tracker::spoilers) return readGuide(t);
@@ -221,6 +231,22 @@ void readTracker(Tracker& t) {
         t.acquired = std::count_if(std::begin(equipment), std::end(equipment), obtained);
         return;
     }
+    // One world per boot. Re-evaluate the graph only when its inputs change;
+    // completion flags below always come from the active quest.
+    static bool accessible[std::size(checks)];
+    static rando::logic::Inventory previous{};
+    static bool evaluated = false, available = false;
+    const bool filter = t.view == Tracker::reachable;
+    if (filter) {
+        rando::logic::Inventory have{};
+        inventoryCounts(have);
+        if (!evaluated || have != previous) {
+            available = !t.race && rando::logic::evaluate(rando::logic::rules, have, accessible);
+            previous = have;
+            evaluated = true;
+        }
+        t.hasLogic = available;
+    }
     const bool gear = t.view == Tracker::gear;
     const Check* list = gear ? equipment : checks;
     t.total = gear ? std::size(equipment) : std::size(checks);
@@ -231,9 +257,11 @@ void readTracker(Tracker& t) {
     for (int i = 0; i < t.total; ++i) {
         const bool done = obtained(list[i]);
         t.done += done;
-        if (done ? t.view != Tracker::remaining : t.view != Tracker::collected)
+        if (filter ? t.hasLogic && !done && accessible[i] :
+            (done ? t.view != Tracker::remaining : t.view != Tracker::collected))
             visible[count++] = &list[i];
     }
+    if (filter) t.done = count;
     t.pages = std::max(1, (count + Tracker::rows - 1) / Tracker::rows);
     t.page = std::clamp(t.page, 0, t.pages - 1);
     for (int i = 0; i < Tracker::rows; ++i) {

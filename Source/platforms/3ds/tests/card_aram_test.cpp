@@ -3,6 +3,7 @@
 #if defined(DUSK_RANDO_ON_DEVICE)
 #include "helpers/rando.h"
 #include "../runtime/rando_storage.hpp"
+#include "../runtime/rando_logic.hpp"
 #define DUSK_RANDO_ID "ba7816bf8f01cfea"
 #endif
 #include "../runtime/aram_profile.hpp"
@@ -123,6 +124,27 @@ int main(int argc,char** argv){
     // Only this test's working directory is touched; no user/game save input.
     assert(mkdir("sdmc:",0777)==0);assert(mkdir("sdmc:/3ds",0777)==0);
 #if defined(DUSK_RANDO_ON_DEVICE)
+    {
+        using namespace dusk::rando::logic;
+        // Area 0 grants event 1 with two copies of item 7. A night-only
+        // door connects it to area 1. Merely seeing check 0 grants no item.
+        const Word graph[] = {
+            magic, 2, 0, 8, 2, 1,2,3,4,5,6,7,8,
+            0,1,always, 0,1,always,
+            door,0,1,night,2,event,1,
+            trigger,0,1,0,2,7,2,
+            check,0,0,0,1,always,
+            check,1,1,0,2,form,night,
+            finish
+        };
+        Inventory have{};
+        bool open[2]{};
+        have[7]=1;
+        assert(evaluate(graph,have,open) && open[0] && !open[1]);
+        have[7]=2;
+        assert(evaluate(graph,have,open) && open[0] && open[1]);
+        assert(!evaluate(std::span(graph).first(std::size(graph)-1),have,open));
+    }
     namespace runs = dusk::rando::storage;
     assert(mkdir("sdmc:/3ds/zeldatp",0777)==0 && mkdir(runs::root,0777)==0);
     assert(mkdir(CARD_TEST_ROOT,0777)==0);

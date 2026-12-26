@@ -4,6 +4,11 @@
 #include "generator/seedgen/seed.hpp"
 #include "src/randomizer_context.hpp"
 #include "rando_storage.hpp"
+#include "rando_logic.hpp"
+
+namespace dusk::rando::logic {
+std::vector<Word> compile(randomizer::logic::world::World&);
+}
 #include <algorithm>
 #include <cerrno>
 #include <ctime>
@@ -176,6 +181,8 @@ std::string generate(Config& config) {
     }
     if (world.GetConfig().IsGeneratingSpoilerLog())
         saveGuide(world.GetSeedOutputPath() / (data.mHash + " Spoiler Log.txt"), id);
+    const auto logic = dusk::rando::logic::compile(*world.GetWorld());
+    if (!logic.empty()) replaceFile(id + "/logic.bin", logic.data(), logic.size() * sizeof(logic.front()));
     // Keep the request, not the current menu values or the most recent hash.
     const auto snapshot = YAML::Dump(config.SettingsToYaml());
     replaceFile(id + "/settings.yaml", snapshot.data(), snapshot.size());

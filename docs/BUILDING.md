@@ -206,6 +206,12 @@ Discoveries last until you leave the quest. Reverse routes count separately.
 warning before showing placements, the playthrough and shuffled routes.
 Both require a new on-device run with spoiler logging enabled. Neither
 viewer is available in a race.
+**Reachable** filters uncollected checks using the shuffled area graph,
+events, form, time and live inventory. It never assumes you collected an
+item just because it is accessible. This is a logic estimate, not turn-by-turn
+navigation: form, time, and other events
+may have to change first. Older runs, fixed builds, No Logic and race runs
+do not have this view's data.
 Tap the header to close. The tracker reads the active quest's save flags,
 including starting grants and checks set by the prologue skip.
 
