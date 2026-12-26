@@ -54,6 +54,7 @@ LOG_ONLY = re.compile(r'^\s*(ZoneScoped\w*\s*;|DuskLog\.\w+\(.*\);|)\s*$')
 # I-LOGIC-12 verdicts, by reading (2026-12-03). Key: "path::function" (path under Source/src).
 JUDGED = {
     'd/actor/d_a_alink.cpp::daAlink_c::create': 'heap size of the shield archive only',
+    'd/actor/d_a_b_gnd.cpp::demo_camera': 'hold to mash selects held vs triggered A; identical camera random draws for the same input events',
     'd/actor/d_a_e_rd.cpp::daE_RD_Execute': 'rdjoints: the joints the logic reads instead of modelCalc (verified, I-LOGIC-11); no random draw in a calc',
     'd/actor/d_a_e_s1.cpp::ke_control': 'fur offset from sin/cos instead of a rotation matrix (I-LOGIC-18); no random draw replaced',
     'd/actor/d_a_e_yg.cpp::ke_control': 'same direct offset as d_a_e_s1 ke_control',
