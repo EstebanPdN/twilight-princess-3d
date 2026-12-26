@@ -9,6 +9,7 @@
 
 #include "d/d_meter2.h"
 #if defined(DUSK_TARGET_3DS)
+#include "helpers/gameplay_options.h"
 #include "../../platforms/3ds/runtime/player_options.hpp"
 #endif
 #include "JSystem/JKernel/JKRExpHeap.h"
