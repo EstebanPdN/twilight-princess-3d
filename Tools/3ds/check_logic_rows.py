@@ -56,6 +56,7 @@ JUDGED = {
     'd/actor/d_a_alink.cpp::daAlink_c::create': 'heap size of the shield archive only',
     'd/actor/d_a_e_rd.cpp::daE_RD_Execute': 'rdjoints: the joints the logic reads instead of modelCalc (verified, I-LOGIC-11); no random draw in a calc',
     'd/actor/d_a_e_s1.cpp::ke_control': 'fur offset from sin/cos instead of a rotation matrix (I-LOGIC-18); no random draw replaced',
+    'd/actor/d_a_e_sm2.cpp::damage_check': 'blue/yellow Chu fusion changes only the colour and returns before the unchanged bomb-split random draws',
     'd/actor/d_a_e_yg.cpp::ke_control': 'same direct offset as d_a_e_s1 ke_control',
     'd/actor/d_a_mant.cpp::daMant_Create': 'a texture dirty flag instead of GXInitTlutObjData',
     'd/actor/d_a_mg_rod.cpp::line_control1_u': 'rodground (off by default): a kept ground height replaces only the '
