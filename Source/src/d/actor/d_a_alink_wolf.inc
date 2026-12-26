@@ -28,6 +28,9 @@
 #include "d/actor/d_a_obj_digholl.h"
 #include "d/actor/d_a_obj_sekizoa.h"
 #include "d/actor/d_a_midna.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/holdToMash.h"
+#endif
 #include "d/d_com_inf_game.h"
 #include "d/d_msg_object.h"
 #include "f_op/f_op_kankyo_mng.h"
@@ -8378,7 +8381,11 @@ int daAlink_c::procWolfEnemyHangBite() {
     current.angle.y = shape_angle.y;
     setDoStatusContinuation(3);
 
+#if defined(DUSK_TARGET_3DS)
+    const bool holdToMash = dusk::options::holdToMash;
+#else
     const bool holdToMash = ALINK_DESKTOP_ORIGINAL(dusk::getSettings().game.holdToMash, false);
+#endif
 
     if (holdToMash ? doButton() : doTrigger()) {
         mProcVar3.field_0x300e = 1;

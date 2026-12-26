@@ -6,6 +6,9 @@
 #include "d/actor/d_a_alink.h"
 #include "d/d_com_inf_game.h"
 #include "f_op/f_op_kankyo_mng.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/holdToMash.h"
+#endif
 
 BOOL daAlink_c::checkZoraWearMaskDraw() {
     return checkZoraWearAbility() && !checkNoResetFlg0(FLG0_SWIM_UP);
@@ -660,7 +663,11 @@ void daAlink_c::setSwimMoveAnime() {
         field_0x3478 = mpHIO->mSwim.m.mUnderwaterMinAnmSpeed;
         field_0x347c = mpHIO->mSwim.m.mUnderwaterMaxAnmSpeed;
 
+#if defined(DUSK_TARGET_3DS)
+        const bool holdToMash = dusk::options::holdToMash;
+#else
         const bool holdToMash = ALINK_DESKTOP_ORIGINAL(dusk::getSettings().game.holdToMash, false);
+#endif
 
         if (mMaxSpeed < mpHIO->mSwim.m.mUnderwaterMaxSpeed) {
             mMaxSpeed = mpHIO->mSwim.m.mUnderwaterMaxSpeed;
