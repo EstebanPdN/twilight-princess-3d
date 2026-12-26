@@ -35,6 +35,9 @@
 #include "JSystem/JUtility/JUTConsole.h"
 #include "helpers/platform_features.h"
 #include "helpers/native_message_language.h"
+#if defined(DUSK_RANDO)
+#include "helpers/rando.h"
+#endif
 #if TARGET_PC
 #include "dusk/game_clock.h"
 #include "dusk/version.hpp"
@@ -823,6 +826,9 @@ void dScnLogo_c::nextSceneChange() {
                 // Direct stage entry bypasses the file selector/menu, which
                 // normally initialize transient items and oxygen before PLAY.
                 dComIfGp_itemDataInit();
+#if defined(DUSK_RANDO)
+                dusk::rando::newFile();
+#endif
                 dusk::native::applyBootStageLoadout();
                 fopScnM_ChangeReq(this,fpcNm_PLAY_SCENE_e,0,30);
                 dComIfGp_setNextStage(stage->name,stage->point,stage->room,stage->layer);

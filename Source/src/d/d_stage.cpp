@@ -28,7 +28,14 @@
 #include "helpers/string.hpp"
 #endif
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO)
+#include "../../platforms/3ds/native/pack.hpp"
+#include "helpers/rando.h"
+#include <bit>
+#include "randomizer_context.hpp"
+#include "stages.h"
+#include "tools.h"
+#elif TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "dusk/logging.h"
 #include "dusk/mods/svc/actor.hpp"
 #include "dusk/mods/svc/stage.hpp"
@@ -1647,11 +1654,91 @@ DUSK_GAME_DATA dStage_roomControl_c::roomDzs_c dStage_roomControl_c::m_roomDzs;
 u8 dStage_roomControl_c::mNoArcBank;
 #endif
 
+#if defined(DUSK_RANDO)
+namespace {
+static_assert(sizeof(stage_actor_data_class) == RandomizerContext::ACTR_CRC_SIZE);
+static_assert(offsetof(stage_tgsc_data_class, scale) + sizeof(fopAcM_prmScale_class) ==
+              RandomizerContext::TGSC_CRC_SIZE);
+static_assert(offsetof(fopAcM_prm_class, scale) == sizeof(fopAcM_prmBase_class));
+
+// Visit in registerStageEdits order: a later matching edit from the same mod wins.
+template <class Groups, class Visit>
+void visitStageEdits(const Groups& groups, s8 roomNo, bool patch, Visit visit) {
+    const char* name = dComIfGp_getStartStageName();
+    static int stage = -1;
+    if (stage < 0 || strcmp(name, allStages[stage]) != 0) {
+        stage = getStageID(name);
+        if (stage < 0) {
+            return;
+        }
+    }
+    const u8 room = roomNo == -1 ? dComIfGp_getStartStageRoomNo() : roomNo;
+    const u8 layer = dComIfG_play_c::getLayerNo(0);
+    for (const auto& [key, edits] : groups) {
+        const u8 editRoom = key >> 8;
+        const u8 editLayer = key;
+        if ((key >> 16) == static_cast<u32>(stage) &&
+            (editRoom == room || (patch && editRoom == RandomizerContext::ROOM_STAGE)) &&
+            (editLayer == layer || editLayer == 0xff)) {
+            visit(edits);
+        }
+    }
+}
+
+bool stage_apply_actor_edits(void* data, fopAcM_prm_class* prm, size_t size, s8 roomNo) {
+    if (!dusk::rando::active()) {
+        return true;
+    }
+    // Both DZS and seed records are already in BE storage. Exclude TGSC's padding byte.
+    const RandomizerContext::ActorData* winner = nullptr;
+    std::optional<u32> crc;
+    visitStageEdits(randomizer_GetContext().mObjectPatches, roomNo, true, [&](const auto& edits) {
+        if (!crc) {
+            crc = dusk::pica::crc32({static_cast<const std::byte*>(data), size});
+        }
+        auto it = edits.find(*crc);
+        if (it != edits.end() && (it->second.bytes.size() == size ||
+                                  it->second.bytes.size() == RandomizerContext::OBJ_DELETE_SIZE)) {
+            winner = &it->second;
+        }
+    });
+    if (!winner) {
+        return true;
+    }
+    if (winner->bytes.size() == RandomizerContext::OBJ_DELETE_SIZE) {
+        return false;
+    }
+    std::memcpy(data, winner->bytes.data(), size);
+    if (prm) {
+        constexpr size_t offset = offsetof(stage_actor_data_class, base);
+        std::memcpy(prm, winner->bytes.data() + offset, size - offset);
+    }
+    return true;
+}
+
+void stage_create_new_actors(s8 roomNo, void (*create)(void*, const void*, size_t), void* user) {
+    if (!dusk::rando::active() || roomNo == -1) {
+        return;
+    }
+    visitStageEdits(randomizer_GetContext().mObjectAdditions, roomNo, false, [&](const auto& edits) {
+        for (const auto& actor : edits) {
+            const size_t size = actor.bytes.size();
+            if (size == RandomizerContext::ACTR_CRC_SIZE || size == RandomizerContext::TGSC_CRC_SIZE) {
+                create(user, actor.bytes.data(), size);
+            }
+        }
+    });
+}
+} // namespace
+#elif TARGET_PC && !defined(DUSK_TARGET_3DS)
+using dusk::mods::svc::stage_apply_actor_edits;
+using dusk::mods::svc::stage_create_new_actors;
+#endif
+
 static void dStage_actorCreate(stage_actor_data_class* i_actorData, fopAcM_prm_class* i_actorPrm
                                 IF_DUSK_ARG(size_t recordSize = sizeof(stage_actor_data_class))) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    if (!dusk::mods::svc::stage_apply_actor_edits(i_actorData, i_actorPrm, recordSize,
-            i_actorPrm->room_no))
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
+    if (!stage_apply_actor_edits(i_actorData, i_actorPrm, recordSize, i_actorPrm->room_no))
     {
         JKRFree(i_actorPrm);
         return;
@@ -1740,9 +1827,9 @@ static int dStage_playerInit(dStage_dt_c* i_stage, void* i_data, int num, void* 
 
         int i;
         for (i = 0; i < num; i++) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
             // If, for whatever reason, we want to patch the point ID, we need to do it here.
-            if (!dusk::mods::svc::stage_apply_actor_edits(player_data, nullptr, sizeof(*player_data), i_stage->getRoomNo())) {
+            if (!stage_apply_actor_edits(player_data, nullptr, sizeof(*player_data), i_stage->getRoomNo())) {
                 player_data++;
                 continue; // If the spawn is deleted, check the next one
             }
@@ -1753,7 +1840,7 @@ static int dStage_playerInit(dStage_dt_c* i_stage, void* i_data, int num, void* 
             player_data++;
         }
         if (i == num) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
             // Search through all new actor edits and return the point data via userdata
             struct newActors_userData {
                 stage_actor_data_class* out_point;
@@ -1763,7 +1850,7 @@ static int dStage_playerInit(dStage_dt_c* i_stage, void* i_data, int num, void* 
             newActors_userData params = {
                 &newPoint, false, (int16_t)unk
             };
-            dusk::mods::svc::stage_create_new_actors(i_stage->getRoomNo(),
+            stage_create_new_actors(i_stage->getRoomNo(),
         [](void* user, const void* record, size_t size) {
                 const stage_actor_data_class* i_record =  static_cast<const stage_actor_data_class*>(record);
                 auto* params = static_cast<newActors_userData*>(user);
@@ -1779,6 +1866,11 @@ static int dStage_playerInit(dStage_dt_c* i_stage, void* i_data, int num, void* 
             if (params.out_pointSet) {
                 player_data = &newPoint;
             } else {
+#if defined(DUSK_RANDO)
+                OS_REPORT_ERROR("Missing player start point: %d\n", point);
+                JKRFree(appen);
+                return 0;
+#else
                 // If the requested spawn point isn't found, print all valid points within the log 
                 std::vector<s16> valid_points;
                 valid_points.reserve(num);
@@ -1790,12 +1882,17 @@ static int dStage_playerInit(dStage_dt_c* i_stage, void* i_data, int num, void* 
                 std::ranges::sort(valid_points);
                 DuskLog.fatal("Failed to find player start point for next stage! Requested point: {}, Valid points: [{}]",
                               point, fmt::join(valid_points, ", "));
+#endif
             }
 #else
             OS_REPORT_ERROR("プレイヤーが発見できません。[No.%d]\n切り替えの情報や処理の確認をお願いします。\n", point);
 #endif
         }
+#if defined(DUSK_RANDO)
+        JUT_ASSERT(1636, i != num || player_data == &newPoint);
+#else
         JUT_ASSERT(1636, i != num);
+#endif
 
         appen->base = player_data->base;
 
@@ -2631,9 +2728,9 @@ static void dKankyo_create() {
     fopKyM_fastCreate(fpcNm_ENVSE_e, 0, NULL, NULL, NULL);
 }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
 static void dusk_stage_svc_new_actor_create(dStage_dt_c* i_stage) {
-    dusk::mods::svc::stage_create_new_actors(i_stage->getRoomNo(),
+    stage_create_new_actors(i_stage->getRoomNo(),
         [](void* user, const void* record, size_t size) {
             auto* stage = static_cast<dStage_dt_c*>(user);
             stage_tgsc_data_class object{};
@@ -2901,7 +2998,7 @@ void dStage_dt_c_roomReLoader(void* i_data, dStage_dt_c* i_stage, int param_2) {
     };
 
     dStage_dt_c_decode(i_data, i_stage, l_funcTable, ARRAY_SIZEU(l_funcTable));
-#if !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || !defined(DUSK_TARGET_3DS)
     IF_DUSK(dusk_stage_svc_new_actor_create(i_stage));
 #endif
     layerActorLoader(i_data, i_stage, param_2);

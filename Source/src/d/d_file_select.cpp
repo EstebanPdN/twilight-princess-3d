@@ -27,6 +27,9 @@
 #include <cstring>
 
 #include "helpers/platform_features.h"
+#if defined(DUSK_RANDO)
+#include "helpers/rando.h"
+#endif
 #if TARGET_PC
 #include "dusk/game_clock.h"
 #include "dusk/version.hpp"
@@ -1502,7 +1505,9 @@ void dFile_select_c::menuSelectStart() {
         mIsSelectEnd = true;
         mDataSelProc = DATASELPROC_NEXT_MODE_WAIT;
         dComIfGs_setDataNum(mSelectNum);
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO)
+        dusk::rando::loadFile();
+#elif TARGET_PC && !defined(DUSK_TARGET_3DS)
         dusk::mods::svc::save_slot_loaded(mSelectNum);
 
         const dusk::gamemode::GameMode* gameMode =
@@ -1867,7 +1872,9 @@ void dFile_select_c::nameInput2() {
     case 2:
         dComIfGs_setHorseName(mpName->getInputStrPtr());
         mIsSelectEnd = true;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO)
+        dusk::rando::newFile();
+#elif TARGET_PC && !defined(DUSK_TARGET_3DS)
         dusk::mods::svc::save_slot_new(mSelectNum);
         const dusk::gamemode::GameMode* gameMode =
                 dusk::gamemode::getGameModeManager().getCurrentGameMode();

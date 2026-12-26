@@ -68,6 +68,11 @@ int CheckFieldItemCreateHeap(fopAc_ac_c* i_this) {
     daItemBase_c* a_this = static_cast<daItemBase_c*>(i_this);
 
     u8 item_no = DUSK_IF_ELSE(a_this->getDisplayItemNo(), a_this->getItemNo());
+#if defined(DUSK_RANDO)
+    if (!dItem_data::getFieldArc(item_no)) {
+        return CheckItemCreateHeap(i_this);
+    }
+#endif
     return a_this->CreateItemHeap(
         dItem_data::getFieldArc(item_no), dItem_data::getItemBmdName(item_no),
         dItem_data::getItemBtkName(item_no), dItem_data::getItemBpkName(item_no),

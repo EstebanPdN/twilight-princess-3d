@@ -16,6 +16,9 @@
 #include "lower_canvas.hpp"
 #include "benchmark_input.hpp"
 #include "release.hpp"
+#if defined(DUSK_RANDO)
+#include "helpers/rando.h"
+#endif
 #include "dev_console.hpp"
 #include "title_screen.hpp"
 #if defined(DUSK_PICA_GAME_DRAW)
@@ -893,6 +896,11 @@ void readState() {
             lastFps = now;
         }
     }
+#if defined(DUSK_RANDO)
+    if (dusk::rando::active()) {
+        std::snprintf(gState.release, sizeof(gState.release), "R: %.28s", dusk::rando::seedName());
+    } else
+#endif
     // The release in capitals and the room being played (stage code and
     // room number), so a player can name the exact place from the screen.
     {

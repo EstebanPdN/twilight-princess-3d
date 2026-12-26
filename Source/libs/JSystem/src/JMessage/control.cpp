@@ -7,7 +7,9 @@
 
 #include "JSystem/JMessage/control.h"
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO)
+#include "helpers/rando_messages.h"
+#elif TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "dusk/mods/svc/flow.hpp"
 #endif
 
@@ -89,7 +91,7 @@ int JMessage::TControl::setMessageID(u32 uMsgID, u32 param_1, bool* pbValid) {
 }
 
 bool JMessage::TControl::setMessageCode_inSequence_(JMessage::TProcessor const* pProcessor, u16 u16GroupID, u16 u16Index) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     const TResource* resource = NULL;
     const void* resolvedEntry = NULL;
     const char* resolvedText = NULL;
@@ -124,7 +126,7 @@ bool JMessage::TControl::setMessageCode_inSequence_(JMessage::TProcessor const* 
     }
 #endif
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     uMessageGroupID_ = resource->getGroupID();
     pResourceCache_ = resource;
 #else
@@ -135,7 +137,7 @@ bool JMessage::TControl::setMessageCode_inSequence_(JMessage::TProcessor const* 
 
     JUT_ASSERT(155, pResourceCache_!=NULL);
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     pMessageText_begin_ = resolvedText;
 #else
     pMessageText_begin_ = pResourceCache_->getMessageText_messageEntry(pEntry_);

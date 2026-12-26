@@ -40,6 +40,10 @@ CMakeFiles/
 *.rvz
 *.wia
 *.twilight
+seed.dat
+seed.dat.tmp
+* Spoiler Log.txt
+* Anti-Spoiler Log.txt
 # Prepared native game banks and extracted source assets
 *.dna
 *.dnp

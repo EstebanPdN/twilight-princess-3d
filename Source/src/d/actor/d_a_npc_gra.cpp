@@ -4024,7 +4024,7 @@ BOOL daNpc_grA_c::talk(void*) {
         }
         if (r26 && talkProc(NULL, TRUE, NULL)) {
             if (mFlow.getEventId(&sp8) == 1) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
                 const u8 originalItem = sp8;
                 u32 itemGiveTag = 0;
                 bool isItemCheck = false;

@@ -1784,13 +1784,18 @@ fpc_ProcID fopAcM_createItemForBoss(const cXyz* i_pos, int i_itemNo, int i_roomN
 #if TARGET_PC
     const u8 originalItemNo = i_itemNo & 0xFF;
     u32 giveTag = 0;
-#if !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
     // Overridden item checks do not set StageLife, so boss containers
     // also need a persistent local item bit.
     constexpr u8 kBossHeartContainerFlag = 0x9F;
     if (originalItemNo == dItemNo_UTAWA_HEART_e && param_8 == -1) {
         param_8 = kBossHeartContainerFlag;
     }
+#if defined(DUSK_RANDO)
+    giveTag = i_itemCheckName ? dusk::mods::item_give_tag(i_itemCheckName) :
+                               dusk::mods::item_give_tag_boss();
+    i_itemNo = dusk::mods::item_check_resolve(giveTag, originalItemNo, nullptr).item;
+#else
     if (i_itemCheckName != NULL) {
         i_itemNo = dusk::mods::item_check(i_itemCheckName, originalItemNo, NULL);
         giveTag = dusk::mods::item_give_tag(i_itemCheckName);
@@ -1798,6 +1803,7 @@ fpc_ProcID fopAcM_createItemForBoss(const cXyz* i_pos, int i_itemNo, int i_roomN
         i_itemNo = dusk::mods::item_check_boss(originalItemNo, NULL);
         giveTag = dusk::mods::item_give_tag_boss();
     }
+#endif
 
     if (i_itemNo == dItemNo_NONE_e) {
         const auto itemCheck = dusk::mods::item_check_commit(giveTag, originalItemNo, NULL);
@@ -1811,9 +1817,22 @@ fpc_ProcID fopAcM_createItemForBoss(const cXyz* i_pos, int i_itemNo, int i_roomN
 
     if (i_itemNo != originalItemNo) {
         const u32 params = 0xFFFF0000 | param_8 << 8 | (i_itemNo & 0xFF);
+#if defined(DUSK_RANDO)
+        // The replacement archive may still be loading. Keep velocity with the
+        // specific spawn request, never in shared state consumed by the next actor.
+        auto* append = createAppend(0xffff, params, i_pos, i_roomNo, i_angle, i_scale, -1,
+                                    fpcM_ERROR_PROCESS_ID_e, giveTag, originalItemNo);
+        if (!append) {
+            return fpcM_ERROR_PROCESS_ID_e;
+        }
+        append->bossSpeedF = i_speedF;
+        append->bossSpeedY = i_speedY;
+        return fpcM_Create(fpcNm_Obj_LifeContainer_e, nullptr, append);
+#else
         dusk::mods::set_boss_item_actor_speeds(i_speedF, i_speedY);
         return fopAcM_create(fpcNm_Obj_LifeContainer_e, params, i_pos, i_roomNo, i_angle,
             i_scale, -1, giveTag, originalItemNo);
+#endif
     }
 #endif
 #endif

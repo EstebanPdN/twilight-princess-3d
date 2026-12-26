@@ -10,6 +10,116 @@
 #include "d/d_meter2_info.h"
 #include <cstring>
 
+#if defined(DUSK_RANDO)
+#include <cstdio>
+
+namespace dusk::mods {
+namespace {
+// Named checks can survive scene changes. Dynamic tags stay with the originating
+// actor and retain their room byte even if Link crosses a room boundary.
+constexpr const char* namedChecks[] = {
+    ITEM_CHECK_ARCHERY_REWARD, ITEM_CHECK_ASHEI_SKETCH,
+    ITEM_CHECK_AURU_MEMO, ITEM_CHECK_BALL_AND_CHAIN,
+    ITEM_CHECK_BULBLIN_KEY, ITEM_CHECK_CORAL_EARRING,
+    ITEM_CHECK_CORO_BOTTLE, ITEM_CHECK_CORO_GATE_KEY,
+    ITEM_CHECK_CORO_LANTERN, ITEM_CHECK_DUNGEON_MAP_SNOWPEAK,
+    ITEM_CHECK_FAIRY_REWARD, ITEM_CHECK_FISHING_BOTTLE,
+    ITEM_CHECK_FISHING_HEART_PIECE, ITEM_CHECK_GOATS_REWARD,
+    ITEM_CHECK_GORON_REWARD, ITEM_CHECK_GORON_SPRINGWATER_RUSH,
+    ITEM_CHECK_ILIA_CHARM, ITEM_CHECK_ILIA_MEMORY,
+    ITEM_CHECK_IZA_REWARD_1, ITEM_CHECK_IZA_REWARD_2,
+    ITEM_CHECK_JOVANI_REWARD_1, ITEM_CHECK_JOVANI_REWARD_2,
+    ITEM_CHECK_KEY_SHARD_1, ITEM_CHECK_KEY_SHARD_2,
+    ITEM_CHECK_KEY_SHARD_3, ITEM_CHECK_ORDON_SHIELD,
+    ITEM_CHECK_ORDON_SWORD, ITEM_CHECK_PLUMM_REWARD,
+    ITEM_CHECK_PRAYER_REWARD, ITEM_CHECK_RENADO_LETTER,
+    ITEM_CHECK_SERA_REWARD, ITEM_CHECK_SHAD_DOMINION_ROD,
+    ITEM_CHECK_SKYBOOK, ITEM_CHECK_SNOWBOARD_REWARD,
+    ITEM_CHECK_STAR_REWARD_1, ITEM_CHECK_STAR_REWARD_2,
+    ITEM_CHECK_TELMA_INVOICE, ITEM_CHECK_ULI_CRADLE_REWARD,
+    ITEM_CHECK_WOOD_STATUE, ITEM_CHECK_ZORA_ARMOR,
+    ITEM_CHECK_DUNGEON_REWARD_FOREST, ITEM_CHECK_DUNGEON_REWARD_GORON,
+    ITEM_CHECK_DUNGEON_REWARD_LAKEBED, ITEM_CHECK_DUNGEON_REWARD_ARBITERS,
+    ITEM_CHECK_DUNGEON_REWARD_SNOWPEAK, ITEM_CHECK_DUNGEON_REWARD_TIME,
+    ITEM_CHECK_DUNGEON_REWARD_CITY, ITEM_CHECK_MASTER_SWORD,
+    ITEM_CHECK_SHADOW_CRYSTAL,
+};
+
+const char* checkName(u32 tag, char (&key)[32]) {
+    const unsigned value = tag & 0xffff;
+    const char* stage = dComIfGp_getStartStageName();
+    switch (tag >> 16) {
+    case 1: std::snprintf(key, sizeof(key), ITEM_CHECK_CHEST_PREFIX "%s:%u", stage, value); break;
+    case 2: std::snprintf(key, sizeof(key), ITEM_CHECK_FREESTANDING_PREFIX "%s:%u", stage, value); break;
+    case 3: std::snprintf(key, sizeof(key), ITEM_CHECK_GOLDEN_WOLF_PREFIX "%u", value); break;
+    case 4: std::snprintf(key, sizeof(key), ITEM_CHECK_POE_PREFIX "%s:%u", stage, value); break;
+    case 5: std::snprintf(key, sizeof(key), ITEM_CHECK_BUG_PREFIX "%u", value); break;
+    case 6: std::snprintf(key, sizeof(key), ITEM_CHECK_BOSS_PREFIX "%s", stage); break;
+    case 7:
+        std::snprintf(key, sizeof(key), ITEM_CHECK_SHOP_PREFIX "%s:%d:%u", stage,
+                      static_cast<s8>(value >> 8), value & 0xff);
+        break;
+    case 8:
+        std::snprintf(key, sizeof(key), ITEM_CHECK_SKY_PREFIX "%s:%d", stage, static_cast<s8>(value));
+        break;
+    case 9: return value < ARRAY_SIZEU(namedChecks) ? namedChecks[value] : nullptr;
+    default: return nullptr; // Untagged vanilla demos may also use prm1.
+    }
+    return key;
+}
+} // namespace
+
+u32 item_give_tag(const char* name) {
+    for (u32 i = 0; i < ARRAY_SIZEU(namedChecks); ++i) {
+        if (std::strcmp(name, namedChecks[i]) == 0) {
+            return 0x90000 | i;
+        }
+    }
+    return 0;
+}
+
+u32 item_give_tag_shop(u8 item) {
+    return 0x70000 | (static_cast<u8>(dComIfGp_roomControl_getStayNo()) << 8) | item;
+}
+
+u32 item_give_tag_sky_character() {
+    return 0x80000 | static_cast<u8>(dComIfGp_roomControl_getStayNo());
+}
+
+ItemPreview item_check_resolve(u32 tag, u8 vanilla, fopAc_ac_c*) {
+    char key[32];
+    const char* name = checkName(tag, key);
+    bool matched = false;
+    const u8 item = name ? rando::resolve(name, vanilla, &matched) : vanilla;
+    return {item, matched ? rando::display(name, item) : item, matched};
+}
+
+u8 item_display(u32 tag, u8 resolved) {
+    char key[32];
+    const char* name = checkName(tag, key);
+    return name ? rando::display(name, resolved) : resolved;
+}
+
+// Freeze the progressive result in the demo item's parameters. The demo must
+// not resolve it again or mark it received if the event gets cancelled.
+ItemCheckResult item_check_commit(u32 tag, u8 vanilla, fopAc_ac_c*) {
+    char key[32];
+    const char* name = checkName(tag, key);
+    bool matched = false;
+    const u8 item = name ? rando::resolve(name, vanilla, &matched) : vanilla;
+    return {tag, item, matched};
+}
+
+void item_check_complete(ItemCheckResult check, fopAc_ac_c*) {
+    char key[32];
+    if (const char* name = checkName(check.tag, key)) {
+        item_give_queue_finish(check.tag);
+        rando::received(name);
+    }
+}
+} // namespace dusk::mods
+#endif
+
 static void (*item_func_ptr[256])() = {
     item_func_HEART,
     item_func_GREEN_RUPEE,
@@ -279,7 +389,11 @@ void getItemFunc(u8 i_itemNo) {
 
 void execItemGet(u8 i_itemNo IF_DUSK_ARG(u32 i_itemGiveTag) IF_DUSK_ARG(fopAc_ac_c* i_giver)) {
     getItemFunc(i_itemNo);
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO)
+    if (i_itemGiveTag != 0) {
+        dusk::mods::item_check_complete({i_itemGiveTag, i_itemNo}, i_giver);
+    }
+#elif TARGET_PC && !defined(DUSK_TARGET_3DS)
     dusk::mods::item_granted(i_itemNo, i_itemGiveTag, i_giver);
 #endif
 }
@@ -1162,7 +1276,7 @@ void item_func_M_MAYFLY() {}
 void item_func_F_MAYFLY() {}
 
 void item_func_POU_SPIRIT() {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
     dComIfGs_addPohSpiritNum();
     if (dComIfGs_getPohSpiritNum() == 20) {
         /* dSv_event_flag_c::F_0457 - Castle Town - Revived cat */

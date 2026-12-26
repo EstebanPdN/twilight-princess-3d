@@ -80,6 +80,10 @@ struct fopAcM_prm_class {
 #if TARGET_PC
     u32 mItemGiveTag;
     u8 mItemGiveOriginalNo;
+#if defined(DUSK_RANDO)
+    f32 bossSpeedF;
+    f32 bossSpeedY;
+#endif
 #endif
 };
 

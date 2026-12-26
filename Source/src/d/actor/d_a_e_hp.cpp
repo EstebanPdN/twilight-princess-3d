@@ -731,7 +731,7 @@ void daE_HP_c::executeDead() {
             fopAcM_onSwitch(this, bitSw);
         }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
         const auto itemCheck = dusk::mods::item_check_commit(
             dusk::mods::item_give_tag_poe(bitSw), dItemNo_POU_SPIRIT_e, this);
         mItemCheckHandled = true;
@@ -747,7 +747,7 @@ void daE_HP_c::executeDead() {
 
         field_0x784 = -1;
 
-#if !TARGET_PC || defined(DUSK_TARGET_3DS)
+#if !DUSK_ITEM_CHECKS
         if (dComIfGs_getPohSpiritNum() == 20) {
             dComIfGs_onEventBit(dSv_event_flag_c::saveBitLabels[0x1c9]);
         }
@@ -771,13 +771,13 @@ void daE_HP_c::executeDead() {
                     field_0x788 = 1;
                 }
             }
-        } else if (field_0x788 != 0 DUSK_DESKTOP_ONLY(|| mItemCheckHandled)) {
+        } else if (field_0x788 != 0 DUSK_CHECK_ONLY(|| mItemCheckHandled)) {
             fopAcM_createDisappear(this, &current.pos, 8, 3, 0xff);
             fopAcM_delete(this);
         } else {
             if (field_0x784 == -1) {
                 field_0x784 = fopAcM_createItemForPresentDemo(&current.pos, dItemNo_POU_SPIRIT_e, 0,
-                    -1, -1, 0, 0 IF_DUSK_ARG(DUSK_DESKTOP_ORIGINAL(dusk::mods::item_give_tag_poe(bitSw), 0)));
+                    -1, -1, 0, 0 IF_DUSK_ARG(DUSK_CHECK_ORIGINAL(dusk::mods::item_give_tag_poe(bitSw), 0)));
             }
 
             if (fopAcM_IsExecuting(field_0x784) != FALSE) {

@@ -17,6 +17,9 @@
 #include "d/d_meter_HIO.h"
 #include "d/d_simple_model.h"
 #include "d/d_timer.h"
+#if defined(DUSK_RANDO)
+#include "helpers/rando.h"
+#endif
 #include "f_op/f_op_msg_mng.h"
 #include "f_op/f_op_scene_mng.h"
 #include "m_Do/m_Do_Reset.h"
@@ -1232,6 +1235,11 @@ DUSK_GAME_DATA GXColor g_clearColor = {0, 0, 0, 0};
 DUSK_GAME_DATA GXColor g_blackColor = {0, 0, 0, 255};
 
 int dComIfG_changeOpeningScene(scene_class* i_scene, s16 i_procName) {
+#if defined(DUSK_RANDO)
+    if (dusk::rando::active()) {
+        dusk::rando::leaveFile();
+    }
+#endif
     dComIfGp_offEnableNextStage();
     dComIfGp_setNextStage("F_SP102", 100, 0, 10);
     mDoAud_setSceneName(dComIfGp_getNextStageName(), dComIfGp_getNextStageRoomNo(),

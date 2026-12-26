@@ -139,7 +139,7 @@ int daTbox2_c::create1st() {
     fopAcM_ct(this, daTbox2_c);
     mModelType = getModelType();
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
     if (!mParamsInit) {
         mOriginalItemNo = getItemNo();
         int tboxNo = fopAcM_GetParamBit(this, 16, 8);
@@ -382,7 +382,7 @@ void daTbox2_c::actionOpenWait() {
 
 int daTbox2_c::setGetDemoItem() {
     u8 item_no = getItemNo();
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
     int tboxNo = fopAcM_GetParamBit(this, 16, 8);
     const auto itemCheck = dusk::mods::item_check_commit(
         dusk::mods::item_give_tag_chest(tboxNo), mOriginalItemNo, this);
@@ -392,10 +392,10 @@ int daTbox2_c::setGetDemoItem() {
     u32 partner_id;
     if (mReturnRupee) {
         partner_id = fopAcM_createItemForPresentDemo(
-            &current.pos, item_no, 1, -1, -1, NULL, NULL IF_DUSK_ARG(DUSK_DESKTOP_ORIGINAL(itemCheck.tag, 0)));
+            &current.pos, item_no, 1, -1, -1, NULL, NULL IF_DUSK_ARG(DUSK_CHECK_ORIGINAL(itemCheck.tag, 0)));
     } else {
         partner_id = fopAcM_createItemForTrBoxDemo(
-            &current.pos, item_no, -1, -1, NULL, NULL IF_DUSK_ARG(DUSK_DESKTOP_ORIGINAL(itemCheck.tag, 0)));
+            &current.pos, item_no, -1, -1, NULL, NULL IF_DUSK_ARG(DUSK_CHECK_ORIGINAL(itemCheck.tag, 0)));
     }
 
     if (partner_id != -1) {

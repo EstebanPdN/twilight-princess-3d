@@ -16,8 +16,12 @@
 #include "SSystem/SComponent/c_math.h"
 #include <cstring>
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
+#if defined(DUSK_RANDO)
+#include "helpers/rando_messages.h"
+#else
 #include "dusk/mods/svc/flow.hpp"
+#endif
 
 namespace {
 
@@ -75,7 +79,7 @@ void dMsgFlow_c::init(fopAc_ac_c* i_partner, int i_flowID, int param_2, fopAc_ac
 
         dMsgObject_changeFlowGroup(i_flowID);
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
         dusk::flow::bind_resource(dMsgObject_getMsgDtPtr(), flow_group(i_flowID));
 #endif
 
@@ -148,7 +152,7 @@ int dMsgFlow_c::checkOpenDoor(fopAc_ac_c* i_speaker_p, int* param_2) {
     mesg_flow_node_event* event_node = NULL;
 
     while ((nodeIdx != 0xFFFF && !var_r27) && !var_r25) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
         FlowNodeData resolvedData{};
         if (!dusk::flow::resolve_node(dMsgObject_getMsgDtPtr(), nodeIdx, resolvedData)) {
             break;
@@ -160,7 +164,7 @@ int dMsgFlow_c::checkOpenDoor(fopAc_ac_c* i_speaker_p, int* param_2) {
 
         switch(type) {
         case NODETYPE_MESSAGE_e: {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
             mesg_flow_node resolved{};
             std::memcpy(&resolved, resolvedData.bytes, sizeof(resolved));
             msg_node = &resolved;
@@ -172,7 +176,7 @@ int dMsgFlow_c::checkOpenDoor(fopAc_ac_c* i_speaker_p, int* param_2) {
             break;
         }
         case NODETYPE_BRANCH_e: {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
             mesg_flow_node_branch resolved{};
             std::memcpy(&resolved, resolvedData.bytes, sizeof(resolved));
             branch_node = &resolved;
@@ -191,7 +195,7 @@ int dMsgFlow_c::checkOpenDoor(fopAc_ac_c* i_speaker_p, int* param_2) {
                 break;
             }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
             u16 query_ret;
             if (branch_node->query_idx >= dusk::flow::kCustomQueryMin) {
                 query_ret = dusk::flow::dispatch_query(branch_node->query_idx, i_speaker_p,
@@ -206,7 +210,7 @@ int dMsgFlow_c::checkOpenDoor(fopAc_ac_c* i_speaker_p, int* param_2) {
             u16 query_ret = (this->*mQueryList[branch_node->query_idx])(branch_node, i_speaker_p, 0);
 #endif
             u16 spE = branch_node->next_node_idx + query_ret;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
             if (!resolve_flow_edge(spE, nodeIdx)) {
                 nodeIdx = 0xffff;
             }
@@ -216,7 +220,7 @@ int dMsgFlow_c::checkOpenDoor(fopAc_ac_c* i_speaker_p, int* param_2) {
             break;
         }
         case NODETYPE_EVENT_e: {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
             mesg_flow_node_event resolved{};
             std::memcpy(&resolved, resolvedData.bytes, sizeof(resolved));
             event_node = &resolved;
@@ -237,7 +241,7 @@ int dMsgFlow_c::checkOpenDoor(fopAc_ac_c* i_speaker_p, int* param_2) {
                 var_r25 = TRUE;
                 break;
             default:
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
                 if (!resolve_flow_edge(event_node->next_node_idx, nodeIdx)) {
                     nodeIdx = 0xffff;
                 }
@@ -403,7 +407,7 @@ void dMsgFlow_c::setInitValueGroupChange(int i_msgNo, fopAc_ac_c** i_talkPartner
     u16 var_r28 = i_msgNo;
 
     dMsgObject_changeFlowGroup(i_msgNo);
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     dusk::flow::bind_resource(dMsgObject_getMsgDtPtr(), flow_group(i_msgNo));
 #endif
     setInitValue(0);
@@ -450,7 +454,7 @@ u8* dMsgFlow_c::getMsgDataBlock(char const* block_tag) {
 }
 
 u16 dMsgFlow_c::getInitNodeIndex(u16 param_1) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     if (param_1 >= dusk::flow::kCustomNodeMin) {
         return param_1;
     }
@@ -488,7 +492,7 @@ void dMsgFlow_c::setNodeIndex(u16 i_nodeIdx, fopAc_ac_c** i_talkPartners) {
         dMsgObject_endFlowGroup();
         field_0x26 = 1;
     } else {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
         FlowNodeData resolvedData{};
         if (!dusk::flow::resolve_node(dMsgObject_getMsgDtPtr(), i_nodeIdx, resolvedData)) {
             setNodeIndex(0xffff, i_talkPartners);
@@ -507,7 +511,7 @@ void dMsgFlow_c::setNodeIndex(u16 i_nodeIdx, fopAc_ac_c** i_talkPartners) {
             break;
         case NODETYPE_EVENT_e:
             mesg_flow_node_event* node = NULL;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
             mesg_flow_node_event resolved{};
             std::memcpy(&resolved, resolvedData.bytes, sizeof(resolved));
             node = &resolved;
@@ -563,7 +567,7 @@ int dMsgFlow_c::setSelectMsg(mesg_flow_node* i_flowNode_p, mesg_flow_node* param
 
     mesg_flow_node* var_r29 = NULL;
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     MessageEntryData selectionEntry{};
     MessageEntryData messageEntry{};
     if (!resolve_flow_message(param_2->msg_index, selectionEntry) ||
@@ -622,7 +626,7 @@ int dMsgFlow_c::setNormalMsg(mesg_flow_node* i_flowNode_p, fopAc_ac_c* i_speaker
     mesg_flow_node* var_r29 = NULL;
     u16 msg_no;
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     MessageEntryData messageEntry{};
     if (!resolve_flow_message(i_flowNode_p->msg_index, messageEntry)) {
         return 0;
@@ -671,7 +675,7 @@ int dMsgFlow_c::setNormalMsg(mesg_flow_node* i_flowNode_p, fopAc_ac_c* i_speaker
 
 int dMsgFlow_c::messageNodeProc(fopAc_ac_c* i_speaker_p, fopAc_ac_c** i_talkPartners) {
     mesg_flow_node* flowNode_p = NULL;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     mesg_flow_node resolvedFlowNode{};
     if (!resolve_flow_node(mNodeIdx, resolvedFlowNode)) {
         setNodeIndex(0xffff, i_talkPartners);
@@ -687,7 +691,7 @@ int dMsgFlow_c::messageNodeProc(fopAc_ac_c* i_speaker_p, fopAc_ac_c** i_talkPart
             u16 aNextNodeIndex = flowNode_p->next_node_idx;
             JUT_ASSERT(1051, 0xFFFF != aNextNodeIndex);
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
             mesg_flow_node nextNode{};
             if (!resolve_flow_node(aNextNodeIndex, nextNode)) {
                 setNodeIndex(0xffff, i_talkPartners);
@@ -728,7 +732,7 @@ int dMsgFlow_c::messageNodeProc(fopAc_ac_c* i_speaker_p, fopAc_ac_c** i_talkPart
             }
 #endif
         } else {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
             if (setNormalMsg(flowNode_p, i_speaker_p)) {
 #else
             if (setNormalMsg(&mFlowNodeTBL[mNodeIdx].message, i_speaker_p)) {
@@ -784,7 +788,7 @@ int dMsgFlow_c::messageNodeProc(fopAc_ac_c* i_speaker_p, fopAc_ac_c** i_talkPart
             if (flowNode_p->next_node_idx == 0xffff) {
                 return 1;
             }
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
             mesg_flow_node resolvedNext{};
             if (!resolve_flow_node(flowNode_p->next_node_idx, resolvedNext)) {
                 setNodeIndex(0xffff, i_talkPartners);
@@ -807,7 +811,7 @@ int dMsgFlow_c::messageNodeProc(fopAc_ac_c* i_speaker_p, fopAc_ac_c** i_talkPart
 
 int dMsgFlow_c::branchNodeProc(fopAc_ac_c* i_speaker_p, fopAc_ac_c** i_talkPartners) {
     mesg_flow_node_branch* node = NULL;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     mesg_flow_node_branch resolvedNode{};
     if (!resolve_flow_node(mNodeIdx, resolvedNode)) {
         setNodeIndex(0xffff, i_talkPartners);
@@ -830,7 +834,7 @@ int dMsgFlow_c::branchNodeProc(fopAc_ac_c* i_speaker_p, fopAc_ac_c** i_talkPartn
 #endif
 
     u16 var_r28 = node->next_node_idx + proc_status;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     u16 target = 0xffff;
     resolve_flow_edge(var_r28, target);
     setNodeIndex(target, i_talkPartners);
@@ -842,7 +846,7 @@ int dMsgFlow_c::branchNodeProc(fopAc_ac_c* i_speaker_p, fopAc_ac_c** i_talkPartn
 
 int dMsgFlow_c::eventNodeProc(fopAc_ac_c* i_speaker_p, fopAc_ac_c** i_talkPartners) {
     mesg_flow_node_event* node = NULL;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     mesg_flow_node_event resolvedNode{};
     if (!resolve_flow_node(mNodeIdx, resolvedNode)) {
         setNodeIndex(0xffff, i_talkPartners);
@@ -863,7 +867,7 @@ int dMsgFlow_c::eventNodeProc(fopAc_ac_c* i_speaker_p, fopAc_ac_c** i_talkPartne
     int proc_status = (this->*mEventList[node->event_idx])(node, i_speaker_p);
 #endif
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     if (node->event_idx >= dusk::flow::kCustomEventMin) {
         u16 target = 0xffff;
         resolve_flow_edge(node->next_node_idx, target);
@@ -875,7 +879,7 @@ int dMsgFlow_c::eventNodeProc(fopAc_ac_c* i_speaker_p, fopAc_ac_c** i_talkPartne
     switch (node->event_idx) {
     case 8: {
         getParam(&mEventId, &field_0x30, node->params);
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
         u16 target = 0xffff;
         resolve_flow_edge(node->next_node_idx, target);
         setNodeIndex(target, i_talkPartners);
@@ -926,7 +930,7 @@ int dMsgFlow_c::eventNodeProc(fopAc_ac_c* i_speaker_p, fopAc_ac_c** i_talkPartne
             return 0;
         }
     default:
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
         u16 target = 0xffff;
         resolve_flow_edge(node->next_node_idx, target);
         setNodeIndex(target, i_talkPartners);
@@ -953,7 +957,7 @@ int dMsgFlow_c::nodeProc(fopAc_ac_c* i_speaker_p, fopAc_ac_c** i_talkPartners) {
             aSpeaker_p = i_talkPartners[field_0x38];
         }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
         FlowNodeData resolvedNode{};
         if (!dusk::flow::resolve_node(dMsgObject_getMsgDtPtr(), mNodeIdx, resolvedNode)) {
             setNodeIndex(0xffff, i_talkPartners);

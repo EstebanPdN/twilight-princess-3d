@@ -2272,7 +2272,7 @@ int daAlink_c::procCoGetItemInit() {
     s16 var_r22 = 0;
     BOOL var_r31 = FALSE;
     BOOL var_r30 = FALSE;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
     // Queued grants have no event partner, so create the demo item from the event's GtItm.
     if (dusk::mods::item_give_queue_dispatching()) {
         mDemo.setParam0(0x100);
@@ -2317,9 +2317,18 @@ int daAlink_c::procCoGetItemInit() {
         }
 
 #if TARGET_PC
+#if defined(DUSK_RANDO)
+        // Resolve the parsed Prayer event, not a byte offset in an endian-swapped archive.
+        if (mDemo.getParam1() == 2 && item_no == dItemNo_KAKERA_HEART_e &&
+            !strcmp(dComIfGp_getEventManager().getRunEventName(), "GET_HEART")) {
+            const auto check = dusk::mods::item_check_commit(ITEM_CHECK_PRAYER_REWARD, item_no, this);
+            item_no = check.itemNo;
+            mDemo.setParam1(check.tag);
+        }
+#endif
         const u32 giveTag = mDemo.getParam0() != 0x100 && mDemo.getParam1() != 0 ?
                                 static_cast<u32>(mDemo.getParam1()) :
-                                ALINK_DESKTOP_ORIGINAL(dusk::mods::item_give_queue_take_tag(), 0);
+                                DUSK_CHECK_ORIGINAL(dusk::mods::item_give_queue_take_tag(), 0);
 #endif
         fpc_ProcID item_partner_id = fopAcM_createItemForPresentDemo(&current.pos, item_no, 0, -1,
             fopAcM_GetRoomNo(this), NULL, NULL IF_DUSK_ARG(giveTag));
@@ -2389,7 +2398,7 @@ int daAlink_c::procCoGetItemInit() {
     if (var_r31 != 0) {
         mProcVar3.field_0x300e = -0x8000;
         mProcVar4.field_0x3010 = 1;
-    } else if (mDemo.getParam1() == ALINK_DESKTOP_ORIGINAL(dusk::mods::item_give_tag("prayer_reward"), 2)) {
+    } else if (mDemo.getParam1() == DUSK_CHECK_ORIGINAL(dusk::mods::item_give_tag("prayer_reward"), 2)) {
         mProcVar3.field_0x300e = 0;
     } else {
         mProcVar3.field_0x300e = shape_angle.y - (fopCamM_GetAngleY(dComIfGp_getCamera(field_0x317c)) + 0x8000);
