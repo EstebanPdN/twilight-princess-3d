@@ -277,7 +277,12 @@ static int dScnRoom_Execute(room_of_scene_class* i_this) {
             int param = fopScnM_GetParam(i_this);
             if (param == dComIfGp_roomControl_getStayNo()) {
                 if (isCreating(fpcM_LayerID(i_this))) {
+#if defined(DUSK_TARGET_3DS)
+                    // Waiting for room actors to finish loading is not a combat hit stop.
+                    dScnPly_c::nextPauseTimer = 2;
+#else
                     dScnPly_c::setPauseTimer(2);
+#endif
                 } else {
                     i_this->field_0x1d5 = 0;
                 }

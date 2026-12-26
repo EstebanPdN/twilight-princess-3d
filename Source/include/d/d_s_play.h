@@ -81,7 +81,11 @@ public:
     #else
     static s8 isPause() { return pauseTimer; }
     #endif
+    #if defined(DUSK_TARGET_3DS)
+    static void setPauseTimer(s8 time);
+    #else
     static void setPauseTimer(s8 time) { nextPauseTimer = time; }
+    #endif
 
     static DUSK_GAME_DATA s8 pauseTimer;
     static DUSK_GAME_DATA s8 nextPauseTimer;
