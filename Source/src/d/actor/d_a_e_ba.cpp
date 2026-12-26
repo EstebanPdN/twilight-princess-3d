@@ -163,8 +163,8 @@ static void damage_check(e_ba_class* i_this) {
                 i_this->mSph.SetAtType(AT_TYPE_CSTATUE_SWING);
             } else {
                 cc_at_check(a_this, &i_this->mAtInfo);
-                if (i_this->mAtInfo.mpCollider->ChkAtType(AT_TYPE_HOOKSHOT)
-                    || i_this->mAtInfo.mpCollider->ChkAtType(AT_TYPE_SLINGSHOT))
+                if (i_this->mAtInfo.mpCollider->ChkAtType(AT_TYPE_HOOKSHOT | AT_TYPE_SLINGSHOT)
+                    && !cc_3ds_invincible_enemy(a_this))
                 {
                     a_this->health--;
                 }

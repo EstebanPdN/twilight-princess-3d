@@ -593,8 +593,9 @@ static void damage_check(e_ms_class* i_this) {
         if (i_this->mSph1.ChkTgHit()) {
             i_this->mAtInfo.mpCollider = i_this->mSph1.GetTgHitObj();
             cc_at_check(i_this, &i_this->mAtInfo);
-            if (i_this->mAtInfo.mpCollider->ChkAtType(AT_TYPE_HOOKSHOT) ||
-                i_this->mAtInfo.mpCollider->ChkAtType(AT_TYPE_SLINGSHOT))
+            const bool invincible = cc_3ds_invincible_enemy(i_this);
+            if (i_this->mAtInfo.mpCollider->ChkAtType(AT_TYPE_HOOKSHOT | AT_TYPE_SLINGSHOT) &&
+                !invincible)
             {
                 i_this->health = 0;
             }
@@ -620,7 +621,7 @@ static void damage_check(e_ms_class* i_this) {
             i_this->current.angle.y = i_this->mAtInfo.mHitDirection.y;
             if (i_this->health != 0 && i_this->mAtInfo.mHitType == 0x10) {
                 i_this->health = 1;
-            } else {
+            } else if (!invincible) {
                 i_this->mSound.startCreatureVoice(Z2SE_EN_MS_V_DEATH, -1);
             }
         }

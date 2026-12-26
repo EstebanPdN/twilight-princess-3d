@@ -732,7 +732,9 @@ void daE_OC_c::damage_check() {
 #else
         if (mName == "E_OC") {
 #endif
-            S16_SUB(health, 5);
+            if (!cc_3ds_invincible_enemy(this)) {
+                S16_SUB(health, 5);
+            }
             if (health < 0) {
                 health = 0;
                 mSound.startCollisionSE(0x40007,0x20);

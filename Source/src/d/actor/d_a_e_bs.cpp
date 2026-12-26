@@ -440,7 +440,7 @@ static void damage_check(e_bs_class* i_this) {
                 i_this->atInfo.mpCollider = i_this->ccSph[i].GetTgHitObj();
                 cc_at_check(actor, &i_this->atInfo);
 
-                if (i_this->atInfo.mpCollider->ChkAtType(AT_TYPE_HOOKSHOT)) {
+                if (i_this->atInfo.mpCollider->ChkAtType(AT_TYPE_HOOKSHOT) && !cc_3ds_invincible_enemy(actor)) {
                     actor->health -= 10;
                 }
 
@@ -487,7 +487,9 @@ static void damage_check(e_bs_class* i_this) {
 
         for (int i = 0; i < 2; i++) {
             if (actor->health <= 1) {
-                actor->health = 0;
+                if (!cc_3ds_invincible_enemy(actor)) {
+                    actor->health = 0;
+                }
                 i_this->ccSph[i].SetTgHitMark((CcG_Tg_HitMark)3);
             }
         }

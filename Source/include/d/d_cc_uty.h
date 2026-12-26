@@ -30,6 +30,13 @@ struct dCcU_AtInfo {
     /* 0x20 */ u8 mHitType;
 };
 
+// Some actors apply weapon-specific damage outside cc_at_check.
+#if defined(DUSK_TARGET_3DS)
+bool cc_3ds_invincible_enemy(const fopAc_ac_c* enemy);
+#else
+inline bool cc_3ds_invincible_enemy(const fopAc_ac_c*) { return false; }
+#endif
+
 int pl_cut_LRC(int index);
 u16 cc_pl_cut_bit_get();
 fopAc_ac_c* cc_at_check(fopAc_ac_c*, dCcU_AtInfo*);

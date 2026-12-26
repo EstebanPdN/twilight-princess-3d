@@ -53,6 +53,7 @@ LOG_ONLY = re.compile(r'^\s*(ZoneScoped\w*\s*;|DuskLog\.\w+\(.*\);|)\s*$')
 
 # I-LOGIC-12 verdicts, by reading (2026-12-03). Key: "path::function" (path under Source/src).
 JUDGED = {
+    'd/d_cc_uty.cpp::cc_at_check': 'invincible enemies zeroes damage after both hit-direction random draws; neither draw condition changes',
     'd/actor/d_a_alink.cpp::daAlink_c::create': 'heap size of the shield archive only',
     'd/actor/d_a_e_rd.cpp::daE_RD_Execute': 'rdjoints: the joints the logic reads instead of modelCalc (verified, I-LOGIC-11); no random draw in a calc',
     'd/actor/d_a_e_s1.cpp::ke_control': 'fur offset from sin/cos instead of a rotation matrix (I-LOGIC-18); no random draw replaced',

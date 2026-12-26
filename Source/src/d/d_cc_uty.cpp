@@ -13,7 +13,9 @@
 #include "d/d_s_play.h"
 #include "d/d_com_inf_game.h"
 #include "f_op/f_op_actor_mng.h"
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/invincibleEnemies.h"
+#elif TARGET_PC
 #include "dusk/achievements.h"
 #include "dusk/settings.h"
 #include "d/actor/d_a_alink.h"
@@ -369,6 +371,12 @@ fopAc_ac_c* at_power_check(dCcU_AtInfo* i_AtInfo) {
     return i_AtInfo->mpActor;
 }
 
+#if defined(DUSK_TARGET_3DS)
+bool cc_3ds_invincible_enemy(const fopAc_ac_c* enemy) {
+    return dusk::options::invincibleEnemies && fopAcM_GetGroup(enemy) == fopAc_ENEMY_e;
+}
+#endif
+
 fopAc_ac_c* cc_at_check(fopAc_ac_c* i_enemy, dCcU_AtInfo* i_AtInfo) {
     daPy_py_c* player_p = (daPy_py_c*)dComIfGp_getPlayer(0);
     i_AtInfo->mpActor = at_power_check(i_AtInfo);
@@ -431,7 +439,11 @@ fopAc_ac_c* cc_at_check(fopAc_ac_c* i_enemy, dCcU_AtInfo* i_AtInfo) {
             }
         }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+        if (cc_3ds_invincible_enemy(i_enemy)) {
+            i_AtInfo->mAttackPower = 0;
+        }
+#elif TARGET_PC
         if (dusk::getSettings().game.invincibleEnemies &&
             fopAcM_GetGroup(i_enemy) == fopAc_ENEMY_e) {
             i_AtInfo->mAttackPower = 0;

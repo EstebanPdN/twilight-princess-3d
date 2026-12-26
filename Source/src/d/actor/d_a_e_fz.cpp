@@ -230,7 +230,9 @@ void daE_FZ_c::damage_check() {
                     dComIfGp_particle_set(0x85ba, &current.pos, &shape_angle, &cStack_54);
 
                     if (mTgCoSph.GetTgHitObj()->ChkAtType(AT_TYPE_HOOKSHOT)) {
-                        health -= 20;
+                        if (!cc_3ds_invincible_enemy(this)) {
+                            health -= 20;
+                        }
 
                         if (1 < health) {
                             current.angle.y = fopAcM_searchPlayerAngleY(this) + 32768;
