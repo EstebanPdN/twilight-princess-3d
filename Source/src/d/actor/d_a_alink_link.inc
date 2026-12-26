@@ -3,6 +3,9 @@
  * General Player Human action handling
  */
 
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/invertFirstPersonYAxis.h"
+#endif
 #include "JSystem/J3DGraphBase/J3DDrawBuffer.h"
 #include "d/actor/d_a_alink.h"
 #include "d/actor/d_a_canoe.h"
@@ -124,7 +127,10 @@ BOOL daAlink_c::setBodyAngleToCamera() {
 
             shape_angle.y = shape_angle.y + (var_f31 * cM_ssin(mStickAngle) IF_ALINK_DESKTOP(* (dusk::getSettings().game.invertFirstPersonXAxis ? -1.0f : 1.0f)));
 #if defined(DUSK_TARGET_3DS)
-            // Up and down of the Circle Pad are inverted in first person; the gyroscope below is not.
+            // The Circle Pad defaults to inverted pitch. Leave the gyroscope below unchanged.
+            if (dusk::options::invertFirstPersonYAxis) {
+                var_f31 = -var_f31;
+            }
             sp8 = mBodyAngle.x - (var_f31 * cM_scos(mStickAngle));
 #else
             sp8 = mBodyAngle.x + (var_f31 * cM_scos(mStickAngle) IF_ALINK_DESKTOP(* (dusk::getSettings().game.invertFirstPersonYAxis ? -1.0f : 1.0f)));
