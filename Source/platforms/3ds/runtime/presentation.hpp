@@ -5,6 +5,8 @@
 namespace dusk::native::presentation {
 // Latch before queue admission. Never read mutable menu state on the draw worker.
 inline bool classic{}, unlocked{}, requested{}, paired{};
+// Two eyes may have a second picture too (stereo_rate.hpp): the tick has time for it.
+inline bool bothEyes{};
 inline unsigned displayed{};
 // Written only at the two joined edges of the title's item pass.
 inline bool logo{};

@@ -1362,7 +1362,7 @@ const Level* Renderer::pictureLevel(MeshHandle mh,const std::byte* run,const Dra
     // The first mesh drawn of those that change together chooses for them all.
     if(model.picture!=picture){
         const int last=model.picture+1==picture?int(model.level):-1;
-        const auto level=level_choice::settle(level_choice::next(levels,level_choice::pixel(u,boneBoxes(run),head.reach),last),last,model.hold);
+        const auto level=level_choice::settle(level_choice::next(levels,level_choice::pixel(u,boneBoxes(run),head.reach)*level_choice::coarser,last),last,model.hold);
 #if defined(DUSK_GAME_DIAGNOSTICS)
         if(last>=0&&level!=model.level){
             ++profile::levelSteps;

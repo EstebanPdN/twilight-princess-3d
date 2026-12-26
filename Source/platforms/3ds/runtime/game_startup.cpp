@@ -1,4 +1,5 @@
 #include "pose_frames.hpp"
+#include "frame_replay.hpp"
 #include "player_options.hpp"
 #include <cstdlib>
 #if defined(DUSK_PICA_GAME_DRAW)
@@ -39,6 +40,10 @@
 #include "gyro_aim.hpp"
 #include "stereo.hpp"
 #include "stereo_math.hpp"
+#include "stereo_rate.hpp"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../native/level_choice.hpp"
+#endif
 #include "ordon_render.hpp"
 #include "story_chapter_checkpoint.hpp"
 #include "story_chapter_game.hpp"
@@ -2158,6 +2163,12 @@ int runOriginalGame(){
 #endif
     movie::configure(!options.present("movie-off.txt"));
     bool closeupTrial=false;
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Two eyes: a second picture a tick, and less detail far away, by the
+    // measured cost (stereo_rate.hpp).
+    const bool stereoPairs=!options.present("stereo-60-off.txt"),stereoDetail=!options.present("stereo-detail-off.txt");
+    StereoRate stereoRate;
+#endif
 #if defined(DUSK_GAME_DIAGNOSTICS)
     closeupTrial=options.present("stereo-closeups.txt");
     if(auto* input=options.open("ordon41.txt")){
@@ -3108,17 +3119,25 @@ int runOriginalGame(){
             // The original scheduler still owns every gameplay tick. The
             // additional render uses only camera history and completed lists.
             presentation::classic=prefs::current.classic;
-            // Two eyes already draw every picture twice: 60 FPS is for 2D only.
-            presentation::unlocked=(opening || prefs::current.unlocked) && !stereo::sliderUp();
-            const bool freeRate=presentation::unlocked && !lockPicture && realSpeed &&
+            // Two eyes already draw every picture twice: a second picture
+            // comes only where its cost fits in the tick.
+            const bool wantsPairs=opening || prefs::current.unlocked,eyesUp=stereo::sliderUp();
+            presentation::bothEyes=eyesUp && stereoPairs && stereoRate.pairs;
+            presentation::unlocked=wantsPairs && (!eyesUp || presentation::bothEyes);
+            const bool steadyPlay=!lockPicture && realSpeed &&
                 !logicPace.fixed && !transitionHeld() && !transitionWarming() &&
                 !movie::playing() && !dComIfGp_isPauseFlag() && (opening || daPy_getPlayerActorClass()) &&
-                frameRetraceInterval()==2 && ticks==1 && previousTicks==1;
+                frameRetraceInterval()==2;
+            const bool freeRate=presentation::unlocked && steadyPlay && ticks==1 && previousTicks==1;
             auto* liveCamera=freeRate ? reinterpret_cast<camera_class*>(fpcM_SearchByName(fpcNm_CAMERA_e)) : nullptr;
             presentation::requested=presentation::camera.sample(liveCamera && !fpcM_IsCreating(fpcM_GetID(liveCamera))
                 ? liveCamera->view.viewMtx : nullptr);
 #endif
             if(!platformBeginGpuFrame(stackedWaits?C3D_FRAME_SYNCDRAW:0))fatal("Original game GPU frame admission failed");
+#if defined(DUSK_PICA_GAME_DRAW)
+            const auto pictureStart=gxProfileTick();
+            dusk::pica::level_choice::coarser=eyesUp && stereoDetail?stereoRate.detail:1.f;
+#endif
             collectGxArchiveRetirements();
             fpcDt_CollectMarksAfterGpu();
             // Inspect only actors that survived collection of the previous frame.
@@ -3316,6 +3335,8 @@ int runOriginalGame(){
             // picture before is on show, then keep this one until that one has
             // had its refreshes (refresh_lock.hpp): two, or what the scene's
             // display wait asks for.
+            const auto pictureSent=gxProfileTick();
+            const bool pairBegun=presentation::paired;
             platformSettleTopScreen();
             if(!stereo::finishPresentation())fatal("Top screen presentation failed");
             platformHoldTopPictures(lockPicture||movie::playing()?0:presentation::paired?1:frameRetraceInterval());
@@ -3426,6 +3447,29 @@ int runOriginalGame(){
                 const auto audioState=nativeAudioStatus();
                 const u32 audioNow=audioState.mixTicks;sample.audioMixTicks=u32(audioNow-telemetryAudio);telemetryAudio=audioNow;
                 sample.gpu=platformTakeGpuTelemetry();sample.gpuTailMilliseconds=C3D_GetDrawingTime();
+#if defined(DUSK_PICA_GAME_DRAW)
+                if(!eyesUp || !stereo::frameActive())stereoRate.reset();
+                else{
+                    const auto ms=[](std::uint64_t t){return float(double(t)*1000.0/nativeTickFrequency);};
+                    // The display wait lies inside the picture; it is no work.
+                    const auto work=[&](std::uint64_t t){return ms(t>sample.paceTicks?t-sample.paceTicks:0);};
+                    const auto& gpu=sample.gpu;
+                    StereoRate::Picture picture;
+                    picture.gpuMs=ms(gpu.gpuListTicks+gpu.gpuCopyTicks+gpu.gpuFillTicks)/(pairBegun?2.f:1.f);
+                    picture.readyMs=std::max(work(pictureSent-pictureStart),work(gpu.firstListTicks)+picture.gpuMs);
+                    picture.allowed=stereoPairs && wantsPairs;
+                    picture.steady=steadyPlay && gpu.gpuJobs;
+                    picture.late=ticks>1;
+                    picture.lost=pairBegun && presentation::replayLost();
+                    const bool pairs=stereoRate.pairs;const float detail=stereoRate.detail;
+                    stereoRate.observe(picture);
+                    static unsigned reports=0;
+                    if((pairs!=stereoRate.pairs || detail!=stereoRate.detail) && reports++<64)
+                        OSReport("Native stereo rate: %u pictures a tick, detail %.2f (ready %.1f ms, GPU %.1f ms an image%s%s)\n",
+                            stereoRate.pairs?2u:1u,double(stereoRate.detail),double(picture.readyMs),double(picture.gpuMs),
+                            picture.late?", late":"",picture.lost?", replay lost":"");
+                }
+#endif
                 if(lastSceneWasReduced())++reducedScenePictures;
                 if(reducedScenePictures&&frame%300==0)
                     OSReport("Native reduced scene pictures: %u / %llu, queued=%u\n",reducedScenePictures,

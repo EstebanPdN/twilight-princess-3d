@@ -1259,7 +1259,7 @@ struct Record {
     Patch patches[1536];
     unsigned count{}, changes{}, lists{};
     std::uintptr_t first{}, limit{};
-    bool live{};
+    bool live{},lost{};
     bool inside(const void* ptr, unsigned bytes) const {
         const auto p=reinterpret_cast<std::uintptr_t>(ptr);
         return p>=first && p<limit && bytes<=limit-p;
@@ -1269,6 +1269,7 @@ Record record;
 }
 void startReplay(u32* base,unsigned words){
     poses.begin();
+    record.lost=false;
     record.live=paired && base && words && topLockOn.load(std::memory_order_relaxed);
     paired=record.live;
     if(!paired)return;
@@ -1281,7 +1282,8 @@ void startReplay(u32* base,unsigned words){
     ctx.flags|=c3d::flagProgram|c3d::flagVshCode|c3d::flagFrameBuf|c3d::flagEffect|
                c3d::flagTexStatus|c3d::flagTexEnvAll|BIT(6)|BIT(7);
 }
-void cancelReplay(){record.live=false;}
+void cancelReplay(){record.lost|=record.live;record.live=false;}
+bool replayLost(){return record.lost;}
 extern "C" void duskNoteFrameJob(gxCmdQueue_s* input,const gxCmdEntry_s* job){
     if(!record.live || input!=queue.load(std::memory_order_relaxed))return;
     if(record.count==std::size(record.jobs)){cancelReplay();return;}

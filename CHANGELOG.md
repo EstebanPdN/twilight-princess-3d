@@ -4,6 +4,15 @@ The versions of the game, newest first. Each one names its release on GitHub. Th
 builds in between, which the source mentions by names such as `Alpha 21`, are in
 [the history of the test builds](docs/history/TEST_BUILDS.md).
 
+## Unreleased
+
+3D
+- Up to 60 FPS with the slider up too, in the places where the GPU has the time. The
+  game measures what a picture costs and goes back to 30 as soon as two do not fit.
+  The frame rate option (60 or 30) holds for both positions of the slider.
+- Where a picture with two eyes takes the GPU longer than its time, small and distant
+  models use their lists of fewer triangles a little earlier, and only if that helps.
+
 ## v1.1
 
 Uses the same `data.twilight` and the same save as v1.0: install it over the old version.

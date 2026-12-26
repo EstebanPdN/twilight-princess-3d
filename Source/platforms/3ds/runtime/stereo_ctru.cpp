@@ -228,9 +228,9 @@ void beginFrame() {
     }
     frameStereo = want;
 #if defined(DUSK_PICA_GAME_DRAW)
-    // A picture has two eyes or two instants, never both: with the slider up
-    // the game runs at 30 pictures a second.
-    presentation::paired = presentation::requested && !want && linked && guard &&
+    // Two instants with two eyes are four images: only while the measured
+    // cost of the pictures before leaves the time (stereo_rate.hpp).
+    presentation::paired = presentation::requested && (!want || presentation::bothEyes) && linked && guard &&
                             !gpuCanaryWatchesDraws() && !reducedSceneRequested();
 #endif
     if (!want) separation = 0.f;

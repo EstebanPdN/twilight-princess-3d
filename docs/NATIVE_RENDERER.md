@@ -86,6 +86,12 @@ With the slider up, the top screen is drawn once for each eye from the same
 records. Only the projection differs: the horizontal shift of a point depends on
 its depth (`runtime/stereo_math.hpp`). With the slider down, none of this runs.
 
+The second picture of a tick (60 a second) is the same commands again with other
+matrices, so it has both eyes too. It costs the GPU the whole pair once more:
+`runtime/stereo_rate.hpp` asks for it only where the measured cost of the last
+pictures leaves the time. Where not even one pair fits, it lets small models take
+their shorter triangle lists earlier, up to an error of two pixels.
+
 ## When something cannot be drawn
 
 A model without usable data, or a draw with a value the renderer refuses, is left

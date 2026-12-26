@@ -13,6 +13,10 @@
 // picture at a time, between going down and coming back lies a band, and one that
 // came back stays for a while.
 namespace dusk::pica::level_choice {
+// The size a pixel counts as, 1 its own. Above it only in a picture with two eyes
+// that the GPU does not finish in time (runtime/stereo_rate.hpp). The game thread
+// writes it between two pictures, with the draw queue joined.
+inline float coarser{1.f};
 // The size of a pixel in the mesh's own units, at the nearest point its boxes may
 // have under the draw's matrices; 0 from the camera's plane on, and in a picture
 // without perspective. reach: how much nearer still other meshes may be.
