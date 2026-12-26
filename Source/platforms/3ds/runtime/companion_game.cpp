@@ -820,11 +820,17 @@ void readTouch() {
     if (tracker.view != Tracker::closed) {
         if (down && !gTouch.wasDown) {
             if (y < 62) tracker = {};
-            else if (y > CANVAS_H - 62) {
+            else if (tracker.view == Tracker::overview) {
+                if (y >= 184 && y < 440) {
+                    const int view = Tracker::checks + 2 * int((y - 184) / 64) + (x >= CANVAS_W / 2);
+                    if (view < Tracker::end) tracker.view = Tracker::View(view);
+                    tracker.page = 0;
+                }
+            } else if (y > CANVAS_H - 62) {
                 if (x < CANVAS_W / 3) tracker.page = (tracker.page + tracker.pages - 1) % tracker.pages;
                 else if (x > CANVAS_W * 2 / 3) tracker.page = (tracker.page + 1) % tracker.pages;
                 else {
-                    tracker.view = tracker.view == Tracker::gear ? Tracker::checks : Tracker::View(tracker.view + 1);
+                    tracker.view = Tracker::overview;
                     tracker.page = 0;
                 }
             }
@@ -833,7 +839,7 @@ void readTouch() {
         return;
     }
     if (down && !gTouch.wasDown && y <= TOPBAR_H && x > CANVAS_W / 2 && dusk::rando::active()) {
-        tracker.view = Tracker::checks;
+        tracker.view = Tracker::overview;
         gTouch.wasDown = true;
         return;
     }

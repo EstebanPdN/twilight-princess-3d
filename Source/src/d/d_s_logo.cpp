@@ -828,6 +828,9 @@ void dScnLogo_c::nextSceneChange() {
                 dComIfGp_itemDataInit();
 #if defined(DUSK_RANDO)
                 dusk::rando::newFile();
+                // Direct room boots also bypass the quest log's play clock.
+                dComIfGs_setSaveTotalTime(dComIfGs_getTotalTime());
+                dComIfGs_setSaveStartTime(OSGetTime());
 #endif
                 dusk::native::applyBootStageLoadout();
                 fopScnM_ChangeReq(this,fpcNm_PLAY_SCENE_e,0,30);

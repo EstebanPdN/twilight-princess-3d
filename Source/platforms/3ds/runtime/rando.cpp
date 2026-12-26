@@ -138,6 +138,19 @@ void readTracker(Tracker& t) {
         if (c.kind == Kind::switchBit) return tracker_isStageSwitch(save, c.flag);
         return tracker_isStageItem(save, c.flag);
     };
+    if (t.view == Tracker::overview) {
+        // Match dSv_info_c's quest log clock. getTotalTime already includes
+        // the active interval after a save; adding it again would double it.
+        const auto elapsed = OSGetTime() - dComIfGs_getSaveStartTime();
+        const auto ticks = dComIfGs_getSaveTotalTime() + std::max<OSTime>(0, elapsed);
+        t.seconds = static_cast<unsigned>(ticks / OS_TIMER_CLOCK);
+        t.dungeons = numCompletedDungeons();
+        t.total = std::size(checks);
+        t.done = std::count_if(std::begin(checks), std::end(checks), obtained);
+        t.equipmentCount = std::size(equipment);
+        t.acquired = std::count_if(std::begin(equipment), std::end(equipment), obtained);
+        return;
+    }
     const bool gear = t.view == Tracker::gear;
     const Check* list = gear ? equipment : checks;
     t.total = gear ? std::size(equipment) : std::size(checks);
