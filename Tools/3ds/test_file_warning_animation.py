@@ -36,7 +36,11 @@ using f32 = float;
 #else
 #define DUSK_IF_ELSE(a,b) b
 #endif
-#define DUSK_DESKTOP_ORIGINAL(a,b) b
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/instantSaves.h"
+#else
+#define DUSK_DESKTOP_ONLY(statement)
+#endif
 struct Animation { float frame{}; unsigned calls{};
     void setFrame(float v) { frame=v; ++calls; } };
 struct Screen { unsigned calls{}; void animation() { ++calls; } };
@@ -115,6 +119,18 @@ int main() {
     menu.blocked=0; menu.saveMoveDisp2();
     check(menu.writes==1 && menu.mWaitTimer==90 &&
           menu.mMenuProc==PROC_MEMCARD_DATA_SAVE_WAIT,"save transition did not dispatch");
+#if defined(DUSK_TARGET_3DS)
+    dusk::options::instantSaves.adjust(1);
+    warning.openInit();
+    for(unsigned i=0;i<5;++i) {
+        menu.saveMoveDisp2();
+        check(menu.writes==1,"quick saves bypassed warning readiness");
+        warning._move();
+    }
+    menu.saveMoveDisp2();
+    check(menu.writes==2 && menu.mWaitTimer==0 &&
+          menu.mMenuProc==PROC_MEMCARD_DATA_SAVE_WAIT,"quick save missed card dispatch");
+#endif
     // Clamp an odd-distance endpoint without overshoot, using actual production code.
     warning.openInit(); warning.field_0x28=2858; warning._move();
     check(warning.field_0x28==2859 && warning.getStatus(),"open overshoot");
@@ -144,7 +160,9 @@ def build_fixture(warning_source):
              'void dFile_warning_c::openInit()', 'void dFile_warning_c::closeInit()']
     table = 'using procFunc=void(dFile_warning_c::*)();\nstatic procFunc fileWarningProc[]={&dFile_warning_c::modeWait,&dFile_warning_c::modeMove};\n'
     menu = (ROOT / 'Source/src/d/d_menu_save.cpp').read_text()
-    return PRELUDE + declaration + table + '\n'.join(method(warning_source,n) for n in names) + MENU_STUB + method(menu,'void dMenu_save_c::saveMoveDisp2()') + TEST
+    return (PRELUDE + declaration + table + '\n'.join(method(warning_source,n) for n in names) +
+            MENU_STUB + method(menu,'static u8 cardWaitFrames()') + '\n' +
+            method(menu,'void dMenu_save_c::saveMoveDisp2()') + TEST)
 
 
 def main():
@@ -163,7 +181,8 @@ def main():
         cpp=args.output/(name+'.cpp'); binary=args.output/name
         cpp.write_text(build_fixture(path.read_text()))
         command=['clang++','-std=c++20','-O1','-g','-Wall','-Wextra','-Werror',
-                 '-fsanitize=address,undefined','-fno-omit-frame-pointer',*defines,str(cpp),'-o',str(binary)]
+                 '-fsanitize=address,undefined','-fno-omit-frame-pointer','-I'+str(ROOT/'Source/include'),
+                 *defines,str(cpp),'-o',str(binary)]
         compile_result=subprocess.run(command,capture_output=True,text=True)
         (args.output/(name+'-build.log')).write_text(compile_result.stdout+compile_result.stderr)
         if compile_result.returncode:raise RuntimeError(name+' compile failed')
