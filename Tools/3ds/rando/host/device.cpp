@@ -137,6 +137,112 @@ std::vector<Run> library() {
     std::ranges::sort(runs, {}, &Run::name);
     return runs;
 }
+constexpr const char* presets[] = {"Standard", "Quick start", "Shops and dungeons", "Wide item pool"};
+
+bool profileName(std::string_view name) {
+    return !name.empty() && name.size() <= 28 && name.front() != ' ' && name.back() != ' ' &&
+           name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-") == name.npos;
+}
+
+void profiles(Config& config) {
+    directory("profiles");
+    std::vector<std::string> names;
+    DIR* dir = opendir("profiles");
+    if (!dir) throw std::runtime_error("Cannot read profiles");
+    while (auto* entry = readdir(dir)) {
+        std::string_view file(entry->d_name);
+        if (!file.ends_with(".yaml")) continue;
+        file.remove_suffix(5);
+        if (profileName(file)) names.emplace_back(file);
+    }
+    closedir(dir);
+    std::ranges::sort(names);
+
+    constexpr int builtins = std::size(presets);
+    int pos = 0;
+    bool redraw = true;
+    while (aptMainLoop()) {
+        const bool custom = pos >= builtins;
+        const int total = builtins + int(names.size());
+        if (redraw) {
+            top("SETTINGS PROFILES");
+            const int first = pos / 18 * 18;
+            for (int i = first; i < std::min(total, first + 18); ++i) {
+                std::printf("\x1b[%d;3H%s%c %-8s %s\x1b[0m", i - first + 4,
+                            i == pos ? "\x1b[33;1m" : "", i == pos ? '>' : ' ',
+                            i < builtins ? "Preset" : "Custom",
+                            i < builtins ? presets[i] : names[i - builtins].c_str());
+            }
+            std::printf("\x1b[24;3HUp/Down: choose      %d / %d", pos + 1, total);
+            bottom();
+            constexpr const char* details[] = {
+                "Official default rules",
+                "Skip prologue; open castle barrier",
+                "Quick start + shuffled shops and\n  dungeon entrances",
+                "Quick start + NPCs, shops, bugs,\n  skills and sky characters",
+            };
+            std::printf("%s\n\n  A  Apply settings\n  X  Save current as new profile\n  B  Cancel\n\n  Your seed name and selected run\n  will not change.",
+                        custom ? "Saved rules, inventory and exclusions" : details[pos]);
+            present();
+            redraw = false;
+        }
+        gspWaitForVBlank();
+        hidScanInput();
+        const auto keys = hidKeysDown() | (hidKeysDownRepeat() & (KEY_UP | KEY_DOWN));
+        if (!keys) continue;
+        redraw = true;
+        if (keys & KEY_B) return;
+        if (keys & KEY_X) {
+            SwkbdState keyboard;
+            swkbdInit(&keyboard, SWKBD_TYPE_NORMAL, 2, 28);
+            swkbdSetHintText(&keyboard, "New profile name");
+            char name[113]{};
+            if (swkbdInputText(&keyboard, name, sizeof(name)) != SWKBD_BUTTON_CONFIRM) continue;
+            if (!profileName(name)) {
+                notice("PROFILE NAME", "Use letters, numbers, spaces, - or _.\n  No leading or trailing spaces.");
+                continue;
+            }
+            const auto path = std::string("profiles/") + name + ".yaml";
+            if (access(path.c_str(), F_OK) == 0) {
+                notice("NAME IN USE", "Choose a new profile name.");
+                continue;
+            }
+            auto settings = config.SettingsToYaml();
+            settings["Seed"] = "";
+            const auto text = YAML::Dump(settings);
+            replaceFile(path, text.data(), text.size());
+            names.emplace_back(name);
+            pos = total;
+        } else if (keys & KEY_A) {
+            Config next;
+            if (custom) {
+                next.LoadFromFile("profiles/" + names[pos - builtins] + ".yaml", "preferences.yaml", false, false);
+                if (next.IsUsingPlandomizer()) throw std::runtime_error("Unsupported plandomizer profile");
+            } else {
+                auto& rules = next.GetSettings().GetMap();
+                if (pos != 0) {
+                    rules.at("Skip Prologue").SetCurrentOption("On");
+                    rules.at("Hyrule Barrier Requirements").SetCurrentOption("Open");
+                }
+                if (pos == 2) {
+                    rules.at("Shop Items").SetCurrentOption("On");
+                    rules.at("Randomize Dungeon Entrances").SetCurrentOption("On");
+                }
+                if (pos == 3) {
+                    for (auto name : {"Gifts From NPCs", "Shop Items", "Golden Bugs", "Hidden Skills", "Sky Characters"})
+                        rules.at(name).SetCurrentOption("On");
+                }
+            }
+            next.SetSeed(config.GetSeed());
+            saveConfig(next);
+            config = std::move(next);
+            return;
+        } else if (keys & (KEY_UP | KEY_DOWN)) {
+            pos = (pos + total + (keys & KEY_UP ? -1 : 1)) % total;
+        }
+    }
+}
+
 void chooseRun() {
     auto runs = library();
     if (runs.empty()) return notice("SAVED RUNS", "Generate a seed first.");
@@ -191,6 +297,7 @@ void menu() {
             const auto it = std::ranges::find(runs, active, &Run::id);
             std::printf("%.45s", it == runs.end() ? "No seed selected" : it->name.c_str());
             std::printf("\x1b[25;3HOfficial generator 1.0.5  /  New 3DS");
+            std::printf("\x1b[27;3H\x1b[36mSELECT\x1b[0m   Presets and custom profiles");
             bottom();
             std::printf("\x1b[33;1mA\x1b[0m   Generate and select\n\n  X   Enter a seed name\n  Y   Random name\n\n  R   Randomizer settings\n  L   Saved runs\n\n  START   Exit\n\n\n  Open Twilight Princess 3D after\n  selecting a run. Each run has\n  its own save files.");
             present();
@@ -214,6 +321,8 @@ void menu() {
             } else if (keys & KEY_R) {
                 editSettings(config);
                 saveConfig(config);
+            } else if (keys & KEY_SELECT) {
+                profiles(config);
             } else if (keys & KEY_L) {
                 chooseRun();
             } else if (keys & KEY_Y) {

@@ -105,6 +105,13 @@ python3 Tools/3ds/build_public.py --profile game --build-dir Build/device-game \
    close the game and return to Dusklight Seeds. No PC or recompilation is
    needed between runs.
 
+Press **SELECT** in the seed menu for **Standard**, **Quick start**,
+**Shops and dungeons**, or **Wide item pool**. Use **X** to save the current
+rules, inventory, exclusions, mixed pools and spoiler preference as a named
+profile. Choose a new name each time; profiles are not overwritten.
+**A** applies the highlighted settings, keeping your seed name and existing
+runs. **B** cancels. Custom profiles live under `randomizer/profiles/`.
+
 The companion keeps `settings.yaml`, `preferences.yaml`, `seeds/<hash>/seed.dat`,
 the selection `active.txt` and `<id>/run.bin` in `sdmc:/3ds/zeldatp/randomizer/`.
 The game checks the selected run before mounting a card; if it is missing or
