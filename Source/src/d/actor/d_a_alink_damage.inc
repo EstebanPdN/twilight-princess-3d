@@ -8,7 +8,9 @@
 #include "d/actor/d_a_horse.h"
 #include "d/actor/d_a_crod.h"
 #include "d/d_msg_object.h"
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/damageMultiplier.h"
+#elif TARGET_PC
 #include "d/actor/d_a_obj_carry.h"
 #include "dusk/achievements.h"
 #endif
@@ -156,7 +158,9 @@ f32 daAlink_c::damageMagnification(BOOL i_checkZoraMag, int param_1) {
         base_mag = 1.0f;
     }
 
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
+    #if defined(DUSK_TARGET_3DS)
+    base_mag *= 1u + dusk::options::damageMultiplier;
+    #elif TARGET_PC
     if (dusk::getSettings().game.instantDeath) {
         return 9999.0f; // don't need to multiply this further, 9999 is plenty
     }
