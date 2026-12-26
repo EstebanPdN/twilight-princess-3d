@@ -8,6 +8,7 @@
 #include "d/actor/d_a_midna.h"
 #if defined(DUSK_TARGET_3DS)
 #include "d/d_native_logic.h"
+#include "helpers/options/canTransformAnywhere.h"
 #endif
 #if defined(DUSK_TARGET_3DS)
 #define MIDNA_HOT(tag, call) { const unsigned long long t0 = dNativeLogic::hotStart(); call; dNativeLogic::hotEnd(tag, 0, t0); }
@@ -3180,18 +3181,25 @@ void daMidna_c::setMidnaNoDrawFlg() {
     }
 }
 
+static bool hasTransformWitness(BOOL* farNpc) {
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::options::canTransformAnywhere) {
+        return false;
+    }
+#endif
+    const bool found = fopAcIt_Judge((fopAcIt_JudgeFunc)daMidna_searchNpc, farNpc);
+#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+    return found && !dusk::getSettings().game.canTransformAnywhere;
+#else
+    return found;
+#endif
+}
+
 BOOL daMidna_c::checkMetamorphoseEnableBase() {
     BOOL tmp;
     if (!daAlink_getAlinkActorClass()->checkMidnaRide() || (g_env_light.mEvilInitialized & 0x80) ||
         /* dSv_event_flag_c::M_077 - Main Event - Get shadow crystal (can now transform) */
-        !dComIfGs_isEventBit(0xD04) ||
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        (fopAcIt_Judge((fopAcIt_JudgeFunc)daMidna_searchNpc, &tmp) &&
-         !dusk::getSettings().game.canTransformAnywhere)
-#else
-        fopAcIt_Judge((fopAcIt_JudgeFunc)daMidna_searchNpc, &tmp)
-#endif
-    )
+        !dComIfGs_isEventBit(0xD04) || hasTransformWitness(&tmp))
     {
         return FALSE;
     }
@@ -3386,11 +3394,7 @@ int daMidna_c::execute() {
             if (!checkStateFlg0(FLG0_UNK_8000)) {
                 offStateFlg0((daMidna_FLG0)(FLG0_NPC_NEAR | FLG0_NPC_FAR));
                 BOOL far_;
-                if (fopAcIt_Judge((fopAcIt_JudgeFunc)daMidna_searchNpc, &far_)
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-                    && !dusk::getSettings().game.canTransformAnywhere
-#endif
-                ) {
+                if (hasTransformWitness(&far_)) {
                     if (!far_) {
                         onStateFlg0(FLG0_NPC_NEAR);
                     } else {
