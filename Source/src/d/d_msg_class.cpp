@@ -2,6 +2,9 @@
 
 #include "d/d_msg_class.h"
 #include "helpers/platform_features.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/instantText.h"
+#endif
 #include <cstdio>
 #include <cstring>
 #include "d/d_meter2_info.h"
@@ -1927,6 +1930,13 @@ jmessage_tSequenceProcessor::jmessage_tSequenceProcessor(jmessage_tReference con
 
 void jmessage_tSequenceProcessor::do_reset() {}
 
+#if TARGET_PC
+static bool instantTextHeld() {
+    return DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.instantText, dusk::options::instantText) &&
+           mDoCPd_c::getHoldB(0);
+}
+#endif
+
 void jmessage_tSequenceProcessor::do_begin(void const* pEntry, char const* pszText) {
     mpEntry = pEntry;
     mpText = pszText;
@@ -2045,8 +2055,8 @@ void jmessage_tSequenceProcessor::do_begin(void const* pEntry, char const* pszTe
 
     pReference->resetReference();
     field_0xb5 = 0;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    if (dusk::getSettings().game.instantText && mDoCPd_c::getHoldB(0)) {
+#if TARGET_PC
+    if (instantTextHeld()) {
         field_0xb2 = 1;
     }
 #endif
@@ -2110,8 +2120,8 @@ bool jmessage_tSequenceProcessor::do_isReady() {
     }
     #endif
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    if (dusk::getSettings().game.instantText && mDoCPd_c::getHoldB(0)) {
+#if TARGET_PC
+    if (instantTextHeld()) {
         field_0xb2 = 1;
         pReference->setSendTimer(0);
     }
@@ -2189,7 +2199,7 @@ bool jmessage_tSequenceProcessor::do_isReady() {
             case 0:
             case 5:
             case 6:
-                if (mDoCPd_c::getTrigA(PAD_1) || field_0xb2 != 0 DUSK_DESKTOP_ONLY(|| (dusk::getSettings().game.instantText && mDoCPd_c::getHoldB(0)))) {
+                if (mDoCPd_c::getTrigA(PAD_1) || field_0xb2 != 0) {
                     field_0xa4 = 0;
                     pReference->onBatchFlag();
                     pReference->setCharCnt(DUSK_IF_ELSE(dusk::version::isRegionJpn() ? D_MSG_CLASS_CHAR_CNT_MAX : 0x200, D_MSG_CLASS_CHAR_CNT_MAX));
@@ -2295,12 +2305,12 @@ void jmessage_tSequenceProcessor::do_character(int iCharacter) {
 bool jmessage_tSequenceProcessor::do_tag(u32 i_tag, void const* i_data, u32 i_size) {
     jmessage_tReference* pReference = (jmessage_tReference*)getReference();
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
     // This class runs the lambda function when it goes out of scope. We want to run
     // this code after the switch statement and this saves us from having to litter
     // the switch statement with IF_DUSK before every return.
     auto instantTextRun = SimpleScopeGuard([&]() {
-        if (dusk::getSettings().game.instantText && mDoCPd_c::getHoldB(0)) {
+        if (instantTextHeld()) {
             field_0xb2 = 1;
             pReference->setSendTimer(0);
         }

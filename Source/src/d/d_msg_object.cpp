@@ -2,8 +2,13 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "helpers/platform_features.h"
 #include "helpers/native_message_language.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/instantText.h"
+#endif
 #if TARGET_PC
 #include "dusk/version.hpp"
+#include <algorithm>
+#include <initializer_list>
 #endif
 
 #include "d/d_msg_object.h"
@@ -46,10 +51,6 @@
 #include "dusk/version.hpp"
 
 #include <absl/container/flat_hash_map.h>
-
-#include <algorithm>
-#include <array>
-#include <vector>
 
 namespace {
 struct MessageAnimation {
@@ -1933,6 +1934,11 @@ u8 dMsgObject_c::isSend() {
     if (mShopWaitTimer != 0) {
         return 0;
     }
+#if TARGET_PC
+    const bool instantTextHeld = DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.instantText,
+                                                       dusk::options::instantText) &&
+                                 mDoCPd_c::getHoldB(0);
+#endif
     jmessage_tReference* pRef = (jmessage_tReference*)mpRenProc->getReference();
     if (pRef->getSendFlag() != 0) {
         if (pRef->getSendFlag() == 3) {
@@ -1953,7 +1959,7 @@ u8 dMsgObject_c::isSend() {
         if (pRef->getSendFlag() == 5) {
             if (getStatusLocal() == 21) {
                 setButtonStatusLocal();
-                if (DUSK_DESKTOP_ONLY((dusk::getSettings().game.instantText && mDoCPd_c::getHoldB(0)) ||)
+                if (IF_DUSK(instantTextHeld ||)
                     mDoCPd_c::getTrigA(0) != 0 || mDoCPd_c::getTrigB(0) != 0) {
                     return 2;
                 }
@@ -1973,7 +1979,7 @@ u8 dMsgObject_c::isSend() {
         }
         if (pRef->getSendFlag() == 2) {
             setButtonStatusLocal();
-            if (DUSK_DESKTOP_ONLY((dusk::getSettings().game.instantText && mDoCPd_c::getHoldB(0)) ||)
+            if (IF_DUSK(instantTextHeld ||)
                 mDoCPd_c::getTrigA(0) != 0 || mDoCPd_c::getTrigB(0) != 0) {
                 return 2;
             }
@@ -1987,7 +1993,7 @@ u8 dMsgObject_c::isSend() {
                 return 2;
             }
         } else {
-            if (DUSK_DESKTOP_ONLY((dusk::getSettings().game.instantText && mDoCPd_c::getHoldB(0) && !isShopItemMessage()) ||)
+            if (IF_DUSK((instantTextHeld && !isShopItemMessage()) ||)
                 mDoCPd_c::getTrigA(0) != 0 || mDoCPd_c::getTrigB(0) != 0) {
                 return 2;
             }
@@ -2246,12 +2252,10 @@ bool dMsgObject_c::isTalkMessage() {
     return true;
 }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
 bool dMsgObject_c::isShopItemMessage() {
-
-    // Probably a better way to do this than just listing every message id, but this works for now
-    // Note: Keep contents sorted so we can use binary search
-    const auto shopMsgIds = std::to_array<std::vector<s16>>({
+    // Keep each group sorted for binary search, without allocating per message.
+    static constexpr std::initializer_list<s16> shopMsgIds[] = {
         {},
         // zel_01.bmg - Seras Shop
         {7001, 7003, 7004, 7005, 7006, 7007, 7008, 7009, 7010, 7013, 7014, 7022, 7023, 7028, 7029,
@@ -2267,11 +2271,11 @@ bool dMsgObject_c::isShopItemMessage() {
             5432, 5434, 5435, 5436, 5437, 5438, 5439, 5440, 5441, 5444, 5449, 5450, 5451, 5452, 5462},
         // zel_05.bmg - Oocca Shop
         {9428, 9429, 9430, 9431, 9432, 9437, 9443, 9448, 9449, 9451, 9459}
-    });
+    };
 
     u16 id = mMessageID;
     s16 group = dMsgObject_getGroupID();
-    if (group < shopMsgIds.size()) {
+    if (group > 0 && group < ARRAY_SIZE(shopMsgIds)) {
         return std::ranges::binary_search(shopMsgIds[group], id);
     }
     return false;
