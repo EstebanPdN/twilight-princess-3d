@@ -26,6 +26,11 @@ int main(int argc, char** argv) {
     assert(!load(2,true,false));
     assert(current.volume == 80 && current.invert == 3 && current.stick == 130 && !current.aim);
     for (auto value : current.gameplay) assert(value == 0);
+    constexpr Option armor{armorSlot, {"A","A","A","A","A"}, {"0","1","2","3","4"}};
+    armor.adjust(-1);
+    assert(armor == 4 && current.valid());
+    armor.adjust(1);
+    assert(armor == 0);
     damage.adjust(-1);
     assert(damage == 3);
     damage.adjust(1);

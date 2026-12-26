@@ -9,12 +9,12 @@ namespace dusk::options {
 struct Option {
     unsigned slot;
     const char* label[5];
-    const char* choices[4]{}; // null for the translated Off/On pair
+    const char* choices[5]{}; // null for the translated Off/On pair
 
     operator unsigned() const { return native::prefs::current.gameplay[slot]; }
     void adjust(int direction) const {
         auto& value = native::prefs::current.gameplay[slot];
-        const int count = choices[0] ? 4 : 2;
+        const int count = native::prefs::choiceCount(slot);
         value = (value + direction + count) % count;
     }
 };
@@ -35,7 +35,9 @@ struct Pages {
             const auto& row = rows[i];
             if (row.slot >= native::prefs::gameplaySlots || (i && rows[i-1].slot == row.slot)) return false;
             for (auto label : row.label) if (!label || !*label) return false;
-            for (auto choice : row.choices) if (bool(choice) != native::prefs::hasFourChoices(row.slot)) return false;
+            const unsigned count = native::prefs::choiceCount(row.slot);
+            for (unsigned j = 0; j < 5; ++j)
+                if (bool(row.choices[j]) != (count > 2 && j < count)) return false;
         }
         return true;
     }

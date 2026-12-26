@@ -9,7 +9,7 @@ namespace dusk::native::prefs {
 // Game-thread state. Audio reads a single published word per subframe.
 // Separate from the region-specific, interchangeable GameCube save.
 inline constexpr unsigned gameplaySlots = 64, armorSlot = 38, multiplierSlot = 39;
-constexpr bool hasFourChoices(unsigned slot) { return slot == armorSlot || slot == multiplierSlot; }
+constexpr unsigned choiceCount(unsigned slot) { return slot == armorSlot ? 5 : slot == multiplierSlot ? 4 : 2; }
 struct Settings {
     unsigned classic = 0, unlocked = 1, shadows = 2, counter = 1;
     unsigned volume = 100, mono = 0, gyro = 100, stick = 100, invert = 0, aim = 1;
@@ -17,7 +17,7 @@ struct Settings {
     bool operator==(const Settings&) const = default;
     bool valid() const {
         for (unsigned i = 0; i < gameplaySlots; ++i)
-            if (gameplay[i] > (hasFourChoices(i) ? 3 : 1)) return false;
+            if (gameplay[i] >= choiceCount(i)) return false;
         return classic <= 1 && unlocked <= 1 && shadows <= 2 && counter <= 1 &&
                volume <= 200 && !(volume % 10) && mono <= 1 &&
                aim <= 1 && gyro >= 10 && gyro <= 200 && !(gyro % 10) && stick >= 30 && stick <= 200 &&
