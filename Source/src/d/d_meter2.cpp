@@ -33,6 +33,7 @@
 #include "dusk/memory.h"
 #endif
 #if defined(DUSK_TARGET_3DS)
+#include "helpers/options/infiniteOxygen.h"
 #include "../../platforms/3ds/runtime/companion_bridge.hpp"
 #endif
 
@@ -962,6 +963,13 @@ void dMeter2_c::moveOxygen() {
         dComIfGp_clearMaxOxygenCount();
         draw_oxygen = true;
     }
+
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::options::infiniteOxygen && dComIfGp_getOxygenShowFlag() && dusk::options::inGameplay()) {
+        dComIfGp_clearOxygenCount();
+        dComIfGp_setOxygen(dComIfGp_getMaxOxygen());
+    }
+#endif
 
     if (dComIfGp_getOxygenCount() != 0) {
         if (draw_oxygen == 0) {
