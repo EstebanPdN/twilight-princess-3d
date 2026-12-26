@@ -172,6 +172,39 @@ void backdrop() {
     tileImage(gAssets.block, 0, 0, W, H, 0, 0, 172, 172, hex(0x1B1B1AFF), hex(0x605D57FF));
 }
 
+// Return the first free position in the header for the oxygen/oil gauge.
+float inputViewer(const InputViewer& v, float x) {
+    const auto stick = [&](int dx, int dy) {
+        drawRing(x + 11, 13, 10, 2, TEXT_DIM);
+        fillDisc(x + 11 + dx, 13 - dy, 3.5f, dx || dy ? CELL_SEL : TEXT_MAIN);
+        x += 24;
+    };
+    stick(v.circleX, v.circleY);
+    stick(v.cstickX, v.cstickY);
+    fillRect(x + 8, 2, x + 15, 10, v.up ? CELL_SEL : COL_FRAME);
+    fillRect(x + 8, 16, x + 15, 24, v.down ? CELL_SEL : COL_FRAME);
+    fillRect(x, 10, x + 8, 16, v.left ? CELL_SEL : COL_FRAME);
+    fillRect(x + 15, 10, x + 23, 16, v.right ? CELL_SEL : COL_FRAME);
+    x += 26;
+    const auto key = [&](const char* label, bool held, float width = 16) {
+        fillRect(x, 3, x + width - 2, 24, held ? CELL_SEL : COL_SIDE_RULE);
+        drawText(label, x + width * 0.5f - 1, 20, TEXT_S, held ? TEXT_TAB_ACTIVE : TEXT_MAIN, alignCenter);
+        x += width;
+    };
+    key("A", v.a);
+    key("B", v.b);
+    key("X", v.x);
+    key("Y", v.y);
+    key("L", v.l);
+    key("R", v.r);
+    key("ZL", v.zl, 24);
+    key("ZR", v.zr, 24);
+    key("ST", v.start, 24);
+    key("SE", v.select, 24);
+    key("T", v.touch);
+    return x + 6;
+}
+
 void topBar(const Snapshot& s) {
     fillRect(0, 0, W, TOPBAR_H, rgba(11, 10, 8, 170));
     lineRule(0, 25, W, 5, 150, TRANSPARENT, hex(0xA89C74FF));
@@ -180,13 +213,20 @@ void topBar(const Snapshot& s) {
     std::snprintf(fps, sizeof(fps), "%d FPS", int(s.fps + 0.5f));
     const Rgba fpsColor = s.fps >= 28 ? rgba(150, 214, 120) : s.fps >= 20 ? rgba(244, 186, 84) : rgba(224, 80, 64);
     if (s.fps >= 0) drawText(fps, 8, 20, TEXT_S, fpsColor);
-    // The release being played, where the companion shows the battery.
-    drawText(s.release, W - 6, 20, TEXT_S, TEXT_DIM, alignRight);
+    float laneX0 = WX0;
+    const char* status = s.release;
+    char cut[40];
+    if (s.input.visible) {
+        laneX0 = inputViewer(s.input, s.fps >= 0 ? 16 + textWidth(fps, TEXT_S) : 8);
+        if (s.meter != Meter::none)
+            status = fitOrCut(status, TEXT_S, W - 6 - laneX0 - 84, cut, sizeof(cut));
+    }
+    drawText(status, W - 6, 20, TEXT_S, TEXT_DIM, alignRight);
     if (s.meter == Meter::none) {
         return;
     }
     // Oxygen or lantern oil (companion.cpp:288-369), shortened to clear the release name.
-    const float laneX0 = WX0, laneX1 = std::min(WX1, W - 6 - textWidth(s.release, TEXT_S) - 10);
+    const float laneX1 = std::min(WX1, W - 6 - textWidth(status, TEXT_S) - 10);
     float x0 = laneX0;
     const float cy = 14, barH = 14;
     if (s.meter == Meter::oil) {

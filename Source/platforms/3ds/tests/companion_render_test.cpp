@@ -527,6 +527,24 @@ int main(int argc,char**) {
     Snapshot s;
     s.ui.page=Page::items;
     s.clusterVisible=true;
+    // Neutral controls must remain visible; a chord only repaints the header.
+    s.meter=Meter::oxygen;
+    s.meterFrac=0.5f;
+    drawDashboard(s);
+    const auto plain=screen();
+    s.input.visible=true;
+    drawDashboard(s);
+    const auto idle=screen();
+    assert(idle!=plain);
+    s.input.a=s.input.up=true;
+    s.input.circleX=-6;
+    drawDashboard(s);
+    const auto chord=screen();
+    assert(chord!=idle && std::equal(chord.begin()+15*320,chord.end(),plain.begin()+15*320));
+    s.input={};
+    drawDashboard(s);
+    assert(screen()==plain);
+    s.meter=Meter::none;
     for (bool bound : {false,true}) {
         for (auto& b:s.button) b.bound=bound;
         drawDashboard(s);

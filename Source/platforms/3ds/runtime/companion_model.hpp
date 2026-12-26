@@ -62,6 +62,13 @@ struct Ui {
     int bodyScroll = 0;
 };
 
+struct InputViewer {
+    bool visible;
+    bool a, b, x, y, l, r, zl, zr, start, select, touch;
+    bool up, down, left, right;
+    std::int8_t circleX, circleY, cstickX, cstickY;  // offsets within the stick rings
+};
+
 struct Snapshot {
     // Header
     float fps = 0;
@@ -69,6 +76,7 @@ struct Snapshot {
     Meter meter = Meter::none;
     float meterFrac = 0;
     bool meterLow = false;
+    InputViewer input{};
     // Buttons: 0 X, 1 Y, 2 I, 3 II
     ButtonState button[4];
     bool clusterVisible = false;  // X/Y drawn at all
