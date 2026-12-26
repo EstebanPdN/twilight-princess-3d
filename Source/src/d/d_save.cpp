@@ -36,6 +36,7 @@
 #include "helpers/string.hpp"
 #if defined(DUSK_TARGET_3DS)
 #include "../../platforms/3ds/runtime/save_repair.hpp"
+#include "helpers/options/biggerWallets.h"
 #endif
 
 #define strcpy SafeStringCopy
@@ -132,25 +133,20 @@ u8 dSv_player_status_a_c::getMixItemIndex(int i_no) const {
 
 u16 dSv_player_status_a_c::getRupeeMax() const {
     if (mWalletSize < 3) {  // if you make this a default, it wont match. Compiler, pls.
+#if defined(DUSK_TARGET_3DS)
+        const bool bigger = dusk::options::biggerWallets;
+#elif TARGET_PC
+        const bool bigger = dusk::getSettings().game.biggerWallets;
+#else
+        const bool bigger = false;
+#endif
         switch (mWalletSize) {
         case WALLET:
-            #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-            return dusk::getSettings().game.biggerWallets ? 500 : 300;
-            #else
-            return 300;
-            #endif
+            return bigger ? 500 : WALLET_MAX;
         case BIG_WALLET:
-            #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-            return dusk::getSettings().game.biggerWallets ? 1000 : 600;
-            #else
-            return 600;
-            #endif
+            return bigger ? 1000 : BIG_WALLET_MAX;
         case GIANT_WALLET:
-            #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-            return dusk::getSettings().game.biggerWallets ? 2000 : 1000;
-            #else
-            return 1000;
-            #endif
+            return bigger ? 2000 : GIANT_WALLET_MAX;
         }
     }
 
