@@ -148,6 +148,11 @@ then the normal region and Card A folders.
 Do not import ordinary saves into this folder or share saves across seeds.
 Keep a separate build directory for vanilla play.
 
+In randomizer builds, closed treasure chests show a rotating preview of the
+reward resolved when the chest loads, using the game's own item models.
+Supplies use cool lighting and equipment uses warm lighting. Traps keep their
+disguises. A missing preview model does not replace the actual reward.
+
 The game uses the external generator, reward logic, flow and stage edits,
 and gameplay callbacks. The desktop seed picker, mod browser, tracker and
 replacement item artwork are not included. See [dependency notices](legal/THIRD_PARTY_NOTICES.md)

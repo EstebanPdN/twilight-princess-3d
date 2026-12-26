@@ -195,6 +195,11 @@ public:
     /* 0xA00 */ Mtx mDrawMtx;
 #if TARGET_PC
     u8 mOriginalItemNo;
+#if defined(DUSK_RANDO)
+    const char* mPreviewArc = nullptr; // Non-null only while owning an archive reference.
+    class daItemBase_c* mPreview = nullptr;
+    u8 mPreviewItem = 0xff;
+#endif
 #endif
 };
 

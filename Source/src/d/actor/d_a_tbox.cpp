@@ -2,6 +2,10 @@
 #include "helpers/platform_features.h"
 
 #include "d/actor/d_a_tbox.h"
+#if defined(DUSK_RANDO)
+#include "d/actor/d_a_itembase.h"
+#include "d/d_a_itembase_static.h"
+#endif
 #include "d/d_tresure.h"
 #include "d/d_item_data.h"
 #include "d/actor/d_a_midna.h"
@@ -323,6 +327,12 @@ u32 daTbox_c::calcHeapSize() {
             break;
     }
 
+#if defined(DUSK_RANDO)
+    if (mPreviewArc) {
+        heap_size += sizeof(daItemBase_c) + (dItem_data::getFieldArc(mPreviewItem)
+            ? dItem_data::getFieldHeapSize(mPreviewItem) : 0x4000);
+    }
+#endif
     return heap_size;
 }
 
@@ -350,6 +360,18 @@ int daTbox_c::CreateHeap() {
     if (step != cPhs_COMPLEATE_e) {
         return false;
     }
+#if defined(DUSK_RANDO)
+    // Reuse the field renderer, including colour and texture animations, but
+    // never register a second actor, collision volume or collectible.
+    if (mPreviewArc) {
+        auto* preview = JKR_NEW daItemBase_c();
+        if (preview) {
+            preview->m_itemNo = mPreviewItem;
+            preview->setDisplayItemNo(mPreviewItem);
+            if (CheckFieldItemCreateHeap(preview)) mPreview = preview;
+        }
+    }
+#endif
 
     return true;
 }
@@ -1795,7 +1817,19 @@ cPhs_Step daTbox_c::create1st() {
         field_0x980 = home.angle.x;
 #if DUSK_ITEM_CHECKS
         mOriginalItemNo = (home.angle.z >> 8) & 0xFF;
+#if defined(DUSK_RANDO)
+        const auto reward = dusk::mods::item_check_resolve(
+            dusk::mods::item_give_tag_chest(getTboxNo()), mOriginalItemNo, this);
+        const u8 resolvedItem = reward.item;
+        if (reward.was_resolved && !checkOpen()) {
+            const u8 item = reward.display_item;
+            const s16 model = dItem_data::getFieldArc(item)
+                ? dItem_data::getItemBmdName(item) : dItem_data::getBmdName(item);
+            if (model >= 0) mPreviewItem = item;
+        }
+#else
         const u8 resolvedItem = dusk::mods::item_check_chest(getTboxNo(), mOriginalItemNo, this);
+#endif
         home.angle.z = static_cast<s16>((home.angle.z & ~0xFF00) | (resolvedItem << 8));
 #endif
         field_0x982 = home.angle.z;
@@ -1815,6 +1849,24 @@ cPhs_Step daTbox_c::create1st() {
         return step;
     }
 
+#if defined(DUSK_RANDO)
+    // Keep registration separate from sync: resLoad resets its phase on
+    // failure, losing the information resDelete needs to release a reference.
+    if (!mPreviewArc && mPreviewItem != 0xff) {
+        const char* arc = dItem_fieldModelArc(mPreviewItem);
+        if (arc && dComIfG_setObjectRes(arc, u8(0), NULL)) mPreviewArc = arc;
+        else mPreviewItem = 0xff;
+    }
+    if (mPreviewArc) {
+        const int state = dComIfG_syncObjectRes(mPreviewArc);
+        if (state > 0) return cPhs_INIT_e;
+        if (state < 0) {
+            dComIfG_deleteObjectResMain(mPreviewArc);
+            mPreviewArc = nullptr;
+            mPreviewItem = 0xff;
+        }
+    }
+#endif
     step = MoveBGCreate(model_info->mArcName, model_info->mClosedDzbResNo,
                                     dBgS_MoveBGProc_TypicalRotY, calcHeapSize(), NULL);
     if (step == cPhs_ERROR_e) {
@@ -1829,6 +1881,12 @@ cPhs_Step daTbox_c::create1st() {
 
 int daTbox_c::Execute(Mtx** param_0) {
     mode_proc_call();
+#if defined(DUSK_RANDO)
+    if (mPreview && !checkOpen()) {
+        mPreview->RotateYBase();
+        mPreview->animPlay(1, 1, 1, 1, 1, 1);
+    }
+#endif
     *param_0 = &mBgMtx;
 
     cXyz center(l_cyl_info[getShapeType()].mCenter);
@@ -1862,6 +1920,17 @@ int daTbox_c::Draw() {
         return true;
     }
 
+#if defined(DUSK_RANDO)
+    const bool preview = mPreview && !checkOpen() && mpAnm->getFrame() == 0;
+    if (preview) {
+        // Warm for equipment, cool for supplies. Don't switch chest archives:
+        // the original lid, cutscene and collision must continue to agree.
+        const bool supply = mPreviewItem < dItemNo_SMALL_KEY_e;
+        tevStr.AmbCol.r = supply ? 48 : 145;
+        tevStr.AmbCol.g = supply ? 95 : 102;
+        tevStr.AmbCol.b = supply ? 148 : 41;
+    }
+#endif
     g_env_light.setLightTevColorType_MAJI(mpModel, &tevStr);
 
     if (mpSlimeModel != NULL) {
@@ -1879,10 +1948,29 @@ int daTbox_c::Draw() {
     dComIfGd_setListBG();
     mDoExt_modelUpdateDL(mpModel);
     dComIfGd_setList();
+#if defined(DUSK_RANDO)
+    if (preview) {
+        mPreview->current.pos = current.pos;
+        mPreview->current.pos.y += getShapeType() == SHAPE_SMALL ? 112.0f : 132.0f;
+        mDoMtx_stack_c::transS(mPreview->current.pos);
+        mDoMtx_stack_c::YrotM(mPreview->shape_angle.y);
+        mPreview->mpModel->setBaseScale(cXyz(1.0f, 1.0f, 1.0f));
+        mPreview->mpModel->setBaseTRMtx(mDoMtx_stack_c::get());
+        mPreview->setTevStr();
+        mPreview->animEntry();
+        mPreview->setListStart();
+        mPreview->settingBeforeDraw();
+        mDoExt_modelUpdateDL(mPreview->mpModel);
+        mPreview->setListEnd();
+    }
+#endif
     return true;
 }
 
 int daTbox_c::Delete() {
+#if defined(DUSK_RANDO)
+    if (mPreviewArc) dComIfG_deleteObjectResMain(mPreviewArc);
+#endif
     if (mpBgCollision != NULL) {
         dComIfG_Bgsp().Release(mpBgCollision);
     }
