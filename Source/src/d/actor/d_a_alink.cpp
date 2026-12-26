@@ -55,6 +55,10 @@
 #include "d/actor/d_a_tag_lantern.h"
 #include "d/actor/d_a_horse.h"
 #include "m_Do/m_Do_controller_pad.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/gameplay_options.h"
+#include "helpers/options/moonJump.h"
+#endif
 #include "d/d_bomb.h"
 #include "d/d_meter2_info.h"
 #include "d/actor/d_a_kytag05.h"
@@ -9492,6 +9496,13 @@ void daAlink_c::setStickData() {
 #if defined(DUSK_TARGET_3DS)
         // This branch takes input from the player, including an idle pad.
         dusk::companion::notePlayerControl();
+        // Leave L+R+A to normal targeting and shield actions.
+        if (dusk::options::moonJump && (mDoCPd_c::getHold(PAD_1) & 0xFFFF) == (PAD_TRIGGER_R | PAD_BUTTON_A) &&
+            daPy_getPlayerActorClass() == this && dusk::options::inGameplay() && !checkEventRun() &&
+            !dComIfGp_isPauseFlag())
+        {
+            speed.y = 56.0f;
+        }
 #endif
         BOOL usingFishRod = checkFishingRodAndLureItem()
                             && mItemAcKeep.getActor() != NULL
