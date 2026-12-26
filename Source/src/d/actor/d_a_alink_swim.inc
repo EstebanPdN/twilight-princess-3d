@@ -630,6 +630,10 @@ int daAlink_c::checkSwimOutAction() {
     return 0;
 }
 
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/invertAirSwimY.h"
+#endif
+
 void daAlink_c::setSwimMoveAnime() {
     daPy_frameCtrl_c* framectrl_under0 = &mUnderFrameCtrl[0];
     daPy_frameCtrl_c* framectrl_upper2 = &mUpperFrameCtrl[2];
@@ -838,6 +842,11 @@ void daAlink_c::setSwimMoveAnime() {
             s16 var_r24;
             if (checkInputOnR() && !checkEventRun()) {
                 var_r24 = 13653.0f * cM_scos(mStickAngle) IF_ALINK_DESKTOP(* (dusk::getSettings().game.invertAirSwimY ? -1.0f : 1.0f));
+#if defined(DUSK_TARGET_3DS)
+                if (dusk::options::invertAirSwimY) {
+                    var_r24 = -var_r24;
+                }
+#endif
             } else {
                 var_r24 = 0;
             }

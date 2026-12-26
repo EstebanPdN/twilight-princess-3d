@@ -26,6 +26,9 @@
 
 #include "res/Object/E_yc.h"
 #include "res/Object/E_kc.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/invertAirSwimY.h"
+#endif
 
 #define TYPE_TWILIGHT 0
 #define TYPE_NORMAL   1
@@ -3536,6 +3539,10 @@ void daKago_c::action() {
         mStickX = -mStickX;
     }
     if(dusk::getSettings().game.invertAirSwimY) {
+        mStickY = -mStickY;
+    }
+#elif defined(DUSK_TARGET_3DS)
+    if (dusk::options::invertAirSwimY) {
         mStickY = -mStickY;
     }
 #endif
