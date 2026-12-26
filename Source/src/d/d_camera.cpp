@@ -5,6 +5,7 @@
 #include "d/d_native_lod.h"
 #if defined(DUSK_TARGET_3DS)
 #include "../../platforms/3ds/runtime/camera_lens.hpp"
+#include "helpers/options/freeCamera.h"
 #endif
 
 #include "d/d_camera.h"
@@ -484,6 +485,9 @@ void dCamera_c::initialize(camera_class* i_camera, fopAc_ac_c* i_player, u32 i_c
     mTrimSize = 0;
     mTrimTypeForce = -1;
     mGear = 0;
+#if defined(DUSK_TARGET_3DS)
+    mCamParam.mManualMode = 0;
+#endif
     field_0x944 = 0;
     field_0x950 = mGear;
 #if DEBUG
@@ -833,7 +837,7 @@ void dCamera_c::updatePad() {
 
     if (mTriggerLeftLast > mCamSetup.ManualEndVal()) {
         if (mLockLActive == 0) {
-            #if TARGET_PC && !defined(DUSK_TARGET_3DS)
+            #if TARGET_PC
             mCamParam.mManualMode = 0;
             #endif
             mLockLJustActivated = 1;
@@ -1239,7 +1243,30 @@ bool dCamera_c::Run() {
         }
         #endif
 
-        sp0F = (this->*engine_tbl[mCamParam.Algorythmn(mCamStyle)])(mCamStyle);
+        const int algorithm = mCamParam.Algorythmn(mCamStyle);
+#if defined(DUSK_TARGET_3DS)
+        // Mode and style can change after updatePad. Resolve orbit before the
+        // engine reads gear, but apply the angles to the engine's new view.
+        const bool orbit = dusk::options::freeCamera && (algorithm == 1 || algorithm == 8) &&
+            mCurMode == 0 && mCamStyle != 70 && !mLockLActive && mGear != -1 &&
+            !getComStat(0x2000) && !dComIfGp_getEvent()->runCheck() &&
+            !dComIfGp_evmng_cameraPlay() && dComIfGp_getPlayer(0) != nullptr &&
+            (mCamParam.mManualMode || (!getComStat(0x1000) &&
+                (fabsf(mPadInfo.mCStick.mLastPosX) > 0.05f || mPadInfo.mCStick.mLastPosY < -0.05f)));
+        if (orbit) {
+            mGear = 0;
+            mCStickYState = mCStickYHoldCount = 0;
+            clrComStat(0x1000); // C-up tilts an active orbit instead of entering first person.
+        }
+#endif
+        sp0F = (this->*engine_tbl[algorithm])(mCamStyle);
+#if defined(DUSK_TARGET_3DS)
+        if (orbit) {
+            freeCamera();
+        } else {
+            mCamParam.mManualMode = 0;
+        }
+#endif
 
         field_0x170++;
         field_0x160++;
@@ -7699,8 +7726,11 @@ void dCamera_c::deactivateDebugFlyCam() {
     dComIfGp_getEventManager().setCameraPlay(0);
     mDebugFlyCam.initialized = false;
 }
+#endif
 
+#if TARGET_PC
 bool dCamera_c::freeCamera() {
+#if !defined(DUSK_TARGET_3DS)
     f32 touchYawDp = 0.0f;
     f32 touchPitchDp = 0.0f;
     bool touchCameraMoved = false;
@@ -7728,12 +7758,19 @@ bool dCamera_c::freeCamera() {
         mCamParam.mManualMode = 0;
         return false;
     }
+#endif
 
     if (!mCamParam.mManualMode) {
         mCamParam.freeXAngle = mViewCache.mDirection.mAzimuth.Degree();
         mCamParam.freeYAngle = mViewCache.mDirection.mInclination.Degree();
     }
 
+#if defined(DUSK_TARGET_3DS)
+    // PADRead already applies sensitivity and inversion.
+    mCamParam.mManualMode = 1;
+    mCamParam.freeXAngle = cAngle::Adjust(mCamParam.freeXAngle + mPadInfo.mCStick.mLastPosX * 5.0f, -180.0f, 180.0f);
+    mCamParam.freeYAngle -= mPadInfo.mCStick.mLastPosY * 5.0f;
+#else
     if (touchCameraMoved) {
         mCamParam.mManualMode = 1;
         const f32 yawInput = dusk::getSettings().game.invertCameraXAxis ? -touchYawDp : touchYawDp;
@@ -7775,6 +7812,7 @@ bool dCamera_c::freeCamera() {
     if (!mCamParam.mManualMode || player == nullptr) {
         return false;
     }
+#endif
 
     f32 minYAngle = -30.0f;
     f32 maxAngle = 50.0f;
