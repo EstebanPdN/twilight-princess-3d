@@ -9,6 +9,49 @@
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "dusk/mods/svc/flow.hpp"
+#elif defined(DUSK_TARGET_3DS)
+#include "d/d_com_inf_game.h"
+#include "d/d_msg_class.h"
+#include "helpers/options/biggerWallets.h"
+
+// Item-get messages and Collection descriptions need the same text for
+// measurement, sequencing and rendering. Never write into the BMG itself.
+static const char* walletText(u16 id, const char* text) {
+    if (id != 0x9a && id != 0x9b && (id < 0x299 || id > 0x29b)) return text;
+
+    // Keep each message alive independently, including across dialog pages.
+    static char messages[5][192];
+    char* out = messages[id < 0x299 ? id - 0x9a : id - 0x299 + 2];
+    unsigned used = 0;
+    while (used < sizeof(messages[0])) {
+        if (*text == '\0') {
+            out[used] = '\0';
+            return out;
+        }
+        // BMG control tags include their length byte and can contain NULs.
+        if (*text == JMessage::data::gcTagBegin) {
+            unsigned size = static_cast<u8>(text[1]);
+            if (size < 5 || size > sizeof(messages[0]) - used) break;
+            std::memcpy(out + used, text, size);
+            used += size;
+            text += size;
+        } else if (*text == '6' && (id == 0x9a || id == 0x29a)) {
+            if (sizeof(messages[0]) - used < 3) break;
+            const u8 language = dComIfGs_getPalLanguage();
+            out[used++] = '1';
+            if (language == dSv_player_config_c::LANGUAGE_ENGLISH) out[used++] = ',';
+            if (language == dSv_player_config_c::LANGUAGE_ITALIAN) out[used++] = '.';
+            out[used++] = '0';
+            ++text;
+        } else {
+            char c = *text++;
+            if (id == 0x299 && c == '3') c = '5';
+            if ((id == 0x9b || id == 0x29b) && c == '1') c = '2';
+            out[used++] = c;
+        }
+    }
+    return nullptr;
+}
 #endif
 
 JMessage::TControl::TControl()
@@ -139,6 +182,12 @@ bool JMessage::TControl::setMessageCode_inSequence_(JMessage::TProcessor const* 
     pMessageText_begin_ = resolvedText;
 #else
     pMessageText_begin_ = pResourceCache_->getMessageText_messageEntry(pEntry_);
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::options::biggerWallets) {
+        const u16 id = static_cast<const JMSMesgEntry_c*>(pEntry_)->message_id;
+        if (const char* text = walletText(id, pMessageText_begin_)) pMessageText_begin_ = text;
+    }
+#endif
 #endif
     pMessageText_current_ = pMessageText_begin_;
     oStack_renderingProcessor_.clear();
