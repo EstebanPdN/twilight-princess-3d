@@ -3,6 +3,10 @@
  * Player hang / climb action handling
  */
 
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/noMissClimbing.h"
+#endif
+
 #include "SSystem/SComponent/c_math.h"
 #include "d/actor/d_a_alink.h"
 #include "d/d_com_inf_game.h"
@@ -261,6 +265,14 @@ void daAlink_c::checkHangStartSideWall(s16 param_0) {
     }
 }
 
+static inline bool noMissClimbingEnabled() {
+#if defined(DUSK_TARGET_3DS)
+    return dusk::options::noMissClimbing;
+#else
+    return ALINK_DESKTOP_ORIGINAL(dusk::getSettings().game.noMissClimbing, false);
+#endif
+}
+
 int daAlink_c::procHangStartInit() {
     cXyz sp2C = field_0x34ec - current.pos;
 
@@ -285,11 +297,7 @@ int daAlink_c::procHangStartInit() {
     offNoResetFlg2(FLG2_UNK_2000);
 
     if (checkHangFootWall()) {
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        if (!is_prev_hangReady && cM_rnd() < 0.7f && !dusk::getSettings().game.noMissClimbing) {
-        #else
-        if (!is_prev_hangReady && cM_rnd() < 0.7f) {
-        #endif
+        if (!is_prev_hangReady && cM_rnd() < 0.7f && !noMissClimbingEnabled()) {
             setSingleAnimeParam(ANM_CLIMB_HANG_MISS, &mpHIO->mLadder.m.mWallAttachMissAnm);
             field_0x3478 = mpHIO->mLadder.m.mWallAttachMissAnm.mCancelFrame;
             voiceStart(Z2SE_AL_V_FOOT_MISS);
@@ -2088,11 +2096,7 @@ int daAlink_c::procClimbUpStartInit(int param_0) {
     speed.y = 0.0f;
     mNormalSpeed = 0.0f;
 
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    if (param_0 || var_r29 || cM_rnd() < 0.3f || dusk::getSettings().game.noMissClimbing) {
-    #else
-    if (param_0 || var_r29 || cM_rnd() < 0.3f) {
-    #endif
+    if (param_0 || var_r29 || cM_rnd() < 0.3f || noMissClimbingEnabled()) {
         setSingleAnimeParam(ANM_CLIMB_HANG, &mpHIO->mLadder.m.mWallAttachAnm);
         field_0x3478 = mpHIO->mLadder.m.mWallAttachAnm.mCancelFrame;
         voiceStart(Z2SE_AL_V_JUMP_HANG);
@@ -2169,11 +2173,7 @@ int daAlink_c::procClimbDownStartInit(s16 param_0) {
 
     deleteEquipItem(TRUE, FALSE);
 
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    if (cM_rnd() < 0.7f || dusk::getSettings().game.noMissClimbing) {
-    #else
-    if (cM_rnd() < 0.7f) {
-    #endif
+    if (cM_rnd() < 0.7f || noMissClimbingEnabled()) {
         setSingleAnimeParam(ANM_CLIMB_HANG, &mpHIO->mLadder.m.mWallAttachAnm);
         field_0x3478 = mpHIO->mLadder.m.mWallAttachAnm.mCancelFrame;
         mProcVar0.field_0x3008 = 0;
