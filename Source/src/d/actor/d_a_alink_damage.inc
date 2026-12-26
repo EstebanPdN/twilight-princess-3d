@@ -196,6 +196,10 @@ int daAlink_c::setDamagePoint(int i_dmgAmount, BOOL i_checkZoraMag, BOOL i_setDm
         if(dusk::getSettings().game.armorRupeeDrain.getValue() == dusk::MagicArmorMode::INVINCIBLE) {
             i_dmgAmount = 0;
         }
+#elif defined(DUSK_TARGET_3DS)
+        if (dusk::options::armorRupeeDrain == ARMOR_INVINCIBLE) {
+            i_dmgAmount = 0;
+        }
 #endif
         dComIfGp_setItemRupeeCount(-i_dmgAmount * 10);
     } else
@@ -207,6 +211,8 @@ int daAlink_c::setDamagePoint(int i_dmgAmount, BOOL i_checkZoraMag, BOOL i_setDm
         if(checkMagicArmorWearAbility() && dusk::getSettings().game.armorRupeeDrain.getValue() == dusk::MagicArmorMode::DOUBLE_DEFENSE) {
             i_dmgAmount /= 2;
         }
+#elif defined(DUSK_TARGET_3DS)
+        i_dmgAmount = magicArmorLifeDamage(*this, i_dmgAmount);
 #endif
         dComIfGp_setItemLifeCount(-i_dmgAmount, 0);
     }
@@ -304,6 +310,21 @@ BOOL daAlink_c::checkMagicArmorNoDamage() {
         case dusk::MagicArmorMode::COSMETIC:
             return false;
     }
+#elif defined(DUSK_TARGET_3DS)
+    if (!checkMagicArmorWearAbility()) {
+        return false;
+    }
+    switch (dusk::options::armorRupeeDrain) {
+        case ARMOR_NORMAL:
+        case ARMOR_ON_DAMAGE:
+            return dComIfGs_getRupee() != 0;
+        case ARMOR_INVINCIBLE:
+            return true;
+        case ARMOR_DOUBLE_DEFENSE:
+        case ARMOR_COSMETIC:
+            return false;
+    }
+    return false;
 #else
     return checkMagicArmorWearAbility() && !checkMagicArmorHeavy();
 #endif

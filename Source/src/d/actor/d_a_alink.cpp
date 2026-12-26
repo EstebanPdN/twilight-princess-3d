@@ -1945,6 +1945,32 @@ static dJntColData_c l_wolfJntColData[] = {
 
 #include "d/actor/d_a_alink_cut.inc"
 
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/armorRupeeDrain.h"
+namespace {
+enum MagicArmorMode3DS : unsigned {
+    ARMOR_NORMAL = 0,
+    ARMOR_ON_DAMAGE = 1,
+    ARMOR_DOUBLE_DEFENSE = 2,
+    ARMOR_INVINCIBLE = 3,
+    ARMOR_COSMETIC = 4,
+};
+
+bool magicArmorPowered() {
+    const unsigned mode = dusk::options::armorRupeeDrain;
+    return dComIfGs_getRupee() != 0 || mode == ARMOR_DOUBLE_DEFENSE ||
+           mode == ARMOR_INVINCIBLE || mode == ARMOR_COSMETIC;
+}
+
+int magicArmorLifeDamage(const daAlink_c& link, int damage) {
+    if (dusk::options::armorRupeeDrain == ARMOR_DOUBLE_DEFENSE && link.checkMagicArmorWearAbility()) {
+        return damage / 2;
+    }
+    return damage;
+}
+}
+#endif
+
 #include "d/actor/d_a_alink_damage.inc"
 
 #include "d/actor/d_a_alink_guard.inc"
@@ -12825,6 +12851,9 @@ BOOL daAlink_c::checkMagicArmorHeavy() const {
         case dusk::MagicArmorMode::COSMETIC:
             return false;
     }
+#elif defined(DUSK_TARGET_3DS)
+    return dusk::options::armorRupeeDrain == ARMOR_NORMAL && checkMagicArmorWearAbility() &&
+           dComIfGs_getRupee() == 0;
 #else
     return checkMagicArmorWearAbility() && dComIfGs_getRupee() == 0;
 #endif
@@ -18955,7 +18984,12 @@ int daAlink_c::execute() {
 #else
             if (checkMagicArmorWearAbility() && mClothesChangeWaitTimer == 0) {
 #endif
+#if defined(DUSK_TARGET_3DS)
+                const bool powered = magicArmorPowered();
+                if (dusk::options::armorRupeeDrain == ARMOR_NORMAL && powered && !checkEventRun()) {
+#else
                 if (checkMagicArmorNoDamage() && !checkEventRun()) {
+#endif
                     if (field_0x2fc3 == 0) {
                         field_0x2fc3 = 10;
                         dComIfGp_setItemRupeeCount(-1);
@@ -18964,11 +18998,14 @@ int daAlink_c::execute() {
                     }
                 }
 
-                if (dComIfGs_getRupee() == 0 && field_0x2fd7 != 0) {
+#if !defined(DUSK_TARGET_3DS)
+                const bool powered = dComIfGs_getRupee() != 0;
+#endif
+                if (!powered && field_0x2fd7 != 0) {
                     setMagicArmorBrk(0);
                     seStartOnlyReverb(Z2SE_AL_M_ARMER_TURNOFF);
                     mZ2Link.setLinkState(5);
-                } else if (dComIfGs_getRupee() != 0 && field_0x2fd7 == 0) {
+                } else if (powered && field_0x2fd7 == 0) {
                     setMagicArmorBrk(1);
                     seStartOnlyReverb(Z2SE_AL_M_ARMER_RECOVER);
                     mZ2Link.setLinkState(4);

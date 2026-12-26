@@ -359,6 +359,8 @@ void daAlink_c::changeLink(int param_0) {
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
         if (dComIfGs_getRupee() != 0 || dusk::getSettings().game.armorRupeeDrain.getValue() != dusk::MagicArmorMode::NORMAL)
+#elif defined(DUSK_TARGET_3DS)
+        if (magicArmorPowered())
 #else
         if (dComIfGs_getRupee() != 0)
 #endif
@@ -474,6 +476,8 @@ void daAlink_c::changeLink(int param_0) {
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
         if (dComIfGs_getRupee() != 0 || dusk::getSettings().game.armorRupeeDrain.getValue() != dusk::MagicArmorMode::NORMAL) {
+#elif defined(DUSK_TARGET_3DS)
+        if (field_0x2fd7 != 0) {
 #else
         if (dComIfGs_getRupee() != 0) {
 #endif
