@@ -60,6 +60,9 @@
 #include "d/actor/d_a_kytag05.h"
 #include "d/actor/d_a_b_mgn.h"
 #include "d/d_tick_profile.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/enableFastIronBoots.h"
+#endif
 #include "d/actor/d_a_npc_bou.h"
 #include "d/actor/d_a_npc_kolin.h"
 #include "f_op/f_op_kankyo_mng.h"
@@ -7602,6 +7605,14 @@ f32 daAlink_c::getMoveGroundAngleSpeedRate() {
     return fabsf((mNormalSpeed * cM_scos(gnd_angle)) / mMaxSpeed);
 }
 
+static bool useFastIronBoots() {
+#if defined(DUSK_TARGET_3DS)
+    return dusk::options::enableFastIronBoots;
+#else
+    return ALINK_DESKTOP_ORIGINAL(dusk::getSettings().game.enableFastIronBoots, false);
+#endif
+}
+
 void daAlink_c::setBlendMoveAnime(f32 i_morf) {
     daPy_frameCtrl_c* framectrl0 = &mUnderFrameCtrl[0];
     daPy_frameCtrl_c* framectrl1 = &mUnderFrameCtrl[1];
@@ -7610,7 +7621,7 @@ void daAlink_c::setBlendMoveAnime(f32 i_morf) {
     f32 sp2C;
     f32 sp28 = mpHIO->mMove.m.mFootPositionRatio;
     BOOL sp24 = checkEventRun();
-    BOOL sp20 = checkBootsMoveAnime(1) IF_ALINK_DESKTOP(&& !dusk::getSettings().game.enableFastIronBoots);
+    BOOL sp20 = checkBootsMoveAnime(1) && !useFastIronBoots();
 
     f32 var_f29;
 
@@ -8123,7 +8134,7 @@ void daAlink_c::setBlendAtnBackMoveAnime(f32 i_morf) {
     daAlink_ANM var_r27;
     daAlink_ANM var_r29;
 
-    if (checkBootsMoveAnime(1) IF_ALINK_DESKTOP(&& !dusk::getSettings().game.enableFastIronBoots)) {
+    if (checkBootsMoveAnime(1) && !useFastIronBoots()) {
         mMaxSpeed = mpHIO->mAtnMove.m.mMaxBackwardsSpeed;
         var_f27 = mpHIO->mAtnMove.m.mMinBackWalkFrame;
         var_f31 = mpHIO->mAtnMove.m.mBackWalkChangeRate;
@@ -9589,11 +9600,9 @@ void daAlink_c::setStickData() {
             } else {
                 mHeavySpeedMultiplier = mpHIO->mItem.mIronBoots.m.mInputFactor;
             }
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-            if (dusk::getSettings().game.enableFastIronBoots) {
+            if (useFastIronBoots()) {
                 mHeavySpeedMultiplier = 1.0f;
             }
-#endif
             mStickValue *= mHeavySpeedMultiplier;
         } else if (checkBootsOrArmorHeavy()) {
             if (checkZoraWearAbility()) {
@@ -9601,11 +9610,9 @@ void daAlink_c::setStickData() {
             } else {
                 mHeavySpeedMultiplier = mpHIO->mItem.mIronBoots.m.mWaterInputFactor;
             }
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-            if (dusk::getSettings().game.enableFastIronBoots) {
+            if (useFastIronBoots()) {
                 mHeavySpeedMultiplier = 1.0f;
             }
-#endif
             mStickValue *= mHeavySpeedMultiplier;
         } else if ((checkWolf() && field_0x2fbc == 11 && checkWaterPolygonUnder()) ||
                    mGndPolyAtt0 == 11)
@@ -16265,10 +16272,7 @@ int daAlink_c::procFrontRollInit() {
     }
 
     if (checkNoResetFlg0(FLG0_WATER_IN_MOVE)) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        if (!(dusk::getSettings().game.enableFastIronBoots))
-#endif
-        {
+        if (!useFastIronBoots()) {
             mNormalSpeed *= mpHIO->mItem.mIronBoots.m.mWaterVelocityX;
         }
     } else if (checkHeavyStateOn(TRUE, TRUE)) {
@@ -16409,10 +16413,7 @@ int daAlink_c::procFrontRollCrashInit() {
     speed.y = mpHIO->mFrontRoll.m.mCrashSpeedV;
 
     if (checkNoResetFlg0(FLG0_WATER_IN_MOVE)) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        if (!(dusk::getSettings().game.enableFastIronBoots))
-#endif
-        {
+        if (!useFastIronBoots()) {
             mNormalSpeed *= mpHIO->mItem.mIronBoots.m.mWaterVelocityX;
             speed.y *= mpHIO->mItem.mIronBoots.m.mWaterVelocityY;
         }
@@ -16540,10 +16541,7 @@ int daAlink_c::procSideRollInit(int param_0) {
     mNormalSpeed = mpHIO->mGuard.mTurnMove.m.mSideRollSpeed;
 
     if (checkNoResetFlg0(FLG0_WATER_IN_MOVE)) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        if (!(dusk::getSettings().game.enableFastIronBoots))
-#endif
-        {
+        if (!useFastIronBoots()) {
             mNormalSpeed *= mpHIO->mItem.mIronBoots.m.mWaterVelocityX;
         }
     } else if (checkHeavyStateOn(TRUE, TRUE)) {
