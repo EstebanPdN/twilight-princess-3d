@@ -29,6 +29,7 @@
 #include <cstring>
 #if defined(DUSK_TARGET_3DS)
 #include "d/d_meter2.h"
+#include "helpers/options/minimalHUD.h"
 #include "../../platforms/3ds/runtime/companion_bridge.hpp"
 #include "../../platforms/3ds/runtime/player_options.hpp"
 #include <algorithm>
@@ -1075,10 +1076,27 @@ void dMeter2Draw_c::drawScreenWithCompanionPartition(J2DGrafContext* i_graf) {
     // corner it would sit on the window, so the top screen leaves it out.
     // The item wheel (2) places A/B itself and keeps them.
     const u8 window = dMeter2Info_getWindowStatus();
-    CPaneMgr* const pausedCluster = window != 0 && window != 2 ? mpButtonParent : NULL;
+    CPaneMgr* hiddenCluster = window != 0 && window != 2 ? mpButtonParent : NULL;
+    CPaneMgr* hiddenLife = NULL;
+    if (dusk::options::minimalHUD && window == 0 && !dComIfGp_isPauseFlag() &&
+        !dComIfGp_event_runCheck() && !dMsgObject_isTalkNowCheck()) {
+        // The low-heart alarm starts at six quarter hearts. Keep damage and healing visible.
+        const u16 life = dComIfGs_getLife();
+        if (life > 6 && dComIfGp_getItemNowLife() == life) {
+            hiddenLife = mpLifeParent;
+        }
+        // Link's front roll is 121 (ROLL is the wolf's stone prompt); 38 is the idle sword.
+        const u8 a = dComIfGp_getDoStatus();
+        const u8 b = dComIfGp_getAStatus();
+        if ((a == BUTTON_STATUS_NONE || a == BUTTON_STATUS_UNK_121 || a == BUTTON_STATUS_DASH) &&
+            (b == BUTTON_STATUS_NONE || b == BUTTON_STATUS_UNK_38 || b == BUTTON_STATUS_ATTACK) &&
+            !isEmphasisA() && !isEmphasisB() && field_0x608 <= 0.0f && field_0x60c <= 0.0f) {
+            hiddenCluster = mpButtonParent;
+        }
+    }
     CPaneMgr* lowerPanes[] = {mpMagicParent, mpRupeeKeyParent, mpButtonXY[0], mpButtonXY[1],
         mpItemXY[0], mpItemXY[1], mpButtonCrossParent, mpButtonMidona, mpButtonXY[2],
-        mpTextXY[0], mpTextXY[1], pausedCluster};
+        mpTextXY[0], mpTextXY[1], hiddenCluster, hiddenLife};
     const int count = sizeof(lowerPanes) / sizeof(lowerPanes[0]);
     bool wasVisible[count];
     for (int i = 0; i < count; i++) {

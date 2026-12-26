@@ -110,6 +110,7 @@ static void publishNativeSceneCamera(const Mtx44 projection, const view_port_cla
 #include "../../platforms/3ds/runtime/ordon_render.hpp"
 #include "../../platforms/3ds/runtime/scene_transition.hpp"
 #include "../../platforms/3ds/runtime/companion_bridge.hpp"
+#include "helpers/options/minimalHUD.h"
 #if defined(DUSK_GAME_DIAGNOSTICS)
 #include "../../platforms/3ds/runtime/paint_peak.hpp"
 #define DUSK_LIST_BEGIN const auto listStart = dusk::native::paint::picture.recording ? dusk::native::gxProfileTick() : 0
@@ -2603,6 +2604,11 @@ bool nativeHudChangeBegin() {
     // The companion's partition (d_meter2_draw.cpp drawScreenWithCompanionPartition,
     // d_meter_map.cpp): the top screen leaves out the panes the lower screen shows.
     nativeHudWords[n++] = dusk::companion::hudOnLowerScreen();
+    nativeHudWords[n++] = dusk::options::minimalHUD;
+    if (dusk::options::minimalHUD) {
+        nativeHudWords[n++] = dComIfGp_event_runCheck();
+        nativeHudWords[n++] = dComIfGs_getLife();
+    }
     // Read by the meter's draw itself (d_meter2_draw.cpp: the sparkles, the
     // oxygen meter's colour and animation).
     nativeHudWords[n++] = dComIfGp_isPauseFlag();
