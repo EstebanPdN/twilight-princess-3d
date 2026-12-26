@@ -17,6 +17,10 @@
 #include "f_op/f_op_camera_mng.h"
 #include "m_Do/m_Do_mtx.h"
 
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/enableIndefiniteItemDrops.h"
+#endif
+
 static f32 Reflect(cXyz* i_vec, cBgS_PolyInfo const& i_polyinfo, f32 i_scale) {
     cM3dGPla plane;
 
@@ -415,6 +419,14 @@ void daItem_c::procInitNormal() {
     setStatus(STATUS_NORMAL_e);
 }
 
+static bool itemDropsExpire() {
+#if defined(DUSK_TARGET_3DS)
+    return !dusk::options::enableIndefiniteItemDrops;
+#else
+    return DUSK_DESKTOP_ORIGINAL(!dusk::getSettings().game.enableIndefiniteItemDrops, true);
+#endif
+}
+
 void daItem_c::procMainNormal() {
     move_proc_call();
 
@@ -428,10 +440,7 @@ void daItem_c::procMainNormal() {
         cLib_chaseF(&scale.z, mItemScale.z, step_z);
     }
 
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    if (!dusk::getSettings().game.enableIndefiniteItemDrops) {
-    #endif
-    if (mWaitTimer == 0) {
+    if (mWaitTimer == 0 && itemDropsExpire()) {
         if (mDisappearTimer == 0) {
             deleteItem();
         }
@@ -440,9 +449,12 @@ void daItem_c::procMainNormal() {
             changeDraw();
         }
     }
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+    else if (mWaitTimer == 0 && !chkDraw()) {
+        // The option may have been enabled during the hidden half of a flash.
+        show();
     }
-    #endif
+#endif
 
     mCcCyl.SetC(current.pos);
     dComIfG_Ccsp()->Set(&mCcCyl);
@@ -1165,16 +1177,9 @@ int daItem_c::CountTimer() {
     if (checkCountTimer()) {
         if (mWaitTimer > 0) {
             mWaitTimer--;
-        }
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        else if (!dusk::getSettings().game.enableIndefiniteItemDrops && mDisappearTimer > 0) {
+        } else if (mDisappearTimer > 0 && itemDropsExpire()) {
             mDisappearTimer--;
         }
-        #else
-        else if (mDisappearTimer > 0) {
-            mDisappearTimer--;
-        }
-        #endif
     }
 
     cLib_calcTimer<u8>(&mBoomWindTgTimer);
