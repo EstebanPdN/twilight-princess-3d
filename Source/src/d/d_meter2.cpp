@@ -10,6 +10,7 @@
 #include "d/d_meter2.h"
 #if defined(DUSK_TARGET_3DS)
 #include "helpers/gameplay_options.h"
+#include "helpers/options/infiniteHearts.h"
 #include "../../platforms/3ds/runtime/player_options.hpp"
 #endif
 #include "JSystem/JKernel/JKRExpHeap.h"
@@ -703,6 +704,13 @@ void dMeter2_c::moveLife() {
         dComIfGp_clearItemMaxLifeCount();
         draw_life = true;
     }
+
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::options::infiniteHearts && dusk::options::inGameplay()) {
+        dComIfGp_clearItemLifeCount();
+        dComIfGs_setLife((dComIfGs_getMaxLife() / 5) * 4);
+    }
+#endif
 
     f32 item_life_count = dComIfGp_getItemLifeCount();
     f32 tmp = 0.0f;
