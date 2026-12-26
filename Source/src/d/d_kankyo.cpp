@@ -5,6 +5,10 @@
 #include "d/d_native_logic.h"
 
 #include "d/d_kankyo.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/gameplay_options.h"
+#include "helpers/options/sunsSong.h"
+#endif
 #include "dusk/memory.h"
 #ifdef __REVOLUTION_SDK__
 #include <revolution.h>
@@ -1534,6 +1538,11 @@ dScnKy_env_light_c::dScnKy_env_light_c() {
 void dScnKy_env_light_c::setDaytime() {
     mDate = dComIfGs_getDate();
     daytime = dComIfGs_getTime();
+#if defined(DUSK_TARGET_3DS)
+    if (time_change_rate == 1.0f && (!dusk::options::sunsSong || !dusk::options::inGameplay())) {
+        time_change_rate = 0.012f;
+    }
+#endif
 
     #if DEBUG
     switch (g_kankyoHIO.time_change) {

@@ -32,6 +32,10 @@
 #include "SSystem/SComponent/c_math.h"
 #include "d/d_item.h"
 #include "d/d_meter2_draw.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/gameplay_options.h"
+#include "helpers/options/sunsSong.h"
+#endif
 #include "d/d_pane_class.h"
 #include "d/d_demo.h"
 #include "d/actor/d_a_crod.h"
@@ -9536,7 +9540,19 @@ void daAlink_c::setStickData() {
             mItemTrigger |= (daAlink_ITEM_BTN)BTN_A;
         }
         if (mDoCPd_c::getTrigX(PAD_1)) {
-            mItemTrigger |= (daAlink_ITEM_BTN)BTN_X;
+#if defined(DUSK_TARGET_3DS)
+            if (dusk::options::sunsSong && (mDoCPd_c::getHold(PAD_1) & 0xFFFF) == (PAD_TRIGGER_R | PAD_BUTTON_X) &&
+                checkWolf() && daPy_getPlayerActorClass() == this && dusk::options::inGameplay() &&
+                !dComIfGp_isPauseFlag() && dComIfGp_roomControl_getTimePass() && !dKy_darkworld_check() &&
+                !g_env_light.using_time_control_tag && !g_env_light.field_0x130a && checkQuickTransformOK())
+            {
+                // The clock stops fast-forwarding at 06:00 or 19:00. Don't toggle senses as well.
+                g_env_light.time_change_rate = 1.0f;
+            } else
+#endif
+            {
+                mItemTrigger |= (daAlink_ITEM_BTN)BTN_X;
+            }
         }
         if (mDoCPd_c::getTrigY(PAD_1)) {
             mItemTrigger |= (daAlink_ITEM_BTN)BTN_Y;
