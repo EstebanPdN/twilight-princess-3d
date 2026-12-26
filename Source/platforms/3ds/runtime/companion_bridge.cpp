@@ -1,4 +1,5 @@
 #include "companion_bridge.hpp"
+#include "primitives.hpp"
 
 // Game-thread state shared between the game hooks and the lower-screen
 // companion. The companion (companion_*.cpp) fills the requests; the game hooks
@@ -11,6 +12,7 @@ std::uint8_t slotHold = 0, slotHoldPrev = 0, slotTrig = 0;
 bool zPress = false, transformReq = false, warpReq = false;
 bool warpToggleReq = false, warpToggleLive = false;
 bool leftGameplay = true;
+std::uint64_t fileStartTick = 0;
 void (*frameHook)() = nullptr;
 void (*soundHook)() = nullptr;
 }  // namespace detail
@@ -54,6 +56,14 @@ void flushQueuedSounds() {
         soundHook();
     }
 }
-void onSceneChangeReq(int, bool isPlayScene) { leftGameplay = !isPlayScene; }
+void onSceneChangeReq(int, bool isPlayScene) {
+#if defined(__3DS__)
+    // The accepted file-to-play request precedes the initial load. Play-to-play
+    // requests (including retries) must not restart the run.
+    if (!isPlayScene) fileStartTick = 0;
+    else if (leftGameplay) fileStartTick = native::counterTicks();
+#endif
+    leftGameplay = !isPlayScene;
+}
 
 }  // namespace dusk::companion
