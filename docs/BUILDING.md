@@ -107,7 +107,8 @@ python3 Tools/3ds/build_public.py --profile game --build-dir Build/device-game \
    excluded locations and mixed entrances. **L/R** pages through a list, the
    D-pad selects and changes values, **Y** resets a row and **B** saves.
 3. Press **A** on the main screen to generate and select the run. Leave the SD
-   card inserted until the three-word name appears. **L** selects a previous
+   card inserted until the three-word name appears. Percentages show completed
+   phases, not time remaining; long searches can stay at one value. **L** selects a previous
    run. Editing settings alone never changes the selected run.
 4. Press **START** to exit, then launch the randomizer game. To switch runs,
    close the game and return to Dusklight Seeds. No PC or recompilation is

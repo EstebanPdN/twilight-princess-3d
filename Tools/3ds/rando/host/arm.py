@@ -1,6 +1,28 @@
 """Platform glue for the single-threaded 3DS generator, in the private export only."""
 from pathlib import Path
+import re
 import sys
+
+
+def optimize_graph(root):
+    # Search and flattening never mutate the area's owning lists. Upstream's
+    # public getters build a fresh linked list of raw pointers on every visit.
+    # Keep those getters for mutating callers and borrow only in these loops.
+    logic = root / 'generator/logic'
+    header = logic / 'area.hpp'
+    source = header.read_text()
+    views = ''.join(f'        auto View{name}() const {{ return _{name.lower()} | '
+                    'std::views::transform([](const auto& p) { return p.get(); }); }\n'
+                    for name in ('Events', 'Locations', 'Exits'))
+    anchor = '        std::list<EventAccess*> GetEvents() const;'
+    if anchor not in source:
+        raise ValueError('Incompatible upstream Area declaration')
+    header.write_text('#include <ranges>\n' + source.replace(anchor, views + anchor))
+    for unit in ('search.cpp', 'flatten/flatten.cpp'):
+        path = logic / unit
+        source = path.read_text()
+        path.write_text(re.sub(r'for \((?:const )?auto& (\w+) : (\w+)->Get(Events|Locations|Exits)\(\)\)',
+                               r'for (auto \1 : \2->View\3())', source))
 
 
 def prepare(root):
@@ -13,6 +35,10 @@ def prepare(root):
             text = text[:first] + new + text[last:]
         path.write_text(text)
 
+    optimize_graph(root)
+    adapt('utility/progress.hpp', ('#define UPDATE_PROGRESS_PERCENT(value)\n', None,
+          'extern void seedPercent(unsigned);\n'
+          '#define UPDATE_PROGRESS_PERCENT(value) ::seedPercent(unsigned(value));\n'))
     # The only use of the desktop mod service in the generator is producing
     # this 9-byte, big-endian BMG text tag. Its 64-bit DLL ABI is unavailable.
     adapt('utility/text.cpp', ('#include <mods/svc/flow.hpp>', None, ''),

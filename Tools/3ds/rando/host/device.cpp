@@ -33,6 +33,15 @@ static bool generating;
 static std::filesystem::path dataPath;
 std::filesystem::path RandomizerContext::GetSeedDataPath() const { return dataPath; }
 unsigned seedEntropy() { return unsigned(svcGetSystemTick() ^ osGetTime()); }
+void seedPercent(unsigned percent) {
+    if (!generating) return;
+    consoleSelect(&topScreen);
+    std::printf("\x1b[12;3H\x1b[33;1m%3u%%\x1b[0m  [", percent);
+    for (unsigned i = 0; i < 32; ++i) std::putchar(i < percent * 32 / 100 ? '=' : ' ');
+    std::printf("]");
+    gfxFlushBuffers();
+    gfxSwapBuffers();
+}
 
 namespace {
 void present() {
@@ -99,6 +108,7 @@ std::string generate(Config& config) {
     randomizer::Randomizer world(".");
     if (const auto error = world.Generate()) throw std::runtime_error(*error);
     if (world.GetConfig().GetSeed() != config.GetSeed()) throw std::runtime_error("Seed changed during generation");
+    seedPercent(93);
     auto data = WriteSeedData(world.GetWorld());
     data.mHash = world.GetConfig().GetHash();
     auto bytes = packSeed(data);
@@ -106,6 +116,7 @@ std::string generate(Config& config) {
     directory(id.c_str());
     dataPath = world.GetSeedOutputPath() / "seed.dat.tmp";
     if (auto error = data.WriteToFile()) throw std::runtime_error(*error);
+    seedPercent(96);
     RandomizerContext check;
     if (const auto error = check.LoadFromHash(data.mHash)) throw std::runtime_error(*error);
     if (check.mSettings != data.mSettings || check.mTreasureChestOverrides != data.mTreasureChestOverrides ||
@@ -121,6 +132,7 @@ std::string generate(Config& config) {
     replaceFile(id + "/settings.yaml", snapshot.data(), snapshot.size());
     replaceFile(store::path(id), bytes.data(), bytes.size());
     activate(id);
+    seedPercent(100);
     return data.mHash;
 }
 struct Run { std::string id, name; std::time_t created; };
@@ -383,6 +395,7 @@ bool menu() {
                 bottom();
                 std::printf("Please keep the SD card inserted.");
                 present();
+                seedPercent(0);
                 const auto name = generate(config);
                 generating = false;
 #ifdef DUSK_RANDO_INTEGRATED
