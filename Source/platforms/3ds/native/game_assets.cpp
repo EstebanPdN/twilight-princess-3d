@@ -1,4 +1,6 @@
 #include "game_assets.hpp"
+#include "snapshot_layout.hpp"
+#include "../runtime/presentation.hpp"
 #include "model_loader.hpp"
 #include "face_patterns.hpp"
 #include "face_light.hpp"
@@ -473,19 +475,23 @@ bool GameAssets::produce(const void* instance,unsigned slot,DrawUniforms& out,vo
     if(sceneSnapshot(out,why)){
         if(i.asset->uniforms[slot].depthSnapshot){
             // The D24S8 copy remains in portrait order. Map game UVs to
-            // (240*(1-t)/256, 1-400*s/512), including any indirect offset.
+            // the same active columns as the colour copy. Depth keeps
+            // the LCD borders in storage, unlike the colour snapshot.
+            const bool classic=dusk::native::presentation::classic;
+            const float origin=1.f-snapshot::inset(classic)/512.f;
+            const float span=snapshot::span(classic)/512.f;
             auto& rows=out.uvTransforms[1].rows;
             const auto uv=rows;
             for(unsigned c=0;c<3;++c){
                 rows[0][c]=((c==2?1.f:0.f)-uv[1][c])*(240.f/256);
-                rows[1][c]=(c==2?1.f:0.f)-uv[0][c]*(400.f/512);
+                rows[1][c]=(c==2?origin:0.f)-uv[0][c]*span;
             }
             for(unsigned k=0;k<out.warpCount && k<out.warps.size();++k){
                 auto& w=out.warps[k];if(w.unit!=1)continue;
                 auto& m=w.effect.matrix;
                 for(unsigned c=0;c<3;++c){
                     const float s=m[0][c]/float(w.width),t=m[1][c]/float(w.height);
-                    m[0][c]=-t*float(w.width)*(240.f/256);m[1][c]=-s*float(w.height)*(400.f/512);
+                    m[0][c]=-t*float(w.width)*(240.f/256);m[1][c]=-s*float(w.height)*span;
                 }
             }
             out.depthSnapshot=true;

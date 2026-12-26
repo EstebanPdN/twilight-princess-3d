@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'Source'
 RUNTIME = SOURCE / 'platforms/3ds/runtime'
 # Buttons, slots, signs and the names of the port and of characters are the same everywhere.
-SAME = {'I', 'II', 'X', 'Y', 'Z', '>', '...', '???', ' ', '', 'Ooccoo', 'Ooccoo Jr.', '-'}
+SAME = {'I', 'II', 'ZL+X', 'ZL+Y', 'X', 'Y', 'Z', '>', '...', '???', ' ', '', 'Ooccoo', 'Ooccoo Jr.', '-'}
 SPOKEN = r'(?:drawText|drawFit|textFit|textWidth|cornerLabel|placeholder|setMessage|companionMessage|say)\(([^;]*?)\);'
 # These print only in builds or on machines that are not the console's.
 ELSEWHERE = {'m_Do/m_Do_MemCard.cpp': 'NAND of the Wii', 'm_Do/m_Do_main.cpp': 'command line of the desktop',

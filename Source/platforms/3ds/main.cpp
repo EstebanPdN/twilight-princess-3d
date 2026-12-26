@@ -1,4 +1,5 @@
 #include "runtime/durable_file.hpp"
+#include "runtime/boot_memory.hpp"
 #include "runtime/freeze_guard.hpp"
 #if !defined(DUSK_PICA_GAME_DRAW)
 #include "runtime/copy_lifecycle_probe.hpp"
@@ -571,6 +572,37 @@ void setGameCacheFlush(bool forward) { gameCacheFlush = forward; }
 }
 int main() {
     using namespace dusk::native;
+#ifdef DUSK_GAME_STARTUP
+    if (boot::startup.result!=boot::Result::game) {
+        // No title resources, SD state, threads or GPU work before this check.
+        bool isNew=false;
+        const bool known=R_SUCCEEDED(APT_CheckNew3DS(&isNew));
+        const bool retry=known && isNew && !envIsHomebrew();
+        gfxInitDefault();
+        consoleInit(GFX_BOTTOM,nullptr);
+        std::printf("Twilight Princess 3D\n\n");
+        if (known && !isNew) std::printf("Requires New 3DS or New 2DS XL.\n");
+        else if (boot::startup.result==boot::Result::queryFailed)
+            std::printf("Could not read the memory limit.\n");
+        else std::printf("Not enough memory to start.\nApp limit: %lu MiB. Free: %lu MiB.\n",
+                         (unsigned long)(boot::startup.limit>>20),(unsigned long)(boot::startup.available>>20));
+        std::printf("\nYour save and options are unchanged.\n"
+                    "Close the game. Power off the system,\nthen try again from the HOME Menu.\n\n%sSTART: Exit\n",
+                    retry?"A: Relaunch    ":"");
+        gfxFlushBuffers();
+        // Require a fresh press. Never auto-relaunch under a persistent cap.
+        hidScanInput();
+        while (aptMainLoop()) {
+            gspWaitForVBlank();
+            hidScanInput();
+            const auto down=hidKeysDown();
+            if (down & KEY_START) break;
+            if (retry && (down & KEY_A)) { aptSetChainloaderToSelf(); break; }
+        }
+        gfxExit();
+        return 0;
+    }
+#endif
     installExceptionLogger();
     logText("Native entry: main\n");
     bool new3ds = false;
@@ -581,6 +613,36 @@ int main() {
     }
     gfxInitDefault(); gfxSet3D(false); consoleInit(GFX_BOTTOM, nullptr); graphicsReady = true;
     if (!supported) fatal("New Nintendo 3DS is required");
+#if defined(DUSK_PICA_GAME_DRAW)
+    // The lower-screen art opens saveres.arc through Disc::open. Check
+    // the SD first, while the bottom console is available and before
+    // starting any render worker, reading a save or loading preferences.
+    for (;;) {
+        const auto status=data::open();
+        if (status==data::Status::ready) break;
+        const char* reason=data::statusText(status);
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        fatal(reason);
+#else
+        if (status==data::Status::noMemory) fatal(reason);
+        logText("Native entry: data check failed: ");logText(reason);logText("\n");flushNativeLog();
+        std::printf("\x1b[2JTwilight Princess 3D\n\n%.190s\n\n"
+                    "Check SD:/3ds/zeldatp/data.twilight\n"
+                    "Keep your saves and options.\n\nA: retry    START: exit\n",reason);
+        gfxFlushBuffers();
+        bool retry=false;
+        while (aptMainLoop()) {
+            hidScanInput();
+            const auto keys=hidKeysDown();
+            if (keys & KEY_START) break;
+            if (keys & KEY_A) { retry=true; break; }
+            gspWaitForVBlank();
+        }
+        if (!retry) { logText("Native entry: left data check\n");flushNativeLog();svcExitProcess(); }
+        std::printf("\x1b[2J");gfxFlushBuffers();
+#endif
+    }
+#endif
 #ifdef DUSK_GAME_STARTUP
     startBetaScreen();
 #endif
@@ -676,8 +738,6 @@ int main() {
                                  "Native dark mist: particles on the game thread (mist-job-off.txt or no side thread)\n");
 #endif
     }
-    if(const auto status=dusk::native::data::open();status!=dusk::native::data::Status::ready)
-        fatal(dusk::native::data::statusText(status));
     if(!dusk::native::data::prepareData()){logText("Native entry: the player left while data.twilight was copied\n");flushNativeLog();svcExitProcess();}
     const auto need=[](bool ready,const char* why){
         if(ready)return;

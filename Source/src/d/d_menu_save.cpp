@@ -11,6 +11,9 @@
 #include "d/d_file_sel_warning.h"
 #include "d/d_lib.h"
 #include "d/d_menu_save.h"
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/companion_game.hpp"
+#endif
 #if TARGET_PC
 #include "dusk/version.hpp"
 #endif
@@ -1481,7 +1484,13 @@ void dMenu_save_c::memCardDataSaveWait2() {
 
     if (mCmdState == 1) {
         mDoAud_seStart(Z2SE_SY_FILE_SAVE_OK, NULL, 0, 0);
+#if defined(DUSK_TARGET_3DS)
+        const bool changedFile = dComIfGs_getDataNum() != mSelectedFile;
+#endif
         dComIfGs_setDataNum(mSelectedFile);
+#if defined(DUSK_TARGET_3DS)
+        if (changedFile) dusk::companion::saveItemBindings();
+#endif
         dComIfGs_setNoFile(0);
 
         if (mUseType == TYPE_WHITE_EVENT || mUseType == TYPE_BLACK_EVENT) {

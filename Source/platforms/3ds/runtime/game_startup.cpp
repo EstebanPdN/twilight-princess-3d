@@ -656,7 +656,14 @@ void readBootStage(){
     char text[96];const auto count=std::fread(text,1,sizeof(text),file);
     const bool valid=count<sizeof(text)&&!std::ferror(file)&&parseBootStage({text,count},bootStage);
     std::fclose(file);
-    if(!valid)fatal("Invalid boot-stage.txt; expected STAGE ROOM POINT LAYER");
+    if(!valid){
+#if defined(DUSK_GAME_DIAGNOSTICS)
+        fatal("Invalid boot-stage.txt; expected STAGE ROOM POINT LAYER");
+#else
+        OSReport("Native boot: ignoring incomplete boot-stage.txt\n");
+        return;
+#endif
+    }
     hasBootStage=true;
     OSReport("Native developer stage requested: %s room=%d point=%d layer=%d\n",bootStage.name,bootStage.room,bootStage.point,bootStage.layer);
 }
@@ -1729,7 +1736,11 @@ void applyBootStageLoadout(){
             char text[32]{};const auto count=std::fread(text,1,sizeof(text)-1,file);std::fclose(file);text[count]=0;
             char* end=nullptr;const unsigned long seed=std::strtoul(text,&end,16);
             if(end!=text&&seed)developerLoadout(std::strstr(text,"wolf")?1:0,std::uint32_t(seed));
+#if defined(DUSK_GAME_DIAGNOSTICS)
             else fatal("Invalid boot-loadout.txt; expected a hexadecimal seed and optionally wolf");
+#else
+            else OSReport("Native boot: ignoring incomplete boot-loadout.txt\n");
+#endif
         }
         return;
     }
@@ -1864,7 +1875,9 @@ static void logTourRoomPose(const char* phase,std::uint64_t frame,float x,float 
 // (dComIfGp_getCamera) outlives its scene.
 static stereo::View stereoView(bool opening){
     stereo::View out;
-    out.behind=opening;
+    // Dialogue and title lettering stay at zero disparity. Constrain both
+    // opaque geometry and transient effects while text is on screen.
+    out.behind=opening || (dComIfGp_event_runCheck() && dMsgObject_isTalkNowCheck());
     auto* camera=reinterpret_cast<camera_class*>(fpcM_SearchByName(fpcNm_CAMERA_e));
     if(!camera||fpcM_IsCreating(fpcM_GetID(camera)))return out;
     const auto eye=*fopCamM_GetEye_p(camera),center=*fopCamM_GetCenter_p(camera);
@@ -3053,8 +3066,8 @@ int runOriginalGame(){
             if(developerExitRequested(frame)){OSReport("Native developer exit after frame %llu\n",static_cast<unsigned long long>(frame));break;}
             // Reported frame numbers start at 1 after the first completed frame.
             setDeveloperFrame(frame+1);
-            // This layer alone is the attract sequence. The horseback
-            // encounters on other layers use the player's normal limit.
+            // The attract sequence can have a camera before Link exists.
+            // Keep the same FPS preference here and in normal play.
             const bool opening=titleScreenActive() ||
                 (dComIfGp_getStartStageLayer()==10 && !std::strcmp(dComIfGp_getStartStageName(),"F_SP102"));
             if(stereo::sliderUp())stereo::noteView(stereoView(opening));
@@ -3109,20 +3122,20 @@ int runOriginalGame(){
             // additional render uses only camera history and completed lists.
             presentation::classic=prefs::current.classic;
             // Two eyes already draw every picture twice: 60 FPS is for 2D only.
-            presentation::unlocked=(opening || prefs::current.unlocked) && !stereo::sliderUp();
+            presentation::unlocked=prefs::current.unlocked && !stereo::sliderUp();
             const bool freeRate=presentation::unlocked && !lockPicture && realSpeed &&
                 !logicPace.fixed && !transitionHeld() && !transitionWarming() &&
                 !movie::playing() && !dComIfGp_isPauseFlag() && (opening || daPy_getPlayerActorClass()) &&
-                frameRetraceInterval()==2 && ticks==1 && previousTicks==1;
+                frameRetraceInterval()==2;
             auto* liveCamera=freeRate ? reinterpret_cast<camera_class*>(fpcM_SearchByName(fpcNm_CAMERA_e)) : nullptr;
-            presentation::requested=presentation::camera.sample(liveCamera && !fpcM_IsCreating(fpcM_GetID(liveCamera))
-                ? liveCamera->view.viewMtx : nullptr);
+            presentation::requested=presentation::camera.request(liveCamera && !fpcM_IsCreating(fpcM_GetID(liveCamera))
+                ? liveCamera->view.viewMtx : nullptr,ticks);
 #endif
             if(!platformBeginGpuFrame(stackedWaits?C3D_FRAME_SYNCDRAW:0))fatal("Original game GPU frame admission failed");
             collectGxArchiveRetirements();
             fpcDt_CollectMarksAfterGpu();
             // Inspect only actors that survived collection of the previous frame.
-            if(closeupTrial)focusDemoSubjects();
+            if(closeupTrial || (stereo::frameActive() && dComIfGp_event_runCheck() && dMsgObject_isTalkNowCheck()))focusDemoSubjects();
             entry::entryMark(entry::segGpuBegin);
             if(captureRoomOwners)captureRoomOwners=requestDevRoomGpuLists();
 #if DUSK_TRANSLATOR
@@ -3337,20 +3350,25 @@ int runOriginalGame(){
             {
                 static TopScreenCounts before;
                 static std::uint64_t since=0;
-                static unsigned steps=0, pairs=0, pictures=0;
+                static unsigned steps=0, pairs=0, pictures=0, unchanged=0, refused=0;
                 const auto now=gxProfileTick();
                 steps+=ticks; pairs+=presentation::paired; ++pictures;
+                if(presentation::requested && !presentation::paired){
+                    if(presentation::poses.changed) ++refused;
+                    else ++unchanged;
+                }
                 if(now-since>=nativeTickFrequency){
                     const auto totals=platformTopScreenCounts(), delta=totals.since(before);
                     unsigned drawn=0;
                     for(auto n:delta.shown)drawn+=n;
                     const double seconds=double(now-since)/nativeTickFrequency;
                     presentation::displayed=unsigned(drawn/seconds+0.5);
-                    if(since && presentation::unlocked && (forgeTestRun() || frame<1800))
-                        OSReport("Presentation %.3f s: %u swaps, %u ticks, %u pairs, %u paints, shadows %d title=%d stereo=%d bones=%u/%u changed=%u missed=%u\n",
+                    if(since && (forgeTestRun() || frame<1800))
+                        OSReport("Presentation %.3f s: %u swaps, %u ticks, %u pairs, %u paints, shadows %d title=%d stereo=%d bones=%u/%u changed=%u missed=%u holds=%u/%u/%u/%u noMotion=%u refused=%u\n",
                             seconds,drawn,steps,pairs,pictures,native_effects::shadows,int(opening),int(stereo::presentedStereo()),
-                            presentation::poses.animated,presentation::poses.samples,presentation::poses.changed,presentation::poses.misses);
-                    since=now; before=totals; steps=pairs=pictures=0;
+                            presentation::poses.animated,presentation::poses.samples,presentation::poses.changed,presentation::poses.misses,
+                            delta.shown[0],delta.shown[1],delta.shown[2],delta.shown[3],unchanged,refused);
+                    since=now; before=totals; steps=pairs=pictures=unchanged=refused=0;
                 }
             }
 #endif

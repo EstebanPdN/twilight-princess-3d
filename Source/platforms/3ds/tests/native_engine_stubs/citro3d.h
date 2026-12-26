@@ -114,10 +114,9 @@ inline State state;
 inline void arenaStarts();void contextReplaced();void remember(unsigned unit); // c3d_model.hpp
 inline std::map<const void*,u32> order;inline u32 nextOrder=1;
 }
-// Set by a test: blocks given back are handed out again, by size and lowest
-// address first as the console's heap does, with the same address in the
-// command words.
-inline bool reuses{};inline std::map<std::pair<std::size_t,void*>,u32> kept;
+// Reuse the lowest simulated address of this size. Host pointer order can
+// change between runs, even when the command words need the same addresses.
+inline bool reuses{};inline std::map<std::pair<std::size_t,u32>,void*> kept;
 inline void (*flushed)(const void*,std::size_t)=nullptr; // Runs at each cache flush.
 inline bool contains(const void* p){
     const Books books;
@@ -156,8 +155,8 @@ inline void* getThreadLocalStorage(){return nativeMock::tls;}
 inline void* linearMemAlign(std::size_t n,std::size_t align){
     using namespace nativeMock;const Books books;++allocationCalls;if(allocationCalls==failAllocationAt)return nullptr;
     void* p=nullptr;u32 number=c3d::nextOrder;
-    if(const auto k=reuses?kept.lower_bound({n,nullptr}):kept.end();k!=kept.end()&&k->first.first==n&&reinterpret_cast<std::uintptr_t>(k->first.second)%align==0){
-        p=k->first.second;number=k->second;kept.erase(k);
+    if(const auto k=reuses?kept.lower_bound({n,0}):kept.end();k!=kept.end()&&k->first.first==n&&reinterpret_cast<std::uintptr_t>(k->second)%align==0){
+        p=k->second;number=k->first.second;kept.erase(k);
     }else{if(posix_memalign(&p,align,n))return nullptr;++c3d::nextOrder;}
     std::memset(p,0xcd,n);allocations[p]=n;c3d::order[p]=number;return p;
 }
@@ -165,7 +164,7 @@ inline void linearFree(void* p){
     using namespace nativeMock;if(!p)return;const Books books;assert(allocations.count(p));
     for(auto heldPointer:held){const auto a=reinterpret_cast<std::uintptr_t>(p),h=reinterpret_cast<std::uintptr_t>(heldPointer);assert(!(h>=a&&h-a<allocations[p]));}
     ++frees;published.erase(p);unwrite(p,allocations[p]);
-    if(reuses)kept[{allocations[p],p}]=c3d::order[p];else std::free(p);
+    if(reuses)kept[{allocations.at(p),c3d::order.at(p)}]=p;else std::free(p);
     allocations.erase(p);c3d::order.erase(p);
 }
 inline u32 vramSpaceFree(){return u32(nativeMock::videoSpace);}

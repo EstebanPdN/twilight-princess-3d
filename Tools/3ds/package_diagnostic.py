@@ -72,7 +72,7 @@ def main():
     smdh = BUILD / 'diagnostic.smdh'
     banner = BUILD / 'diagnostic.bnr'
     run([args.bannertool, 'makesmdh', '-s', 'Dusklight Diagnostic ' + version,
-         '-l', 'Native platform test - game not playable', '-p', 'Twilit Realm / local port',
+         '-l', 'Native platform test - game not playable', '-p', ' ',
          '-i', artwork / 'icon-48.png', '-f', 'visible,recordusage,new3ds', '-o', smdh])
     run([args.bannertool, 'makebanner', '-i', artwork / 'banner.png', '-a', silent, '-o', banner])
     cxi = BUILD / 'dusklight-diagnostic.cxi'

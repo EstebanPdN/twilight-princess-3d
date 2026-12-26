@@ -122,6 +122,13 @@ save with European game data, back up the original first. In Forge 3DS
 Converter 2.2 or later, choose **Twilight Princess 3D → Convert your save data**
 and select `3ds/DuskLight/saves/native-card0.bin` on the SD card.
 
+### Item shortcuts
+
+Assign or clear I and II on the lower screen. The game remembers the change immediately
+in a separate file for that disc and save slot, such as `bindings-E1.cfg` for the first
+USA slot or `bindings-P1.cfg` for the first European slot. Reassigning an item does not
+save your progress. Use the normal Save menu for that.
+
 ## Controls
 
 | New 3DS | GameCube controller |
@@ -131,7 +138,10 @@ and select `3ds/DuskLight/saves/native-card0.bin` on the SD card.
 | A / B / X / Y | Corresponding original face buttons |
 | D-pad | Corresponding original directional buttons |
 | L / R | Digital shoulder triggers |
-| ZL or ZR | Z trigger |
+| ZR | Z trigger |
+| ZL + X / ZL + Y | Use item I / II while playing as a human. Hold the buttons to keep using the item. |
+| ZL alone | Z trigger on release when shortcuts are available, immediately otherwise |
+| D-pad or Circle Pad on the name screen | Choose a letter. L and R move the cursor in the name. |
 | START | START |
 
 The console has no rumble. L and R have no half press. In first person you can also aim by
@@ -142,6 +152,14 @@ raise the rod, let go to cast, and pull it down when a fish bites. In the canoe 
 steers.
 
 L+R+SELECT writes a dump for a report ([Diagnostics](DIAGNOSTICS.md#dumps)).
+
+## Map on the lower screen
+
+Tap **+** to zoom in and follow Link. Drag anywhere on the map to look around.
+Five seconds after you lift your finger, the view glides back to Link at the
+same zoom. You can interrupt the glide with another drag. **Reset** returns to
+the overview and follows Link's floor again. You can still inspect a different
+dungeon floor without the view moving to Link on another floor.
 
 ## Options
 
@@ -157,6 +175,7 @@ D-pad chooses a row and changes it, and B saves and goes back.
 | Sound | Volume | 0 to 200 % | 100 % |
 | | Output | Stereo or Mono | Stereo |
 | Controls | Gyro Aim | On or Off | On |
+| | Lock-on Gyro | Yes or No | No |
 | | Gyro Sensitivity | 10 to 200 % | 100 % |
 | | C Stick Sensitivity | 30 to 200 % | 100 % |
 | | Invert C Stick | Off, X, Y or X + Y | Off |
@@ -166,9 +185,16 @@ D-pad chooses a row and changes it, and B saves and goes back.
   like the original, and draws one more picture between two steps, with the models and the
   camera halfway. The text, the movies and some effects keep the original rate. With the
   slider up the game aims at 30.
-- **Volume** over 100 % can distort loud passages.
+- **Lock-on Gyro** lets you turn the view a little by moving the console during
+  Z-targeting with L. It works with Hold and Switch. The camera returns to its
+  usual direction when the lock ends. This setting is independent of first-person
+  Gyro Aim. Both use Gyro Sensitivity.
+- **Volume** goes up to 200 %. A peak limiter turns down both channels together during
+  loud sounds. Lower the volume if your speakers still sound distorted.
 
 The options are in `sdmc:/3ds/zeldatp/options.cfg`, with the previous ones in `options.bak`.
-The game writes the file at the first start; delete both to go back to the first values.
+If the main file is unreadable, the game tries the backup, then `options.tmp` from an
+interrupted save. To restore the defaults, close the game and move all three options
+files out of this folder. Leave the saves and item shortcuts in place.
 Lock-on Type is kept in the save of the game. An empty file `gyro-off.txt` in the same
 folder makes Gyro Aim start switched off when there is no `options.cfg` yet.

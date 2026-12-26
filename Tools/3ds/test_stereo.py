@@ -43,7 +43,8 @@ def wiring():
         ('runtime/hud_tape_ctru.cpp', 'tape.stereoEpoch!=stereo::modeEpoch()', 'HUD tape mode'),
         ('runtime/screen_tape_ctru.cpp', 't.stereoEpoch==stereo::modeEpoch()', 'screen tape mode'),
         ('gx_command_draw.cpp', 'conststereo::ClipSpacestereoClip(transform.clipProjection().data());', 'CPU route note'),
-        ('runtime/stereo_ctru.cpp', 'floatslider=osGet3DSliderState();', 'hardware slider'),
+        ('runtime/stereo_ctru.cpp', 'floatslider=configured?osGet3DSliderState():0.f;', 'no slider on New 2DS XL'),
+        ('runtime/stereo_ctru.cpp', 'presentation::paired=presentation::requested&&!want&&linked&&mainTarget&&guard&&', 'mono replay without stereo buffers'),
         ('runtime/stereo_ctru.cpp', 'constboolwant=wantsStereo(slider,settings,linked,guard,reducedSceneRequested());', 'eye count'),
         ('runtime/stereo_ctru.cpp', 'frameStereo=want;', 'apply eye count'),
         ('runtime/stereo_ctru.cpp', 'returnframeStereo&&pairBound&&!holds;', 'skip second draw in mono'),
@@ -53,6 +54,12 @@ def wiring():
         ('runtime/game_startup.cpp', 'if(stereo::sliderUp())stereo::noteView(stereoView(opening));', 'what the camera looks at'),
         ('CMakeLists.txt', '"-Wl,--wrap=C3D_FrameDrawOn"', 'target bind wrap'),
     ]
+    needed.extend([
+        ('native/game_draw.cpp','snapshot::sourceX(lx,c.canvasWidth,scale.classic)', 'copy the active columns'),
+        ('runtime/game_startup.cpp','presentation::unlocked=prefs::current.unlocked&&!stereo::sliderUp();','title honours the selected frame rate'),
+        ('runtime/stereo_ctru.cpp','if(recordNearest==skyAtInfinity)e.convergence=0.f;', 'stars use infinite depth'),
+        ('runtime/stereo_ctru.cpp','returnseen.behind?0.f:settings.pop/settings.pixels;', 'keep effects behind dialogue'),
+    ])
     for path, fragment, what in needed:
         if fragment not in text(path):
             raise SystemExit('the stereo 3D wiring changed (' + what + ' in ' + path + '); update the test')

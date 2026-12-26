@@ -3,6 +3,10 @@
 // The lower-screen companion on the game thread (companion_game.cpp).
 namespace dusk::companion {
 
+// Once at file selection and after a successful save to a different slot.
+void loadItemBindings(bool fresh);
+void saveItemBindings();
+
 // Starts the low-priority painter thread once (after the game heaps exist).
 void startCompanion();
 // Once per game frame: reads touches and game state, hands a snapshot to the

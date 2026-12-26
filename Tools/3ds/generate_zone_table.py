@@ -73,6 +73,11 @@ def start_point(stage, room, points):
     has nothing else."""
     usable = [p for p in points if p.get('mode') != 2 and (stage, room, p['point']) not in SPECIAL_STARTS]
     quiet = [p for p in usable if p.get('event', NO_EVENT) == NO_EVENT]
+    # On a direct entry the camera behind point 2 looks out from inside
+    # the sanctuary wall. Start the test at the road entrance. The actual
+    # game still uses the original point selected by the previous room.
+    if stage == 'F_SP109' and room == 0 and any(p['point'] == 0 for p in quiet):
+        return 0
     candidates = quiet or usable
     plain = [p for p in candidates if p.get('mode') == 0]
     chosen = plain or candidates or points

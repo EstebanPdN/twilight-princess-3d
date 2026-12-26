@@ -287,12 +287,32 @@ void journalWrite(const char* text){++guard.journalWrites;durableSlotWrite(journ
 // (a running write that outlasts the final record's bounded wait is followed
 // by the final record again); a later final record is dropped.
 LightLock sessionLock=1;char sessionPending[200]{};
+// A pending draw or a worker failure belongs only to the executable which
+// produced it. Keep the build with the record in the same flushed write,
+// even if there has never been a gpu-skip.txt on this SD.
+bool writeSession(const char* text){
+    char tagged[256];
+    const int n=std::snprintf(tagged,sizeof(tagged),"%.220sbuild=%s\n",text,releaseName());
+    return n>0 && std::size_t(n)<sizeof(tagged) && durableSlotWrite(sessionSlot,tagged);
+}
+bool readPrevious(char (&session)[200],char* journal,std::size_t bytes){
+    char tagged[256]{};
+    if(!durableReadText(sessionPath,tagged,sizeof(tagged)))return false;
+    const char* end=std::strchr(tagged,'\n');
+    if(!end)return false;
+    char tag[36];
+    const int n=std::snprintf(tag,sizeof(tag),"build=%s\n",releaseName());
+    if(n<=0||std::size_t(n)>=sizeof(tag)||std::strncmp(end+1,tag,n))return false;
+    std::memcpy(session,tagged,std::min(sizeof(session)-1,std::size_t(end-tagged)+1));
+    durableReadText(journalPath,journal,bytes);
+    return true;
+}
 struct SessionIo{
     bool tryLock()const{return LightLock_TryLock(&sessionLock)==0;}
     void lock()const{LightLock_Lock(&sessionLock);}
     void unlock()const{LightLock_Unlock(&sessionLock);}
     void sleepMs()const{svcSleepThread(1000000);}
-    void write(const char* text)const{durableSlotWrite(sessionSlot,text);}
+    void write(const char* text)const{writeSession(text);}
 };
 dusk::native::session_record::Records<SessionIo> sessionRecords;
 // False when another final record claimed the session first (nothing written).
@@ -1192,7 +1212,6 @@ void startLearnedStateForThisBuild(){
     if(!std::strcmp(first,expected))return;
     std::remove("sdmc:/3ds/zeldatp/gpu-skip-old.txt");
     std::rename("sdmc:/3ds/zeldatp/gpu-skip.txt","sdmc:/3ds/zeldatp/gpu-skip-old.txt");
-    std::remove("sdmc:/3ds/zeldatp/gpu-skip.txt");
     std::remove("sdmc:/3ds/zeldatp/gpu-resume.txt");
     std::remove("sdmc:/3ds/zeldatp/gpu-isolate.txt");
     char note[160];std::snprintf(note,sizeof(note),"=== Twilight Princess 3D %s: entries learned by an earlier build moved to gpu-skip-old.txt ===\n",releaseName());
@@ -1229,8 +1248,8 @@ void initializeGpuCanary(){
     if(enabled)startLearnedStateForThisBuild();
     // What the last start left: a draw it froze on, or a freeze elsewhere.
     char journalText[700]{},sessionText[200]{};
-    durableReadText(journalPath,journalText,sizeof(journalText));
-    durableReadText(sessionPath,sessionText,sizeof(sessionText));
+    const bool sameStart=readPrevious(sessionText,journalText,sizeof(journalText));
+    if(!sameStart)OSReport("Native GPU guard: no session for this release, ignoring old recovery records\n");
     {
         unsigned earlier=0;
         if(auto* file=std::fopen("sdmc:/3ds/zeldatp/gpu-skip.txt","rb")){char line[160];while(std::fgets(line,sizeof(line),file))earlier+=std::strncmp(line,"hang ",5)==0;std::fclose(file);}
@@ -1272,11 +1291,13 @@ void initializeGpuCanary(){
                 !std::strncmp(sessionText,"ended",5)?GpuPreviousEnd::clean:GpuPreviousEnd::unknown;
         }
         if(durableSlotOpen(journalSlot,journalPath,768))durableSlotWrite(journalSlot,"idle\n");
-        if(durableSlotOpen(sessionSlot,sessionPath,256))durableSlotWrite(sessionSlot,"running frame=0 stage=boot\n");
+        if(durableSlotOpen(sessionSlot,sessionPath,256))writeSession("running frame=0 stage=boot\n");
     }
     if(auto* file=std::fopen("sdmc:/3ds/zeldatp/gpu-skip.txt","rb")){
-        char line[160];
-        while(std::fgets(line,sizeof(line),file)){
+        char line[160],key[96];learnedStateKey(key,sizeof key);
+        // A failed rename on a read-only card must not apply stale exclusions.
+        const bool applicable=std::fgets(line,sizeof(line),file)&&!std::strcmp(line,key);
+        while(applicable&&std::fgets(line,sizeof(line),file)){
             unsigned number{};unsigned long value{},format{};
             if(std::sscanf(line,"hang %u sig=%lx fmt=%lx",&number,&value,&format)==3){
                 int program=-1;if(const char* at=std::strstr(line,"program="))program=std::atoi(at+8);
@@ -1318,7 +1339,7 @@ void initializeGpuCanary(){
     if(canaries)loadVerified();
     if(auto* coarse=std::fopen("sdmc:/3ds/zeldatp/gpu-canary-coarse.txt","rb")){std::fclose(coarse);coarseKnown=canaries;}
     if(auto* test=std::fopen("sdmc:/3ds/zeldatp/gpu-canary-test.txt","rb")){if(std::fscanf(test,"%u",&testHangAt)!=1)testHangAt=0;std::fclose(test);}
-    if(auto* resume=std::fopen("sdmc:/3ds/zeldatp/gpu-resume.txt","rb")){std::fclose(resume);std::remove("sdmc:/3ds/zeldatp/gpu-resume.txt");autoAdvance=true;}
+    if(auto* resume=std::fopen("sdmc:/3ds/zeldatp/gpu-resume.txt","rb")){std::fclose(resume);std::remove("sdmc:/3ds/zeldatp/gpu-resume.txt");if(sameStart)autoAdvance=true;}
     OSReport("Native GPU canary: %s; earlier hangs=%u learned signatures=%u formats left out=%u isolate-all=%d auto-advance=%d known-good signatures=%u transfer stops=%u\n",
         !enabled?"off (SD switch)":canaries?"on (first draw of each signature runs alone)":"on, watchdog only (no draw runs alone; SD switch gpu-canary-on.txt)",priorHangs,skipCount,skipFormatCount,int(isolateAll),int(autoAdvance),verifiedLoaded,transferStops);
     if(canaries)OSReport("Native GPU canary: known-good table %u of %u (most recent %u of the file); fragment-only differences %s\n",verifiedCount,verifiedLimit,
@@ -1464,7 +1485,7 @@ bool gpuCanaryPreviousStartStoppedGpu(){
     // After initializeGpuCanary the files already hold this start's records.
     if(previousLoaded)return previousEnd==GpuPreviousEnd::gpuStop;
     char session[200]{},journal[64]{};
-    durableReadText(sessionPath,session,sizeof(session));durableReadText(journalPath,journal,sizeof(journal));
+    if(!readPrevious(session,journal,sizeof(journal)))return false;
     return !std::strncmp(session,"ended (GPU hang",15)||!std::strncmp(journal,"running sig=",12);
 }
 [[noreturn]] void gpuHang(const std::uint32_t entry[8],unsigned index,unsigned count,unsigned milliseconds){

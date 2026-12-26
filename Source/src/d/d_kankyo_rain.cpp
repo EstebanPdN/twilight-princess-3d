@@ -6285,6 +6285,7 @@ void dKyr_drawStar(Mtx drawMtx, u8** tex) {
             fx.cull(GX_CULL_NONE);
             fx.noFog();
             fx.position(drawMtx);
+            fx.program.skyAtInfinity = true;
             static j2dnative::Corner starCorners[1020];
             u32 used = 0;
             constexpr int nativeFieldLimit = 1200;

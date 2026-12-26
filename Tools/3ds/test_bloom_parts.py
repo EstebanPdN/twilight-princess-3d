@@ -171,7 +171,7 @@ Result GSPGPU_FlushDataCache(const void*,u32);
         for name, old, new in (
                 ('forgotten', 'bloom.taken=early&&okay;', ''),
                 ('twice', 'if(okay&&settings.glow&&!together&&!early){', 'if(okay&&settings.glow&&!together){'),
-                ('again', 'const bool copy=!late&&(', 'const bool copy=('),
+                ('again', '(!late&&(copied||settings.haze', '((copied||settings.haze'),
                 ('scale', '(scaled(255-settings.mono[3])<<24)', '(u32(255-settings.mono[3])<<24)')):
             picture('pass-' + name, change(text, old, new), expected=False)
     print('Bloom parts: 8 planted faults found.')

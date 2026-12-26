@@ -31,7 +31,7 @@ def main():
     read = lambda name: (source / name).read_text()
     resource, stage, common = read('src/d/d_resorce.cpp'), read('src/d/d_stage.cpp'), read('src/d/d_com_inf_game.cpp')
     # The test's own bodies stand for these two: what they tell the loader has to be in the originals.
-    assert 'holdNativeModel(this, nativeSource);' in method(resource, 'int dRes_info_c::loadResource() {')
+    assert 'holdNativeModel(this, nativeSource, fileIndex);' in method(resource, 'int dRes_info_c::loadResource() {')
     assert 'dusk::pica::models::release(this);' in method(resource, 'void dRes_info_c::deleteArchiveRes() {')
     header = read('include/d/d_resorce.h')
     cuts = {

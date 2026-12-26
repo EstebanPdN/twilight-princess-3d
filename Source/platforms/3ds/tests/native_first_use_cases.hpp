@@ -194,6 +194,7 @@ void firstImages(Renderer& r,C3D_RenderTarget& surface){
     };
     std::vector<unsigned> forty;for(unsigned n=0;n<40;++n)forty.push_back(0x100+n);
     {   // As firstLooks: new without a wait, new with one each, known before.
+        std::vector<const void*> firstBlocks;
         const auto picture=[&](bool wait,bool known){
             if(!known)forget();
             images::newImagesWait=wait;open();const auto from=reader.hashes.size();const auto before=imageCounts();
@@ -202,7 +203,14 @@ void firstImages(Renderer& r,C3D_RenderTarget& surface){
             const auto now=imageCounts();const unsigned waits=wait&&!known?40:0;
             assert(r.error()==(waits?Error::none:error)&&now.made-before.made==(known?0:40)&&now.waited-before.waited==waits&&now.drains-before.drains==waits&&
                    now.beside==before.beside&&now.refused==before.refused);
-            close();drawn(forty);images::newImagesWait=false;
+            close();
+            // Equal-sized images must get their original blocks back in
+            // allocation order, even if the host gave them out of order.
+            std::vector<const void*> blocks;
+            for(const auto& s:samples)blocks.push_back(s.at);
+            if(firstBlocks.empty())firstBlocks=blocks;
+            else assert(blocks==firstBlocks);
+            drawn(forty);images::newImagesWait=false;
             return std::vector<unsigned long long>(reader.hashes.begin()+std::ptrdiff_t(from),reader.hashes.end());
         };
         (void)picture(false,false);
@@ -313,7 +321,7 @@ void firstImages(Renderer& r,C3D_RenderTarget& surface){
     forget();
     std::puts("PASS first use of an image beside the queue: its bytes out of the data cache before its record goes out, the registers of every draw as with every image known, one wait for changed bytes and for a refused one, no address and no texture cache line of another image, images of the last pictures kept, a painted image");
     nativeMock::seen=nullptr;nativeMock::flushed=nullptr;nativeMock::reuses=false;game::setDrawQueue(nullptr,nullptr);
-    for(const auto& [block,order]:nativeMock::kept)std::free(block.second);nativeMock::kept.clear();
+    for(const auto& [key,block]:nativeMock::kept)std::free(block);nativeMock::kept.clear();
     memory.clear();images::forgetAll();assert(r.release(material));
 }
 }

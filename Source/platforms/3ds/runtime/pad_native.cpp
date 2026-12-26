@@ -1,6 +1,7 @@
 #include "player_options.hpp"
 #include "gpu_canary.hpp"
 #include "pad_mapping.hpp"
+#include "companion_bridge.hpp"
 #if defined(DUSK_GAME_DIAGNOSTICS)
 #include "replay_pad.hpp"
 #endif
@@ -207,6 +208,11 @@ extern "C" u32 PADRead(PADStatus* status) {
     // The rod takes the C-Stick itself, or what a script or a test put in its place.
     if(cstick.dx!=view.dx||cstick.dy!=view.dy)rod=cstick;
     dusk::native::fishing::physical={dusk::native::fishing::scale(rod.dx),dusk::native::fishing::scale(rod.dy)};
+#ifdef DUSK_GAME_STARTUP
+    std::uint32_t shortcutKeys = keys;
+    dusk::companion::mapItemShortcuts(shortcutKeys);
+    keys = shortcutKeys;
+#endif
     status[0] = dusk::native::mapNativePad(
         {keys, circle.dx, circle.dy, cstick.dx, cstick.dy});
 #if defined(DUSK_GAME_DIAGNOSTICS)

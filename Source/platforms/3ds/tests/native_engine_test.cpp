@@ -2896,6 +2896,23 @@ void nativeGamePackets(const char* meshPath,const char* imagePath,const char* ma
         for(const bool queued:{false,true}){
             if(queued)game::setDrawQueue(push,run);
             assert(C3D_FrameBegin(C3D_FRAME_NONBLOCK)&&game::beginFrame());nativeCameraFrame(surface);
+            // Two ground marks must travel in one flat record. The following
+            // ordinary draw returns to one identity matrix and no owners.
+            std::array<Vertex,8> marks{};
+            std::array<std::uint16_t,12> markIx{};
+            for(unsigned i=0;i<8;++i)marks[i]=vertices()[i%4];
+            for(unsigned i=0;i<12;++i)markIx[i]=indices[i%6]+4*(i/6);
+            const std::uint32_t ids[]={10,11};
+            const auto startMarks=nativeMock::draws;
+            assert(game::drawGroundMarks(d,marks,markIx,ids));
+            if(queued){
+                assert(records.size()==1);
+                assert(game::runQueued(records[0].data(),records[0].size()*4-4,drawOn)!=nullptr);
+                run();
+            }
+            assert(nativeMock::draws==startMarks+1);
+            for(unsigned i=0;i<6;++i)assert(nativeMock::uniforms[i]==Palette::identity().position[i]);
+            assert(!game::drawGroundMarks(d,vertices(),indices,ids));
             for(const bool screen:{false,true,false}){
                 d.screenUv=screen;const auto before=nativeMock::draws;
                 assert(game::drawFlat(d,vertices(),indices));

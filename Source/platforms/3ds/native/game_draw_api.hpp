@@ -223,6 +223,7 @@ struct FlatDraw {
     // surface. At one depth the two are the same (drawBillboards, drawLines:
     // not read).
     bool screenUv{};
+    bool skyAtInfinity{};
     std::array<std::uint16_t,4> scissor{}; // physical left, top, right, bottom
     Matrix viewProjection{};
     // The draw's parameter colours (Stage::constantBindings) and, for a
@@ -235,6 +236,10 @@ struct FlatDraw {
     std::span<const FlatPart> parts{};
 };
 bool drawFlat(const FlatDraw&,std::span<const Vertex>,std::span<const std::uint16_t>);
+// One unlit quad per owner, in the same camera space as a flat draw.
+// An owner may change its index between pictures.
+bool drawGroundMarks(const FlatDraw&,std::span<const Vertex>,std::span<const std::uint16_t>,
+                     std::span<const std::uint32_t> owners);
 // The same draw with its `count` vertices written in place by `fill` (no
 // scratch copy; the queue's ring itself when there is room). `fill` must not
 // queue, sync or draw; false from it leaves nothing queued and is returned

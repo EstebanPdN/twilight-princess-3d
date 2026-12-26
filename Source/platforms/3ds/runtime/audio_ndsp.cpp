@@ -48,10 +48,12 @@ std::atomic<u32> outputResult{},filledBlocks{},submittedBlocks{},observedComplet
 // subframe render, so MasterVolume is written only by the thread that renders.
 std::atomic<float> pendingMasterVolume{1.0f};
 dusk::native::AudioPcmCapture pcmCapture;
+dusk::native::AudioPcmOutput pcmOutput;
+static_assert(DSP_SUBFRAME_SIZE == dusk::native::AudioPcmOutput::frames);
 std::array<std::uint64_t,blocks> waveBlocks{};
 std::array<bool,blocks> inFlight{};
 // Mixer cost split, summed over a report window: waiting for the JAS lock,
-// inside it (updateDSP and the external stream), rendering the voices outside
+// inside it (updateDSP and movie callback), rendering voices and movie PCM outside
 // it, and converting/flushing the PCM. Startup owner, then the sole worker.
 struct WorkerSplit {
     u64 lockWait{},update{},render{},output{},longestWait{},longestFill{},longestSilence{};
@@ -357,6 +359,7 @@ static struct {
 // At 32 kHz the movie's PCM (32 kHz, as on the GameCube) is mixed 1:1, one
 // subframe per call, as JASDriver::mixInterleaveTrack took it per frame.
 std::array<f32, DSP_SUBFRAME_SIZE * kExtChannels> extDirect;
+std::array<s16, kExtSrcInSampleCount * kExtChannels> extInput;
 
 
 std::uint64_t fill(ndspWaveBuf& wave,FillTiming* timing=nullptr){
@@ -364,13 +367,6 @@ std::uint64_t fill(ndspWaveBuf& wave,FillTiming* timing=nullptr){
     auto* pcm=static_cast<s16*>(wave.data_pcm16);
     u64 lockWait=0,update=0,render=0,output=0;
     const auto waited=[&](u64 ticks){lockWait+=ticks;split.longestWait=std::max(split.longestWait,ticks);};
-    {
-        const auto waitStart=svcGetSystemTick();
-        JASCriticalSection section;
-        waited(svcGetSystemTick()-waitStart);
-        if(JASDriver::getSubFrames()!=subframes)dusk::native::fatal("Native audio subframe count changed");
-        JASAudioThread::setDSPSyncCount(subframes);
-    }
     for(unsigned at=0;at<subframes;++at){
         // The original audio thread took its exclusion once per DSP subframe
         // for the CPU side (updateDSP) while the GameCube DSP mixed the voices
@@ -382,52 +378,55 @@ std::uint64_t fill(ndspWaveBuf& wave,FillTiming* timing=nullptr){
         // wave memory, whose loads never took this lock. Its mixer settings
         // are written before the worker starts (reverb, HRTF, channels) or
         // copied here (MasterVolume).
-        std::span<const f32> extra;
+        bool movieActive = false, movieRead = false;
         const auto waitStart=svcGetSystemTick();
         {
             JASCriticalSection section;
             const auto updateStart=svcGetSystemTick();waited(updateStart-waitStart);
+            // Share the first update's lock instead of taking it twice.
+            if (at == 0) {
+                if (JASDriver::getSubFrames() != subframes)
+                    dusk::native::fatal("Native audio subframe count changed");
+                JASAudioThread::setDSPSyncCount(subframes);
+            }
             JASDriver::updateDSP();
-            // The movie's mix callback reads game-thread buffers: inside the lock.
-            if(JASDriver::extMixCallback&&JASDriver::sMixMode==MIX_MODE_INTERLEAVE){
-                if(RenderRate==32000){
-                    if(auto* data=JASDriver::extMixCallback(DSP_SUBFRAME_SIZE)){
-                        for(unsigned i=0;i<extDirect.size();++i)extDirect[i]=data[i]/32768.0f;
-                        extra=extDirect;
-                    }
-                }else{
-                    if(extResampler.hungry())if(auto* data=JASDriver::extMixCallback(kExtSrcInSampleCount))extResampler.feed(std::span{data,kExtSrcInSampleCount*kExtChannels});
-                    if(!extResampler.hungry())extra=extResampler.drain_subframe();
+            // Only the callback and a copy need access to game-owned
+            // PCM. Convert and resample on the mixer after releasing JAS.
+            movieActive = JASDriver::extMixCallback && JASDriver::sMixMode == MIX_MODE_INTERLEAVE;
+            if (movieActive && (RenderRate == 32000 || extResampler.hungry())) {
+                const auto count = RenderRate == 32000 ? DSP_SUBFRAME_SIZE : kExtSrcInSampleCount;
+                if (auto* data = JASDriver::extMixCallback(count)) {
+                    std::copy_n(data, count * kExtChannels, extInput.data());
+                    movieRead = true;
                 }
             }
             --JASAudioThread::snIntCount;
             update+=svcGetSystemTick()-updateStart;
         }
         const auto renderStart=svcGetSystemTick();
+        const float* extra = nullptr;
+        if (RenderRate == 32000) {
+            if (movieRead) {
+                for (unsigned i = 0; i < extDirect.size(); ++i) extDirect[i] = extInput[i] / 32768.0f;
+                extra = extDirect.data();
+            }
+        } else if (movieActive && (movieRead || !extResampler.hungry())) {
+            if (movieRead) extResampler.feed(extInput);
+            extra = extResampler.drain_subframe().data();
+        } else {
+            // A gap or a new movie must not replay the previous stream.
+            extResampler.available = 0;
+            extResampler.leftSrc = {};
+            extResampler.rightSrc = {};
+        }
         MasterVolume=pendingMasterVolume.load(std::memory_order_relaxed);
         OutputSubframe mixed{};DspRender(mixed);
         const auto renderEnd=svcGetSystemTick();render+=renderEnd-renderStart;
-        // nativePcm16((mixed + extra) * gain) for every sample: the product
-        // by gain * 32768 (a power-of-two scale of the same rounding),
-        // truncated, then saturated in integers. The VFP compares of the
-        // clamp and of a finiteness test per sample cost more than the mix
-        // of a voice; a nonfinite sample still makes the subframe's sum
-        // nonfinite and stops the game as before.
-        const unsigned outputMix = dusk::native::prefs::mix.load(std::memory_order_relaxed);
-        const float scale=dusk::native::nativeDspMixerLevel()*32768.0f*((outputMix & 255)/100.f);
-        float sum=0;
-        auto* out=pcm+at*DSP_SUBFRAME_SIZE*2;
-        for(unsigned i=0;i<DSP_SUBFRAME_SIZE;++i)for(unsigned c=0;c<2;++c){
-            const float value=mixed.channels[c][i]+(extra.empty()?0:extra[i*2+c]);
-            sum+=value;
-            float sample=value;
-            if(outputMix & 256) {
-                const float other=mixed.channels[1-c][i]+(extra.empty()?0:extra[i*2+1-c]);
-                sample=(sample+other)*0.5f;
-            }
-            out[i*2+c]=dusk::native::nativePcm16Scaled(sample*scale);
-        }
-        if(!std::isfinite(sum))dusk::native::fatal("Nonfinite original software DSP output");
+        const auto settings = dusk::native::prefs::mix.load(std::memory_order_relaxed);
+        if (!pcmOutput.render(mixed.channels[0].data(), mixed.channels[1].data(),
+                              extra, settings, dusk::native::nativeDspMixerLevel(),
+                              pcm + at * DSP_SUBFRAME_SIZE * 2))
+            dusk::native::fatal("Nonfinite original software DSP output");
         output+=svcGetSystemTick()-renderEnd;
     }
     // Observe final mixed PCM before device submission, including the explicitly muted path.
@@ -583,6 +582,8 @@ void dusk::audio::Initialize(){
         float mix[12]={1,1};ndspChnSetMix(0,mix);
     }
     filledBlocks=0;submittedBlocks=0;observedCompletedBlocks=0;underruns=0;mixTicks=0;inFlight={};split={};
+    pcmOutput.reset(RenderRate);
+    extResampler = {};
     const auto captureResult=pcmCapture.initialize(dusk::native::audioPcmConfigPath,samples,static_cast<u32>(RenderRate));
     if(captureResult!=dusk::native::AudioPcmResult::disabled)
         OSReport("Native PCM observation: %s; pre-device mixer only; config %s; CPU bytes %lu\n",

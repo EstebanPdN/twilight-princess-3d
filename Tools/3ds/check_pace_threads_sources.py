@@ -830,7 +830,7 @@ def main():
           'void lock()const{LightLock_Lock(&sessionLock);}' in stripped and
           'void unlock()const{LightLock_Unlock(&sessionLock);}' in stripped and
           'void sleepMs()const{svcSleepThread(1000000);}' in stripped and
-          'void write(const char* text)const{durableSlotWrite(sessionSlot,text);}' in stripped,
+          'void write(const char* text)const{writeSession(text);}' in stripped,
           'the GPU guard runs session_record.hpp with the session lock, 1 ms sleeps and the session slot')
     writer = body(canary, r'void gpuCanaryWriteSessionRecord\(\)\{')
     check('I-THR-20', writer is not None and 'sessionRecords.writeRunning(sessionPending);' in writer,
@@ -840,8 +840,14 @@ def main():
           and stripped.count('sessionRecords.finish(') == 1,
           f'every final record ({len(calls)}) goes through finalSessionWrite (no other final flag)')
     slot_writes = re.findall(r'durableSlotWrite\(sessionSlot,([^)]*)\)', stripped)
-    check('I-THR-20', sorted(slot_writes) == sorted(['text', '"running frame=0 stage=boot\\n"']),
-          f'the session slot is written only by SessionIo::write and the boot record (found {slot_writes})')
+    tagged = body(canary, r'bool writeSession\(const char\* text\)\{')
+    check('I-THR-20', tagged is not None and slot_writes == ['tagged'] and
+          ordered(tagged, ['"%.220sbuild=%s\\n",text,releaseName()', 'std::size_t(n)<sizeof(tagged)',
+                           'durableSlotWrite(sessionSlot,tagged)']),
+          'the session and its release tag are written to the same slot in one bounded write')
+    writes = re.findall(r'(?<!bool )\bwriteSession\s*\(([^)]*)\)', stripped)
+    check('I-THR-20', sorted(writes) == sorted(['text', '"running frame=0 stage=boot\\n"']),
+          f'only SessionIo::write and the boot record request a session write (found {writes})')
 
     for line in passed:
         print('ok', line)

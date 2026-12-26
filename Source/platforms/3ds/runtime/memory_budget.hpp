@@ -84,7 +84,10 @@ inline constexpr std::uint32_t libcHeapBytes = 75 * MiB;
 inline constexpr std::uint32_t readAheadBytes = 0;
 inline constexpr std::uint32_t linearHeapBytes = 18 * MiB;
 #else
-inline constexpr std::uint32_t readAheadBytes = 5 * MiB;
+// Keep the launch margin at least as large as v1.0's (~2 MiB) even in
+// the non-PGO build. Only speculative model loads share this reservation.
+// Live rendering retains all 24 MiB and libc keeps the same heap.
+inline constexpr std::uint32_t readAheadBytes = 4 * MiB;
 inline constexpr std::uint32_t linearHeapBytes = 24 * MiB + readAheadBytes;
 #endif
 

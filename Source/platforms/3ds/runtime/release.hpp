@@ -1,8 +1,8 @@
 #pragma once
 // Name of this release: shown on the bottom screen and written into dumps.
-// "v1.1" is written that way everywhere, in capitals or not.
-#define DUSKLIGHT_RELEASE "v1.1"
-#define DUSKLIGHT_RELEASE_UPPER "v1.1"
+// "v1.2" is written that way everywhere, in capitals or not.
+#define DUSKLIGHT_RELEASE "v1.2"
+#define DUSKLIGHT_RELEASE_UPPER "v1.2"
 #ifdef __cplusplus
 namespace dusk::native {
 // The name this copy goes by on the bottom screen, in the log, in dumps and in

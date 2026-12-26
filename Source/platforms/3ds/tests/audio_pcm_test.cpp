@@ -15,8 +15,106 @@ namespace fs=std::filesystem;
 static void text(const fs::path& path,const std::string& value){std::ofstream(path,std::ios::binary)<<value;}
 static std::vector<unsigned char> read(const fs::path& path){std::ifstream f(path,std::ios::binary);return {std::istreambuf_iterator<char>(f),{}};}
 static unsigned le32(const std::vector<unsigned char>& v,unsigned at){return v[at]|v[at+1]<<8|v[at+2]<<16|unsigned(v[at+3])<<24;}
+static void checkOutput(unsigned rate) {
+    constexpr unsigned n = AudioPcmOutput::frames;
+    AudioPcmOutput output;
+    output.reset(rate);
+    std::array<float, n> left{}, right{};
+    std::array<float, 2*n> movie{};
+    std::array<std::int16_t, 2*n> pcm{};
+    const auto render = [&](unsigned settings, float dsp = 1.0f, const float* extra = nullptr) {
+        assert(output.render(left.data(), right.data(), extra, settings, dsp, pcm.data()));
+        for (int sample : pcm) assert(std::abs(sample) <= 32113); // 0.98 full scale
+    };
+
+    // All menu positions at a level where the exact linear gain fits.
+    left.fill(0.25f);
+    right.fill(-0.125f);
+    for (unsigned volume = 0; volume <= 200; volume += 10) {
+        for (int i = 0; i < 3; ++i) render(volume);
+        for (unsigned i = 0; i < n; ++i) {
+            assert(pcm[2*i] == nativePcm16(0.25f * (volume / 100.f)));
+            assert(pcm[2*i+1] == nativePcm16(-0.125f * (volume / 100.f)));
+        }
+    }
+    // Include both boundaries of a subframe in the maximum step.
+    int last = pcm[2*n-2];
+    for (unsigned volume : {0u, 200u, 0u, 200u}) {
+        for (int t = 0; t < 3; ++t) {
+            render(volume);
+            for (unsigned i = 0; i < n; ++i) {
+                int sample = pcm[2*i];
+                assert(std::abs(sample - last) <= 205);
+                assert(volume ? sample >= last : sample <= last);
+                last = sample;
+            }
+        }
+        assert(last == (volume ? 16384 : 0));
+    }
+
+    // Movie is summed before mono and DSP gain. A pan change crossfades.
+    for (unsigned i = 0; i < n; ++i) movie[2*i+1] = 0.25f;
+    for (int t = 0; t < 3; ++t) render(100, 2, movie.data());
+    assert(pcm[0] == 16384 && pcm[1] == 8192);
+    for (int t = 0; t < 3; ++t) {
+        render(100 | 256, 2, movie.data());
+        for (unsigned i = 0; i < n; ++i) {
+            assert(std::abs(pcm[2*i] - last) <= 52);
+            last = pcm[2*i];
+        }
+    }
+    assert(pcm[0] == 12288 && pcm[1] == 12288);
+
+    // An overdriven tone must keep its shape and the quieter channel's
+    // balance even at maximum DSP and menu gain. 4 cycles per subframe.
+    output.reset(rate);
+    for (unsigned i = 0; i < n; ++i) {
+        left[i] = std::sin(i * 0.3141592653589793);
+        right[i] = -left[i] * 0.25f;
+    }
+    for (int t = 0; t < 4; ++t) render(200, 2);
+    for (unsigned i = 0; i < n; ++i) {
+        assert(std::abs(pcm[2*i] - nativePcm16(left[i] * 0.98f)) <= 1);
+        assert(std::abs(pcm[2*i] + 4 * pcm[2*i+1]) <= 3);
+    }
+
+    // Peak on either side of a buffer boundary, then a second peak
+    // during recovery. The last pending sample must remain protected.
+    left.fill(0.125f);
+    right.fill(0);
+    for (unsigned t = 0; t < 80; ++t) render(100);
+    assert(pcm[0] == 4096);
+    right[0] = -2;
+    render(100);
+    assert(pcm[0] == 4096 && pcm[2*n-2] < 2100);
+    right[0] = 0;
+    render(100);
+    assert(pcm[1] == -32112);
+    for (unsigned t = 0; t < rate / (100*n) - 1; ++t) render(100);
+    right[n-1] = 1.99f;
+    render(100);
+    right[n-1] = 0;
+    render(100);
+    assert(pcm[2*n-1] >= 32110);
+    for (int t = 0; t < 80; ++t) render(100);
+    assert(pcm[0] == 4096);
+
+    // No buffered PCM or gain history crosses a restart. NaN/Inf must
+    // still trigger the runtime's fatal path, even at zero gain.
+    output.reset(rate);
+    render(0);
+    for (int sample : pcm) assert(sample == 0);
+    for (float bad : {NAN, INFINITY, -INFINITY}) {
+        right[n-1] = bad;
+        assert(!output.render(left.data(), right.data(), nullptr, 0, 1, pcm.data()));
+    }
+    std::printf("PASS: %u Hz output, 0..200%% ramps, mono/movie, linked limiting, recovery and reset\n", rate);
+}
+
 int main(int argc,char** argv){
     assert(argc==2);const fs::path root=argv[1];fs::create_directories(root);
+    checkOutput(32000);
+    checkOutput(48000);
     AudioPcmConfig config{11,22};
     for(const std::string& bad:std::vector<std::string>{"","1","0 0","-1 1","+1 1","0 1 x","4294967296 1","0 328","0 999999999999999999999","0 1.0",std::string("0 1\0",4)}){
         assert(!parseAudioPcmConfig(bad.data(),bad.size(),800,config));assert(config.startBlock==11&&config.blockCount==22);

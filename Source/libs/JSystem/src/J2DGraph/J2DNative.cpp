@@ -882,6 +882,7 @@ bool drawWorld(const Program& program, const f32 (*view)[4], const Corner* corne
         ++stats.noPort;
         return false;
     }
+    pass.skyAtInfinity = program.skyAtInfinity;
     return drawPass(pass, program, view, corners, count, primitive, fog);
 }
 

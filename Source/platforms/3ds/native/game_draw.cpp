@@ -19,6 +19,7 @@
 #include "../runtime/native_queue_ctru.hpp"
 #endif
 #include "snapshot_layout.hpp"
+#include "../runtime/presentation.hpp"
 #include "../runtime/stereo.hpp"
 #include "model_profile.hpp"
 #include "game_draw.hpp"
@@ -1809,6 +1810,7 @@ bool copyFrame(const SnapshotCopy& c){
     auto scale=snapshot::layout(c.imageWidth,c.imageHeight);
     const bool smaller=snapshot::wanted!=snapshot::Size::lcd&&lastCopy==copyReads.data()&&scale.x==snapshot::scaleX;
     if(smaller)scale=snapshot::smaller(snapshot::wanted);
+    scale.classic=dusk::native::presentation::classic;
     record.drawn=scale;
     const float dw=c.width*scale.x,dh=c.height*scale.y,row0=c.firstRow*scale.y;
     const float right=snapshot::end(c.imageWidth,scale.x,snapshotTextureWidth),bottom=snapshot::end(c.imageHeight,scale.y,snapshotTextureHeight);
@@ -1817,7 +1819,7 @@ bool copyFrame(const SnapshotCopy& c){
         v={};
         v.position={ci/tw*2-1,(1-cj/th)*2-1,-0.5f};
         const float lx=c.left+si*c.sourceWidth/dw,ly=c.top+sj*c.sourceHeight/dh;
-        const float px=lx*400.f/c.canvasWidth,py=ly*240.f/c.canvasHeight;
+        const float px=snapshot::sourceX(lx,c.canvasWidth,scale.classic),py=ly*240.f/c.canvasHeight;
         v.uv[0]={(240.f-py)/256.f,1-px/512.f};
     };
     auto rectangle=[&](float c0,float r0,float c1,float r1){
@@ -2096,7 +2098,10 @@ namespace {
 // copy 4.1 ms less in Ganondorf's room, same pictures). settled: `fill` wrote no magnitude
 // under 2^-62 (settleFlat, game_draw_api.hpp).
 bool flatRecord(const FlatDraw& d,std::size_t count,std::span<const std::uint16_t> indices,
-                bool (*fill)(void*,Vertex*),void* context,bool settled,const void* caller){
+                bool (*fill)(void*,Vertex*),void* context,bool settled,const void* caller,
+                std::span<const std::uint32_t> groundOwners={}){
+    if(!groundOwners.empty() && (groundOwners.size()>separateNormals || count!=4*groundOwners.size() ||
+        indices.size()!=6*groundOwners.size() || !d.parts.empty()))return false;
     if(!initialized||lifetimeFailure||!nativeDraw.frameActive()||!count||indices.empty()||
        count>0xffff||indices.size()>0xffff||d.parts.size()>maxFlatParts){++flatStats.refused;return false;}
     // An empty scissor draws nothing (an authored clip of zero size).
@@ -2108,7 +2113,7 @@ bool flatRecord(const FlatDraw& d,std::size_t count,std::span<const std::uint16_
     static_assert(sizeof(QueuedFlat)+384*sizeof(Vertex)+(384/4*6*2+3)/4*4+sizeof(FlatUniforms)<=queueCapacity);
     const std::size_t indexBytes=(indices.size_bytes()+3)/4*4;
     const std::size_t vertexBytes=count*sizeof(Vertex);
-    const std::size_t bytes=sizeof(QueuedFlat)+vertexBytes+indexBytes+sizeof(FlatUniforms)+d.parts.size_bytes();
+    const std::size_t bytes=sizeof(QueuedFlat)+vertexBytes+indexBytes+sizeof(FlatUniforms)+d.parts.size_bytes()+groundOwners.size_bytes();
     if(bytes>queueCapacity){++flatStats.refused;return false;}
     std::byte* record=queueRecord_;
 #if defined(__3DS__)
@@ -2117,6 +2122,7 @@ bool flatRecord(const FlatDraw& d,std::size_t count,std::span<const std::uint16_
     if(draft.data())record=draft.data();
 #endif
     QueuedFlat head;head.head.kind=QueuedKind::flat;head.head.pass=flatPass;head.head.scissored=1;head.head.scissor=d.scissor;
+    head.head.reserved[0]=std::uint8_t(groundOwners.size());
     head.material=d.material;head.textures=d.textures;
     head.vertices=std::uint16_t(count);head.indices=std::uint16_t(indices.size());
     head.caller=std::uint32_t(reinterpret_cast<std::uintptr_t>(caller));
@@ -2143,9 +2149,10 @@ bool flatRecord(const FlatDraw& d,std::size_t count,std::span<const std::uint16_
     at+=indexBytes;
     // The few uniforms a flat draw has; the drawing side fills a DrawUniforms
     // from them (its 1.4 KB are not built on this core).
-    FlatUniforms u{d.viewProjection,d.samplers,d.samplerMask,d.screenUv,d.parameters,d.fog};
+    FlatUniforms u{d.viewProjection,d.samplers,d.samplerMask,d.screenUv,d.skyAtInfinity,d.parameters,d.fog};
     std::memcpy(at,&u,sizeof u);
     if(!d.parts.empty())std::memcpy(at+sizeof u,d.parts.data(),d.parts.size_bytes());
+    if(!groundOwners.empty())std::memcpy(at+sizeof u,groundOwners.data(),groundOwners.size_bytes());
     flatStats.vertices+=count;
 #if defined(__3DS__)
     if(draft.data()){
@@ -2170,6 +2177,15 @@ bool drawFlat(const FlatDraw& d,std::span<const Vertex> vertices,std::span<const
         const auto& from=*static_cast<const std::span<const Vertex>*>(c);
         std::memcpy(static_cast<void*>(out),from.data(),from.size_bytes());return true;
     },&vertices,false,__builtin_return_address(0));
+}
+bool drawGroundMarks(const FlatDraw& d,std::span<const Vertex> vertices,std::span<const std::uint16_t> indices,
+                     std::span<const std::uint32_t> owners){
+    return flatRecord(d,vertices.size(),indices,[](void* c,Vertex* out){
+        const auto& from=*static_cast<const std::span<const Vertex>*>(c);
+        std::memcpy(static_cast<void*>(out),from.data(),from.size_bytes());
+        for(unsigned i=0;i<from.size();++i)out[i].boneRows[0]=std::uint8_t((i/4)*3);
+        return true;
+    },&vertices,false,__builtin_return_address(0),owners);
 }
 bool flatInPlace(){
 #if defined(__3DS__)
@@ -2206,7 +2222,7 @@ bool drawBillboards(const FlatDraw& d,const BillboardFrame& frame,std::span<cons
     head.frame=frame;
     std::byte* at=record;
     std::memcpy(at,&head,sizeof head);at+=sizeof head;
-    FlatUniforms u{d.viewProjection,d.samplers,d.samplerMask,false,d.parameters,d.fog};
+    FlatUniforms u{d.viewProjection,d.samplers,d.samplerMask,false,false,d.parameters,d.fog};
     std::memcpy(at,&u,sizeof u);at+=sizeof u;
     std::memcpy(at,quads.data(),quads.size_bytes());
     flatStats.vertices+=quads.size()*4;
@@ -2250,7 +2266,7 @@ bool drawLines(const FlatDraw& d,const LineFrame& frame,void (*fill)(void*,std::
     head.frame=frame;
     std::byte* at=record;
     std::memcpy(at,&head,sizeof head);at+=sizeof head;
-    FlatUniforms u{d.viewProjection,d.samplers,d.samplerMask,false,d.parameters,d.fog};
+    FlatUniforms u{d.viewProjection,d.samplers,d.samplerMask,false,false,d.parameters,d.fog};
     std::memcpy(at,&u,sizeof u);at+=sizeof u;
     fill(context,at);
     flatStats.vertices+=linestrips::vertexCount(frame);
@@ -2334,7 +2350,11 @@ const char* runQueued(const void* record,std::size_t bytes,void* output){
         if(bytes<sizeof flat)return "Native queued flat record truncated";
         std::memcpy(&flat,record,sizeof flat);
         const std::size_t indexBytes=(std::size_t(flat.indices)*2+3)/4*4;
-        const std::size_t whole=sizeof flat+std::size_t(flat.vertices)*sizeof(Vertex)+indexBytes+sizeof(FlatUniforms);
+        const unsigned marks=flat.head.reserved[0];
+        const std::size_t payload=sizeof flat+std::size_t(flat.vertices)*sizeof(Vertex)+indexBytes+sizeof(FlatUniforms);
+        const std::size_t whole=payload+marks*sizeof(std::uint32_t);
+        if(marks && (marks>separateNormals || flat.vertices!=4*marks || flat.indices!=6*marks || bytes!=whole))
+            return "Native ground mark record size";
         if(bytes<whole||(bytes-whole)%sizeof(FlatPart)||(bytes-whole)/sizeof(FlatPart)>maxFlatParts)return "Native queued flat record size";
         const std::span<const FlatPart> parts{reinterpret_cast<const FlatPart*>(static_cast<const std::byte*>(record)+whole),(bytes-whole)/sizeof(FlatPart)};
         const auto* bytes0=static_cast<const std::byte*>(record)+sizeof flat;
@@ -2359,10 +2379,26 @@ const char* runQueued(const void* record,std::size_t bytes,void* output){
                 nativeDraw.drawingChanged(packed::projective);
             }
             RecordDepth depth(u.viewProjection);
-            if(depth.needed()){
+            if(compact.skyAtInfinity){
+                dusk::native::stereo::limitRecord(dusk::native::stereo::skyAtInfinity);
+            }else if(depth.needed()){
                 for(unsigned n=0;n<flat.vertices;++n)depth.include(v[n].position);
                 dusk::native::stereo::limitRecord(depth.nearest);
             }
+            dusk::native::presentation::GroundMark anchors[separateNormals];
+            if(marks) {
+                // drawingDefault resets count and all dirty rows. The first
+                // eight matrices are identity, including after a model pass.
+                u.palette.count=marks;
+                const auto* ids=static_cast<const std::byte*>(record)+payload;
+                for(unsigned n=0;n<marks;++n){
+                    auto& mark=anchors[n];
+                    std::memcpy(&mark.owner,ids+n*4,4);
+                    for(unsigned axis=0;axis<3;++axis)
+                        mark.centre[axis]=(v[4*n].position[axis]+v[4*n+2].position[axis])*.5f;
+                }
+            }
+            const dusk::native::presentation::GroundBatch batch(marks?anchors:nullptr);
             if(nativeRenderer.drawTransient({v,flat.vertices},{ix,flat.indices},flat.material,flat.textures,u,parts))result.submitted=1;
             else{
                 result.error=nativeRenderer.error();

@@ -22,6 +22,9 @@ std::uint32_t padHoldMask();  // PAD_BUTTON_X or PAD_BUTTON_Y while the X/Y circ
 bool consumeZPress();         // one frame of PAD_TRIGGER_Z (Midna)
 
 // Extra item buttons I and II (bits 0 and 1; Link shifts them to BTN_S1/BTN_S2).
+// The physical pad and touch share one edge detector.
+void setShortcutContext(bool gameplay, unsigned available);
+void mapItemShortcuts(std::uint32_t& held);
 std::uint8_t slotTriggerBits();
 std::uint8_t slotHoldBits();
 

@@ -283,6 +283,8 @@ void slotCorner(const Snapshot& s, int i) {  // i 0 = I, 1 = II
     const bool lit = bs.bound && !s.xyHidden;
     beveledButton(x0, y0, x1, y1, lit);
     cornerLabel(i == 0 ? "I" : "II", x0, y0, lit);
+    if (lit && bs.usable && !bs.borrowed && !s.menuOpen)
+        drawText(i == 0 ? "ZL+X" : "ZL+Y", x1-6, y0+19, TEXT_S, TEXT_MAIN, alignRight);
     const float pin = CORNER * (0.07f * s.ui.press[b] - 0.05f * s.ui.pop[b]);
     if (bs.item != NO_ITEM && !s.xyHidden) {
         const float sz = 0.62f * CORNER - pin;
@@ -355,7 +357,9 @@ void xyButton(const Snapshot& s, int xy) {
         ammoChip(b.ammo, cx, by + BTN - 8, 12);
     }
     if (s.wolf && !s.menuOpen && s.actionText[xy][0]) {
-        drawTextOutlined(s.actionText[xy], cx, cy + 5, TEXT_S, rgba(255, 255, 255), rgba(0, 0, 0, 192), 1, alignCenter);
+        const float width = textWidth(s.actionText[xy], TEXT_S);
+        const float size = width > BTN-4 ? TEXT_S * (BTN-4) / width : TEXT_S;
+        drawTextOutlined(s.actionText[xy], cx, cy + 5, size, rgba(255, 255, 255), rgba(0, 0, 0, 192), 1, alignCenter);
     }
     drawText(xy == 0 ? "X" : "Y", bx + 6, by + 13, TEXT_S, lit ? TEXT_MAIN : TEXT_DIM, alignCenter);
     if (equipMode(s)) {

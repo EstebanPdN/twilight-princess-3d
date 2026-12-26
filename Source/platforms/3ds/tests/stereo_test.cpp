@@ -142,6 +142,16 @@ void testSettings() {
     // A water reads the frame copy in its own place on the screen, whatever the
     // copy's size: pixel 200 - 200 y/w of 400, in the left eye's picture too.
     namespace snapshot=dusk::pica::snapshot;
+    for(bool classic:{false,true}){
+        const float width=classic?320.f:400.f, left=classic?40.f:0.f;
+        for(float canvas:{304.f,608.f})for(unsigned x=0;x<=304;++x)
+            near(snapshot::sourceX(canvas*x/304,canvas,classic),left+width*x/304,0.0001,"copy skips borders");
+        for(auto layout:{snapshot::layout(304,224),snapshot::smaller(snapshot::Size::half)}){
+            layout.classic=classic;
+            const float pixels=layout.x*304;
+            near(snapshot::perNdc(layout)*512*10/pixelsPerNdc,-10*pixels/width,0.0001,"ten pixels in the other eye");
+        }
+    }
     const Row y{0,1.2f,0.1f,0},q{0,0,-1,0};
     const Row eye=leftRow(y,q,10/pixelsPerNdc,300);
     for(const snapshot::Layout copy:{snapshot::layout(304,224),snapshot::smaller(snapshot::Size::disc),snapshot::smaller(snapshot::Size::half)}){

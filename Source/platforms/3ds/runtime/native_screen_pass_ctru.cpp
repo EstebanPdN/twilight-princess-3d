@@ -594,13 +594,11 @@ bool blurBackground(BloomSurfaces& b,bool pair,[[maybe_unused]] bool copied){
             cells[count++]={{column,to,columns,25},{from,first,columns*2,50}};
             cells[count++]={{column,to+25,columns,1},{from,first+48,columns*2,2}};
         }
-#if defined(DUSK_GAME_DIAGNOSTICS)
-    const bool reduced=copied?begin(b.scratch,b.brightTarget,3)&&
+    // Stereo colour is packed as 240x800. Read from a real 256x1024
+    // texture for the reduction, keeping the two eyes in successive rows.
+    const bool reduced=(pair||copied)?begin(b.scratch,b.brightTarget,3)&&
                               drawCells(std::array{Cells{{0,0,60,100*eyes},{0,0,240,400*eyes}}},{64,128*eyes},{256,512*eyes},3):
                               begin(b.frame,b.brightTarget,3)&&drawQuads(b.focusReduce);
-#else
-    const bool reduced=begin(b.frame,b.brightTarget,3)&&drawQuads(b.focusReduce);
-#endif
     return reduced&&
            begin(b.bright,b.blurredTarget,1)&&
            drawCells(std::array{Cells{{0,0,30,50*eyes},{0,0,60,100*eyes}}},{32,64*eyes},{64,128*eyes})&&
@@ -832,7 +830,7 @@ bool runBloom(const BloomSettings& settings){
     constexpr bool copied=false;
 #endif
     // The haze and the filter draw the frame over itself.
-    const bool copy=!late&&(copied||settings.haze||settings.mono[3]);
+    const bool copy=(pair && settings.focus.on()) || (!late&&(copied||settings.haze||settings.mono[3]));
     if(copy){
         // Earlier draws must reach the queue before the transfer reads the frame.
         if(platformReserveGpuEntries(2,500000000)!=GpuCompletion::complete)return captureFail(31);

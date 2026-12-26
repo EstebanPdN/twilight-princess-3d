@@ -55,10 +55,14 @@ namespace dusk::audio {
         // buffer for decoding before resampling, size is chosen based on how many input samples we would need to fetch for the highest possible pitch
         // to fill one subframe of output samples after resampling
         static constexpr int DECODE_BUF_SIZE = 2048;
-        s16 decodeBuf[DECODE_BUF_SIZE];
+        // One scratch slot before the decoded samples lets the fixed mixer
+        // interpolate from resamplePrev without copying each voice to the stack.
+        s16 decodeBuf[1 + DECODE_BUF_SIZE];
+        s16* decoded() { return decodeBuf + 1; }
+        const s16* decoded() const { return decodeBuf + 1; }
         int decodeBufCount;
 
-        // basically stores our position between resamplePrev and decodeBuf[0] so we don't lose that fractional resampler position next subframe
+        // basically stores our position between resamplePrev and decoded()[0] so we don't lose that fractional resampler position next subframe
         f32 resamplePos;
         // last consumed sample from decodeBuf
         s16 resamplePrev;

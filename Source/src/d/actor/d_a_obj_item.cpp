@@ -7,6 +7,9 @@
 #include "helpers/platform_features.h"
 
 #include "d/actor/d_a_obj_item.h"
+#if defined(DUSK_TARGET_3DS)
+#include "d/actor/d_grass_cover.h"
+#endif
 #include "SSystem/SComponent/c_math.h"
 #include "d/d_a_itembase_static.h"
 #include "d/actor/d_a_player.h"
@@ -388,6 +391,13 @@ int daItem_c::_daItem_draw() {
     }
 
     if (chkDraw()) {
+#if defined(DUSK_TARGET_3DS)
+        // Placed rupees in Ordon. Drops and collection demos keep their own draw.
+        const bool placed = m_itemNo >= dItemNo_GREEN_RUPEE_e && m_itemNo <= dItemNo_SILVER_RUPEE_e &&
+                            daItem_prm::getType(this) == TYPE_WAIT_e && getStatus() == STATUS_NORMAL_e &&
+                            mMode == MODE_WAIT_e && !fopAcM_checkHookCarryNow(this);
+        const dNativeLod::ScopedActorOpacity cover(placed ? dNativeLod::grassCoverOpacity(this, getCollisionR()) : 255);
+#endif
         return DrawBase();
     }
 

@@ -36,6 +36,7 @@ extern "C" void duskNativeStreamWrite(const void* data, unsigned size);
 #include <dolphin/gx/GXAurora.h>
 #if defined(DUSK_PICA_GAME_DRAW)
 #include "../../platforms/3ds/native/game_draw_api.hpp"
+#include "../../platforms/3ds/runtime/presentation.hpp"
 #include "../../platforms/3ds/native/image_cache.hpp"
 #include "../../platforms/3ds/native/image_pack.hpp"
 #include "../../platforms/3ds/native/solid_shapes.hpp"
@@ -2359,6 +2360,9 @@ pica::Vertex vertices[maxVertices];
 u16 indices[maxVertices * 3 / 2];
 unsigned used = 0, usedIndices = 0;
 pica::game::FlatDraw flat{};
+static const void* simpleOwners[128];
+static std::uint32_t markOwners[pica::separateNormals];
+static unsigned marks;
 
 // GX: colour 0 from the raster (vertex colour, black), alpha the raster's
 // alpha times the texture's; blend src-alpha/inverse, depth LEQUAL without
@@ -2402,9 +2406,12 @@ bool compile(int textured) {
 }
 
 void flush() {
-    if (usedIndices != 0 && !pica::game::drawFlat(flat, {vertices, used}, {indices, usedIndices})) {
-        ++stats.refusedDraw;
+    if (usedIndices) {
+        const bool ok = marks ? pica::game::drawGroundMarks(flat, {vertices, used}, {indices, usedIndices}, {markOwners, marks})
+                              : pica::game::drawFlat(flat, {vertices, used}, {indices, usedIndices});
+        if (!ok) ++stats.refusedDraw;
     }
+    marks = 0;
     used = 0;
     usedIndices = 0;
 }
@@ -2975,6 +2982,10 @@ void dDlst_shadowControl_c::draw(Mtx param_0) {
                     {1.0f, 1.0f, 1.0f, 1.0f},
                     {-1.0f, 1.0f, 0.0f, 1.0f},
                 };
+                if (dusk::native::presentation::unlocked && dusk::native_effects::shadows == 1) {
+                    if (marks == pica::separateNormals) flush();
+                    markOwners[marks++] = std::uint32_t(reinterpret_cast<std::uintptr_t>(simpleOwners[i]));
+                }
                 reserve(4, 6);
                 const unsigned base = used;
                 for (int c = 0; c < 4; c++) {
@@ -3577,7 +3588,11 @@ int dDlst_shadowControl_c::setSimple(cXyz* param_0, f32 param_1, f32 param_2, cX
     if (dusk::native_effects::shadows == 0) return 0;
     if (dusk::native_effects::shadows == 1) {
         // One circle per actor per list, even for multi-model NPCs.
+#if defined(DUSK_PICA_GAME_DRAW)
+        auto& owners = nativeShadow::simpleOwners;
+#else
         static const void* owners[128];
+#endif
         auto* owner = (fopAc_ac_c*)dNativeLod::drawOwner;
         if (!owner || (owner != dComIfGp_getPlayer(0) &&
             (!fopAcM_IsActor(owner) || fopAcM_GetGroup(owner) != fopAc_NPC_e))) return 0;

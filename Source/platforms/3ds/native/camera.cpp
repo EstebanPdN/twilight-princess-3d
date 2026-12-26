@@ -1,4 +1,5 @@
 #include "camera.hpp"
+#include "snapshot_layout.hpp"
 #include "../runtime/presentation.hpp"
 #include <algorithm>
 #include <bit>
@@ -28,7 +29,7 @@ bool prepareCamera(const Matrix& projection,const CameraRegion& r,unsigned physi
     // native X = logical clip Y; native Y = -logical clip X.
     // The viewport, flat passes and nested scissors share the same mapping.
     const bool classic = native::presentation::classic && physicalWidth==240 && physicalHeight==400;
-    const unsigned inset=classic ? 40 : 0, span=physicalHeight-2*inset;
+    const unsigned inset=snapshot::inset(classic), span=physicalHeight-2*inset;
     const double scale=double(span)/physicalHeight;
     const double sx=scale*w/cw,sy=h/ch,tx=scale*(1-(2*x+w)/cw),ty=1-(2*y+h)/ch;
     const double sz=double(r.farDepth)-r.nearDepth,tz=double(r.farDepth)-1;

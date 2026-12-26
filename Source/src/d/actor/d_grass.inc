@@ -1,4 +1,7 @@
 #include "d/actor/d_grass.h"
+#if defined(DUSK_TARGET_3DS)
+#include "d/actor/d_grass_cover.h"
+#endif
 #include <cmath>
 #include "d/d_com_inf_game.h"
 #include "d/actor/d_a_player.h"
@@ -519,7 +522,32 @@ void dGrass_data_c::hitCheck(int i_roomNo, u16 i_particleName) {
     }
 }
 
+#if defined(DUSK_TARGET_3DS)
+static dNativeLod::GrassCover l_grassCover;
+static unsigned l_grassPhase = ~0u;
+
+// GRASS runs before ITEM, Obj_Carry and Obj_Stone. Use this picture's
+// actual tufts, including zoom and far fade, without changing hit checks.
+unsigned dNativeLod::grassCoverOpacity(fopAc_ac_c* actor, float radius) {
+    auto* grass = daGrass_c::getGrass();
+    const int room = fopAcM_GetRoomNo(actor);
+    if (!grass || l_grassPhase != drawPhase ||
+        unsigned(room) >= ARRAY_SIZEU(grass->m_room)) return 255;
+    const auto* first = grass->m_room[room].getData();
+    if (!first || !dComIfGp_roomControl_checkStatusFlag(room, 0x10)) return 255;
+    // The automatic walk after a room change uses the gameplay camera.
+    // Match fopAcM_nativeLodOpacity during the handoff to the player.
+    const auto* link = dComIfGp_event_runCheck() ? dComIfGp_getLinkPlayer() : nullptr;
+    const bool entering = link && link->mDemo.getDemoType() == daPy_demo_c::DEMO_TYPE_START_e;
+    if (!actorTransitionEnabled(actor, entering)) return 255;
+    return l_grassCover.limit(fopAcM_GetID(actor), room, first, actor->current.pos, radius);
+}
+#endif
+
 void dGrass_room_c::newData(dGrass_data_c* i_data) {
+#if defined(DUSK_TARGET_3DS)
+    l_grassCover.added();
+#endif
     i_data->mp_next = mp_data;
     mp_data = i_data;
 }
@@ -1776,6 +1804,9 @@ void dGrass_packet_c::update() {
     }
 
     mDoLib_clipper::resetFar();
+#if defined(DUSK_TARGET_3DS)
+    l_grassPhase = dNativeLod::drawPhase;
+#endif
     dComIfGd_getListPacket()->entryImm(this, 0);
 }
 

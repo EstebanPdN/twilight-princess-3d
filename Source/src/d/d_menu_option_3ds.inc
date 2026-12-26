@@ -2,7 +2,7 @@
 // the shadow and the face; the remaining four panes belong to the old scroll.
 namespace {
 namespace prefs = dusk::native::prefs;
-constexpr int pageRows[] = {4,2,5};
+constexpr int pageRows[] = {4,2,6};
 struct Caption {
     const char* text[5];
     const char* get() const {
@@ -16,7 +16,7 @@ constexpr Caption tabs[] = {
     {"Sound","Ton","Son","Sonido","Audio"},
     {"Controls","Steuerung","Commandes","Controles","Comandi"}
 };
-constexpr Caption labels[][5] = {
+constexpr Caption labels[][6] = {
     {{"Aspect Ratio","Bildformat","Format d'image","Formato","Formato"},
      {"Frame Rate","Bildrate","Fr\351quence","Fotogramas","Fotogrammi"},
      {"Shadows","Schatten","Ombres","Sombras","Ombre"},
@@ -24,12 +24,14 @@ constexpr Caption labels[][5] = {
     {{"Volume","Lautst\344rke","Volume","Volumen","Volume"},
      {"Output","Ausgabe","Sortie","Salida","Uscita"}},
     {{"Gyro Aim","Gyro-Zielen","Vis\351e gyro","Apuntar con giro","Mira giroscopio"},
+     {"Lock-on Gyro","Gyro bei Fokus","Gyro en ciblage","Giro al fijar","Giro aggancio"},
      {"Gyro Sensitivity","Gyro-Empfindl.","Sensibilit\351 gyro","Sensib. giroscopio","Sensib. giroscopio"},
      {"C Stick Sensitivity","C-Stick-Tempo","Sensib. stick C","Sensib. C-Stick","Sensib. stick C"},
      {"Invert C Stick","C-Stick umkehren","Inverser stick C","Invertir C-Stick","Inverti stick C"},
      {"Lock-on Type","Fokus","Vis\351e","Fijar blanco","Aggancio"}}
 };
 constexpr Caption onOff[] = {{"Off","Aus","Non","No","No"},{"On","Ein","Oui","S\355","S\354"}};
+constexpr Caption yesNo[] = {{"No","Nein","Non","No","No"},{"Yes","Ja","Oui","S\355","S\354"}};
 constexpr Caption shade[] = {{"Off","Aus","Sans","Apagadas","Disattivate"},
                              {"Simple","Einfach","Simples","Simples","Semplici"},
                              {"Normal","Normal","Normales","Normales","Normali"}};
@@ -50,24 +52,27 @@ void dMenu_Option_c::nativeRefresh() {
     std::snprintf(percent[0],12,"%u%%",s.volume);
     std::snprintf(percent[1],12,"%u%%",s.gyro);
     std::snprintf(percent[2],12,"%u%%",s.stick);
-    const char* values[][5] = {
+    const char* values[][6] = {
         {s.classic ? "4:3" : "5:3", s.unlocked ? "60 FPS" : "30 FPS",
          shade[s.shadows].get(), onOff[s.counter].get()},
         {percent[0], s.mono ? "Mono" : stereoMix.get()},
-        {onOff[s.aim].get(),percent[1],percent[2],s.invert ? axes[s.invert] : onOff[0].get(),
+        {onOff[s.aim].get(),yesNo[s.lockGyro].get(),percent[1],percent[2],s.invert ? axes[s.invert] : onOff[0].get(),
          target[field_0x3e4 != 0].get()}
     };
+    // The artwork has five pairs of value panes. Scroll those panes as
+    // a window over Controls. The spare label stays in the footer.
+    const int first=selection-getSelectType();
     for(int row=0;row<5;++row) {
-        if(row>=pageRows[page]) { menuHide(row); continue; }
+        if(row+first>=pageRows[page]) { menuHide(row); continue; }
         menuShow(row);
         for(int layer=0;layer<2;++layer) {
             auto* label=field_0x21c[row][layer];
             auto* value=static_cast<J2DTextBox*>(mpMenuText[row][layer]->getPanePtr());
-            SAFE_STRCPY(label->getStringPtr(),labels[page][row].get());
-            SAFE_STRCPY(value->getStringPtr(),values[page][row]);
+            SAFE_STRCPY(label->getStringPtr(),labels[page][row+first].get());
+            SAFE_STRCPY(value->getStringPtr(),values[page][row+first]);
         }
     }
-    setCursorPos(selection);
+    setCursorPos(getSelectType());
 }
 
 void dMenu_Option_c::drawTabs() {
@@ -77,7 +82,7 @@ void dMenu_Option_c::drawTabs() {
     // Highlight the active tab with the option frame from the unused sixth row.
     auto* frame=field_0x280[5];
     frame->setBlackWhite(JUtility::TColor(12,9,2,255),JUtility::TColor(119,96,42,255));
-    frame->draw(53.f+126.f*page,396.f,126.f,31.f,false,false,false);
+    frame->draw(53.f+126.f*float(page),396.f,126.f,31.f,false,false,false);
     text->setBlackWhite(JUtility::TColor(0,0,0,0),JUtility::TColor(255,255,255,255));
     text->setFontSize(17,19);
     text->setCharSpace(0);
@@ -91,7 +96,15 @@ void dMenu_Option_c::drawTabs() {
     if(writeError) caption(0,608,failed.get(),true);
     else {
         caption(17,36,"L",true);
-        for(int i=0;i<3;++i) caption(53+i*126,126,tabs[i].get(),page==i);
+        for(int i=0;i<3;++i) {
+            if(page==controls && i==controls) {
+                char label[32];
+                std::snprintf(label,sizeof label,"%s %d/%d",tabs[i].get(),selection+1,pageRows[page]);
+                text->setFontSize(15,18);
+                caption(53+i*126,126,label,true);
+                text->setFontSize(17,19);
+            } else caption(53+i*126,126,tabs[i].get(),page==i);
+        }
         caption(431,36,"R",true);
         char exit[32];
         std::snprintf(exit,sizeof(exit),"B  %s",back.get());
@@ -122,10 +135,11 @@ void dMenu_Option_c::nativeAdjust(int direction) {
         break;
     case controls:
         if(selection==0) s.aim^=1;
-        if(selection==1) step(s.gyro,10);
-        if(selection==2) step(s.stick,30);
-        if(selection==3) s.invert=(int(s.invert)+direction+4)%4;
-        if(selection==4) field_0x3e4^=1;
+        if(selection==1) s.lockGyro^=1;
+        if(selection==2) step(s.gyro,10);
+        if(selection==3) step(s.stick,30);
+        if(selection==4) s.invert=(int(s.invert)+direction+4)%4;
+        if(selection==5) field_0x3e4^=1;
         break;
     }
 }
@@ -153,7 +167,7 @@ void dMenu_Option_c::nativeMove() {
                    int(mpStick->checkLeftTrigger() || mDoCPd_c::getTrigLeft(PAD_1));
     const int held=!!mDoCPd_c::getHoldRight(PAD_1)-!!mDoCPd_c::getHoldLeft(PAD_1);
     const bool continuous=(page==sound && selection==0) ||
-                          (page==controls && (selection==1 || selection==2));
+                          (page==controls && (selection==2 || selection==3));
     if(!held || !continuous) repeat=0;
     else if(++repeat>=12) { repeat=10; horizontal=held; }
     if(shoulder) {

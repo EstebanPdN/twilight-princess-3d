@@ -27,7 +27,9 @@ def check(iso):
 
         # This material overwrites a register with an authored value of 380
         # before any surviving output can use it.
-        unused = model('Object/Title', 'titlelogo_r')[2]
+        # Both editions have the same register test, with different logo names.
+        unused = (model('Object/Title', 'titlelogo_r') if '/res/Object/Title.arc' in files
+                  else model('Object/TitlePal', 'titlelogo_tm'))[2]
         assert unused['registers'][2][0] == 380
         original, _ = compile_live(unused)
         unused['registers'][2] = (0,0,0,0)

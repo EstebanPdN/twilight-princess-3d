@@ -92,6 +92,7 @@ struct Program {
     Warp warps[4];
     u8 stageWarp[16] = {};
     u8 warpCount = 0;
+    bool skyAtInfinity = false;  // Camera-relative stars, independent of the authored sphere radius.
 };
 // A program from a J2DMaterial's blocks. False: nothing to draw (invisible)
 // or a block this build does not draw (counted, reported).

@@ -1,4 +1,5 @@
 #include "companion_map_list.hpp"
+#include "map_focus.hpp"
 #include "companion_pages.hpp"
 #include "companion_switch_watch.hpp"
 #include <3ds.h>
@@ -188,10 +189,13 @@ struct ViewKey {
 };
 static_assert(sizeof(ViewKey) == 12, "ViewKey must stay free of padding");
 // The view shown: world cm at the centre of the square and per canvas unit.
-// Centred on the drawn content until the player pans or zooms; that view is
-// then kept for this map (leaving the room or the stage too) until Reset.
+// The overview fits the visible content. A closer view follows the marker
+// unless the player is exploring. Manual floor selection is independent.
 struct View {
     ViewKey key = {};
+    MapFocus focus;
+    float overview = 0, overviewX = 0, overviewZ = 0;
+    bool enlarged() const { return user && cmPerUnit < overview * .9999f; }
     bool valid = false, user = false, glide = false;
     float cx = 0, cz = 0, cmPerUnit = 0;
     float lo = 0, hi = 0;  // cmPerUnit limits of this map (zoomed in .. out)
@@ -273,6 +277,7 @@ struct State {
     bool tickSeen = false;
 };
 State gM;
+std::uint64_t mapTime() { return svcGetSystemTick() / (SYSCLOCK_ARM11 / 1000); }
 
 float quantize(float v, float step) { return step > 0 ? std::round(v / step) * step : v; }
 std::int16_t quantizeAngle(int a) { return std::int16_t((a + 128) & ~255); }
@@ -1041,6 +1046,13 @@ void constrainView(View& v, const Bounds& b) {
     if (!b.any()) {
         return;
     }
+    if (v.enlarged()) {
+        // A follow centre can be right at an edge. Clamping to half a
+        // window from that edge would move the arrow away from centre.
+        v.cx = std::clamp(v.cx,b.x0,b.x1);
+        v.cz = std::clamp(v.cz,b.z0,b.z1);
+        return;
+    }
     const float window = SQ * v.cmPerUnit;
     const auto limit = [window](float pos, float a, float end) {
         const float mid = (a + end) * 0.5f;
@@ -1054,10 +1066,15 @@ void constrainView(View& v, const Bounds& b) {
     v.cz = limit(v.cz, b.z0, b.z1);
 }
 // The player moved the view: keep it for this map (the oldest entry makes room).
-void saveView() {
+void saveView(bool pan) {
     View& v = gM.view;
-    constrainView(v, gM.bounds);
     v.user = true;
+    if (pan) {
+        constrainView(v, gM.bounds);
+        v.focus.manual(mapTime());
+    } else {
+        v.focus.zoom(mapTime(),v.cx,v.cz);
+    }
     v.glide = false;
     SavedView* s = findSaved(v.key);
     if (!s) {
@@ -1083,6 +1100,7 @@ void forgetView() {
     if (SavedView* s = findSaved(gM.view.key)) {
         *s = SavedView{};
     }
+    gM.view.focus.reset();
     gM.view.user = false;
     gM.view.glide = gM.view.valid;
 }
@@ -1105,6 +1123,10 @@ void updateView(const ViewKey& k, const Bounds& b, float fx, float fz, float bas
     lo = std::min(lo, ac / 2.5f);  // + still zooms in from a centred view past the usual limit
     hi = std::max(hi, ac);
     if (!v.valid || std::memcmp(&v.key, &k, sizeof(k)) != 0) {
+        const float priorZoom = v.valid && v.enlarged() && k.dungeon==v.key.dungeon &&
+            (!k.dungeon || gM.dungeon.floorSel==FOLLOW) ? v.overview/v.cmPerUnit : 1.f;
+        gM.pan = Pan{};
+        v.focus.reset();
         v.key = k;
         v.valid = true;
         v.glide = false;
@@ -1114,8 +1136,16 @@ void updateView(const ViewKey& k, const Bounds& b, float fx, float fz, float bas
             v.cx = s->cx;
             v.cz = s->cz;
             v.cmPerUnit = s->cmPerUnit;
+        } else if (priorZoom>1.f) {
+            v.user = true;
+            v.cx=ax;
+            v.cz=az;
+            v.cmPerUnit=ac/priorZoom;
         }
     }
+    v.overview=ac;
+    v.overviewX=ax;
+    v.overviewZ=az;
     if (!v.user) {
         if (v.glide) {
             v.cx += (ax - v.cx) * GLIDE;
@@ -1132,7 +1162,27 @@ void updateView(const ViewKey& k, const Bounds& b, float fx, float fz, float bas
     v.lo = lo;
     v.hi = hi;
     v.cmPerUnit = std::clamp(v.cmPerUnit, lo, hi);
-    constrainView(v, b);
+    if (!v.user && !v.glide) constrainView(v,b);
+}
+
+// Use the same map-space position (including room transforms) for the
+// marker, map raster and icons. Do not follow a hollow cursor on a floor
+// the player chose to inspect.
+void positionView(MapSnapshot& n, bool havePlayer, bool sameFloor) {
+    View& v = gM.view;
+    if (havePlayer) {
+        const Vec p = dMapInfo_n::getMapPlayerPos();
+        if (std::isfinite(p.x) && std::isfinite(p.z)) {
+            n.link = true;
+            n.linkX = quantize(p.x, v.cmPerUnit * .5f);
+            n.linkZ = quantize(p.z, v.cmPerUnit * .5f);
+            n.linkAngle = quantizeAngle(dMapInfo_n::getMapPlayerAngleY());
+        }
+    }
+    if (!v.user || !sameFloor || (v.enlarged() && !n.link)) return;
+    const float x = v.enlarged() ? n.linkX : v.overviewX;
+    const float z = v.enlarged() ? n.linkZ : v.overviewZ;
+    v.focus.update(mapTime(),gM.pan.active,x,z,SQ*v.cmPerUnit,v.cx,v.cz);
 }
 
 void readField(MapSnapshot& n, dMap_c* map, stage_stag_info_class* info, int disp, bool hudUp) {
@@ -1183,6 +1233,7 @@ void readField(MapSnapshot& n, dMap_c* map, stage_stag_info_class* info, int dis
         n.mode = MapMode::loading;
         return;
     }
+    positionView(n,daPy_getPlayerActorClass()!=nullptr,true);
     const View& v = gM.view;
     const float cmPerUnit = v.cmPerUnit, zoom = base / cmPerUnit;
     const float cx = v.cx, cz = v.cz;
@@ -1208,13 +1259,6 @@ void readField(MapSnapshot& n, dMap_c* map, stage_stag_info_class* info, int dis
         n.palette[0x2E] = gM.pulse[1];
     }
     // Cursors (afterDrawPath): restart under the markers, Link between them.
-    if (daPy_getPlayerActorClass()) {
-        const Vec p = dMapInfo_n::getMapPlayerPos();
-        n.link = true;
-        n.linkX = quantize(p.x, cmPerUnit * 0.5f);
-        n.linkZ = quantize(p.z, cmPerUnit * 0.5f);
-        n.linkAngle = quantizeAngle(dMapInfo_n::getMapPlayerAngleY());
-    }
     const int restartRoom = dComIfGs_getRestartRoomNo();
     if (validRoom(restartRoom)) {
         const Vec p = dMapInfo_n::getMapRestartPos();
@@ -1351,6 +1395,8 @@ void readDungeon(const Snapshot& s, MapSnapshot& n) {
         n.mode = MapMode::loadingFloor;
         return;
     }
+    positionView(n,known && validRoom(stay) && daPy_getPlayerActorClass(),linkFloor==floor);
+    n.linkHere = n.link && linkFloor==floor;
     const View& v = gM.view;
     const float cmPerUnit = v.cmPerUnit, zoom = base / cmPerUnit;
     const float cx = v.cx, cz = v.cz;
@@ -1363,14 +1409,6 @@ void readDungeon(const Snapshot& s, MapSnapshot& n) {
         n.palette[g] = gM.dmapPalette[g];
     }
     // Link on every floor: solid on his own, hollow on the others.
-    if (known && validRoom(stay) && daPy_getPlayerActorClass()) {
-        const Vec p = dMapInfo_n::getMapPlayerPos();
-        n.link = true;
-        n.linkHere = linkFloor == floor;
-        n.linkX = quantize(p.x, cmPerUnit * 0.5f);
-        n.linkZ = quantize(p.z, cmPerUnit * 0.5f);
-        n.linkAngle = quantizeAngle(dMapInfo_n::getMapPlayerAngleY());
-    }
     const bool compass = dMapInfo_n::chkGetCompass();
     for (const DungeonIcon& spec : DUNGEON_ICONS) {
         const int num = dTres_c::getTypeGroupNumber(spec.group);
@@ -1438,7 +1476,7 @@ void zoomStep(bool in) {
         return;
     }
     v.cmPerUnit = c;
-    saveView();
+    saveView(false);
     companionSound(Z2SE_SY_CURSOR_ITEM);
 }
 }  // namespace
@@ -1541,7 +1579,7 @@ bool mapTouchDown(Snapshot& s, float x, float y) {
     if (s.ui.pageT < 1) {
         return false;
     }
-    if (m.ooccoo && inBox(x, y, OOCCOO_X0, BTN_Y0, OOCCOO_X1, BTN_Y1, 3)) {
+    if (m.ooccoo && buttonHit(x, y, OOCCOO_X0, OOCCOO_X1)) {
         if (!ooccooRequest(s)) {
             companionSound(Z2SE_SYS_ERROR);
         }
@@ -1550,15 +1588,15 @@ bool mapTouchDown(Snapshot& s, float x, float y) {
     if (m.mode != MapMode::field && m.mode != MapMode::dungeon) {
         return false;
     }
-    if (inBox(x, y, ZOOM_OUT_X0, BTN_Y0, ZOOM_OUT_X1, BTN_Y1, 2)) {
+    if (buttonHit(x, y, ZOOM_OUT_X0, ZOOM_OUT_X1)) {
         zoomStep(false);
         return true;
     }
-    if (inBox(x, y, ZOOM_IN_X0, BTN_Y0, ZOOM_IN_X1, BTN_Y1, 2)) {
+    if (buttonHit(x, y, ZOOM_IN_X0, ZOOM_IN_X1)) {
         zoomStep(true);
         return true;
     }
-    if (inBox(x, y, RESET_X0, BTN_Y0, RESET_X1, BTN_Y1, 3)) {
+    if (buttonHit(x, y, RESET_X0, RESET_X1)) {
         if (m.dungeon) {
             gM.dungeon.floorSel = FOLLOW;  // back to Link's floor too
         }
@@ -1594,10 +1632,14 @@ void mapTouchMove(Snapshot&, float x, float y) {
     }
     gM.view.cx -= dx;
     gM.view.cz -= dz;
-    saveView();
+    saveView(true);
 }
 
-void mapTouchUp(Snapshot&, float, float) { gM.pan = Pan{}; }
+void mapTouchUp(Snapshot&, float, float) {
+    if (gM.pan.active && (gM.pan.armed || gM.view.focus.displaced()))
+        gM.view.focus.manual(mapTime());
+    gM.pan = Pan{};
+}
 
 void mapContextTap(Snapshot& s) {
     const MapSnapshot& m = s.map;
@@ -1627,6 +1669,7 @@ void mapContextTap(Snapshot& s) {
 }
 
 void mapPageChanged(Snapshot& s) {
+    gM.view.focus.reset();
     gM.pickOpen = false;
     gM.pickT = 0;
     gM.pan = Pan{};

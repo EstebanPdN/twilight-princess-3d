@@ -14,7 +14,9 @@ using Vector = std::array<float,4>;
 struct Bone { Vector row[3]; };
 struct Slot {
     std::uintptr_t mesh;
-    unsigned instance, bone, last;
+    unsigned instance, last;
+    std::uint16_t bone;
+    bool continuous;
     Bone previous, current;
 };
 struct Poses {
@@ -34,21 +36,21 @@ struct Poses {
             auto& s=slots[((h>>12)+i)&(capacity-1)];
             if(s.last && s.mesh==mesh && s.instance==instance && s.bone==bone) {
                 if(s.last==serial)
-                    return !std::memcmp(&now,&s.current,sizeof now) ? &s.previous : nullptr;
+                    return s.continuous && !std::memcmp(&now,&s.current,sizeof now) ? &s.previous : nullptr;
                 const bool valid=s.last+1==serial;
                 s.previous=valid?s.current:now;
-                s.current=now; s.last=serial;
+                s.current=now; s.last=serial; s.continuous=valid;
                 return valid ? &s.previous : nullptr;
             }
             if(!free || s.last<free->last)free=&s;
         }
-        if(free->last!=serial)*free={mesh,instance,bone,serial,now,now};
+        if(free->last!=serial)*free={mesh,instance,serial,std::uint16_t(bone),false,now,now};
         return nullptr;
     }
     // Positions are already in view space. Blending their endpoints also
     // blends camera movement exactly once. New or repeated scenery without
     // a stable identity follows the camera, never another instance's pose.
-    bool midpoint(std::uintptr_t mesh,unsigned instance,unsigned bone,const Vector* rows,Bone& out) {
+    bool midpoint(std::uintptr_t mesh,unsigned instance,unsigned bone,const Vector* rows,Bone& out,bool casting=false) {
         Bone now;
         std::memcpy(now.row,rows,sizeof now);
         const auto* prior=mesh && instance ? history(mesh,instance,bone,now) : nullptr;
@@ -72,13 +74,23 @@ struct Poses {
             }
         }
         if(prior) {
-            if(!std::memcmp(&now,prior,sizeof now))return false;
+            if(!(casting && camera.moving) && !std::memcmp(&now,prior,sizeof now))return false;
             for(unsigned r=0;r<3;++r)for(unsigned c=0;c<4;++c)
                 out.row[r][c]=(now.row[r][c]+prior->row[r][c])*.5f;
+            if(casting && camera.moving) {
+                // The tile and the receiving floor keep the current light
+                // projection. Undo the floor's own camera interpolation.
+                const Bone mid=out;
+                for(unsigned r=0;r<3;++r) {
+                    const auto& m=camera.receiver[r];
+                    for(unsigned c=0;c<4;++c)
+                        out.row[r][c]=m[0]*mid.row[0][c]+m[1]*mid.row[1][c]+m[2]*mid.row[2][c]+(c==3?m[3]:0.f);
+                }
+            }
             ++animated;
         }else{
             ++misses;
-            if(!camera.moving || logo)return false;
+            if(casting || !camera.moving || logo)return false;
             for(unsigned r=0;r<3;++r){
                 const auto* m=camera.halfway[r];
                 for(unsigned c=0;c<4;++c)
@@ -99,8 +111,17 @@ struct Draw {
     Bone mid[16]{};
 };
 inline Draw draw;
+// A batch of simple shadows has one identity matrix per actor. Only
+// the first presentation moves each quad from its current centre towards
+// its previous centre. No vertices or game positions change on replay.
+struct GroundMark { unsigned owner; float centre[3]; };
+inline const GroundMark* ground{};
+struct GroundBatch {
+    explicit GroundBatch(const GroundMark* marks) { ground=marks; }
+    ~GroundBatch() { ground=nullptr; }
+};
 struct Scope {
-    Scope(unsigned base,unsigned mask,const Vector* rows,std::uintptr_t mesh,unsigned instance) {
+    Scope(unsigned base,unsigned mask,const Vector* rows,std::uintptr_t mesh,unsigned instance,bool casting=false) {
         if(!unlocked || !mask || base>1)return;
         draw.base=base;
         if(poses.key) {
@@ -109,7 +130,17 @@ struct Scope {
         }
         for(;mask;mask&=mask-1) {
             const unsigned n=std::countr_zero(mask);
-            if(n<16 && poses.midpoint(mesh,instance,n,rows+3*n,draw.mid[n]))draw.mask|=1u<<n;
+            if(n>=16)continue;
+            if(ground && n<8 && ground[n].owner) {
+                const auto& p=ground[n];
+                const Vector anchor[]={{1,0,0,p.centre[0]},{0,1,0,p.centre[1]},{0,0,1,p.centre[2]}};
+                // Mesh addresses are aligned. Reserve key 1 for circles
+                // and use the actor id, never the order of the batch.
+                if(!poses.midpoint(1,p.owner,0,anchor,draw.mid[n]))continue;
+                for(auto& r:draw.mid[n].row)
+                    r[3]-=r[0]*p.centre[0]+r[1]*p.centre[1]+r[2]*p.centre[2];
+            }else if(!poses.midpoint(mesh,instance,n,rows+3*n,draw.mid[n],casting))continue;
+            draw.mask|=1u<<n;
         }
     }
     ~Scope(){draw.mask=0;}

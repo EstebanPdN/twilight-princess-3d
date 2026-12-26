@@ -227,6 +227,9 @@ private:
 
 namespace dusk::native {
 // gyro_aim_ctru.cpp. Game thread only.
+// Separate toggle from first-person aiming. Read the same calibrated
+// samples at most once, even on a switch between camera modes.
+bool gyroLockTake(float& yawLeft, float& pitchDown);
 void gyroAimStart(bool enabled);       // once at boot, separate from the user aim toggle
 void gyroAimScan(bool gameOwnsPad);    // once per picture, after the HID scan
 bool gyroAimTake(float& yawLeft, float& pitchDown);  // aim helper, once per tick

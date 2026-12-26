@@ -664,15 +664,26 @@ int hangSpanRecord(){
 }
 // The automatic test asks before the guard starts whether the last start
 // ended on a GPU stop (it must not retry that zone), and may ask again later.
+int upgradeSession(){
+    durableReplaceText(sessionPath,"running frame=60 stage=F_SP103 core2\nbuild=v1.0\n");
+    durableReplaceText(journalPath,"running sig=0000abcd fmt=12345678 program=2\n");
+    durableReplaceText(resumePath,"resume\n");
+    CHECK(!gpuCanaryPreviousStartStoppedGpu());
+    initializeGpuCanary();
+    CHECK(!gpuCanaryPreviousSessionWord("core2")&&!gpuCanaryPreviousStartStoppedGpu());
+    CHECK(!skipCount&&!autoAdvance);
+    CHECK(readFile(sdPath(skipPath)).empty());
+    return failures;
+}
 int previousStop(){
-    durableReplaceText("/3ds/zeldatp/gpu-session.txt","ended (GPU hang recorded)\n");
+    CHECK(durableSlotOpen(sessionSlot,sessionPath,256)&&writeSession("ended (GPU hang recorded)\n"));
     CHECK(gpuCanaryPreviousStartStoppedGpu());
     initializeGpuCanary();
     CHECK(gpuCanaryPreviousStartStoppedGpu());CHECK(gpuCanaryPreviousEnd()==GpuPreviousEnd::gpuStop);
     previousLoaded=false;
     durableReplaceText("/3ds/zeldatp/gpu-journal.txt","idle\n");
     for(const char* text:{"ended\n","ended fatal: Original font pane allocation failed\n","running frame=900 stage=F_SP117\n"}){
-        durableReplaceText("/3ds/zeldatp/gpu-session.txt",text);CHECK(!gpuCanaryPreviousStartStoppedGpu());
+        CHECK(writeSession(text));CHECK(!gpuCanaryPreviousStartStoppedGpu());
     }
     durableReplaceText("/3ds/zeldatp/gpu-journal.txt","running sig=0000abcd fmt=12345678 program=2\n");
     CHECK(gpuCanaryPreviousStartStoppedGpu()); // froze on a draw that ran alone
@@ -680,6 +691,7 @@ int previousStop(){
     return failures;
 }
 int journalLearn(){
+    CHECK(durableSlotOpen(sessionSlot,sessionPath,256)&&writeSession("running frame=1 stage=boot\n"));
     durableReplaceText("/3ds/zeldatp/gpu-journal.txt","running sig=0000abcd fmt=12345678 program=2 code=00000000 projected=0 draw=5\nsig=0000abcd\n");
     initializeGpuCanary();
     const auto skip=readFile("sdmc:/3ds/zeldatp/gpu-skip.txt");
@@ -725,7 +737,7 @@ int fontOomSessionCase(){
     using End=GpuPreviousEnd;
     initializeGpuCanary();
     const auto check=[](const std::string& session,const char* journal,End expected){
-        CHECK(durableSlotWrite(sessionSlot,session.c_str()));
+        CHECK(writeSession(session.c_str()));
         CHECK(durableSlotWrite(journalSlot,journal));
         initializeGpuCanary();
         CHECK(gpuCanaryPreviousSessionWord("core2"));
@@ -987,6 +999,7 @@ int main(int argc,char** argv){
     if(name=="hang-evidence-order")return hangEvidenceOrder();
     if(name=="watchdog-only")return watchdogOnly();
     if(name=="hang-span-record")return hangSpanRecord();
+    if(name=="upgrade-session")return upgradeSession();
     if(name=="previous-stop")return previousStop();
     if(name=="reused-list-tag")return reusedListTag();
     // Every other case tests the canaries, opt-in since Alpha 11.

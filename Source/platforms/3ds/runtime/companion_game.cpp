@@ -5,6 +5,8 @@
 #include "presentation.hpp"
 #include "player_options.hpp"
 #include "companion_game.hpp"
+#include "item_bindings.hpp"
+#include "dusk/version.hpp"
 #include "companion_words.hpp"
 #include "companion_tiles.hpp"
 #include "companion_brightness.hpp"
@@ -478,7 +480,21 @@ bool inRect(float x, float y, float x0, float y0, float x1, float y1, float grac
     return x >= x0 - grace && x < x1 + grace && y >= y0 - grace && y < y1 + grace;
 }
 
-void plainEquip(int btn, int slot) {
+bindings::File bindingFile() {
+    return {dusk::version::getDiskID().gameName[3], dComIfGs_getDataNum(),
+            bindings::owner(dComIfGs_getPlayerName(), dComIfGs_getHorseName())};
+}
+
+bindings::Pair itemBindings() {
+    bindings::Pair p;
+    for (int i = 0; i < 2; ++i)
+        p.button[i] = {dComIfGs_getSelectItemIndex(i+2), dComIfGs_getMixItemIndex(i+2)};
+    return p;
+}
+
+// Use the same swap rule on reload if a newly assigned object still
+// occupies X/Y in the last manual save. Never equip an empty index as an item.
+void moveToButton(int btn, int slot) {
     const int oldSel = dComIfGs_getSelectItemIndex(btn), oldMix = dComIfGs_getMixItemIndex(btn);
     dComIfGs_setMixItemIndex(btn, 0xFF);
     for (int other = 0; other < 4; ++other) {
@@ -486,11 +502,15 @@ void plainEquip(int btn, int slot) {
             continue;
         }
         if (dComIfGs_getSelectItemIndex(other) == slot || dComIfGs_getMixItemIndex(other) == slot) {
-            dComIfGs_setSelectItemIndex(other, u8(oldSel));
-            dComIfGs_setMixItemIndex(other, u8(oldMix));
+            dComIfGs_setSelectItemIndex(other, oldSel < INV_SLOTS ? u8(oldSel) : 0xFF);
+            dComIfGs_setMixItemIndex(other, oldSel < INV_SLOTS && oldMix < INV_SLOTS ? u8(oldMix) : 0xFF);
         }
     }
     dComIfGs_setSelectItemIndex(btn, u8(slot));
+}
+
+void plainEquip(int btn, int slot) {
+    moveToButton(btn, slot);
     for (int b = 0; b < 4; ++b) {
         dComIfGp_setSelectItem(b);
     }
@@ -530,11 +550,14 @@ bool equipFromCompanion(int btn, int slot) {
         dComIfGs_setMixItemIndex(btn, 0xFF);
         dComIfGs_setSelectItemIndex(btn, 0xFF);
         dComIfGp_setSelectItem(btn);
+        saveItemBindings();
         setMessage(btn == 2 ? "Slot I cleared" : "Slot II cleared", 60, false);
         sound(Z2SE_SY_CURSOR_CANCEL);
         return true;
     }
+    const auto before = itemBindings();
     plainEquip(btn, slot);
+    if (itemBindings() != before) saveItemBindings();
     return true;
 }
 
@@ -1023,7 +1046,7 @@ void animate() {
         ui.readerT = std::min(1.0f, ui.readerT + 0.5f);
     }
     for (int b = 0; b < 4; ++b) {
-        const bool held = gTouch.holdButton == b;
+        const bool held = gTouch.holdButton == b || (b >= 2 && (slotHoldBits() & (1u << (b-2))));
         ui.press[b] = held ? ui.press[b] + (1 - ui.press[b]) * 0.75f : ui.press[b] * 0.49f;
         if (ui.press[b] < 0.02f) ui.press[b] = 0;
         ui.pop[b] *= 0.64f;
@@ -1039,6 +1062,45 @@ void animate() {
 }
 
 }  // namespace
+
+void saveItemBindings() {
+    // Ooccoo temporarily borrows a button. Only record player choices.
+    if (mapBorrowedSlot() >= 0) return;
+    if (!bindingFile().save(itemBindings())) OSReport("Could not save item bindings\n");
+}
+
+void loadItemBindings(bool fresh) {
+    const auto file = bindingFile();
+    bindings::Pair p = itemBindings(); // Existing saves can already carry I and II.
+    bool overrides = false;
+    if (fresh) {
+        p = {};
+        if (!file.save(p)) OSReport("Could not reset item bindings\n");
+    } else {
+        overrides = file.load(p);
+    }
+    auto usable = [](unsigned slot) {
+        if (slot >= INV_SLOTS) return false;
+        const int item = dComIfGs_getItem(slot, false);
+        return item != dItemNo_NONE_e && !daPy_py_c::checkTradeItem(item);
+    };
+    for (int i = 0; i < 2; ++i) {
+        const auto b = p.button[i];
+        if (usable(b.slot)) {
+            // With no side file, resolve the existing button in place. A
+            // duplicate or stale index in an imported save must not move X/Y.
+            if (overrides) moveToButton(i+2, b.slot);
+            else {
+                dComIfGs_setMixItemIndex(i+2, 0xFF);
+                dComIfGs_setSelectItemIndex(i+2, u8(b.slot));
+            }
+            if (usable(b.mix) && b.mix != b.slot) dComIfGs_setMixItemIndex(i+2, b.mix);
+        } else {
+            dComIfGs_setMixItemIndex(i+2, 0xFF);
+            dComIfGs_setSelectItemIndex(i+2, 0xFF);
+        }
+    }
+}
 
 void companionSound(unsigned id) { sound(id); }
 void companionWantIcon(int item) { wantIcon(item); }
@@ -1092,6 +1154,7 @@ bool gHeldOff = false;
 void setCompanionHeldOff(bool off) { gHeldOff = off; }
 
 bool companionFrame(bool sceneChanging, bool cameraBlocked) {
+    setShortcutContext(false,0);
     startCompanion();
     if (!gThread) {
         return false;
@@ -1162,6 +1225,13 @@ bool companionFrame(bool sceneChanging, bool cameraBlocked) {
     if (ready) {
         readTouch();
         readState();
+        unsigned mask = 0;
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto& button = gState.button[i+2];
+            if (button.bound && button.usable && !button.borrowed) mask |= 1u << i;
+        }
+        setShortcutContext(!transition && !paused && !cinematic && !gState.wolf &&
+                           !dMeter2Info_getItemExplainWindowStatus(),mask);
         animate();
         if (level == CompanionBrightness::bright && gState.ui.messageFrames <= 0) {
             gLeftOut.show([](const char* line) { setMessage(line, LEFT_OUT_FRAMES, true); });
