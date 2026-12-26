@@ -16,6 +16,9 @@
 #include "d/d_camera.h"
 #include "d/d_demo.h"
 #include "d/d_scope.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/infiniteArrows.h"
+#endif
 #include "d/d_timer.h"
 #include "d/d_menu_window_HIO.h"
 #include "d/d_meter2_draw.h"
@@ -2823,7 +2826,14 @@ void dMeter2_c::moveArrowNum() {
     u8 var_r27;
     u8 var_r6_2;
 
-    if (g_mwHIO.getArrowFlag() || dMeter2Info_getMiniGameItemSetFlag() == 1) {
+    bool refill = g_mwHIO.getArrowFlag() || dMeter2Info_getMiniGameItemSetFlag() == 1;
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::options::infiniteArrows && dusk::options::inGameplay()) {
+        const u8 bow = dComIfGs_getItem(SLOT_4, false);
+        refill = refill || bow == dItemNo_BOW_e || bow == dItemNo_LIGHT_ARROW_e;
+    }
+#endif
+    if (refill) {
         if (dComIfGs_getArrowMax() != dComIfGs_getArrowNum()) {
             dComIfGp_setItemArrowNumCount(dComIfGs_getArrowMax());
         }
