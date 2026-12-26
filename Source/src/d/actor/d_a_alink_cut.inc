@@ -3,6 +3,10 @@
  * Player Sword action handling
  */
 
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/easyQuickSpin.h"
+#endif
+
 #include "d/actor/d_a_alink.h"
 #include "d/actor/d_a_b_gnd.h"
 #include "SSystem/SComponent/c_math.h"
@@ -167,7 +171,11 @@ BOOL daAlink_c::checkCutTypeNoBlur() const {
 }
 
 bool daAlink_c::checkCutTurnInput() const {
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
+    #if defined(DUSK_TARGET_3DS)
+    if (dusk::options::easyQuickSpin && mDoCPd_c::getHoldR(PAD_1)) {
+        return true;
+    }
+    #elif TARGET_PC
     if (mDoCPd_c::getHoldR(PAD_1) && dusk::getSettings().game.easyQuickSpin) {
         return true;
     }
