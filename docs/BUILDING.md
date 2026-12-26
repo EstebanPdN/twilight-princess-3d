@@ -55,6 +55,56 @@ Outputs are `Build/public-game/dusklight-native.elf`, `.3dsx`, `.smdh` and `.map
 Copy the `.3dsx` to the SD card and start it from the Homebrew Launcher. The ELF and map
 files are for debugging.
 
+## Optional Dusklight Randomizer build
+
+This is a separate, experimental game build with **one official v1.0.5 seed per
+executable**. It does not load desktop `.dusk` binaries. It uses the same
+`data.twilight` as the ordinary game. A normal build does not fetch or compile
+the randomizer. Keep the dependency checkouts, seed data and outputs private.
+
+In addition to the game prerequisites, the computer needs a C++23 compiler, Git,
+Python with PyYAML, and fmt with its CMake package. The host build downloads
+hash-checked archives of yaml-cpp, base64pp and battery-embed.
+
+```sh
+mkdir -p Build
+git clone https://github.com/TwilitRealm/dusklight-randomizer.git Build/rando
+git -C Build/rando checkout --detach 275ed8740969f9f418d187f3a333f558cd399874
+git clone --depth 1 --branch v2.0.2 https://github.com/TwilitRealm/dusklight.git Build/dusk
+git -C Build/dusk submodule update --init --depth 1 extern/aurora
+cmake -S Tools/3ds/rando/host -B Build/generator -DCMAKE_BUILD_TYPE=Release \
+  -DRANDO_SRC="$PWD/Build/rando" -DDUSKLIGHT_DIR="$PWD/Build/dusk"
+cmake --build Build/generator --target dusk_seed --parallel 4
+Build/generator/dusk_seed Build/my-run TP3D105
+```
+
+The last line is the path to `seeds/<hash>/seed.dat`. Change `settings.yaml`
+in `Build/my-run` and run the last command again to change the rules. You can
+also use a trusted `seed.dat` from the same version of the desktop mod.
+Keep the file in its original hash folder: the name determines trap disguises.
+Use the actual path printed by the generator, including any spaces:
+
+```sh
+SEED="$PWD/Build/my-run/seeds/CastleTown Darbus Renado/seed.dat"
+python3 Tools/3ds/build_public.py --profile game --build-dir Build/seed-game \
+  --cmake-option=-DDUSK_PICA_GAME_DRAW=ON --cmake-option=-DDUSK_ACTORS_FOR_SIZE=ON \
+  --cmake-option="-DRANDO_SRC=$PWD/Build/rando" \
+  --cmake-option="-DDUSKLIGHT_DIR=$PWD/Build/dusk" \
+  --cmake-option="-DDUSK_RANDO_SEED=$SEED"
+```
+
+Use `Build/seed-game/dusklight-native.3dsx` for that seed. **All three files in
+that executable use the same seed.** Its lower screen shows the seed name.
+Saves and backups are separate under `sdmc:/3ds/zeldatp/randomizer/<id>/`,
+then the normal region and Card A folders. The ID is printed at configure time.
+Do not import ordinary saves into this folder or share saves across seeds.
+Keep a separate build directory for vanilla play.
+
+The game uses the external generator, reward logic, flow and stage edits,
+and gameplay callbacks. The desktop seed picker, mod browser, tracker and
+replacement item artwork are not included. See [dependency notices](legal/THIRD_PARTY_NOTICES.md)
+before distributing any build.
+
 ## Two build flavours
 
 `DUSK_GAME_DIAGNOSTICS` selects what the lower screen shows:

@@ -18,6 +18,19 @@ own revision.
 The dependencies are ordinary files, with their changes, so a clone has everything. When
 one is updated, update its revision, its notice and its tests in the same change.
 
+## Optional randomizer dependencies
+
+The optional seed build uses separate, pinned source checkouts. These are not
+part of the base game's dependencies above.
+
+| External source | Use |
+| --- | --- |
+| [Dusklight Randomizer v1.0.5](https://github.com/TwilitRealm/dusklight-randomizer/tree/275ed8740969f9f418d187f3a333f558cd399874) | Host generation and version 3 seed codec; native progression, items, hooks, messages and stage data |
+| [Dusklight v2.0.2](https://github.com/TwilitRealm/dusklight/tree/b245c6bef8b4a370afb2453104a585dd41c97676) | Matching service records, flow definitions and on-disc formats |
+
+[Build instructions](BUILDING.md#optional-dusklight-randomizer-build) describe the inputs.
+Generated code and data stay inside the selected build directory.
+
 ## What the port adds
 
 `Source/platforms/3ds/` and `Tools/3ds/` are written for this port. Changes inside the

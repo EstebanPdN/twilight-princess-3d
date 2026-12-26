@@ -82,7 +82,7 @@ static int getNowLevel() {
     return -1;
 }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
 static const char* dungeon_reward_check_name(int level) {
     switch (level) {
     case 0:
@@ -511,7 +511,7 @@ int daObjBossWarp_c::demoProc() {
             player->onSceneChangeArea(scene, 0xff, 0);
             break;
         case 4:  // STONE_FALL
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
         {
 #endif
             if (ystone != NULL) {
@@ -535,7 +535,7 @@ int daObjBossWarp_c::demoProc() {
             mDoMtx_stack_c::multVec(&mYstoneTargetPos, &mYstoneTargetPos);
             mYstonePos.x = mYstoneTargetPos.x;
             mYstonePos.z = mYstoneTargetPos.z;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
             int level = getNowLevel();
             const char* checkName = dungeon_reward_check_name(level);
             dusk::mods::ItemCheckResult itemCheck{};
@@ -568,7 +568,7 @@ int daObjBossWarp_c::demoProc() {
                     dComIfGs_onCollectMirror(3);
                     break;
                 }
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
                 if (checkName != nullptr) {
                     dusk::mods::item_check_complete(itemCheck, this);
                 }
@@ -578,7 +578,7 @@ int daObjBossWarp_c::demoProc() {
 #endif
             mCounter = 0;
             break;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
         }
 #endif
         case 5:  // STONE_MIDNA

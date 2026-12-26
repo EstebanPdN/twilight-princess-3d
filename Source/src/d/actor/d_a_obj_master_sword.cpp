@@ -9,6 +9,9 @@
 #include "d/actor/d_a_player.h"
 #include "d/d_com_inf_game.h"
 #include "d/d_meter2_info.h"
+#if defined(DUSK_RANDO)
+#include "d/d_item.h"
+#endif
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "dusk/mods/item.hpp"
@@ -193,7 +196,7 @@ int daObjMasterSword_c::execute() {
     mBrk.play();
 
     if (dComIfGs_isTmpBit(dSv_event_tmp_flag_c::tempBitLabels[73])) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
         const auto masterSword = dusk::mods::item_check_commit(
             ITEM_CHECK_MASTER_SWORD, dItemNo_MASTER_SWORD_e, this);
         if (!masterSword.was_resolved) {

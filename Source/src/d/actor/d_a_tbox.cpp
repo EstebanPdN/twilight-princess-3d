@@ -1391,7 +1391,7 @@ u8 daTbox_c::getBombItemNoMain(u8 i_itemNo) {
 
 int daTbox_c::setGetDemoItem() {
     u8 item_no = getItemNo();
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
     const auto itemCheck = dusk::mods::item_check_commit(
         dusk::mods::item_give_tag_chest(getTboxNo()), mOriginalItemNo, this);
     item_no = itemCheck.itemNo;
@@ -1406,10 +1406,10 @@ int daTbox_c::setGetDemoItem() {
     fpc_ProcID item_id;
     if (field_0x718) {
         item_id = fopAcM_createItemForPresentDemo(
-            &current.pos, item_no, 1, -1, -1, NULL, NULL IF_DUSK_ARG(DUSK_DESKTOP_ORIGINAL(itemCheck.tag, 0)));
+            &current.pos, item_no, 1, -1, -1, NULL, NULL IF_DUSK_ARG(DUSK_CHECK_ORIGINAL(itemCheck.tag, 0)));
     } else {
         item_id = fopAcM_createItemForTrBoxDemo(
-            &current.pos, item_no, -1, -1, NULL, NULL IF_DUSK_ARG(DUSK_DESKTOP_ORIGINAL(itemCheck.tag, 0)));
+            &current.pos, item_no, -1, -1, NULL, NULL IF_DUSK_ARG(DUSK_CHECK_ORIGINAL(itemCheck.tag, 0)));
     }
 
     if (item_id != fpcM_ERROR_PROCESS_ID_e) {
@@ -1793,7 +1793,7 @@ void daTbox_c::mode_exec() {
 cPhs_Step daTbox_c::create1st() {
     if (!mParamsInit) {
         field_0x980 = home.angle.x;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
         mOriginalItemNo = (home.angle.z >> 8) & 0xFF;
         const u8 resolvedItem = dusk::mods::item_check_chest(getTboxNo(), mOriginalItemNo, this);
         home.angle.z = static_cast<s16>((home.angle.z & ~0xFF00) | (resolvedItem << 8));

@@ -35,8 +35,17 @@ extern "C" void OSReport(const char*,...);
 // touch the SD, and a CardBatch makes one change of all the writes of a save.
 namespace {
 constexpr char cardFileName[]="gczelda2"; // the one file the game keeps
+#if defined(DUSK_RANDO)
+constexpr std::string_view seedId=DUSK_RANDO_ID;
+static_assert(seedId.size()==16&&seedId.find_first_not_of("0123456789abcdefABCDEF")==std::string_view::npos);
+constexpr char normalRoot[]="sdmc:/3ds/zeldatp/randomizer/" DUSK_RANDO_ID;
+constexpr char tourRoot[]="sdmc:/3ds/zeldatp/randomizer/" DUSK_RANDO_ID "/tour-card";
+// No pre-GCI file belongs to a seed, including during recovery and formatting.
+constexpr std::array<const char*,0> oldFolders{};
+#else
 constexpr char normalRoot[]="sdmc:/3ds/zeldatp",tourRoot[]="sdmc:/3ds/zeldatp/tour-card";
 constexpr const char* oldFolders[]{"sdmc:/3ds/zeldatp/saves/","sdmc:/3ds/zeldatp/","sdmc:/3ds/DuskLight/saves/"}; // the second one for a file copied by hand
+#endif
 const char* root=normalRoot;
 std::atomic<bool> tourCardRequested{};
 std::atomic<bool> olderSaveLoaded{}; // for the notice on the lower screen (takeOlderSaveLoaded)
@@ -60,7 +69,12 @@ std::string folder(){
     const char region=gameId[3];
     return std::string(root)+(region=='P'?"/EUR":region=='J'?"/JAP":"/USA");
 }
-bool directories(){return directory(normalRoot)&&(root==normalRoot||directory(root))&&directory(folder().c_str())&&directory((folder()+"/Card A").c_str());}
+bool directories(){
+#if defined(DUSK_RANDO)
+    if(!directory("sdmc:/3ds/zeldatp")||!directory("sdmc:/3ds/zeldatp/randomizer"))return false;
+#endif
+    return directory(normalRoot)&&(root==normalRoot||directory(root))&&directory(folder().c_str())&&directory((folder()+"/Card A").c_str());
+}
 struct Guard {
     OSMutex* m;
     Guard(){

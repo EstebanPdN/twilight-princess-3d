@@ -1805,7 +1805,7 @@ int daNpcChin_c::_Evt_GameSucceed_CutMain(const int& param_0) {
                 itemId1 = 0;
             }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
             const char* itemCheckName = nullptr;
             u32 itemGiveTag = 0;
             if (itemId1 == dItemNo_ARROW_LV2_e) {
@@ -1821,7 +1821,7 @@ int daNpcChin_c::_Evt_GameSucceed_CutMain(const int& param_0) {
             }
 #endif
             fpc_ProcID itemId2 = fopAcM_createItemForPresentDemo(&current.pos, itemId1, 0, -1, -1,
-                0, 0 IF_DUSK_ARG(DUSK_DESKTOP_ORIGINAL(itemGiveTag, 0)));
+                0, 0 IF_DUSK_ARG(DUSK_CHECK_ORIGINAL(itemGiveTag, 0)));
             if (itemId2 != -1) {
                 dComIfGp_event_setItemPartnerId(itemId2);
             }

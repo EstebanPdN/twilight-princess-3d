@@ -1186,7 +1186,7 @@ int daNpc_Kkri_c::talk(void*) {
                     switch (eventId) {
                     case 1:
                         if (mItemPartnerId == fpcM_ERROR_PROCESS_ID_e) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
                             u32 itemGiveTag = 0;
                             const char* itemCheckName = nullptr;
                             switch (item_no) {

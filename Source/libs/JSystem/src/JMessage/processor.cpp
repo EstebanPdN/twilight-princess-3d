@@ -5,7 +5,9 @@
 #include "JSystem/JUtility/JUTAssert.h"
 #include <cstdint>
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO)
+#include "helpers/rando_messages.h"
+#elif TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "dusk/mods/svc/flow.hpp"
 #endif
 
@@ -55,7 +57,7 @@ const JMessage::TResource* JMessage::TProcessor::getResource_groupID(u16 u16Grou
 }
 
 u32 JMessage::TProcessor::toMessageCode_messageID(u32 uMsgID, u32 param_1, bool* pbValid) const {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     u32 customCode = 0;
     if (dusk::flow::message_code_for_id(this, uMsgID, customCode)) {
         if (pbValid != NULL) {
@@ -93,7 +95,7 @@ u32 JMessage::TProcessor::toMessageCode_messageID(u32 uMsgID, u32 param_1, bool*
     return 0xFFFFFFFF;
 }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
 void* JMessage::TProcessor::getMessageEntry_messageCode(u16 groupId, u16 index) const {
     if (index >= dusk::flow::kCustomMessageMin) {
         const TResource* customResource = NULL;

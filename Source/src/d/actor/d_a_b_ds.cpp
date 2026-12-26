@@ -4089,7 +4089,7 @@ void daB_DS_c::executeBattle2Dead() {
             camera->mCamera.SetTrimSize(0);
             dComIfGp_event_reset();
             dComIfGs_onStageBossEnemy(0x13);
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
             // This reward has no original grant at this point in the cutscene.
             dusk::mods::item_check_enqueue_deferred(
                 ITEM_CHECK_DUNGEON_REWARD_ARBITERS, dItemNo_NONE_e);

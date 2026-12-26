@@ -1193,7 +1193,7 @@ int daNpc_myna2_c::ECut_gameGoalSuccess(int i_staffId) {
         case 20: {
             int itemNo = 0;
             if (mFlow.getEventId(&itemNo) == 1) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
                 u32 itemGiveTag = 0;
                 if (itemNo == dItemNo_KAKERA_HEART_e) {
                     const auto itemCheck =
@@ -1203,7 +1203,7 @@ int daNpc_myna2_c::ECut_gameGoalSuccess(int i_staffId) {
                 }
 #endif
                 mItemPid = fopAcM_createItemForPresentDemo(&current.pos, itemNo, 0, -1, -1, NULL,
-                    NULL IF_DUSK_ARG(DUSK_DESKTOP_ORIGINAL(itemGiveTag, 0)));
+                    NULL IF_DUSK_ARG(DUSK_CHECK_ORIGINAL(itemGiveTag, 0)));
             }
             break;
         }

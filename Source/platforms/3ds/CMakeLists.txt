@@ -1055,6 +1055,10 @@ if(DUSK_PROFILE)
     endforeach()
     target_sources(dusk_native_kernel PRIVATE runtime/profile_sampler.cpp)
 endif()
+set(DUSK_RANDO_SEED "" CACHE FILEPATH "Official seed.dat to bind to this game build")
+if(DUSK_RANDO_SEED)
+    include(compile/randomizer.cmake)
+endif()
 # A trial, off: the original actor files compiled for size. They are 8 MB of
 # the game's 13 MB of code and 3 % of a console profile's samples; ten of
 # them come out 26 % shorter at -Os. The

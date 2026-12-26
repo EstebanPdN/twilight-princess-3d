@@ -289,16 +289,35 @@ using std::isnan;
 
 #if TARGET_PC && defined(DUSK_BUILDING_GAME) && !defined(DUSK_TARGET_3DS)
 #include "dusk/mods/item.hpp"
+#elif defined(DUSK_RANDO) && defined(__cplusplus)
+#include "helpers/rando_checks.h"
+#endif
+
+#if (TARGET_PC && defined(DUSK_BUILDING_GAME) && !defined(DUSK_TARGET_3DS)) || \
+    (defined(DUSK_RANDO) && defined(__cplusplus))
+#define DUSK_ITEM_CHECKS 1
+#define DUSK_CHECK_ONLY(statement) statement
+#define DUSK_CHECK_ARG(value) , value
+#define DUSK_CHECK_ORIGINAL(checked, original) checked
 #define DUSK_ITEM_CHECK(name, item_no, giver)                                                      \
     (item_no) = ::dusk::mods::item_check_commit(name, (item_no), giver).itemNo
 #define DUSK_ITEM_CHECK_EXPR(name, item_no, giver)                                                 \
     (::dusk::mods::item_check_commit(name, (item_no), giver).itemNo)
 #define DUSK_ITEM_CHECK_PREVIEW(name, item_no, giver)                                              \
-    (item_no) = ::dusk::mods::item_check(name, (item_no), giver)
+    (item_no) = DUSK_ITEM_CHECK_PREVIEW_EXPR(name, item_no, giver)
+#if defined(DUSK_RANDO)
+#define DUSK_ITEM_CHECK_PREVIEW_EXPR(name, item_no, giver)                                         \
+    (::dusk::rando::display(name, ::dusk::rando::resolve(name, item_no)))
+#else
 #define DUSK_ITEM_CHECK_PREVIEW_EXPR(name, item_no, giver)                                         \
     (::dusk::mods::item_check(name, (item_no), giver))
+#endif
 #define DUSK_GIVE_TAG(name) IF_DUSK_ARG(::dusk::mods::item_give_tag(name))
 #else
+#define DUSK_ITEM_CHECKS 0
+#define DUSK_CHECK_ONLY(statement)
+#define DUSK_CHECK_ARG(value)
+#define DUSK_CHECK_ORIGINAL(checked, original) original
 #define DUSK_ITEM_CHECK(name, item_no, giver)
 #define DUSK_ITEM_CHECK_EXPR(name, item_no, giver) (item_no)
 #define DUSK_ITEM_CHECK_PREVIEW(name, item_no, giver)
