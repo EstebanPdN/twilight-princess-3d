@@ -10,6 +10,7 @@
 //  - no screen is left without a way on, and with a working card the next try succeeds.
 #include "global.h"
 #include "helpers/endian.h"
+#include "helpers/options/instantSaves.h"
 #include "helpers/platform_features.h"
 #include "helpers/string.hpp"
 #include "m_Do/m_Do_MemCard.h"
@@ -794,7 +795,10 @@ int main(int count, char** arguments) {
         {"an older version stopped before it removed the save", {{"beta bin", oldBefore}, {"beta pending", oldSave}}},
         {"an older version stopped after it removed the save", {{"pending", oldSave}}},
     };
-    if (count > 1 && !std::strcmp(arguments[1], "count")) { std::printf("%zu\n", starts.size()); return 0; }
+    // Repeat the same SD faults with artificial card waits removed.
+    if (count > 1 && !std::strcmp(arguments[1], "count")) { std::printf("%zu\n", 2 * starts.size()); return 0; }
+    if (count > 1 && std::strtoul(arguments[1], nullptr, 10) >= starts.size())
+        dusk::options::instantSaves.adjust(1);
     const std::vector<Wish> wishes{{Way::menu, 1}, {Way::whiteEvent, 2}, {Way::blackEvent, 0}, {Way::start, 0},
         {Way::copy, 2, 0}, {Way::erase, 1}, {Way::menu, 0, 0, true}, {Way::start, 0, 0, true}};
     const auto makesSense = [](const Start& from, const Wish& wish) {
