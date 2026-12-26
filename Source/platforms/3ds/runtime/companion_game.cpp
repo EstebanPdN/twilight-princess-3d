@@ -42,6 +42,9 @@
 #include "d/d_meter2_info.h"
 #include "m_Do/m_Do_audio.h"
 #include "m_Do/m_Do_ext.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/showInputViewer.h"
+#endif
 
 extern "C" void OSReport(const char*, ...);
 
@@ -844,6 +847,35 @@ void beginFrameHook() {
 }
 
 void readButtons(dMeter2Draw_c* md) {
+#if defined(DUSK_TARGET_3DS)
+    auto& v = gState.input;
+    v.visible = dusk::options::showInputViewer != 0;
+    if (v.visible) {
+        const auto& pad = native::nativeGameInput();
+        const auto held = pad.held;
+        v.a = held & KEY_A;
+        v.b = held & KEY_B;
+        v.x = held & KEY_X;
+        v.y = held & KEY_Y;
+        v.l = held & KEY_L;
+        v.r = held & KEY_R;
+        v.zl = held & KEY_ZL;
+        v.zr = held & KEY_ZR;
+        v.start = held & KEY_START;
+        v.select = held & KEY_SELECT;
+        v.touch = held & KEY_TOUCH;
+        v.up = held & KEY_DUP;
+        v.down = held & KEY_DDOWN;
+        v.left = held & KEY_DLEFT;
+        v.right = held & KEY_DRIGHT;
+        // The native pad reaches +/-156. Quantize here so stick noise doesn't wake the painter.
+        const auto axis = [](int n) { return std::int8_t(std::clamp(n / 26, -6, 6)); };
+        v.circleX = axis(pad.circleX);
+        v.circleY = axis(pad.circleY);
+        v.cstickX = axis(pad.cstickX);
+        v.cstickY = axis(pad.cstickY);
+    }
+#endif
     const bool wolf = isWolf();
     gState.wolf = wolf;
     gState.wolfBlend += ((wolf ? 1.0f : 0.0f) - gState.wolfBlend) * 0.24f;
