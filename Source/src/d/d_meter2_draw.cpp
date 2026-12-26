@@ -8,6 +8,9 @@
 #include "d/d_meter2_draw.h"
 #include "d/d_native_spike.h"
 #include "helpers/platform_features.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/recordingMode.h"
+#endif
 #if TARGET_PC
 #include "dusk/game_clock.h"
 #include "dusk/version.hpp"
@@ -857,6 +860,23 @@ void dMeter2Draw_c::draw() {
     // While the companion owns the lower screen, the top screen skips the
     // panes it shows (state is still computed; only drawing is skipped).
     const bool companionHud = dusk::companion::hudOnLowerScreen();
+    if (dusk::options::recordingMode && companionHud && !dComIfGp_isPauseFlag() &&
+        !dComIfGp_event_runCheck() && !dMsgObject_isTalkNowCheck() &&
+        dMeter2Info_getWindowStatus() == 0 && dComIfGs_getLife() > 6 && dComIfGp_getItemNowLife() > 6) {
+        // The ordinary A/B hints are expendable; contextual actions and the
+        // separate emphasis, scope and minigame overlays must stay playable.
+        const u8 a = dComIfGp_getDoStatus();
+        const u8 b = dComIfGp_getAStatus();
+        if ((a == BUTTON_STATUS_NONE || a == BUTTON_STATUS_UNK_121 || a == BUTTON_STATUS_DASH ||
+             a == BUTTON_STATUS_ATTACK || a == BUTTON_STATUS_PUT_AWAY) &&
+            (b == BUTTON_STATUS_NONE || b == BUTTON_STATUS_UNK_38 || b == BUTTON_STATUS_ATTACK) &&
+            !isEmphasisA() && !isEmphasisB()) {
+            // Keep the oxygen warning and light-drop animation on their normal clock.
+            dusk::game_clock::PresentationFramesScope pictureOnly(dusk::game_clock::picture_frames());
+            hudReplayStep();
+            return;
+        }
+    }
     drawScreenWithCompanionPartition(graf_ctx);
 #if defined(DUSK_GAME_DIAGNOSTICS)
     DUSK_SPIKE_MARK("panes");

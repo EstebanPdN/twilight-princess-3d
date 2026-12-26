@@ -102,6 +102,7 @@ static void publishNativeSceneCamera(const Mtx44 projection, const view_port_cla
 #include "helpers/native_effects.h"
 #include "../../platforms/3ds/runtime/gx_profile.hpp"
 #include "../../platforms/3ds/runtime/hud_tape.hpp"
+#include "helpers/options/recordingMode.h"
 #include "JSystem/JKernel/JKRHeap.h"
 #include "d/d_meter_HIO.h"
 #include "d/d_msg_object.h"
@@ -2609,6 +2610,11 @@ bool nativeHudChangeBegin() {
     nativeHudWords[n++] = dMsgObject_isTalkNowCheck();
     nativeHudWords[n++] = u32(dComIfGp_getOxygen());
     nativeHudWords[n++] = u32(dComIfGp_getMaxOxygen());
+    nativeHudWords[n++] = dusk::options::recordingMode;
+    if (dusk::options::recordingMode) {
+        nativeHudWords[n++] = dComIfGp_event_runCheck();
+        nativeHudWords[n++] = dComIfGs_getLife() <= 6;
+    }
     J2DGrafContext* const graf = dComIfGp_getCurrentGrafPort();
     nativeHudWords[n++] = u32(uintptr_t(graf));
     // I-HUD-17: what the entries' draws read besides.
