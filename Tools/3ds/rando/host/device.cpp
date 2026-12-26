@@ -14,6 +14,7 @@
 namespace store = dusk::rando::storage;
 using Config = randomizer::seedgen::config::Config;
 void editSettings(Config&);
+std::optional<Config> shareSeed(Config&, void (*)(const std::string&, const void*, size_t));
 RandomizerContext WriteSeedData(randomizer::logic::world::World*);
 store::Bytes packSeed(const RandomizerContext&);
 
@@ -190,6 +191,7 @@ void menu() {
             const auto runs = library();
             const auto it = std::ranges::find(runs, active, &Run::id);
             std::printf("%.45s", it == runs.end() ? "No seed selected" : it->name.c_str());
+            std::printf("\x1b[23;3H\x1b[36mD-pad Right\x1b[0m   Share or import seed");
             std::printf("\x1b[25;3HOfficial generator 1.0.5  /  New 3DS");
             bottom();
             std::printf("\x1b[33;1mA\x1b[0m   Generate and select\n\n  X   Enter a seed name\n  Y   Random name\n\n  R   Randomizer settings\n  L   Saved runs\n\n  START   Exit\n\n\n  Open Twilight Princess 3D after\n  selecting a run. Each run has\n  its own save files.");
@@ -216,6 +218,11 @@ void menu() {
                 saveConfig(config);
             } else if (keys & KEY_L) {
                 chooseRun();
+            } else if (keys & KEY_DRIGHT) {
+                if (auto imported = shareSeed(config, replaceFile)) {
+                    saveConfig(*imported);
+                    config = std::move(*imported);
+                }
             } else if (keys & KEY_Y) {
                 config.SetSeed(randomizer::seedgen::seed::GenerateSeed());
                 saveConfig(config);

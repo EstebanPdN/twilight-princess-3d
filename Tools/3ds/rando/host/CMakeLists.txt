@@ -9,6 +9,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 include(FetchContent)
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "armv6k")
     set(on_device ON)
+    enable_language(C)
     set(DEVKITPRO "$ENV{DEVKITPRO}" CACHE PATH "devkitPro SDK root")
     if(NOT EXISTS "${DEVKITPRO}/libctru/include/3ds.h")
         message(FATAL_ERROR "Set DEVKITPRO to an SDK with libctru")
@@ -62,6 +63,15 @@ target_compile_definitions(dusk_seed PRIVATE RANDOMIZER_ONLY TARGET_PC=1
     FULL_RANDOMIZER_VERSION="v1.0.5-HEAD-275ed87" RANDO_DATA_PATH="generator/data/" SOURCE_PATH_SIZE=0)
 set_target_properties(dusk_seed PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 if(on_device)
+    FetchContent_Declare(qrgen URL https://codeload.github.com/nayuki/QR-Code-generator/tar.gz/refs/tags/v1.8.0
+        URL_HASH SHA256=2ec0a4d33d6f521c942eeaf473d42d5fe139abcfa57d2beffe10c5cf7d34ae60)
+    FetchContent_Declare(quirc URL https://codeload.github.com/dlbeer/quirc/tar.gz/refs/tags/v1.2
+        URL_HASH SHA256=73c12ea33d337ec38fb81218c7674f57dba7ec0570bddd5c7f7a977c0deb64c5)
+    FetchContent_MakeAvailable(qrgen quirc)
+    target_sources(dusk_seed PRIVATE sharing.cpp "${qrgen_SOURCE_DIR}/c/qrcodegen.c"
+        "${quirc_SOURCE_DIR}/lib/quirc.c" "${quirc_SOURCE_DIR}/lib/identify.c"
+        "${quirc_SOURCE_DIR}/lib/decode.c" "${quirc_SOURCE_DIR}/lib/version_db.c")
+    target_include_directories(dusk_seed PRIVATE "${qrgen_SOURCE_DIR}/c" "${quirc_SOURCE_DIR}/lib")
     set(native "${CMAKE_CURRENT_SOURCE_DIR}/../../../../Source/platforms/3ds")
     target_sources(dusk_seed PRIVATE device.cpp settings.cpp pack.cpp "${native}/native/game_source.cpp")
     # The desktop SDK's endian.h doesn't recognise little-endian ARM32.

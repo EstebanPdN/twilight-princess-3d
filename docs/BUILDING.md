@@ -111,6 +111,17 @@ The game checks the selected run before mounting a card; if it is missing or
 damaged, select another run or regenerate it. Do not delete a run folder to
 clear a selection: it also holds the saves.
 
+### Share the current seed and settings
+
+Press **D-pad Right** in Dusklight Seeds. Scan the QR with another console
+(**A**) or export with **X** to `sdmc:/3ds/zeldatp/randomizer/share.txt`.
+Copy that file to another SD card and press **Y** to import it. **A** confirms
+the new settings and **B** cancels. Generate the run to play it. The code shares
+your current settings and name, not save files, placements or a selected older
+run. It includes the spoiler preference because that affects generation.
+A bare official v1.0.5 permalink in `share.txt` assumes spoiler logging is on.
+Plandomizer files are not included.
+
 ### Build a fixed seed on a computer
 
 This alternative requires a host C++23 compiler and fmt with its CMake package.

@@ -26,6 +26,9 @@ does not vendor those inputs. Confirm the scope of permission and the correct
 copyright and license notices before redistributing sources, binaries or seed data.
 Keep the generator dependencies' notices as well, including fmt, yaml-cpp,
 base64pp and battery-embed.
+The New 3DS seed tool also builds [QR Code generator v1.8.0](https://github.com/nayuki/QR-Code-generator/tree/v1.8.0/c)
+(MIT, Project Nayuki) and [quirc v1.2](https://github.com/dlbeer/quirc/blob/v1.2/LICENSE)
+(ISC, Daniel Beer). Retain the copyright and permission notices from both projects.
 
 ## Embedded open-source firmware
 
