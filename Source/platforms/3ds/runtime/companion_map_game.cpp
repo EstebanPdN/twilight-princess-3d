@@ -1252,7 +1252,7 @@ bool dungeonIconShown(const dTres_c::data_s* d, int floor, int stay, bool hasMap
     case 2: return cp && !dComIfGs_isTbox(d->mNo);
     case 1:
     case 8: return here && roomShown;
-    case 5: return closed && switched && here;
+    case 5: return closed && switched && here && !dMapInfo_n::hideQuestMarkers();
     case 3: return cp && switched && !dComIfGs_isStageBossEnemy();
     case 9:
     case 12: return cp && closed;

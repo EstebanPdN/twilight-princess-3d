@@ -49,6 +49,9 @@ public:
 struct dMapInfo_n {
     static bool chkGetCompass();
     static bool chkGetMap();
+#if defined(DUSK_TARGET_3DS)
+    static bool hideQuestMarkers();
+#endif
     static bool isVisitedRoom(int);
     static void correctionOriginPos(s8, BE(Vec)*);
     static void offsetPlus(dStage_FileList2_dt_c const*, BE(Vec)*);
