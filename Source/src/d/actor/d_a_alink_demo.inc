@@ -1249,6 +1249,9 @@ BOOL daAlink_c::checkFinalBattle() {
 
 BOOL daAlink_c::checkRestartDead(int i_dmgAmount, BOOL i_checkZoraMag) {
     i_dmgAmount *= (int)damageMagnification(i_checkZoraMag, 1);
+#if defined(DUSK_TARGET_3DS)
+    i_dmgAmount = magicArmorLifeDamage(*this, i_dmgAmount);
+#endif
 
     if (mProcID != PROC_DEAD && i_dmgAmount >= dComIfGs_getLife() && !checkMagicArmorNoDamage() &&
         !dComIfGs_checkBottle(dItemNo_FAIRY_e))

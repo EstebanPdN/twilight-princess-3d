@@ -212,9 +212,7 @@ int daAlink_c::setDamagePoint(int i_dmgAmount, BOOL i_checkZoraMag, BOOL i_setDm
             i_dmgAmount /= 2;
         }
 #elif defined(DUSK_TARGET_3DS)
-        if (dusk::options::armorRupeeDrain == ARMOR_DOUBLE_DEFENSE && checkMagicArmorWearAbility()) {
-            i_dmgAmount /= 2;
-        }
+        i_dmgAmount = magicArmorLifeDamage(*this, i_dmgAmount);
 #endif
         dComIfGp_setItemLifeCount(-i_dmgAmount, 0);
     }

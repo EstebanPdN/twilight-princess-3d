@@ -1955,6 +1955,19 @@ enum MagicArmorMode3DS : unsigned {
     ARMOR_INVINCIBLE = 3,
     ARMOR_COSMETIC = 4,
 };
+
+bool magicArmorPowered() {
+    const unsigned mode = dusk::options::armorRupeeDrain;
+    return dComIfGs_getRupee() != 0 || mode == ARMOR_DOUBLE_DEFENSE ||
+           mode == ARMOR_INVINCIBLE || mode == ARMOR_COSMETIC;
+}
+
+int magicArmorLifeDamage(const daAlink_c& link, int damage) {
+    if (dusk::options::armorRupeeDrain == ARMOR_DOUBLE_DEFENSE && link.checkMagicArmorWearAbility()) {
+        return damage / 2;
+    }
+    return damage;
+}
 }
 #endif
 
@@ -18968,13 +18981,15 @@ int daAlink_c::execute() {
             // This handles rupee drain and transitions between rupees/no rupees
             // We can skip all of that if the magic armor doesn't use rupees
             if (dusk::getSettings().game.armorRupeeDrain.getValue() == dusk::MagicArmorMode::NORMAL && checkMagicArmorWearAbility() && mClothesChangeWaitTimer == 0) {
-#elif defined(DUSK_TARGET_3DS)
-            if (dusk::options::armorRupeeDrain == ARMOR_NORMAL && checkMagicArmorWearAbility() &&
-                mClothesChangeWaitTimer == 0) {
 #else
             if (checkMagicArmorWearAbility() && mClothesChangeWaitTimer == 0) {
 #endif
+#if defined(DUSK_TARGET_3DS)
+                const bool powered = magicArmorPowered();
+                if (dusk::options::armorRupeeDrain == ARMOR_NORMAL && powered && !checkEventRun()) {
+#else
                 if (checkMagicArmorNoDamage() && !checkEventRun()) {
+#endif
                     if (field_0x2fc3 == 0) {
                         field_0x2fc3 = 10;
                         dComIfGp_setItemRupeeCount(-1);
@@ -18983,11 +18998,14 @@ int daAlink_c::execute() {
                     }
                 }
 
-                if (dComIfGs_getRupee() == 0 && field_0x2fd7 != 0) {
+#if !defined(DUSK_TARGET_3DS)
+                const bool powered = dComIfGs_getRupee() != 0;
+#endif
+                if (!powered && field_0x2fd7 != 0) {
                     setMagicArmorBrk(0);
                     seStartOnlyReverb(Z2SE_AL_M_ARMER_TURNOFF);
                     mZ2Link.setLinkState(5);
-                } else if (dComIfGs_getRupee() != 0 && field_0x2fd7 == 0) {
+                } else if (powered && field_0x2fd7 == 0) {
                     setMagicArmorBrk(1);
                     seStartOnlyReverb(Z2SE_AL_M_ARMER_RECOVER);
                     mZ2Link.setLinkState(4);
