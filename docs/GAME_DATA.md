@@ -168,6 +168,16 @@ D-pad chooses a row and changes it, and B saves and goes back.
   slider up the game aims at 30.
 - **Volume** over 100 % can distort loud passages.
 
+Builds with optional Dusklight features have extra **Game** and **Cheats** pages after
+Controls. L and R scroll through them. Each page holds up to five settings. They all
+start off (damage starts at 1x). Cheats can affect progression; use a separate save.
+These settings apply to all files and both regions, not just the current character.
+
+The game reads the original `TP1` preferences and writes `TP2` on the next change.
+The new format adds 64 digits before `END`, one per permanent feature slot, so
+switching builds cannot assign an old preference to a different feature. A v1.1 build
+does not read `TP2`; keep a copy of your original options before downgrading.
+
 The options are in `sdmc:/3ds/zeldatp/options.cfg`, with the previous ones in `options.bak`.
 The game writes the file at the first start; delete both to go back to the first values.
 Lock-on Type is kept in the save of the game. An empty file `gyro-off.txt` in the same

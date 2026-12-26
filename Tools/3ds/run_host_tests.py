@@ -79,6 +79,7 @@ FIXTURES = [(name, name, [], PLAIN, []) for name in SINGLE] + [
     ('palette_rows', 'palette_rows', ['native/game_source.cpp', 'native/contracts.cpp'], PLAIN + DIAGNOSTICS, []),
     ('particle_burst', 'particle_burst', ['../../libs/JSystem/src/JParticle/JPADynamicsBlock.cpp',
                                           '../../libs/JSystem/src/JMath/JMATrigonometric.cpp'], ENGINE, []),
+    ('player_options', 'player_options', [], CHECKED, ['TMP']),
     ('player_defaults', 'player_defaults', [], PLAIN + PLAYER, []),
     ('player_defaults, test build', 'player_defaults', [], PLAIN + PLAYER + DIAGNOSTICS, []),
     ('projected_particle', 'projected_particle', ['native/contracts.cpp'], PLAIN, []),
