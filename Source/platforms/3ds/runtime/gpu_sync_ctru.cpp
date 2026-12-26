@@ -1046,6 +1046,30 @@ GpuCompletion platformQueryGpu(){
     LightLock_Unlock(&lifecycleGate);
     return done?GpuCompletion::complete:GpuCompletion::notReady;
 }
+bool platformAwaitGpu(bool (*wanted)()){
+    auto* input=queue.load(std::memory_order_acquire);
+    if(!input||platformGpuOwner()!=OSGetCurrentThread())return false;
+    u32 offset{};GPUCMD_GetBuffer(nullptr,nullptr,&offset);
+    if(offset)return false; // the last part is not submitted
+    const auto start=std::uint64_t(svcGetSystemTick());
+    struct Wanted {
+        Wanted(){idleWanted.store(true,std::memory_order_seq_cst);}
+        ~Wanted(){idleWanted.store(false,std::memory_order_relaxed);}
+    } idle;
+    for(;;){
+        if(!LightLock_TryLock(&lifecycleGate)){
+            const bool valid=validQueue(input),done=valid&&gxCmdQueueWait(input,0)&&input->lastEntry==input->numEntries;
+            if(valid&&!done)gxCmdQueueRun(input);
+            LightLock_Unlock(&lifecycleGate);
+            if(!valid)return false;
+            // Asked for in the meantime: whoever asks finds the PICA idle.
+            if(done)return !wanted();
+        }
+        // A job that never ends is the picture's close's to report.
+        if(wanted()||elapsed(start,queueTicks(queueTimeout)))return false;
+        (void)LightEvent_WaitTimeout(&queueIdleEvent,100000);
+    }
+}
 bool platformBeginGpuFrame(std::uint8_t flags){
     auto* input=queue.load(std::memory_order_acquire);
     if(!input||platformGpuOwner()!=OSGetCurrentThread()){queueFailure.store(true,std::memory_order_release);return false;}
@@ -1316,6 +1340,10 @@ bool renderCurrent(){
         const auto& p=record.patches[n];
         std::memcpy(p.start,p.restore,p.length*4);
     }
+    // The queue is idle but still full of the first image's jobs: room for all
+    // of the second one's now, or the PICA would run dry on the way.
+    const unsigned room=std::min<unsigned>(record.count,input->maxEntries);
+    if(room&&platformReserveGpuEntries(room,500000000)!=GpuCompletion::complete)return false;
     for(unsigned n=0;n<record.count;++n) {
         if(platformReserveGpuEntries(1,500000000)!=GpuCompletion::complete)return false;
         const auto& job=record.jobs[n];

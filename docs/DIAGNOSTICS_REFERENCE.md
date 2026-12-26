@@ -67,7 +67,8 @@ They are for comparisons during development, not settings: remove them for norma
 | --- | --- |
 | `stereo-off.txt` | No stereoscopic 3D. |
 | `stereo-60-off.txt` | With the 3D slider up always one picture a tick, 30 a second (v1.1). |
-| `stereo-detail-off.txt` | With the 3D slider up the same distant detail as without it, also where the GPU is late (v1.1). |
+| `stereo-detail.txt` | With the 3D slider up, where the GPU is late, small and distant models use their lists of fewer triangles a little earlier. Without the file the detail is that of v1.1. |
+| `replay-ahead-off.txt` | The second picture of a tick starts only when the game's logic is through (v1.1). Without the file it starts as soon as the GPU has finished the first one. The log line `Native second images` counts both. |
 | `stereo.txt` | Stereoscopic 3D settings, `key=value` words: `pixels=` separation of the eyes at infinity with the 3D slider at the top (default 10, 0 to 40), `screen=` share of the camera's distance to what it looks at that stays at the screen depth (default 0.6: Link a little behind the screen). The hardware slider selects one or two eyes each picture. Legacy `slider=` overrides are ignored. Zero separation also selects one eye. |
 | `saturated-projections.txt` | Diagnostic builds. Prove an additive projector always yields white before dropping its texture read and coordinate transform. |
 | `spirit-masks.txt` | Diagnostic builds. Check both I4 masks over the complete mesh UV bounds and all stored levels before omitting their inactive highlight branches. Check `Native light spirit masks` for qualified draws. |

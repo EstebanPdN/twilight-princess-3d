@@ -89,8 +89,15 @@ its depth (`runtime/stereo_math.hpp`). With the slider down, none of this runs.
 The second picture of a tick (60 a second) is the same commands again with other
 matrices, so it has both eyes too. It costs the GPU the whole pair once more:
 `runtime/stereo_rate.hpp` asks for it only where the measured cost of the last
-pictures leaves the time. Where not even one pair fits, it lets small models take
-their shorter triangle lists earlier, up to an error of two pixels.
+pictures leaves the time. With `stereo-detail.txt`, where not even one pair fits, it
+lets small models take their shorter triangle lists earlier, up to an error of two
+pixels.
+
+The second picture does not wait for the game's logic. The drawing thread, once the
+last draw is submitted, waits for the first one, shows it and starts the second
+(`stereo::presentAhead`). Both read the same commands and data, which nobody gives
+back before the next picture begins. If the game thread needs the GPU meanwhile, the
+drawing thread gives up its wait and the picture's close does this work, as in v1.1.
 
 ## When something cannot be drawn
 

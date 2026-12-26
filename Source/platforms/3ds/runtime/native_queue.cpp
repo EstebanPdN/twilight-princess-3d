@@ -33,7 +33,7 @@ bool Queue::start(Mode mode,void* storage,std::size_t bytes,const Runner& runner
     head_=tail_=lapEnd_=0;shortLap_=capacity_/shortLapPart;
     head.store(0);tail.store(0);owned_.store(false);loanCount_=0;
     park_.store(running);stopping_.store(false);workerSleeping_.store(false);gameWaiting_.store(false);pictureWaiting_.store(false);
-    overlapping_.store(false);drainNotice_.store(false);drainedBusy_.store(false);
+    overlapping_.store(false);drainNotice_.store(false);drainedBusy_.store(false);gameWants_.store(false);
     counters_={};
     mode_=mode;accepting_=true;
     return true;
@@ -173,9 +173,12 @@ bool Queue::borrowing(const void* from,const void* to){
     }
     return false;
 }
-bool Queue::beginOverlap(){
-    if(mode_!=Mode::threaded||!owned_.load(std::memory_order_relaxed))return false;
-    if(tail.load(std::memory_order_acquire)==head_)return false;
+bool Queue::beginOverlap(bool always){
+    if(mode_!=Mode::threaded)return false;
+    if(!owned_.load(std::memory_order_relaxed)){
+        if(!always)return false;
+        owned_.store(true);if(platform_.gpuToWorker)platform_.gpuToWorker();
+    }else if(!always&&tail.load(std::memory_order_acquire)==head_)return false;
     overlapping_.store(true,std::memory_order_relaxed);++counters_.overlaps;
     drainNotice_.store(true,std::memory_order_release);
     if(workerSleeping_.load())platform_.wakeWorker();
@@ -242,8 +245,10 @@ void Queue::drain(SyncCause cause,std::size_t room){
     if(ending&&cause==SyncCause::frameEnd&&tail.load(std::memory_order_acquire)==head_)++counters_.overlapsFinished;
     if(mode_==Mode::threaded){
         // The worker may be inside Platform::drained (it holds the GPU there).
+        gameWants_.store(true,std::memory_order_release);
         drainNotice_.store(false);
         while(drainedBusy_.load())platform_.waitForWorker(200);
+        gameWants_.store(false,std::memory_order_relaxed);
         if(tail.load(std::memory_order_acquire)!=head_){
             // Park the worker between two records; it acknowledges with
             // `parked` (release), after which its writes are visible here.

@@ -2164,9 +2164,10 @@ int runOriginalGame(){
     movie::configure(!options.present("movie-off.txt"));
     bool closeupTrial=false;
 #if defined(DUSK_PICA_GAME_DRAW)
-    // Two eyes: a second picture a tick, and less detail far away, by the
-    // measured cost (stereo_rate.hpp).
-    const bool stereoPairs=!options.present("stereo-60-off.txt"),stereoDetail=!options.present("stereo-detail-off.txt");
+    // Two eyes: a second picture a tick by the measured cost, and only when
+    // asked for less detail far away (stereo_rate.hpp).
+    const bool stereoPairs=!options.present("stereo-60-off.txt"),stereoDetail=options.present("stereo-detail.txt");
+    presentation::ahead=!options.present("replay-ahead-off.txt");
     StereoRate stereoRate;
 #endif
 #if defined(DUSK_GAME_DIAGNOSTICS)
@@ -3271,7 +3272,7 @@ int runOriginalGame(){
             duskNativeTickPaint=duskNativeTickDraw=true;
             // The next paint shows this picture: it follows the previous paint by these ticks.
             previousTicks=ticks;
-            const auto executionTicks=gxProfileTick()-executionStart;
+            const auto pictureWorked=gxProfileTick(),executionTicks=pictureWorked-executionStart;
             entry::entryMark(entry::segExec);
             // The picture is closed by this thread alone. The painter ends
             // with a sync (duskNativePainterDone) or, with the overlap, the
@@ -3336,7 +3337,7 @@ int runOriginalGame(){
             // had its refreshes (refresh_lock.hpp): two, or what the scene's
             // display wait asks for.
             const auto pictureSent=gxProfileTick();
-            const bool pairBegun=presentation::paired;
+            const bool pairBegun=presentation::paired||stereo::presentedAhead();
             platformSettleTopScreen();
             if(!stereo::finishPresentation())fatal("Top screen presentation failed");
             platformHoldTopPictures(lockPicture||movie::playing()?0:presentation::paired?1:frameRetraceInterval());
@@ -3382,6 +3383,9 @@ int runOriginalGame(){
             reportGxWorker(false);reportGxFront(false);gxFrontPictureEnd();reportGxCulling();reportGxFade();reportGxCensus();reportVertexPlans();
 #else
             reportDrawQueue(false);
+#endif
+#if defined(DUSK_PICA_GAME_DRAW)
+            if((frame+1)%300==0)stereo::reportAhead();
 #endif
             if((frame+1)%300==0)logicPace.report([](const char* format,auto... values){OSReport(format,values...);});
             if((frame+1)%300==0)reportPicturePace();
@@ -3456,7 +3460,14 @@ int runOriginalGame(){
                     const auto& gpu=sample.gpu;
                     StereoRate::Picture picture;
                     picture.gpuMs=ms(gpu.gpuListTicks+gpu.gpuCopyTicks+gpu.gpuFillTicks)/(pairBegun?2.f:1.f);
-                    picture.readyMs=std::max(work(pictureSent-pictureStart),work(gpu.firstListTicks)+picture.gpuMs);
+                    // With the second image started during the logic the
+                    // two run side by side: the tick lasts as long as the
+                    // longer one, not as both. Before the first pair that is
+                    // an expectation; a pair that waited for the close counts
+                    // in full.
+                    const bool aside=presentation::ahead && drawQueueDrawing() && (!pairBegun || stereo::presentedAhead());
+                    const float logicMs=aside?work(pictureWorked-pictureStart)-picture.gpuMs:work(pictureSent-pictureStart);
+                    picture.readyMs=std::max(logicMs,work(gpu.firstListTicks)+picture.gpuMs);
                     picture.allowed=stereoPairs && wantsPairs;
                     picture.steady=steadyPlay && gpu.gpuJobs;
                     picture.late=ticks>1;

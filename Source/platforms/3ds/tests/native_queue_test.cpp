@@ -283,6 +283,45 @@ void whileTheWorkerStands(Queue& q){
     for(unsigned words=0;words<q.capacityWords()/8;words+=64)plain(false);
     CHECK(!q.borrowing(cells,cells+1));go=true;q.sync();
 }
+// A second image (frame_replay.hpp): the worker comes to Platform::drained
+// after every painter, also with nothing left to draw or nothing queued at all,
+// and what it waits for there ends as soon as the game thread needs the GPU.
+void ahead(){
+    alignas(8) static std::uint8_t storage[Queue::minimumStorage];
+    static Queue q;static std::atomic<unsigned> drained,gaveUp;static std::atomic<bool> inside,longWait;
+    expected=issued=0;std::memset(loans,0,sizeof loans);
+    Platform platform{};
+    platform.wakeWorker=+[]{wake.signal();};
+    platform.waitForWorker=+[](unsigned us){progress.wait(us);};
+    platform.workerProgress=+[]{progress.signal();};
+    platform.workerIdle=+[](unsigned us){wake.wait(us);};
+    platform.gpuToWorker=+[]{owner.store(2);};
+    platform.gpuToGame=+[]{CHECK(!inside.load());owner.store(1);};
+    platform.drained=+[]{
+        inside=true;CHECK(owner.load()==2);CHECK(expected==issued);++drained;
+        const auto end=std::chrono::steady_clock::now()+(longWait?std::chrono::seconds(20):std::chrono::seconds(0));
+        while(std::chrono::steady_clock::now()<end){if(q.gameWants()){++gaveUp;break;}std::this_thread::yield();}
+        inside=false;
+    };
+    owner.store(1);
+    CHECK(q.start(Mode::threaded,storage,sizeof(storage),runner(),platform));
+    CHECK(!q.beginOverlap());
+    std::thread worker([]{me=2;q.run();});
+    for(unsigned picture=0;picture<600;++picture){
+        longWait=picture%2;
+        for(unsigned n=picture%3?pick(20):0;n;--n)issue(q);
+        if(picture%5==1)q.sync(); // the picture's last draws were the game thread's
+        const unsigned before=drained,given=gaveUp;
+        CHECK(q.beginOverlap(true));CHECK(q.busy()&&q.overlapping());
+        while(drained==before)std::this_thread::yield();
+        CHECK(!q.borrowing(cells,cells+cellCount)); // a change of the game's memory stops nothing
+        q.sync(picture%4<2?SyncCause::frameEnd:SyncCause::gpu,picture%4<2?500:0);
+        CHECK(!q.busy()&&!q.overlapping()&&!inside&&owner.load()==1);
+        CHECK(drained==before+1&&gaveUp==given+(longWait?1u:0u));
+    }
+    q.stop();worker.join();
+    std::printf("ahead: %u times past the last draw, %u cut short\n",drained.load(),gaveUp.load());
+}
 void threaded(){
     alignas(8) static std::uint8_t storage[Queue::minimumStorage];
     static Queue q;threadedQueue=&q;
@@ -338,6 +377,7 @@ void threaded(){
 int main(int argc,char** argv){
     const bool threadsOnly=argc>1&&!std::strcmp(argv[1],"threads");
     if(!threadsOnly){deferred();dry();many();}
+    ahead();
     threaded();
     std::printf("native_queue_test: pass\n");
     return 0;

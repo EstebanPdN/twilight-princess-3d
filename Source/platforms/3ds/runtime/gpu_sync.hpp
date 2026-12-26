@@ -171,6 +171,10 @@ void platformSetGpuStoppedStart(bool start);
 void platformGpuStoppedStarts(bool& mode,std::uint32_t& held,std::uint32_t& started);
 // Nonblocking observation of the real queue and pending CPU command buffer.
 GpuCompletion platformQueryGpu();
+// The GPU's owner waits until every submitted job is done (true), or until
+// `wanted` holds, a list is still open or half a second has passed (false).
+// It submits and changes nothing.
+bool platformAwaitGpu(bool (*wanted)());
 // Sticky failure state: fatal containment must bypass APT/UI/GPU teardown.
 // A deliberate nonblocking FrameBegin miss does not set it.
 bool platformGpuFailurePending();

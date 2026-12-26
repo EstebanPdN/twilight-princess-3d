@@ -9,6 +9,8 @@
 #include "../native/game_draw_api.hpp"
 #include "gpu_sync.hpp"
 #include "gpu_canary.hpp"
+#include "presentation.hpp"
+#include "stereo.hpp"
 #include "bootstrap.hpp"
 #include "build_identity.hpp"
 #include "os_thread.hpp"
@@ -248,7 +250,13 @@ DrawQueueChoice chooseDrawQueue(bool forgeRun){
 namespace {
 // Worker: the painter has ended and its last record is drawn. A named
 // function, so that the shared-state audit follows it as the worker's.
-void drainedPicture(){(void)platformSubmitGpuLastPart();}
+bool gameWantsGpu(){return queue().gameWants();}
+void drainedPicture(){
+    (void)platformSubmitGpuLastPart();
+    // A picture with a second image goes on to it as soon as the PICA is
+    // through with the first, not after the game's logic tick.
+    if(presentation::paired&&presentation::ahead)stereo::presentAhead(gameWantsGpu);
+}
 }
 bool startDrawQueue(bool threaded,void* storage,std::size_t bytes){
     auto& q=queue();
@@ -331,7 +339,8 @@ void drawQueuePainterEnd(){
     // (the overlap hook syncs game code that frees what they read; the
     // picture's close syncs in any case). None left: let the PICA start.
     auto& q=queue();
-    if(threadRunning&&q.beginOverlap())return;
+    // A second image to come: the worker sees to it in any case.
+    if(threadRunning&&q.beginOverlap(presentation::paired&&presentation::ahead))return;
     q.sync(drawqueue::SyncCause::frameEnd);
     (void)platformSubmitGpuLastPart();
 }

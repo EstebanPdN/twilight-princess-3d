@@ -7,6 +7,9 @@ namespace dusk::native::presentation {
 inline bool classic{}, unlocked{}, requested{}, paired{};
 // Two eyes may have a second picture too (stereo_rate.hpp): the tick has time for it.
 inline bool bothEyes{};
+// The second image of a pair may start while the game's logic runs. Written at
+// boot only (replay-ahead-off.txt).
+inline bool ahead{};
 inline unsigned displayed{};
 // Written only at the two joined edges of the title's item pass.
 inline bool logo{};

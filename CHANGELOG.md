@@ -10,8 +10,9 @@ builds in between, which the source mentions by names such as `Alpha 21`, are in
 - Up to 60 FPS with the slider up too, in the places where the GPU has the time. The
   game measures what a picture costs and goes back to 30 as soon as two do not fit.
   The frame rate option (60 or 30) holds for both positions of the slider.
-- Where a picture with two eyes takes the GPU longer than its time, small and distant
-  models use their lists of fewer triangles a little earlier, and only if that helps.
+- The second picture of a step is drawn while the game computes the next one, instead of
+  after it. Nothing in the picture changes; there is time for 60 FPS in more places, with
+  the slider down as well.
 
 ## v1.1
 

@@ -350,6 +350,34 @@ int main(int argc, char** argv) {
         add(4);
         result = platformQueryGpu();
         assert(result == GpuCompletion::notReady && queue.lastEntry == 0 && queue.numEntries == 1 && submitted == 0);
+    } else if (!std::strcmp(name, "await")) {
+        // The drawing thread before a second image: every job of the first is
+        // over, a stopped queue is started and nothing is added or cleared.
+        add(1);add(4);add(1);
+        assert(platformAwaitGpu([]{return false;}));
+        assert(submitted==3&&completed==3&&queue.numEntries==3&&queue.lastEntry==3);
+        assert(platformQueryGpu()==GpuCompletion::complete);
+        // Room for all of the second one's, which only an idle queue can give.
+        assert(platformReserveGpuEntries(32,500000000)==GpuCompletion::complete&&queue.numEntries==0);
+    } else if (!std::strcmp(name, "await-wanted")) {
+        // The game thread asks for the GPU while the first image is drawn: no
+        // job is waited for, and the gate is free for it.
+        static unsigned asked;add(1);add(1);stalled=true;
+        const auto before=tick;
+        assert(!platformAwaitGpu([]{return ++asked>=4;}));
+        assert(asked==4&&tick-before<nativeTickFrequency/1000&&completed==0&&queue.numEntries==2);
+        stalled=false;assert(platformCompleteGpu(500000000)==GpuCompletion::complete&&completed==2);
+        // Asked for as it ends: left to the one who asks.
+        assert(!platformAwaitGpu([]{return true;}));
+        // A job that never ends is not this wait's to report.
+        add(1);stalled=true;
+        assert(!platformAwaitGpu([]{return false;})&&queue.numEntries&&!probesRecorded);
+        stalled=false;
+    } else if (!std::strcmp(name, "await-refused")) {
+        add(1);offset=8; // a list still open
+        assert(!platformAwaitGpu([]{return false;})&&submitted==0&&offset==8);
+        offset=0;current=&foreign;
+        assert(!platformAwaitGpu([]{return false;})&&submitted==0);
     } else if (!std::strcmp(name, "headroom")) {
         for(unsigned i=0;i<31;++i)add(1);
         assert(platformReserveGpuEntries(2,500000000)==GpuCompletion::complete);
