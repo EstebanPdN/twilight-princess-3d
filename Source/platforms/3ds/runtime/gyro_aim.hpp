@@ -25,6 +25,10 @@ struct Rate {
     float x{}, y{}, z{};  // degrees per second
 };
 
+struct BoardTilt {
+    float right{}, forward{};
+};
+
 struct Tuning {
     // The sensor's zero rate (what it reads while it does not turn) is several
     // degrees per second on a real console and moves with its temperature. It
@@ -71,8 +75,10 @@ public:
     // `seconds`; `accel` is the newest accelerometer entry (3 values, any
     // scale) or null.
     void addBatch(const Rate* rates, unsigned count, float seconds, const float* accel) {
-        if (accel) updateGravity(accel, seconds);
-        if (!count || !(seconds > 0.0f)) return;
+        if (!count || !(seconds > 0.0f)) {
+            if (accel) updateGravity(accel, seconds);
+            return;
+        }
         const float dt = seconds / static_cast<float>(count);
         Rate mean{};
         for (unsigned i = 0; i < count; ++i) {
@@ -83,8 +89,23 @@ public:
         mean.x /= static_cast<float>(count);
         mean.y /= static_cast<float>(count);
         mean.z /= static_cast<float>(count);
-        if (hasGravity) learn(mean, seconds);
         constexpr float radiansPerDegree = 0.0174532925f;
+        if (rolling) {
+            // Integrate the rotation of gravity in the console's frame. Pull it
+            // back toward the accelerometer so a held tilt doesn't drift.
+            const float dtRad = seconds * radiansPerDegree;
+            const float x = (mean.x - biasRate.x) * dtRad;
+            const float y = (mean.y - biasRate.y) * dtRad;
+            const float z = (mean.z - biasRate.z) * dtRad;
+            const float dx = z * board[1] - y * board[2];
+            const float dy = x * board[2] - z * board[0];
+            const float dz = y * board[0] - x * board[1];
+            board[0] += dx;
+            board[1] += dy;
+            board[2] += dz;
+        }
+        if (accel) updateGravity(accel, seconds);
+        if (hasGravity) learn(mean, seconds);
         for (unsigned i = 0; i < count; ++i) {
             const float wx = rates[i].x - biasRate.x, wy = rates[i].y - biasRate.y, wz = rates[i].z - biasRate.z;
             float yawLeft = wy, pitchDown = wx;
@@ -117,7 +138,22 @@ public:
     }
 
     // Drop what is pending (test input owns the pad, the dump screen is up).
-    void drop() { pendingYaw = pendingPitch = 0.0f; }
+    void drop() {
+        pendingYaw = pendingPitch = 0.0f;
+    }
+
+    // One neutral pose per round. Project pitch relative to the starting
+    // posture, so the lower screen need not lie flat.
+    BoardTilt rollgoal(bool playing, bool samplesReady = true) {
+        if (!playing) rolling = false;
+        // A stalled sensor mutes tilt, but only ending the round resets its origin.
+        if (!playing || !hasGravity || !samplesReady) return {};
+        if (!rolling) {
+            for (int i = 0; i < 3; ++i) board[i] = neutral[i] = gravityUnit[i];
+            rolling = true;
+        }
+        return {neutral[0] - board[0], neutral[2] * board[1] - neutral[1] * board[2]};
+    }
 
     // The rotation since the previous take, in radians: yaw positive turns
     // left, pitch positive tilts the aim down (the game's mBodyAngle.x sign).
@@ -198,6 +234,10 @@ private:
             hasGravity = true;
             return;
         }
+        if (rolling && seconds > 0.0f) {
+            const float correction = seconds / (tune.gravitySeconds + seconds);
+            for (int i = 0; i < 3; ++i) board[i] += correction * (unit[i] - board[i]);
+        }
         const float follow = seconds <= 0.0f ? 0.0f : seconds >= tune.gravitySeconds ? 1.0f : seconds / tune.gravitySeconds;
         float next[3];
         for (int i = 0; i < 3; ++i) next[i] = gravityUnit[i] + follow * (unit[i] - gravityUnit[i]);
@@ -216,6 +256,8 @@ private:
     Rate biasRate{};
     float gravityUnit[3]{0.0f, -1.0f, 0.0f};
     bool hasGravity{};
+    bool rolling{};
+    float neutral[3]{}, board[3]{};
     Window rest{}, tilt{};
     unsigned restRun{};
     float pendingYaw{}, pendingPitch{};
@@ -230,4 +272,5 @@ namespace dusk::native {
 void gyroAimStart(bool enabled);       // once at boot, separate from the user aim toggle
 void gyroAimScan(bool gameOwnsPad);    // once per picture, after the HID scan
 bool gyroAimTake(float& yawLeft, float& pitchDown);  // aim helper, once per tick
+gyro::BoardTilt gyroRollgoal(bool playing);
 }  // namespace dusk::native
