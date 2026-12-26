@@ -170,6 +170,10 @@ void gyroAimScan(bool gameOwnsPad) {
     }
 }
 
+gyro::BoardTilt gyroRollgoal(bool playing) {
+    return tracker.rollgoal(playing && enabled && idlePictures < 6);
+}
+
 bool gyroAimTake(float& yawLeft, float& pitchDown) {
     yawLeft = pitchDown = 0.0f;
     if (!enabled) return false;

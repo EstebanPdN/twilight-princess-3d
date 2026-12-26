@@ -22,6 +22,9 @@
 
 #if defined(DUSK_TARGET_3DS)
 #include "d/d_native_logic.h"
+#include "helpers/options/enableGyroRollgoal.h"
+#include "../../../platforms/3ds/runtime/gyro_aim.hpp"
+#include <algorithm>
 #include <cstring>
 #endif
 
@@ -1047,6 +1050,9 @@ static void koro2_game(fshop_class* i_this) {
     cXyz sp68;
     actor->scale.x = 1.0f;
 
+#if defined(DUSK_TARGET_3DS)
+    const auto tilt = dusk::native::gyroRollgoal(i_this->field_0x4010 == 2 && dusk::options::enableGyroRollgoal);
+#endif
     switch (i_this->field_0x4010) {
     case 0:
         i_this->field_0x4014.x = 284.0f;
@@ -1127,7 +1133,20 @@ static void koro2_game(fshop_class* i_this) {
 
             s16 gyro_ax = 0;
             s16 gyro_az = 0;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+            if (tilt.right != 0.0f || tilt.forward != 0.0f) {
+                // Use the same camera rotation as the Circle Pad. A 1 degree
+                // rest zone, then about 25 degrees to full stick deflection.
+                const auto axis = [](float v) {
+                    const float delta = v - std::clamp(v, -0.017f, 0.017f);
+                    return std::clamp(delta * 2.1f, -0.85f, 0.85f);
+                };
+                sp5C.set(axis(tilt.right), 0.0f, axis(tilt.forward));
+                MtxPosition(&sp5C, &sp68);
+                gyro_ax = -6000.0f * sp68.z;
+                gyro_az = -6000.0f * sp68.x;
+            }
+#elif TARGET_PC
             if (dusk::gyro::rollgoal_gyro_enabled()) {
                 dusk::gyro::rollgoalTableOffset(gyro_ax, gyro_az);
             }
@@ -1563,7 +1582,11 @@ static int daFshop_Delete(fshop_class* i_this) {
         }
     }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+    if (i_this->field_0x6b7c != 0) {
+        dusk::native::gyroRollgoal(false);
+    }
+#elif TARGET_PC
     if (dusk::getSettings().game.enableGyroRollgoal) {
         dusk::gyro::set_sensor_keep_alive(false);
     }

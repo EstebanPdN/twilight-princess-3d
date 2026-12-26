@@ -52,6 +52,24 @@ int main() {
     const float flat[3] = {0.0f, -1.0f, 0.0f};
     double yaw, pitch;
     {
+        Tracker t;
+        const float held[] = {0.0f, -0.8f, 0.6f};
+        t.addBatch(nullptr, 0, 0, held);
+        near(t.rollgoal(true).forward, 0, 0.001, "Rollgoal starts level in the hands");
+        const Rate tilt = {90, 0, 90};
+        t.addBatch(&tilt, 1, 0.05f, held);
+        const auto moved = t.rollgoal(true);
+        expect(moved.right > 0.04f && moved.forward > 0.05f, "Rollgoal responds before gravity settles",
+               moved.right, 0.05);
+        near(t.rollgoal(true).forward, moved.forward, 0.001, "extra logic tick does not repeat tilt");
+        const float down[] = {0.0f, -0.6f, 0.8f};
+        run(t, {}, down, 2.0, yaw, pitch);
+        near(t.rollgoal(true).forward, 0.28, 0.002, "held board tilt is relative to the initial grip");
+        near(t.rollgoal(true).right, 0, 0.002, "Rollgoal roll returns to rest");
+        t.rollgoal(false);
+        near(t.rollgoal(true).forward, 0, 0.001, "new round recenters the board");
+    }
+    {
         // Lying flat: 30 deg/s around the vertical for one second turns 30 degrees left.
         Tracker t;
         run(t, {0, 30, 0}, flat, 1.0, yaw, pitch);
