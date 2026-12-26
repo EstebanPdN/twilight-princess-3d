@@ -6,6 +6,9 @@
 
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "helpers/platform_features.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/swapDirectSelect.h"
+#endif
 
 #include "d/d_menu_ring.h"
 #include "JSystem/J2DGraph/J2DOrthoGraph.h"
@@ -40,6 +43,20 @@
 #endif
 #include "dusk/version.hpp"
 #endif
+
+static bool swapDirectSelect() {
+#if defined(DUSK_TARGET_3DS)
+    return dusk::options::swapDirectSelect != 0;
+#elif TARGET_PC
+    return bool(dusk::getSettings().game.swapDirectSelect);
+#else
+    return false;
+#endif
+}
+
+static bool useDirectSelect() {
+    return (mDoCPd_c::getHoldL(PAD_1) != 0) != swapDirectSelect();
+}
 
 typedef void (dMenu_Ring_c::*initFunc)();
 static initFunc stick_init[] = {
@@ -363,7 +380,7 @@ dMenu_Ring_c::dMenu_Ring_c(JKRExpHeap* i_heap, STControl* i_stick, CSTControl* i
 #if TARGET_PC
         J2DTextBox* fc_TextBox;
         if (dusk::version::isJpnOrLessThanWiiJpn()) {
-            if (DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.swapDirectSelect, false)) {
+            if (swapDirectSelect()) {
                 fc_TextBox = (J2DTextBox*)mpScreen->search(c_text1[i]);
                 if (dusk::version::getGameVersion() >= dusk::version::GameVersion::WiiJpn) {
                     mpScreen->search(fc_text1[i])->hide();
@@ -375,7 +392,7 @@ dMenu_Ring_c::dMenu_Ring_c(JKRExpHeap* i_heap, STControl* i_stick, CSTControl* i
                 }
             }
         } else {
-            if (DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.swapDirectSelect, false)) {
+            if (swapDirectSelect()) {
                 fc_TextBox = (J2DTextBox*)mpScreen->search(fc_text1[i]);
                 mpScreen->search(c_text1[i])->hide();
             } else {
@@ -398,7 +415,7 @@ dMenu_Ring_c::dMenu_Ring_c(JKRExpHeap* i_heap, STControl* i_stick, CSTControl* i
 #if TARGET_PC
         J2DTextBox* fc1_TextBox;
         if (dusk::version::isJpnOrLessThanWiiJpn()) {
-            if (DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.swapDirectSelect, false)) {
+            if (swapDirectSelect()) {
                 fc1_TextBox = (J2DTextBox*)mpScreen->search(c_text[i]);
                 if (dusk::version::getGameVersion() >= dusk::version::GameVersion::WiiJpn) {
                     mpScreen->search(fc_text[i])->hide();
@@ -410,7 +427,7 @@ dMenu_Ring_c::dMenu_Ring_c(JKRExpHeap* i_heap, STControl* i_stick, CSTControl* i
                 }
             }
         } else {
-            if (DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.swapDirectSelect, false)) {
+            if (swapDirectSelect()) {
                 fc1_TextBox = (J2DTextBox*)mpScreen->search(fc_text[i]);
                 mpScreen->search(c_text[i])->hide();
             } else {
@@ -921,12 +938,7 @@ u8 dMenu_Ring_c::getStickInfo(STControl* i_stick) {
         }
 
         if (mCurrentSlot != val2) {
-            #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-            if ((mDoCPd_c::getHoldL(PAD_1) && !DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.swapDirectSelect, false)) ||
-                (!mDoCPd_c::getHoldL(PAD_1) && DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.swapDirectSelect, false))) {
-            #else
-            if (mDoCPd_c::getHoldL(PAD_1)) {
-            #endif
+            if (useDirectSelect()) {
                 mDirectSelectCursorPos.x = mItemSlotPosX[mCurrentSlot];
                 mDirectSelectCursorPos.z = mItemSlotPosY[mCurrentSlot];
                 mCurrentSlot = val2;
@@ -1518,12 +1530,7 @@ void dMenu_Ring_c::drawItem2() {
 }
 
 void dMenu_Ring_c::stick_wait_init() {
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    if ((mDoCPd_c::getHoldL(PAD_1) && !DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.swapDirectSelect, false)) ||
-        (!mDoCPd_c::getHoldL(PAD_1) && DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.swapDirectSelect, false))) {
-    #else
-    if (mDoCPd_c::getHoldL(PAD_1) != 0) {
-    #endif
+    if (useDirectSelect()) {
         if (mDirectSelectActive) {
             mWaitFrames = g_ringHIO.mDirectSelectWaitFrames;
         } else {
