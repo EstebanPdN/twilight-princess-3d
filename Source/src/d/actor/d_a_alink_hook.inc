@@ -9,12 +9,24 @@
 #include "d/actor/d_a_obj_chandelier.h"
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/superClawshot.h"
+#elif TARGET_PC
 #include "dusk/interp/frame_interpolation.h"
 #include "dusk/interp/samples.h"
 #include "dusk/settings.h"
-
 #endif
+
+static inline bool superClawshotEnabled() {
+#if defined(DUSK_TARGET_3DS)
+    return dusk::options::superClawshot;
+#else
+    return ALINK_DESKTOP_ORIGINAL(dusk::getSettings().game.superClawshot, false);
+#endif
+}
+
+static const f32 SUPER_CLAWSHOT_MAX_LENGTH = 69420.0f;
+static const f32 SUPER_CLAWSHOT_RETURN_SPEED = 500.0f;
 // Keep the existing bounded chain traversal for native resource rendering too.
 static const int HS_CHAIN_MAX_LINKS = 600;
 
@@ -347,11 +359,9 @@ BOOL daAlink_c::checkHookshotStickBG(cBgS_PolyInfo& i_polyinfo) {
     }
     #endif
 
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    if (dusk::getSettings().game.superClawshot) {
+    if (superClawshotEnabled()) {
         return TRUE;
     }
-    #endif
 
     if (dComIfG_Bgsp().ChkPolyHSStick(i_polyinfo)) {
         dBgW_Base* bgw_p = dComIfG_Bgsp().GetBgWBasePointer(i_polyinfo);
@@ -505,17 +515,13 @@ void daAlink_c::setHookshotModel() {
 void daAlink_c::setHookshotSight() {
     cXyz sight_pos;
     f32 max_length;
-    if (checkLv7BossRoom()) {
+    if (superClawshotEnabled()) {
+        max_length = SUPER_CLAWSHOT_MAX_LENGTH;
+    } else if (checkLv7BossRoom()) {
         max_length = mpHIO->mItem.mHookshot.m.mBossMaxLength;
     } else {
         max_length = mpHIO->mItem.mHookshot.m.mMaxLength;
     }
-
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    if (dusk::getSettings().game.superClawshot) {
-        max_length = 69420.0f;
-    }
-    #endif
 
     BOOL line_cross = checkSightLine(max_length, &sight_pos);
 
@@ -949,7 +955,12 @@ void daAlink_c::setHookshotPos() {
     f32 return_speed;
     f32 shoot_speed;
     f32 max_length;
-    if (checkLv7BossRoom()) {
+    const bool superClawshot = superClawshotEnabled();
+    if (superClawshot) {
+        return_speed = 2870.0f;
+        shoot_speed = 2870.0f;
+        max_length = SUPER_CLAWSHOT_MAX_LENGTH;
+    } else if (checkLv7BossRoom()) {
         return_speed = mpHIO->mItem.mHookshot.m.mBossReturnSpeed;
         shoot_speed = mpHIO->mItem.mHookshot.m.mBossShootSpeed;
         max_length = mpHIO->mItem.mHookshot.m.mBossMaxLength;
@@ -959,28 +970,16 @@ void daAlink_c::setHookshotPos() {
         max_length = mpHIO->mItem.mHookshot.m.mMaxLength;
     }
 
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    if (dusk::getSettings().game.superClawshot) {
-        return_speed = 2870.0f;
-        shoot_speed = 2870.0f;
-        max_length = 69420.0f;
-    }
-    #endif
-
     if (mItemMode == HS_MODE_RETURN_e) {
-        if (targetAc_p != NULL) {
+        if (superClawshot) {
+            return_speed = SUPER_CLAWSHOT_RETURN_SPEED;
+        } else if (targetAc_p != NULL) {
             if (checkLv7BossRoom()) {
                 return_speed = mpHIO->mItem.mHookshot.m.mBossStickReturnSpeed;
             } else {
                 return_speed = mpHIO->mItem.mHookshot.m.mStickReturnSpeed;
             }
         }
-
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        if (dusk::getSettings().game.superClawshot) {
-            return_speed = 500.0f;
-        }
-        #endif
 
         if (checkModeFlg(0x400)) {
             return_speed += current.pos.abs(field_0x3798);
@@ -1629,13 +1628,9 @@ int daAlink_c::procHookshotFly() {
     } else {
         mProcVar0.field_0x3008 = 0;
         f32 temp_f31 = field_0x37d4.abs();
-        f32 temp_f30 = mpHIO->mItem.mHookshot.m.mStickReturnSpeed + spAC.abs(mHookshotTopPos);
-
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        if (dusk::getSettings().game.superClawshot) {
-            temp_f30 = 500.0f + spAC.abs(mHookshotTopPos);
-        }
-        #endif
+        const f32 pull_speed = superClawshotEnabled() ? SUPER_CLAWSHOT_RETURN_SPEED
+                                                      : mpHIO->mItem.mHookshot.m.mStickReturnSpeed;
+        f32 temp_f30 = pull_speed + spAC.abs(mHookshotTopPos);
 
         if (temp_f31 < temp_f30 || mProcVar1.field_0x300a == 0) {
             setHookshotReturnEnd();
