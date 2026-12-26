@@ -1,5 +1,8 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "helpers/platform_features.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/instantSaves.h"
+#endif
 
 #include <cstdio>
 #include <cstring>
@@ -77,6 +80,14 @@ constexpr u8 s_pointerYesNoSelectTarget = 1;
 #endif
 
 static dMs_HIO_c g_msHIO;
+
+static u8 cardWaitFrames() {
+#if defined(DUSK_TARGET_3DS)
+    return dusk::options::instantSaves ? 0 : g_msHIO.mCardWaitFrames;
+#else
+    return DUSK_DESKTOP_ONLY(dusk::getSettings().game.instantSaves ? 0 :) g_msHIO.mCardWaitFrames;
+#endif
+}
 
 dMs_HIO_c::dMs_HIO_c() {
     mDisplayWaitFrames = 15;
@@ -1293,7 +1304,7 @@ void dMenu_save_c::cardFormatYesSel2Disp() {
     bool moveAnm = yesnoMenuMoveAnm();
 
     if (txtChangeAnm == true && moveAnm == true) {
-        mWaitTimer = DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.instantSaves ? 0 : g_msHIO.mCardWaitFrames, g_msHIO.mCardWaitFrames);
+        mWaitTimer = cardWaitFrames();
         g_mDoMemCd_control.command_format();
         mMenuProc = PROC_MEMCARD_FORMAT;
     }
@@ -1365,7 +1376,7 @@ void dMenu_save_c::makeGameFileDisp() {
     bool ketteiDispAnm = ketteiTxtDispAnm();
 
     if (txtChangeAnm == true && moveAnm == true && ketteiDispAnm == true) {
-        mWaitTimer = DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.instantSaves ? 0 : g_msHIO.mCardWaitFrames, g_msHIO.mCardWaitFrames);
+        mWaitTimer = cardWaitFrames();
         setInitSaveData();
         dataSave();
         mMenuProc = PROC_MEMCARD_MAKE_GAME_FILE;
@@ -2187,7 +2198,7 @@ void dMenu_save_c::saveMoveDisp() {
 
     if (headerTxtChanged == true && yesnoAnmComplete == true && ketteiAnmComplete == true &&
         modoruAnmComplete == 1 && check == 1) {
-        mWaitTimer = DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.instantSaves ? 0 : g_msHIO.mCardWaitFrames, g_msHIO.mCardWaitFrames);
+        mWaitTimer = cardWaitFrames();
         dataWrite();
         mMenuProc = PROC_MEMCARD_DATA_SAVE_WAIT;
     }
@@ -2205,7 +2216,7 @@ void dMenu_save_c::saveMoveDisp2() {
 
     if (headerTxtChanged == true && dataMoveAnm == true && wakuAnmComplete == true &&
         ketteiAnmComplete == true && modoruAnmComplete == 1 && check == 1) {
-        mWaitTimer = DUSK_DESKTOP_ORIGINAL(dusk::getSettings().game.instantSaves ? 0 : g_msHIO.mCardWaitFrames, g_msHIO.mCardWaitFrames);
+        mWaitTimer = cardWaitFrames();
         dataWrite();
         mMenuProc = PROC_MEMCARD_DATA_SAVE_WAIT;
     }

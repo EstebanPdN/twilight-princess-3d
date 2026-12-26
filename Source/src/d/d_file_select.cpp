@@ -27,6 +27,9 @@
 #include <cstring>
 
 #include "helpers/platform_features.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/instantSaves.h"
+#endif
 #if TARGET_PC
 #include "dusk/game_clock.h"
 #include "dusk/version.hpp"
@@ -160,6 +163,14 @@ void dFs_HIO_c::genMessage(JORMContext* mctx) {
 #endif
 
 static dFs_HIO_c g_fsHIO;
+
+static u8 cardWaitFrames() {
+#if defined(DUSK_TARGET_3DS)
+    return dusk::options::instantSaves ? 0 : g_fsHIO.card_wait_frames;
+#else
+    return DUSK_DESKTOP_ONLY(dusk::getSettings().game.instantSaves ? 0 :) g_fsHIO.card_wait_frames;
+#endif
+}
 
 dFile_select_c::dFile_select_c(JKRArchive* i_archiveP) {
     mpArchive = i_archiveP;
@@ -2784,7 +2795,7 @@ void dFile_select_c::CommandExec() {
         break;
     }
 
-    mWaitTimer = DUSK_DESKTOP_ONLY(dusk::getSettings().game.instantSaves ? 0 :) g_fsHIO.card_wait_frames;
+    mWaitTimer = cardWaitFrames();
 }
 
 void dFile_select_c::DataEraseWait() {
@@ -5602,7 +5613,7 @@ void dFile_select_c::MemCardFormatYesSel2Disp() {
     bool isErrorTxtChange = errorTxtChangeAnm();
     bool isYnMenuMove = yesnoMenuMoveAnm();
     if (isErrorTxtChange == true && isYnMenuMove == true) {
-        mWaitTimer = DUSK_DESKTOP_ONLY(dusk::getSettings().game.instantSaves ? 0 :) g_fsHIO.card_wait_frames;
+        mWaitTimer = cardWaitFrames();
         mDoMemCd_Format();
         mCardCheckProc = MEMCARDCHECKPROC_FORMAT;
     }
@@ -5674,7 +5685,7 @@ void dFile_select_c::MemCardMakeGameFileSelDisp() {
 
     if (isErrorTxtChange == true && isYnMenuMove == true && isKetteiTxtDisp == true) {
         if (field_0x0268 != 0) {
-            mWaitTimer = DUSK_DESKTOP_ONLY(dusk::getSettings().game.instantSaves ? 0 :) g_fsHIO.card_wait_frames;
+            mWaitTimer = cardWaitFrames();
             setInitSaveData();
             dataSave();
             mCardCheckProc = MEMCARDCHECKPROC_MAKE_GAMEFILE;
