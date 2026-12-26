@@ -24,6 +24,9 @@
 #include "d/d_meter_button.h"
 #include "d/d_meter_haihai.h"
 #include "d/d_meter_hakusha.h"
+#if defined(DUSK_TARGET_3DS)
+#include "helpers/options/infiniteBombs.h"
+#endif
 #include "d/d_meter_map.h"
 #include "d/d_meter_string.h"
 #include "f_op/f_op_msg_mng.h"
@@ -2712,6 +2715,9 @@ void dMeter2_c::moveBombNum() {
 
         if (temp_r31 != dItemNo_NONE_e && temp_r31 != dItemNo_BOMB_BAG_LV1_e) {
             if (g_mwHIO.getBombFlag() ||
+#if defined(DUSK_TARGET_3DS)
+                (dusk::options::infiniteBombs && dusk::options::inGameplay()) ||
+#endif
                 (dMeter2Info_getMiniGameItemSetFlag() == 1 && i == dMeter2Info_getRentalBombBag()))
             {
                 if (dComIfGs_getBombMax(temp_r28) != dComIfGs_getBombNum(i)) {
