@@ -10,6 +10,9 @@ namespace dusk::rando::storage {
 inline constexpr char root[] = "sdmc:/3ds/zeldatp/randomizer";
 inline constexpr char active[] = "sdmc:/3ds/zeldatp/randomizer/active.txt";
 inline constexpr size_t maxBytes = 1u << 20;
+// High bit of the little-endian name length. Covered by the run ID so a
+// menu preference or deleting a sidecar can never unprotect an existing run.
+inline constexpr std::uint16_t raceBit = 0x8000;
 using Bytes = std::vector<std::uint8_t>;
 
 inline bool validId(std::string_view id) {

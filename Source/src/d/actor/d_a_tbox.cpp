@@ -1821,7 +1821,7 @@ cPhs_Step daTbox_c::create1st() {
         const auto reward = dusk::mods::item_check_resolve(
             dusk::mods::item_give_tag_chest(getTboxNo()), mOriginalItemNo, this);
         const u8 resolvedItem = reward.item;
-        if (reward.was_resolved && !checkOpen()) {
+        if (reward.was_resolved && !dusk::rando::race() && !checkOpen()) {
             const u8 item = reward.display_item;
             const s16 model = dItem_data::getFieldArc(item)
                 ? dItem_data::getItemBmdName(item) : dItem_data::getBmdName(item);

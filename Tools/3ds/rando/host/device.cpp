@@ -31,6 +31,7 @@ u32 __ctru_linear_heap_size = 4u << 20;
 #endif
 PrintConsole topScreen{}, bottomScreen{};
 static bool generating;
+bool seedRace = false;
 static std::filesystem::path dataPath;
 std::filesystem::path RandomizerContext::GetSeedDataPath() const { return dataPath; }
 unsigned seedEntropy() { return unsigned(svcGetSystemTick() ^ osGetTime()); }
@@ -113,8 +114,16 @@ std::string generate(Config& config) {
     auto data = WriteSeedData(world.GetWorld());
     data.mHash = world.GetConfig().GetHash();
     auto bytes = packSeed(data);
+    if (seedRace) bytes.at(1) |= store::raceBit >> 8;
     const auto id = store::identity(bytes);
     directory(id.c_str());
+    if (seedRace) {
+        // No clear-text seed export, spoiler, anti-spoiler or history snapshot.
+        replaceFile(store::path(id), bytes.data(), bytes.size());
+        activate(id);
+        seedPercent(100);
+        return data.mHash;
+    }
     dataPath = world.GetSeedOutputPath() / "seed.dat.tmp";
     if (auto error = data.WriteToFile()) throw std::runtime_error(*error);
     seedPercent(96);
@@ -136,7 +145,7 @@ std::string generate(Config& config) {
     seedPercent(100);
     return data.mHash;
 }
-struct Run { std::string id, name; std::time_t created; };
+struct Run { std::string id, name; std::time_t created; bool race; };
 std::vector<Run> library() {
     std::vector<Run> runs;
     DIR* dir = opendir(".");
@@ -148,13 +157,15 @@ std::vector<Run> library() {
         if (!f) continue;
         std::uint16_t n{};
         char label[64]{};
-        const bool ok = std::fread(&n, sizeof(n), 1, f) == 1 && n && n < sizeof(label) &&
-                        std::fread(label, 1, n, f) == n;
+        const bool header = std::fread(&n, sizeof(n), 1, f) == 1;
+        const bool race = (n & store::raceBit) != 0;
+        n &= ~store::raceBit;
+        const bool ok = header && n && n < sizeof(label) && std::fread(label, 1, n, f) == n;
         std::fclose(f);
         struct stat info{};
         if (ok && std::all_of(label, label + n, [](char c) { return c >= ' ' && c <= '~'; }) &&
             stat(store::path(id).c_str(), &info) == 0)
-            runs.push_back({id, label, info.st_mtime});
+            runs.push_back({id, race ? std::string("Race: ") + label : label, info.st_mtime, race});
     }
     closedir(dir);
     std::ranges::sort(runs, [](const Run& a, const Run& b) {
@@ -284,6 +295,7 @@ void profiles(Config& config) {
 }
 
 void inspectRun(const Run& run) {
+    if (run.race) return notice("RACE RUN", "Settings inspection is locked.");
     std::ifstream input(run.id + "/settings.yaml");
     if (!input) return notice("NO SNAPSHOT", "Older run. No settings were recorded.");
     std::vector<std::string> lines;
@@ -375,7 +387,8 @@ bool menu() {
             const auto runs = library();
             const auto it = std::ranges::find(runs, active, &Run::id);
             std::printf("%.45s", it == runs.end() ? "No seed selected" : it->name.c_str());
-            std::printf("\x1b[23;3H\x1b[36mD-pad Right\x1b[0m   Share or import seed");
+            std::printf("\x1b[23;3H\x1b[36mLeft\x1b[0m  Race: %s   Right: %s",
+                        seedRace ? "ON " : "Off", seedRace ? "Sharing locked" : "Share seed");
             std::printf("\x1b[25;3HOfficial generator 1.0.5  /  New 3DS");
             std::printf("\x1b[27;3H\x1b[36mSELECT\x1b[0m   Presets and custom profiles");
             bottom();
@@ -385,7 +398,7 @@ bool menu() {
 #else
             std::printf("\n  START   Exit\n\n  Open Twilight Princess 3D after\n  selecting a run.\n");
 #endif
-            std::printf("\n  Each run has its own save files.");
+            std::printf("\n  %s", seedRace ? "Race: logs and previews disabled" : "Each run has its own save files.");
             present();
         }
         gspWaitForVBlank();
@@ -426,7 +439,13 @@ bool menu() {
                 profiles(config);
             } else if (keys & KEY_L) {
                 chooseRun();
+            } else if (keys & KEY_DLEFT) {
+                seedRace = !seedRace;
             } else if (keys & KEY_DRIGHT) {
+                if (seedRace) {
+                    notice("RACE MODE", "Sharing is disabled for race setup.");
+                    continue;
+                }
                 if (auto imported = shareSeed(config, replaceFile)) {
                     saveConfig(*imported);
                     config = std::move(*imported);

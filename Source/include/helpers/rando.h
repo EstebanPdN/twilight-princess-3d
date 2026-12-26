@@ -7,6 +7,7 @@ bool loadSelection();
 void selectCard(const char* id);
 #endif
 bool active();
+bool race();
 const char* seedName();
 void newFile();
 void loadFile();

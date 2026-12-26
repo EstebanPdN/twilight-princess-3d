@@ -12,10 +12,13 @@
 
 namespace {
 dusk::rando::storage::Bytes seedBytes;
+bool protectedRun;
 }
 bool dusk::rando::loadSelection() {
     const auto id = storage::selected();
-    if (!storage::load(id, seedBytes)) return false;
+    if (!storage::load(id, seedBytes) || seedBytes.size() < 2) return false;
+    protectedRun = (seedBytes[1] & (storage::raceBit >> 8)) != 0;
+    seedBytes[1] &= ~(storage::raceBit >> 8);
     selectCard(id.c_str());
     return true;
 }
@@ -26,6 +29,16 @@ constexpr u8 seedBytes[] = {
 };
 }
 #endif
+
+namespace dusk::rando {
+bool race() {
+#if defined(DUSK_RANDO_ON_DEVICE)
+    return protectedRun;
+#else
+    return false;
+#endif
+}
+}
 
 namespace {
 using Context = RandomizerContext;

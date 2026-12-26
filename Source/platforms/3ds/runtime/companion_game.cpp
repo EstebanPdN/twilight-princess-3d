@@ -928,7 +928,8 @@ void readState() {
     }
 #if defined(DUSK_RANDO)
     if (dusk::rando::active()) {
-        std::snprintf(gState.release, sizeof(gState.release), "Track: %.24s", dusk::rando::seedName());
+        std::snprintf(gState.release, sizeof(gState.release), "%s %.24s",
+                      dusk::rando::race() ? "Race:" : "Track:", dusk::rando::seedName());
         if (gState.tracker.view != Tracker::closed) readTracker(gState.tracker);
     } else
 #endif

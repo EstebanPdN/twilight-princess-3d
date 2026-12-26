@@ -138,6 +138,18 @@ The game checks the selected run before mounting a card; if it is missing or
 damaged, select another run or regenerate it. Do not delete a run folder to
 clear a selection: it also holds the saves.
 
+### Race mode
+
+Before generating, press **D-pad Left**. Race generation forces the official
+spoiler preference off (this changes the world), skips logs and seed.dat,
+blocks sharing during setup and disables the chest preview and saved-settings
+inspection for that run. The run's race flag persists even when the menu
+toggle is off. Use the same mode on each console. Existing runs are unchanged.
+
+This prevents accidental spoilers, not deliberate inspection or cheating.
+The game needs placements in `run.bin`, the editable seed is still on SD,
+and ordinary in-world hints still exist. Use a fresh SD profile for a race.
+
 ### Share the current seed and settings
 
 Press **D-pad Right** in Dusklight Seeds. Scan the QR with another console

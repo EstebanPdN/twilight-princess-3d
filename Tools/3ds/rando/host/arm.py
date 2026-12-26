@@ -36,6 +36,11 @@ def prepare(root):
         path.write_text(text)
 
     optimize_graph(root)
+    adapt('randomizer.cpp', ('namespace randomizer\n{', None, 'extern bool seedRace;\nnamespace randomizer\n{'),
+          ('        // Set permalink now', None,
+           '        if (::seedRace) this->_config.SetGeneratingSpoilerLog(false);\n        // Set permalink now'),
+          ('        logic::spoiler_log::GenerateAntiSpoilerLog(this);', None,
+           '        if (!::seedRace) logic::spoiler_log::GenerateAntiSpoilerLog(this);'))
     adapt('utility/progress.hpp', ('#define UPDATE_PROGRESS_PERCENT(value)\n', None,
           'extern void seedPercent(unsigned);\n'
           '#define UPDATE_PROGRESS_PERCENT(value) ::seedPercent(unsigned(value));\n'))
