@@ -916,12 +916,6 @@ void dCamera_c::updatePad() {
         }
     }
 
-#if defined(DUSK_TARGET_3DS)
-    // While orbiting, vertical movement tilts the view instead of changing gear.
-    if (mCamParam.mManualMode && dusk::options::freeCamera) {
-        mCStickYState = mCStickYHoldCount = 0;
-    } else
-#endif
     if (mCurMode == 0 || mCurMode == 4) {
         if (check_owner_action(mPadID, 0x12000)) {
             mGear = -1;
@@ -1250,11 +1244,24 @@ bool dCamera_c::Run() {
         #endif
 
         const int algorithm = mCamParam.Algorythmn(mCamStyle);
+#if defined(DUSK_TARGET_3DS)
+        // Mode and style can change after updatePad. Resolve orbit before the
+        // engine reads gear, but apply the angles to the engine's new view.
+        const bool orbit = dusk::options::freeCamera && (algorithm == 1 || algorithm == 8) &&
+            mCurMode == 0 && mCamStyle != 70 && !mLockLActive && mGear != -1 &&
+            !getComStat(0x2000) && !dComIfGp_getEvent()->runCheck() &&
+            !dComIfGp_evmng_cameraPlay() && dComIfGp_getPlayer(0) != nullptr &&
+            (mCamParam.mManualMode || (!getComStat(0x1000) &&
+                (fabsf(mPadInfo.mCStick.mLastPosX) > 0.05f || mPadInfo.mCStick.mLastPosY < -0.05f)));
+        if (orbit) {
+            mGear = 0;
+            mCStickYState = mCStickYHoldCount = 0;
+            clrComStat(0x1000); // C-up tilts an active orbit instead of entering first person.
+        }
+#endif
         sp0F = (this->*engine_tbl[algorithm])(mCamStyle);
 #if defined(DUSK_TARGET_3DS)
-        // Orbit after the chase/ride engine, before shake and collision correction.
-        if ((algorithm == 1 || algorithm == 8) && mCurMode == 0 && !mLockLActive &&
-            !dComIfGp_getEvent()->runCheck() && !dComIfGp_evmng_cameraPlay()) {
+        if (orbit) {
             freeCamera();
         } else {
             mCamParam.mManualMode = 0;
@@ -7723,9 +7730,7 @@ void dCamera_c::deactivateDebugFlyCam() {
 
 #if TARGET_PC
 bool dCamera_c::freeCamera() {
-#if defined(DUSK_TARGET_3DS)
-    const bool useFreeCamera = dusk::options::freeCamera;
-#else
+#if !defined(DUSK_TARGET_3DS)
     f32 touchYawDp = 0.0f;
     f32 touchPitchDp = 0.0f;
     bool touchCameraMoved = false;
@@ -7744,7 +7749,6 @@ bool dCamera_c::freeCamera() {
 
     const bool useFreeCamera = dusk::getSettings().game.freeCamera ||
                                dusk::getSettings().game.enableMouseCamera || sTouchFreeCameraActive;
-#endif
     if (useFreeCamera && mGear == 1) {
         mGear = 0;
     }
@@ -7754,6 +7758,7 @@ bool dCamera_c::freeCamera() {
         mCamParam.mManualMode = 0;
         return false;
     }
+#endif
 
     if (!mCamParam.mManualMode) {
         mCamParam.freeXAngle = mViewCache.mDirection.mAzimuth.Degree();
@@ -7761,15 +7766,10 @@ bool dCamera_c::freeCamera() {
     }
 
 #if defined(DUSK_TARGET_3DS)
-    // PADRead already applies sensitivity and inversion. Reserve C-up for
-    // first person until a sideways or downward push starts the orbit.
-    const f32 x = mPadInfo.mCStick.mLastPosX;
-    const f32 y = mPadInfo.mCStick.mLastPosY;
-    if (mCamParam.mManualMode || fabsf(x) > 0.05f || y < -0.05f) {
-        mCamParam.mManualMode = 1;
-        mCamParam.freeXAngle = cAngle::Adjust(mCamParam.freeXAngle + x * 5.0f, -180.0f, 180.0f);
-        mCamParam.freeYAngle -= y * 5.0f;
-    }
+    // PADRead already applies sensitivity and inversion.
+    mCamParam.mManualMode = 1;
+    mCamParam.freeXAngle = cAngle::Adjust(mCamParam.freeXAngle + mPadInfo.mCStick.mLastPosX * 5.0f, -180.0f, 180.0f);
+    mCamParam.freeYAngle -= mPadInfo.mCStick.mLastPosY * 5.0f;
 #else
     if (touchCameraMoved) {
         mCamParam.mManualMode = 1;
@@ -7807,12 +7807,12 @@ bool dCamera_c::freeCamera() {
         mCamParam.freeXAngle += MTXRadToDeg(yaw_rad);
         mCamParam.freeYAngle += -MTXRadToDeg(pitch_rad);
     }
-#endif
 
     fopAc_ac_c* player = dComIfGp_getPlayer(0);
     if (!mCamParam.mManualMode || player == nullptr) {
         return false;
     }
+#endif
 
     f32 minYAngle = -30.0f;
     f32 maxAngle = 50.0f;
