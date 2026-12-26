@@ -1,7 +1,8 @@
 """Bind the pinned randomizer callbacks directly to the 3DS game call sites."""
 
-import json
 import re
+
+import yaml
 
 
 # File selection is native; the desktop resource service supplies the custom BTIs.
@@ -12,20 +13,22 @@ EXCLUDED = {
 
 
 def _ring_text(src):
-    # These five fixed Standard texts are either plain scalars or literal blocks.
     # Keep the same order as dSv_player_config_c, followed by the Japanese edition.
     rows = []
     for language in ('english', 'german', 'french', 'spanish', 'italian', 'japanese'):
         path = src / 'generator/data/text/languages' / (language + '.yaml')
-        data = path.read_text(encoding='utf-8')
+        data = yaml.load(path.read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
+        encoding = 'shift_jis' if language == 'japanese' else 'cp1252'
         row = []
         for label in ('Dungeon Item Inventory Text', 'Dungeon Item Additional Info Text',
                       'Quest Item Switch Toggle Text', 'Dungeon Item Inventory Yes Text',
                       'Dungeon Item Inventory No Text'):
-            value = data.split(f'\n{label}:\n  Standard:\n    Text: ', 1)[1].split('\n\n', 1)[0]
-            if value.startswith('|-\n'):
-                value = '\n'.join(line.removeprefix('      ') for line in value.splitlines()[1:])
-            row.append(json.dumps(value.strip(), ensure_ascii=False))
+            # J2D consumes font bytes, not UTF-8. Three octal digits cannot
+            # swallow a following digit or turn a Shift-JIS trail byte into an escape.
+            value = data[label]['Standard']['Text'].encode(encoding)
+            literal = ''.join(chr(b) if 32 <= b < 127 and b not in (34, 92) else f'\\{b:03o}'
+                              for b in value)
+            row.append(f'"{literal}"')
         rows.append('    {' + ', '.join(row) + '},')
     return '''
 struct RingText { const char *inventory, *toggle, *quest, *yes, *no; };

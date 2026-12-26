@@ -851,7 +851,7 @@ void updateGives() {
             dispatched = true;
             spawned = false;
             dComIfGp_event_setGtItm(check.itemNo);
-            link->mProcID = daAlink_c::PROC_GET_ITEM;
+            // Only procCoGetItemInit may enter PROC_GET_ITEM: it returns early if already there.
             const s16 id = dComIfGp_getEventManager().getEventIdx(link, "DEFAULT_GETITEM", 0xff);
             fopAcM_orderChangeEventId(link, id, 1, 0xffff);
             return;

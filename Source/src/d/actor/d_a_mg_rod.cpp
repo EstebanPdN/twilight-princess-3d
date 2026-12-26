@@ -4199,14 +4199,15 @@ static void uki_catch(dmg_rod_class* i_this) {
 #if DUSK_ITEM_CHECKS
                 const auto itemCheck = dusk::mods::item_check_commit(
                     ITEM_CHECK_FISHING_BOTTLE, dItemNo_EMPTY_BOTTLE_e, actor);
+#if defined(DUSK_RANDO)
+                // The fishing hook suppresses setEmptyBottle until uki_catch returns.
+                // Grant even a vanilla bottle through the queue, which completes it after delivery.
+                dusk::mods::item_check_enqueue(itemCheck, dusk::mods::ItemGiveMode::Silent);
+#else
                 if (itemCheck.itemNo == dItemNo_EMPTY_BOTTLE_e) {
                     dComIfGs_setEmptyBottle();
-#if defined(DUSK_RANDO)
-                    dusk::mods::item_check_complete(itemCheck, actor);
-                } else {
-                    dusk::mods::item_check_enqueue(itemCheck, dusk::mods::ItemGiveMode::Silent);
-#endif
                 }
+#endif
 #else
                 dComIfGs_setEmptyBottle();
 #endif
