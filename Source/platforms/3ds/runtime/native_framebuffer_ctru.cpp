@@ -68,7 +68,7 @@ bool platformClearFramebuffer(FramebufferHandle handle,std::uint32_t color,std::
     if(platformReserveGpuEntries(2,500000000)!=GpuCompletion::complete)return false;
     C3D_FrameSplit(GX_CMDLIST_FLUSH);
     // In a stereo picture the main target's clear fills both eyes (stereo.hpp).
-    C3D_RenderTargetClear(static_cast<C3D_RenderTarget*>(stereo::clearTarget(handle)),C3D_CLEAR_ALL,color,depth);
+    C3D_RenderTargetClear(static_cast<C3D_RenderTarget*>(stereo::clearTarget(handle)),C3D_CLEAR_ALL,color,depth); platformStartGpuQueue(); // The fill runs while the first draws are prepared.
     return true;
 }
 namespace {

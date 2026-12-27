@@ -75,6 +75,8 @@ void platformSetGpuWakeOnIdle(bool on);
 // The picture's end goes behind lists the PICA still draws (true) instead of
 // waiting for them. Not for the paced end nor with one draw a list.
 void platformSetGpuCloseBehind(bool on);
+// The picture's begin leaves the queue stopped: what is queued so far runs now.
+void platformStartGpuQueue();
 // Runs first whenever a command list goes to the GPU queue (the
 // GX_ProcessCommandList wrapper), on the thread that hands it over: the
 // native renderer publishes the transient bytes its deferred draws wrote

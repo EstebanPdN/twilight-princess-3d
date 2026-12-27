@@ -3,7 +3,7 @@
 ; instructions for them, in an order without the waits of the PICA's vertex unit
 ; (Tools/3ds/vertex_schedule.py). The outputs come last: one written early stops the PICA.
 ; test_vertex_schedule.py: every output has the fast program's bits.
-; measured on a New 3DS: 97.0 ns a vertex, 233.9 the fast program.
+; measured on a New 3DS: 92.2 ns a vertex, 233.9 the fast program.
 .fvec u[95]
 .in nativePosition v0
 .in nativeNormal v1
@@ -64,6 +64,7 @@
     rcp r11.y, r8.w
     mad r2, r2, r5, u[88]
     mad r7, r1, u[89], r7
+    rcp r1.w, r7.w
     max r3, k.xxxx, r3
     mul r11.x, r11.x, r11.y
     mul r3, r3, r5
@@ -77,7 +78,6 @@
     mad r15.x, -r0.z, r11.x, -r0.z
     rcp r1.z, r7.z
     mov r5, v2.xyww
-    rcp r1.w, r7.w
     mov r7.w, u[81].w
     mul r3, r3, r1
     dp4 r15.x, u[67].zzzw, r15

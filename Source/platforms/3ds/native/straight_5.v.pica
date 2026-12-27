@@ -3,7 +3,7 @@
 ; instructions for them, in an order without the waits of the PICA's vertex unit
 ; (Tools/3ds/vertex_schedule.py). The outputs come last: one written early stops the PICA.
 ; test_vertex_schedule.py: every output has the fast program's bits.
-; measured on a New 3DS: 82.8 ns a vertex, 206.2 the fast program.
+; measured on a New 3DS: 78.1 ns a vertex, 206.2 the fast program.
 .fvec u[95]
 .in nativePosition v0
 .in nativeNormal v1
@@ -25,62 +25,62 @@
     mova a0.x, v6.x
     mov r0.w, k.y
     mov r4, u[52]
-    mov r14.z, k.y
+    mov r15, k.xxxy
     dp4 r0.x, u[a0.x+0], v0
     dp4 r0.y, u[a0.x+1], v0
     dp4 r0.z, u[a0.x+2], v0
     dp3 r9.x, u[a0.x+24], v1
     dp3 r9.y, u[a0.x+25], v1
-    mov r15, k.xxxy
+    mov r14.xyz, v0
     dp3 r9.z, u[a0.x+26], v1
     add r11.xyz, u[53], -r0
     dp4 r8.y, u[49], r0
     add r12.xyz, u[55], -r0
-    dp3 r14.x, r11, r11
+    dp3 r1.x, r11, r11
     dp3 r3.x, r9, r9
-    dp3 r14.y, r12, r12
+    dp3 r1.y, r12, r12
     mov r14.w, k.y
     dp4 r8.w, u[51], r0
-    rsq r5.x, r14.x
-    rsq r5.y, r14.y
+    rsq r5.x, r1.x
     max r3.x, k.w, r3.x
-    mad r7.xy, r14.xyyy, u[69].zwww, r0.wwww
+    rsq r5.y, r1.y
     rsq r3.x, r3.x
-    mul r6.xy, r14, r5
-    mov r14.xy, v2
-    mul r10, k.z, v5
+    mad r7.xy, r1.xyyy, u[69].zwww, r0.wwww
+    dp4 r8.x, u[48], r0
+    mul r6.xy, r1, r5
+    dp4 r8.z, u[50], r0
     mul r1.xyz, r9, r3.x
     mad r7.xy, r6.xyyy, u[69].xyyy, r7
-    mov r6, v3
+    mov r2, v2.xyww
+    dp4 r2.x, u[64], r14
     dp3 r3.x, r11, r1
     dp3 r3.y, r12, r1
-    rcp r7.x, r7.x
+    rcp r1.x, r7.x
     dp3 r11.x, u[70], r8.ywww
     rcp r11.y, r8.w
-    dp3 r6.x, u[59], r14
+    mov r6.xy, v2
+    rcp r1.y, r7.y
     mul r3.xy, r3, r5
-    rcp r7.y, r7.y
-    dp3 r6.y, u[60], r14
     mul r11.x, r11.x, r11.y
-    mov r14.xyz, v0
-    mul r3.xy, r3, r7
+    mov r6.z, k.y
+    mul r3.xy, r3, r1
     mul r11.x, r11.x, r11.x
-    mov r5, v2.xyww
     max r3.xy, k.xxxx, r3
     min r11.x, u[70].w, r11.x
-    mad r4.xyz, r3.xxxx, u[54], r4
+    mad r1.xyz, r3.xxxx, u[54], r4
     mad r15.x, -r0.z, r11.x, -r0.z
-    dp4 r5.x, u[64], r14
-    dp4 r5.y, u[65], r14
-    mad r4.xyz, r3.yyyy, u[56], r4
-    dp4 r5.z, u[66], r14
-    dp4 r15.x, u[67].zzzw, r15
-    dp4 r8.x, u[48], r0
+    dp4 r2.y, u[65], r14
+    mov r0, v3
+    mad r4.xyz, r3.yyyy, u[56], r1
+    dp4 r2.z, u[66], r14
+    mul r10, k.z, v5
+    dp3 r0.x, u[59], r6
+    dp3 r0.y, u[60], r6
     min r4, k.y, r4
-    dp4 r8.z, u[50], r0
+    dp4 r15.x, u[67].zzzw, r15
     mul r10.xyz, r10, r4
-    mov outtex0, r5
-    mov outtex1, r6
+    mov outtex0, r2
+    mov outtex1, r0
     mov outtex2, r15
     mov outpos, r8
     mov outcolor, r10

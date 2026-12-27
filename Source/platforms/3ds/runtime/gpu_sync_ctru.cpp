@@ -79,7 +79,7 @@ unsigned chunkDraws{},drawsSinceSubmit{};
 // The draws of the part being assembled (platformSetGpuFirstPart): firstPart
 // at the start of a picture, doubled after each automatic split up to
 // chunkDraws.
-unsigned firstPart{},partDraws{};
+unsigned firstPart{},partDraws{};std::uint64_t startTicks[2]{}; // Begin to first draw and to first list, summed for the log.
 unsigned pictureLimit{},wordThreshold{};
 // See platformHoldGpuChunks and platformGpuSpanSerial (gpu_sync.hpp).
 bool chunkHold{};std::uint32_t spanSerial{};
@@ -826,7 +826,7 @@ bool platformBeginGpuCommands(){
 }
 bool platformPrepareGpuDraw(){
     if(!frameCommands||platformGpuOwner()!=OSGetCurrentThread())return false;
-    if(firstDrawDue){firstDrawDue=false;telemetry.firstDrawTicks=std::uint64_t(svcGetSystemTick())-pictureBegan;}
+    if(firstDrawDue){firstDrawDue=false;telemetry.firstDrawTicks=std::uint64_t(svcGetSystemTick())-pictureBegan;startTicks[0]+=telemetry.firstDrawTicks;}
     u32* buffer{};u32 size{},offset{};GPUCMD_GetBuffer(&buffer,&size,&offset);
     const auto begin=reinterpret_cast<std::uintptr_t>(frameCommands),at=reinterpret_cast<std::uintptr_t>(buffer);
     if(at<begin||(at-begin)%4||(at-begin)/4>frameCommandWords||size>frameCommandWords-(at-begin)/4||offset>size)return false;
@@ -989,8 +989,8 @@ void reportGpuTimes(){
         "jobs %.1f, lists %.1f, longest list %.1f ms (max %.1f)\n",static_cast<unsigned long>(r.pictures),(r.lists+r.copies+r.fills)*scale,r.lists*scale,
         r.copies*scale,r.fills*scale,r.idle*scale,r.turnaround*scale,double(r.jobs)/r.pictures,double(r.listCount)/r.pictures,
         r.longest*scale,double(r.longestMs));
-    OSReport("Native GPU idle, per picture: %.2f ms before its first job, %.2f ms before its last ones; last part sent behind others %lu times\n",
-        r.idleFirst*scale,r.idleLast*scale,static_cast<unsigned long>(platformTakeGpuLastParts()));
+    OSReport("Native GPU idle, per picture: %.2f ms before its first job, %.2f ms before its last ones; last part sent behind others %lu times; %.2f ms to its first draw, %.2f to its first list\n",
+        r.idleFirst*scale,r.idleLast*scale,static_cast<unsigned long>(platformTakeGpuLastParts()),startTicks[0]*scale,startTicks[1]*scale); startTicks[0]=startTicks[1]=0;
     if(gpuPhasesOn){
         static const char* const names[gpuPhaseCount]={"frame","sky","world","shadow","actor","xlu","particle","effect","2d"};
         char text[240];int used=std::snprintf(text,sizeof(text),"Native GPU time per phase, ms/lists per picture:");
@@ -1110,7 +1110,7 @@ bool submitGpu(bool force){
     if(!flushGxGeometry()){noteFailure(GpuCompletion::exhausted);return false;}
 #endif
     if(drawTimes)readOpenList();
-    if(firstListDue){firstListDue=false;telemetry.firstListTicks=std::uint64_t(svcGetSystemTick())-pictureBegan;}
+    if(firstListDue){firstListDue=false;telemetry.firstListTicks=std::uint64_t(svcGetSystemTick())-pictureBegan;startTicks[1]+=telemetry.firstListTicks;}
     C3D_FrameSplit(GX_CMDLIST_FLUSH);++spanSerial;
     // C3D_FrameBegin leaves the queue stopped; start it without waiting. The
     // IRQ gate is held only for the SDK call; a busy gate means the event
@@ -1467,5 +1467,11 @@ static bool closeBehindLists(gxCmdQueue_s* input,std::uint8_t flags){
     }
     LightLock_Unlock(&lifecycleGate);
     return room;
+}
+void platformStartGpuQueue(){
+    auto* input=queue.load(std::memory_order_acquire);
+    if(LightLock_TryLock(&lifecycleGate))return; // The event thread has it: the first list starts the queue.
+    if(validQueue(input)&&input->lastEntry<input->numEntries&&!duskGxQueueRunning())gxCmdQueueRun(input);
+    LightLock_Unlock(&lifecycleGate);
 }
 }

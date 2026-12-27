@@ -3,7 +3,7 @@
 ; instructions for them, in an order without the waits of the PICA's vertex unit
 ; (Tools/3ds/vertex_schedule.py). The outputs come last: one written early stops the PICA.
 ; test_vertex_schedule.py: every output has the fast program's bits.
-; measured on a New 3DS: 95.8 ns a vertex, 199.4 the fast program.
+; measured on a New 3DS: 93.1 ns a vertex, 199.4 the fast program.
 .fvec u[95]
 .in nativePosition v0
 .in nativeNormal v1
@@ -23,10 +23,10 @@
 .entry straight4
 .proc straight4
     mova a0.x, v6.x
-    mov r0.w, k.y
-    mov r15, k.xxxy
     mov r4, u[52]
+    mov r0.w, k.y
     mul r2.xyz, u[a0.x+2].yzxx, v1.zxyy
+    mov r15, k.xxxy
     dp4 r0.x, u[a0.x+0], v0
     mul r3.xyz, u[a0.x+1].yzxx, v1.zxyy
     mad r2.xyz, v1.yzxx, -u[a0.x+2].zxyy, r2
@@ -54,14 +54,14 @@
     mad r2, r12, u[86], r2
     dp3 r5.x, u[70], r8.ywww
     mul r3.xyz, r9, r3.x
+    rsq r6.z, r14.z
     rsq r6.x, r14.x
     rsq r6.y, r14.y
-    rsq r6.z, r14.z
     mul r7, r11, r3.xxxx
     rsq r6.w, r14.w
     mad r2, r13, u[87], r2
-    mad r7, r12, r3.yyyy, r7
     mad r9, r14, u[90], r0.wwww
+    mad r7, r12, r3.yyyy, r7
     rcp r5.y, r8.w
     mul r11, r14, r6
     mad r3, r13, r3.zzzz, r7
@@ -73,11 +73,11 @@
     mul r3, r3, r6
     rcp r5.x, r7.x
     mul r11.x, r11.x, r11.x
+    rcp r5.z, r7.z
     mul r3, r3, r2
     dp4 r8.z, u[50], r0
     rcp r5.y, r7.y
     min r11.x, u[70].w, r11.x
-    rcp r5.z, r7.z
     rcp r5.w, r7.w
     mad r15.x, -r0.z, r11.x, -r0.z
     mul r3, r3, r5
