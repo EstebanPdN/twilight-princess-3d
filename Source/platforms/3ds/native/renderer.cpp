@@ -437,27 +437,27 @@ void Renderer::dropCopy(Texture& t){
 }
 void* Renderer::makeRoom(Texture& t){
     if(!copiesByNeed||t.crowded)return nullptr;
-    const auto lesser=[&](const Texture& o){
-        return o.other&&(o.need<t.need||resting(o))&&!loan.holds(o.value.data==linearBytes(o)?o.other:o.value.data);
-    };
-    // Those out of sight go first, whatever their need, the longest gone before.
-    const auto before=[&](const Texture& a,const Texture& b){
-        if(resting(a)!=resting(b))return resting(a);
-        return (resting(a)||a.need==b.need)?a.drawn<b.drawn:a.need<b.need;
-    };
-    std::size_t room=vramSpaceFree();
-    for(const auto& s:textures)if(lesser(s.payload))room+=s.payload.bytes;
-    if(!videoFits(t.bytes,room))return nullptr;
-    for(;;){
-        Texture* least=nullptr;
-        for(auto& s:textures)if(auto& o=s.payload;lesser(o)&&(!least||before(o,*least)))least=&o;
-        // The free bytes lie in pieces: it does not ask the others again.
-        if(!least){t.crowded=copyGaps=true;return nullptr;}
-        const bool gone=resting(*least);dropCopy(*least);
-        if(gone)least->copy=Copy::undrawn; // It asks again when it is drawn.
-        else{least->copy=Copy::refused;copyRefused=true;}
-        if(videoFits(t.bytes,vramSpaceFree()))if(void* copy=vramMemAlign(t.bytes,0x80))return copy;
+    // The stretch of neighbours that costs the others least, in need times bytes
+    // and nothing for those out of sight, and less than t brings. All of the
+    // others going, as before, left the picture without images for one that
+    // often found no piece large enough even so.
+    const auto free=vramSpaceFree();const auto at=copiesByAddress();
+    const auto cost=[&](const Texture& o){return resting(o)?0ull:std::uint64_t(o.need)*o.bytes;};
+    const auto least=cheapestStretch(at.size(),t.bytes,free>videoReserve?free-videoReserve:0,std::uint64_t(t.need)*t.bytes,
+        [&](std::size_t n){
+            const auto& o=*at[n].second;return CopyPlace{at[n].first,o.bytes,cost(o),o.need<t.need||resting(o)};});
+    if(!least.count){
+        // Bytes enough in pieces: closeGaps() makes one of them.
+        std::size_t room=free;
+        for(const auto& [_,o]:at)if(o->need<t.need||resting(*o))room+=o->bytes;
+        copyGaps|=videoFits(t.bytes,room);return nullptr;
     }
+    for(auto n=least.first;n<least.first+least.count;++n){
+        auto& o=*at[n].second;const bool gone=resting(o);dropCopy(o);
+        o.copy=gone?Copy::undrawn:Copy::refused;copyRefused|=!gone; // Gone: it asks again when it is drawn.
+    }
+    if(void* copy=vramMemAlign(t.bytes,0x80))return copy;
+    t.crowded=copyGaps=true;return nullptr; // Something else lies between them.
 }
 // The bytes of a part of a mesh and where they start, in linear memory. Motion
 // samples stay there: a draw reads one frame of many.
@@ -3336,8 +3336,17 @@ void Renderer::closeGaps(){
     if(gapsClosed)--gapsClosed;
     if(!copyGaps||gapsClosed)return;
     copyGaps=false;gapsClosed=300;
-    for(auto& s:textures)if(auto& t=s.payload;t.other){dropCopy(t);t.copy=Copy::undrawn;}
+    for(auto& s:textures)if(auto& t=s.payload;t.crowded=false,t.other){dropCopy(t);t.copy=Copy::undrawn;}
     copyRefused=copyFreed=true; // Those left out ask again too.
+}
+// The copies in VRAM of its own, by address: a loaned one is no neighbour.
+std::vector<std::pair<std::uintptr_t,Renderer::Texture*>> Renderer::copiesByAddress(){
+    std::vector<std::pair<std::uintptr_t,Texture*>> out;out.reserve(stats.videoImages);
+    for(auto& s:textures)if(auto& o=s.payload;o.other){
+        void* const copy=o.value.data==linearBytes(o)?o.other:o.value.data;
+        if(!loan.holds(copy))out.emplace_back(reinterpret_cast<std::uintptr_t>(copy),&o);
+    }
+    std::sort(out.begin(),out.end());return out;
 }
 void Renderer::sortQueue(){
     const auto rank=[&](TextureHandle h){

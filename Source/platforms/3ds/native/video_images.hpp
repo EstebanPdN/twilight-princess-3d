@@ -88,4 +88,33 @@ private:
     std::array<Piece,3> places{};unsigned count{};std::size_t used{};
     std::vector<Piece> taken; // By address.
 };
+// The place an image could take from its neighbours in VRAM.
+struct CopyPlace {std::uintptr_t at{};std::size_t bytes{};std::uint64_t cost{};bool yields{};};
+struct Stretch {std::size_t first{},count{};};
+// Of the runs of copies that all yield, side by side by address, and leave
+// `bytes` in one piece between those that stay, the one that costs least, if
+// less than `worth`. `spare`: how many of the free bytes may be used at all.
+// place(n): the n-th copy by address. Free bytes next to a run count as far as
+// the next copy in its bank. Past the last one `spare` lies there at best: the
+// targets and the meshes, which came first, are before the copies.
+template<typename Place> Stretch cheapestStretch(std::size_t count,std::size_t bytes,std::size_t spare,std::uint64_t worth,Place&& place){
+    constexpr std::uintptr_t bank=0x300000,start=0x1f000000;
+    const auto side=[](const CopyPlace& p){return (p.at-start)/bank;};
+    Stretch best;std::uint64_t least=worth;std::size_t fewest=~std::size_t(0);
+    for(std::size_t first=0;first<count;++first){
+        const auto head=place(first);if(!head.yields)continue;
+        auto from=head.at;
+        if(first)if(const auto before=place(first-1);side(before)==side(head))from=before.at+before.bytes;
+        std::size_t freed=0;std::uint64_t cost=0;
+        for(auto n=first;n<count;++n){
+            const auto p=place(n);if(!p.yields||side(p)!=side(head))break;
+            freed+=p.bytes;cost+=p.cost;if(cost>=least&&!(cost==least&&freed<fewest&&best.count))break;
+            auto to=std::min(p.at+p.bytes+spare,start+(side(p)+1)*bank);
+            if(n+1<count)if(const auto after=place(n+1);side(after)==side(head))to=after.at;
+            if(to-((from+127)&~std::uintptr_t(127))<bytes||to<from||freed+spare<bytes)continue;
+            best={first,n+1-first};least=cost;fewest=freed;break;
+        }
+    }
+    return best;
+}
 }

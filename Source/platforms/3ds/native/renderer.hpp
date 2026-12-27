@@ -405,7 +405,7 @@ private:
     void makeCopies(); // The last picture's lists are done and this one has none.
     bool placeCopy(Texture&);
     void dropCopy(Texture&); // Same moment.
-    void* makeRoom(Texture&);void closeGaps();void sortQueue(); // Those that need theirs less make way.
+    void* makeRoom(Texture&);std::vector<std::pair<std::uintptr_t,Texture*>> copiesByAddress();void closeGaps();void sortQueue(); // Those that need theirs less make way.
     // Out of sight for two seconds or more.
     bool resting(const Texture& t)const{return std::uint32_t(stats.frames)-t.drawn>=60;}
     bool copyAcross(const void* linear,void* video,std::size_t bytes); // By the transfer engine.

@@ -153,6 +153,22 @@ void imagesInVideoMemory(){
     assert(r->releaseAfterContextDestroyed()&&nativeMock::video.empty()&&nativeMock::videoSpace==space&&nativeMock::allocations.empty());
     std::puts("PASS images in video memory: copied as the picture after their first draw starts, the same bytes, unit 1 and the CPU on the linear ones where they must, eight copies or 256 KB a picture, refused ones asked for again once a copy goes, one that nobody has drawn for 128 pictures gives way, memory back after the last picture that reads it");
 }
+// Who makes way for an image: the cheapest run of neighbours in one bank.
+static void imagesMakeWay(){
+    constexpr std::uintptr_t a=0x1f000000,b=0x1f300000;const auto best=[](std::vector<CopyPlace> v,std::size_t bytes,std::size_t spare,std::uint64_t worth){
+        const auto s=cheapestStretch(v.size(),bytes,spare,worth,[&](std::size_t n){return v[n];});return std::pair{s.first,s.count};};
+    using P=std::pair<std::size_t,std::size_t>;
+    assert(best({},256,0,9)==(P{0,0}));
+    // Two cheap ones apart do not make one piece; the two beside each other do.
+    const std::vector<CopyPlace> v{{a,128,1,true},{a+128,128,90,false},{a+256,128,4,true},{a+384,128,5,true},{a+512,128,1,true}};
+    assert(best(v,128,0,99)==(P{0,1})&&best(v,256,0,99)==(P{3,2})&&best(v,384,0,99)==(P{2,3})&&best(v,512,0,99)==(P{0,0}));
+    assert(best(v,256,0,6)==(P{0,0})&&best(v,256,0,7)==(P{3,2})&&best(v,256,128,99)==(P{4,1}));
+    // Free bytes beside a run count, but not the reserve, nor over the banks.
+    const std::vector<CopyPlace> gap{{a,128,9,false},{a+256,128,3,true},{a+512,128,9,false}};
+    assert(best(gap,384,256,99)==(P{1,1})&&best(gap,384,128,99)==(P{0,0})&&best(gap,512,512,99)==(P{0,0}));
+    assert(best({{b-128,128,1,true},{b,128,1,true}},256,0,99)==(P{0,0})&&best({{b-128,128,1,true},{b,128,2,true}},256,128,99)==(P{1,1}));
+    std::puts("PASS who makes way for an image: neighbours that leave one piece, the cheapest, for less than it brings");
+}
 // Meshes copied the same way (renderer.hpp videoMeshes), their vertices and
 // their lists apart, into a place of their own that the ones drawn most for
 // each byte have (mesh_choice.hpp). The processor keeps the linear bytes. The
