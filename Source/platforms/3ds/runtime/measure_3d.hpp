@@ -27,9 +27,9 @@ namespace dusk::native::measure3d {
 // left tells the price of that part (platformSetGpuAblation): no pixels, every
 // pixel behind another, no textures, one triangle a draw, one vertex a draw.
 // `draws` sends one draw a list and writes the dearest ones in NNN-draws.csv.
-enum class Way : std::uint8_t {thirty, close, ahead, forced, phases, nofill, hidden, notexture, novertex, onevertex, draws};
+enum class Way : std::uint8_t {thirty, close, ahead, forced, phases, nofill, hidden, notexture, novertex, onevertex, onepixel, draws};
 inline constexpr const char* names[]{"30", "60-close", "60-ahead", "forced", "phases",
-    "nofill", "hidden", "notexture", "novertex", "onevertex", "draws"};
+    "nofill", "hidden", "notexture", "novertex", "onevertex", "onepixel", "draws"};
 inline bool timed(Way way) { return way >= Way::phases; }
 inline unsigned leftOut(Way way) {
     switch (way) {
@@ -38,6 +38,7 @@ inline unsigned leftOut(Way way) {
     case Way::notexture: return 64;
     case Way::novertex: return 2;
     case Way::onevertex: return 4;
+    case Way::onepixel: return 16;
     default: return 0;
     }
 }

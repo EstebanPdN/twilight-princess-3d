@@ -195,7 +195,10 @@ TextureShadow textureShadow;
 // one, as the open list leaves them. A new kind takes the next line; once all
 // are taken the rest share line 0.
 struct DrawKind {
-    u32 phase{},count{},indices{},dim{},type{},address{},config{},blend{},depth{};
+    // What a texture unit reads: its registers DIM, PARAM, LOD, ADDR and TYPE.
+    struct Image { u32 dim{},param{},lod{},address{},type{};bool operator==(const Image&) const=default; };
+    u32 phase{},count{},indices{},config{},blend{},depth{};
+    Image image[3]{};
     bool operator==(const DrawKind&) const=default;
 };
 constexpr unsigned drawKindCapacity=832; // DUSK_GX_OWNERS
@@ -205,14 +208,26 @@ DrawKind drawShadow;
 u32 drawKindNow(){
     if(!drawKinds)return 0;
     drawShadow.phase=currentPhase;
+    DrawKind now=drawShadow;
+    for(unsigned u=0;u<3;++u)if(!(now.config>>u&1))now.image[u]={};
     auto& kinds=*drawKinds;
-    for(unsigned n=1;n<kinds.used;++n)if(kinds.kind[n]==drawShadow)return n;
+    for(unsigned n=1;n<kinds.used;++n)if(kinds.kind[n]==now)return n;
     if(kinds.used==drawKindCapacity)return 0;
-    kinds.kind[kinds.used]=drawShadow;
+    kinds.kind[kinds.used]=now;
     return kinds.used++;
 }
 void drawWrite(unsigned reg,u32 value,u32 mask){
-    u32* target=reg==0x80?&drawShadow.config:reg==0x82?&drawShadow.dim:reg==0x85?&drawShadow.address:reg==0x8E?&drawShadow.type:
+    // Unit 0 starts at 0x81 and has its type apart; 1 and 2 at 0x91 and 0x99.
+    const auto imageWord=[&]()->u32*{
+        for(unsigned n=0;n<3;++n){
+            static constexpr unsigned first[]{0x82,0x92,0x9A},type[]{0x8E,0x96,0x9E};
+            auto& i=drawShadow.image[n];
+            if(reg==type[n])return &i.type;
+            if(reg>=first[n]&&reg<first[n]+4)return reg==first[n]?&i.dim:reg==first[n]+1?&i.param:reg==first[n]+2?&i.lod:&i.address;
+        }
+        return nullptr;
+    };
+    u32* target=reg==0x80?&drawShadow.config:reg>=0x82&&reg<=0x9E?imageWord():
         reg==0x101?&drawShadow.blend:reg==0x107?&drawShadow.depth:reg==0x227?&drawShadow.indices:reg==0x228?&drawShadow.count:nullptr;
     if(!target)return;
     u32 bits{};for(unsigned b=0;b<4;++b)if(mask&(1u<<b))bits|=0xFFu<<(8*b);
@@ -907,10 +922,14 @@ unsigned platformTakeGpuDrawTable(char* out,unsigned capacity,const char* prefix
         const unsigned n=unsigned(std::max_element(times->ticks,times->ticks+drawKindCapacity)-times->ticks);
         if(!times->ticks[n])break;
         const auto& k=drawKinds->kind[n];
-        const int size=std::snprintf(out+used,capacity-used,"%s,%s,%lu,%08lx,%lu,%lu,%lu,%08lx,%lu,%08lx,%08lx,%.2f,%.4f\n",prefix,
-            !n?"other":k.phase<gpuPhaseCount?parts[k.phase]:"?",(unsigned long)k.count,(unsigned long)k.indices,(unsigned long)(k.dim>>16&0x7FF),
-            (unsigned long)(k.dim&0x7FF),(unsigned long)(k.type&15),(unsigned long)k.address,(unsigned long)(k.config&7),(unsigned long)k.blend,
-            (unsigned long)k.depth,double(times->lists[n])/pictures,times->ticks[n]*1000.0/nativeTickFrequency/pictures);
+        // An image: width x height, format, address, its registers PARAM and LOD.
+        char images[3][64]{};
+        for(unsigned u=0;u<3;++u)if(const auto& i=k.image[u];n&&(k.config>>u&1))
+            std::snprintf(images[u],sizeof(images[u]),"%lux%lu %lu %08lx %lx %lx",(unsigned long)(i.dim>>16&0x7FF),(unsigned long)(i.dim&0x7FF),
+                (unsigned long)(i.type&15),(unsigned long)i.address,(unsigned long)i.param,(unsigned long)i.lod);
+        const int size=std::snprintf(out+used,capacity-used,"%s,%s,%lu,%08lx,%s,%s,%s,%08lx,%08lx,%.2f,%.4f\n",prefix,
+            !n?"other":k.phase<gpuPhaseCount?parts[k.phase]:"?",(unsigned long)k.count,(unsigned long)k.indices,images[0],images[1],images[2],
+            (unsigned long)k.blend,(unsigned long)k.depth,double(times->lists[n])/pictures,times->ticks[n]*1000.0/nativeTickFrequency/pictures);
         if(size<0||used+unsigned(size)>=capacity){out[used]=0;break;}
         used+=unsigned(size);times->ticks[n]=0;
     }

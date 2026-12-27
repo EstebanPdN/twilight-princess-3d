@@ -1468,12 +1468,12 @@ void writeMeasureDraws(unsigned number,const BootStage& place,unsigned pictures)
     char path[64],prefix[48];
     std::snprintf(path,sizeof(path),"sdmc:/3ds/zeldatp/measure/%03u-draws.csv",number);
     std::snprintf(prefix,sizeof(prefix),"%s,%d,%d",place.name,place.room,place.point);
-    constexpr unsigned capacity=24u<<10;
+    constexpr unsigned capacity=32u<<10;
     const std::unique_ptr<char[]> text(new(std::nothrow) char[capacity]);
     if(!text)return;
     const unsigned bytes=platformTakeGpuDrawTable(text.get(),capacity,prefix,pictures,150);
     if(auto* file=std::fopen(path,"ab")){
-        if(!std::ftell(file))std::fputs("stage,room,point,part,indices,address,width,height,format,texture,units,blend,depth,lists,ms\n",file);
+        if(!std::ftell(file))std::fputs("stage,room,point,part,indices,address,image0,image1,image2,blend,depth,lists,ms\n",file);
         std::fwrite(text.get(),1,bytes,file);std::fclose(file);
     }
 }
