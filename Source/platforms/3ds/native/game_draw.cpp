@@ -8,6 +8,7 @@
 #elif defined(DUSK_NATIVE_GAME_DIAGNOSTIC_TEST)
 #include "runtime/gpu_sync.hpp"
 #endif
+#include <algorithm>
 #include <utility>
 #if defined(__3DS__) || defined(DUSK_NATIVE_GAME_DIAGNOSTIC_TEST)
 extern "C" void OSReport(const char*,...);
@@ -86,19 +87,69 @@ bool GameDraw::bind(const void* instance,Model& model,std::span<const unsigned> 
     }
     if(required>renderer->limits.uniformBytes/sizeof(DrawUniforms))return fail(Error::budget);
     auto copied=allocateStorage<std::uint16_t>(shapes.size());if(!copied)return fail(Error::allocation);
+    for(unsigned n=0;n<shapes.size();++n)copied[n]=std::uint16_t(shapes[n]);
+    // Group parts by source shape at bind time. Each part belongs to exactly
+    // one source shape, so group metadata is at most O(partCount) total.
+    auto order=allocateStorage<std::uint16_t>(shapes.size());if(!order)return fail(Error::allocation);
+    auto slots=allocateStorage<std::uint16_t>(shapes.size());if(!slots)return fail(Error::allocation);
+    for(unsigned n=0;n<shapes.size();++n)order[n]=std::uint16_t(n);
+    std::sort(order.get(),order.get()+shapes.size(),[&](std::uint16_t a,std::uint16_t b){
+        const auto sa=copied[a],sb=copied[b];return sa!=sb?sa<sb:a<b;
+    });
+    unsigned groupCount=0,uniformSlotCount=0;
+    for(unsigned first=0;first<shapes.size();){
+        unsigned last=first+1;const auto shape=copied[order[first]];
+        while(last<shapes.size()&&copied[order[last]]==shape)++last;
+        unsigned count=0;
+        for(unsigned n=first;n<last;++n)slots[count++]=model.sequence[order[n]].uniform;
+        std::sort(slots.get(),slots.get()+count);
+        uniformSlotCount+=unsigned(std::unique(slots.get(),slots.get()+count)-slots.get());
+        ++groupCount;first=last;
+    }
+    const auto metadataBytes=bytes+std::size_t(groupCount)*sizeof(ShapeGroup)+(std::size_t(shapes.size())*2+uniformSlotCount)*sizeof(std::uint16_t);
+    if(metadataBytes>maxBindingBytes-bindingBytes)return fail(Error::budget);
+    Storage<ShapeGroup> groups;
+    Storage<std::uint16_t> parts,dense,uniformSlots;
+    if(groupCount){
+        groups=allocateStorage<ShapeGroup>(groupCount);if(!groups)return fail(Error::allocation);
+        parts=allocateStorage<std::uint16_t>(shapes.size());if(!parts)return fail(Error::allocation);
+        dense=allocateStorage<std::uint16_t>(shapes.size());if(!dense)return fail(Error::allocation);
+    }
+    if(uniformSlotCount){uniformSlots=allocateStorage<std::uint16_t>(uniformSlotCount);if(!uniformSlots)return fail(Error::allocation);}
+    unsigned groupIndex=0,partOut=0,uniformOut=0;
+    for(unsigned first=0;first<shapes.size();){
+        unsigned last=first+1;const auto shape=copied[order[first]];
+        while(last<shapes.size()&&copied[order[last]]==shape)++last;
+        unsigned count=0;
+        for(unsigned n=first;n<last;++n)slots[count++]=model.sequence[order[n]].uniform;
+        std::sort(slots.get(),slots.get()+count);
+        const unsigned uniqueCount=unsigned(std::unique(slots.get(),slots.get()+count)-slots.get());
+        auto& group=groups[groupIndex];group.shape=shape;group.firstPart=std::uint16_t(partOut);group.partCount=std::uint16_t(last-first);
+        group.firstUniform=std::uint16_t(uniformOut);group.uniformCount=std::uint16_t(uniqueCount);
+        for(unsigned n=0;n<uniqueCount;++n)uniformSlots[uniformOut+n]=slots[n];
+        for(unsigned n=first;n<last;++n){
+            const auto part=order[n];parts[partOut]=part;
+            const auto uniform=model.sequence[part].uniform;
+            dense[partOut]=std::uint16_t(std::lower_bound(slots.get(),slots.get()+uniqueCount,uniform)-slots.get());
+            ++partOut;
+        }
+        uniformOut+=uniqueCount;++groupIndex;first=last;
+    }
     Storage<DrawUniforms> grown;
     if(required>uniformCapacity){grown=allocateStorage<DrawUniforms>(required);if(!grown)return fail(Error::allocation);}
-    for(unsigned n=0;n<shapes.size();++n)copied[n]=std::uint16_t(shapes[n]);
     if(grown){uniforms=std::move(grown);uniformCapacity=required;}
     vacant->instance=instance;vacant->model=&model;vacant->producer=producer;vacant->user=user;vacant->revision=model.revision;
-    vacant->shapes=std::move(copied);vacant->count=unsigned(shapes.size());bindingBytes+=bytes;
+    vacant->shapes=std::move(copied);vacant->groups=std::move(groups);vacant->parts=std::move(parts);
+    vacant->dense=std::move(dense);vacant->uniformSlots=std::move(uniformSlots);
+    vacant->count=unsigned(shapes.size());vacant->groupCount=groupCount;vacant->uniformSlotCount=uniformSlotCount;
+    bindingBytes+=metadataBytes;
     failure=Error::none;return true;
 }
 bool GameDraw::forget(const void* instance){
     if(!renderer)return true;
     if(submitting){invalidated=true;return fail(Error::protocol);}
     if(!renderer->owner())return fail(renderer->error());
-    for(auto& slot:bindings)if(slot.instance==instance){bindingBytes-=std::size_t(slot.count)*sizeof(std::uint16_t);slot={};}
+    for(auto& slot:bindings)if(slot.instance==instance){bindingBytes-=bindingBytesFor(slot);slot={};}
     if(empty()){uniforms.reset();uniformCapacity=0;}
     failure=Error::none;return true;
 }
@@ -112,22 +163,23 @@ Submission GameDraw::draw(const void* instance,unsigned shape){
     if(!instance||!binding){reportInvalidDraw("binding",shape,-1,-1);return reject(Error::invalidAsset);}
     auto& model=*binding->model;
     if(!model.loaded||model.renderer!=renderer||model.revision!=binding->revision)return reject(Error::invalidHandle);
-    unsigned count=0;denseSlots.fill(std::uint16_t(maxModelParts));
-    for(unsigned n=0;n<model.partCount;++n)if(binding->shapes[n]==shape){selection[count++]=std::uint16_t(n);denseSlots[model.sequence[n].uniform]=0;}
+    unsigned lo=0,hi=binding->groupCount;
+    while(lo<hi){const auto mid=lo+(hi-lo)/2;if(binding->groups[mid].shape<shape)lo=mid+1;else hi=mid;}
+    if(lo==binding->groupCount||binding->groups[lo].shape!=shape){reportInvalidDraw("source-shape",shape,-1,-1);return reject(Error::invalidAsset);}
+    const auto& group=binding->groups[lo];
+    const unsigned count=group.partCount;
     if(!count){reportInvalidDraw("source-shape",shape,-1,-1);return reject(Error::invalidAsset);}
     if(count>r.limits.drawsPerFrame-r.stats.frameDraws){reportInvalidDraw("frame-draw-budget",shape,int(count),int(r.stats.frameDraws));return reject(Error::budget);}
     submitting=true;invalidated=false;
     struct Scope {bool& active;~Scope(){active=false;}} scope{submitting};
-    unsigned dense=0;
-    for(unsigned native=0;native<maxModelParts;++native)if(denseSlots[native]!=maxModelParts){
+    for(unsigned dense=0;dense<group.uniformCount;++dense){
         if(dense>=uniformCapacity){reportInvalidDraw("uniform-capacity",shape,int(dense),int(uniformCapacity));return reject(Error::budget);}
-        denseSlots[native]=std::uint16_t(dense);
+        const auto native=binding->uniformSlots[group.firstUniform+dense];
         uniforms[dense]={};if(!binding->producer(instance,native,uniforms[dense],binding->user)){
             reportInvalidDraw("producer",shape,-1,int(native));return reject(Error::invalidAsset);
         }
         if(invalidated)return reject(Error::protocol);
         if(!model.loaded||model.renderer!=renderer||model.revision!=binding->revision)return reject(Error::invalidHandle);
-        ++dense;
     }
     // A producer cannot silently unload/reload the resident asset under the draw.
     if(invalidated)return reject(Error::protocol);
@@ -136,7 +188,7 @@ Submission GameDraw::draw(const void* instance,unsigned shape){
     if(!r.open||!externalOpen)return reject(Error::protocol);
     if(count>r.limits.drawsPerFrame-r.stats.frameDraws)return reject(Error::budget);
     for(unsigned n=0;n<count;++n){
-        const auto part=selection[n];const auto error=model.preflightPart(part,uniforms[denseSlots[model.sequence[part].uniform]]);
+        const auto part=binding->parts[group.firstPart+n];const auto error=model.preflightPart(part,uniforms[binding->dense[group.firstPart+n]]);
         if(error!=Error::none){
             if(error==Error::invalidAsset)reportInvalidDraw("part-preflight",shape,int(part),int(model.sequence[part].uniform));
             model.failure=error;return reject(error);
@@ -144,8 +196,8 @@ Submission GameDraw::draw(const void* instance,unsigned shape){
     }
     unsigned submitted=0;
     for(unsigned n=0;n<count;++n){
-        const auto part=selection[n];
-        if(!model.submitPart(part,uniforms[denseSlots[model.sequence[part].uniform]])){
+        const auto part=binding->parts[group.firstPart+n];
+        if(!model.submitPart(part,uniforms[binding->dense[group.firstPart+n]])){
             const auto error=model.error();
             if(error==Error::invalidAsset){
                 reportInvalidDraw("part-submit",shape,int(part),int(model.sequence[part].uniform));

@@ -24,6 +24,9 @@ high-level packet order and hidden-shape decisions are retained. The bridge does
 not interpret command bytes, source materials or registers. A visible shape
 selects all its precompiled native parts, preserving their native order.
 
+Binding also precomputes each source shape's ordered part list, sorted unique
+native uniform slots and per-part dense uniform index; bind admits this metadata
+within a1MiB aggregate budget and draw performs no allocation or model-part scan.
 At most64 live instance bindings are stored; each model contains at most1024 parts.
 Each mapping entry names an original shape0..4095, matching the game shape object's
 index. The Mac asset factory must verify model identity/ownership and construct
@@ -112,7 +115,8 @@ there is no implicit destructor-time GPU cleanup.
 
 Earlier checkpoint ARM object sizes predate framebuffer-role metadata and must be remeasured. The bootstrap retains
 one renderer and one bridge. GameDraw has64 fixed instance records and one shared
-uniform workspace bounded to512KiB, not a full workspace per instance. These CPU
+uniform workspace bounded to512KiB, not a full workspace per instance; precomputed
+binding metadata is bounded to1MiB across all live instances. These CPU
 bytes, asset payloads and renderer allocations must be included in eventual real
 hardware admission/telemetry. The helper's largest local compiler frame is1456B;
 this is not a full call-chain/SDK/interrupt stack bound. No hardware RAM/FPS

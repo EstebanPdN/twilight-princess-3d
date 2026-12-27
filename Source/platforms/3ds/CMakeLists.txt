@@ -160,6 +160,7 @@ endif()
 
 add_library(dusk_native_math OBJECT
     runtime/mtx_concat_arm11.S
+    runtime/mtxvec_arm11.S
     "${DUSK_ROOT}/extern/aurora/lib/dolphin/mtx/mtx.c"
     "${DUSK_ROOT}/extern/aurora/lib/dolphin/mtx/mtx44.c"
     "${DUSK_ROOT}/extern/aurora/lib/dolphin/mtx/mtxvec.c"

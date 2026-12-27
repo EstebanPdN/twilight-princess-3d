@@ -74,7 +74,7 @@ void nativeModelLargeCases(const char* materialPath,const char* root){
     for(unsigned n=0;n<384;++n){parts[n].mesh=n+1;parts[n].material=29;parts[n].uniformSlot=(n/3)*8+(n%3==1?0:7);shapes[n]=n/3;}
     assert(model->load(*r,meshes,materials,images,{parts.get(),384}));
     int instance{};Context context{draw.get()};assert(draw->bind(&instance,*model,{shapes.get(),384},produce,&context));
-    assert(draw->uniformBytes()==2*sizeof(DrawUniforms)&&draw->metadataBytes()==384*sizeof(std::uint16_t));
+    assert(draw->uniformBytes()==2*sizeof(DrawUniforms)&&draw->metadataBytes()==4096);
     // Both binding and model metadata must survive releasing their source storage.
     shapes.reset();parts.reset();std::vector<std::byte>().swap(meshBytes);std::vector<char>().swap(materialBytes);
     C3D_RenderTarget target{{reinterpret_cast<void*>(1),240,400,reinterpret_cast<void*>(2)}};

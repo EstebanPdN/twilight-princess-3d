@@ -119,11 +119,12 @@ int Model::selectedImage(const Part& p,unsigned unit,const DrawUniforms& u)const
     return lo<imageCount&&images[lo].id==id?int(lo):-1;
 }
 bool Model::submitPart(unsigned index,const DrawUniforms& parameters){
-    const auto& p=sequence[index];auto u=parameters;
+    const auto& p=sequence[index];auto u=parameters;bool adjusted=false;
     std::array<TextureHandle,3> textures{};TextureHandle capture{};float scaleS=1,scaleT=1;
     for(unsigned unit=0;unit<3;++unit)if(p.textureMask&(1u<<unit)){
         const auto im=selectedImage(p,unit,parameters);
         if(framebufferImages[im]){
+            adjusted=true;
             if(!capture){if(!renderer->borrowFramebuffer(images[im].handle,scaleS,scaleT))return fail(renderer->error());capture=images[im].handle;}
             textures[unit]=capture;
             if(unit==0&&u.projective.enabled){
@@ -142,7 +143,11 @@ bool Model::submitPart(unsigned index,const DrawUniforms& parameters){
     }
     u.samplerMask=p.textureMask&~(p.lookupMask|p.fogMask);
     u.imageOverrides={};u.imageOverrideMask=0; // Only Model resolves bank IDs.
-    if(!renderer->draw(meshBank,p.mesh,materials[p.material].handle,textures,u))return fail(renderer->error());
+    // Callers preflight the original parameters for this part. The only fields
+    // changed here are valid part samplers (checked at load) and, for borrowed
+    // captures, scaled UV/projective rows. Recheck only the adjusted case.
+    if(adjusted&&!validateUniforms(u,p.highestBone))return fail(Error::invalidAsset);
+    if(!renderer->drawValidated(meshBank,p.mesh,materials[p.material].handle,textures,u))return fail(renderer->error());
     failure=Error::none;return true;
 }
 Submission Model::drawParts(std::span<const unsigned> indices,std::span<const DrawUniforms> parameters){

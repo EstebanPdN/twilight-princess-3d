@@ -26,14 +26,16 @@ public:
     std::size_t uniformBytes()const{return std::size_t(uniformCapacity)*sizeof(DrawUniforms);}
 private:
     friend class GameAssets;
-    struct Binding {const void* instance{};Model* model{};GameUniformProducer producer{};void* user{};std::uint64_t revision{};Storage<std::uint16_t> shapes{};unsigned count{};};
+    struct ShapeGroup {std::uint16_t shape{},firstPart{},partCount{},firstUniform{},uniformCount{};};
+    struct Binding {const void* instance{};Model* model{};GameUniformProducer producer{};void* user{};std::uint64_t revision{};Storage<std::uint16_t> shapes{};Storage<ShapeGroup> groups{};Storage<std::uint16_t> parts{},dense{},uniformSlots{};unsigned count{},groupCount{},uniformSlotCount{};};
+    static std::size_t bindingBytesFor(const Binding& b){return std::size_t(b.count)*sizeof(std::uint16_t)+std::size_t(b.groupCount)*sizeof(ShapeGroup)+(std::size_t(b.count)*2+b.uniformSlotCount)*sizeof(std::uint16_t);}
     bool fail(Error e){failure=e;return false;}
     Renderer* renderer{};
     std::array<Binding,64> bindings{};
     Storage<DrawUniforms> uniforms{}; // Dense uniforms for the largest bound source shape.
     unsigned uniformCapacity{};std::size_t bindingBytes{};
-    static constexpr std::size_t maxBindingBytes=64u*maxModelParts*sizeof(std::uint16_t);
-    std::array<std::uint16_t,maxModelParts> selection{},denseSlots{}; // Shared, never allocated during draw.
+    static constexpr std::size_t maxBindingBytes=1u<<20;
+    std::array<std::uint16_t,maxModelParts> denseSlots{}; // Bind-time distinct-slot counter; never allocated during draw.
     bool submitting{},invalidated{},externalOpen{};Error failure=Error::none;
 };
 namespace game {GameDraw& bindings();Renderer& renderer();}

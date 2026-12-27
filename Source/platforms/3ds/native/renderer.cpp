@@ -291,7 +291,19 @@ bool Renderer::draw(MeshBankHandle mh,unsigned ordinal,MaterialHandle ph,const s
     if(ordinal>=m.rangeCount)return fail(Error::invalidAsset);
     const auto& range=static_cast<const MeshRange*>(m.data)[ordinal];
     const auto* data=static_cast<const std::byte*>(m.data);
-    return emit(reinterpret_cast<const Vertex*>(data+range.vertexOffset),reinterpret_cast<const std::uint16_t*>(data+range.indexOffset),range.info,material->payload,tx,u);
+    return emit(reinterpret_cast<const Vertex*>(data+range.vertexOffset),reinterpret_cast<const std::uint16_t*>(data+range.indexOffset),range.info,material->payload,tx,u,false);
+}
+bool Renderer::drawValidated(MeshBankHandle mh,unsigned ordinal,MaterialHandle ph,const std::array<TextureHandle,3>& tx,const DrawUniforms& u){
+    if(!owner())return false;
+    // Model submits only after validating every selected part and applying any
+    // per-draw sampler/capture transforms. Other emit checks still run.
+    auto* mesh=lookup(meshes,mh.value);auto* material=lookup(materials,ph.value);
+    if(!mesh||!mesh->payload.rangeCount||!material)return fail(Error::invalidHandle);
+    const auto& m=mesh->payload;
+    if(ordinal>=m.rangeCount)return fail(Error::invalidAsset);
+    const auto& range=static_cast<const MeshRange*>(m.data)[ordinal];
+    const auto* data=static_cast<const std::byte*>(m.data);
+    return emit(reinterpret_cast<const Vertex*>(data+range.vertexOffset),reinterpret_cast<const std::uint16_t*>(data+range.indexOffset),range.info,material->payload,tx,u,true);
 }
 bool Renderer::drawTransient(std::span<const Vertex> v,std::span<const std::uint16_t> ix,MaterialHandle ph,const std::array<TextureHandle,3>& tx,const DrawUniforms& u){
     if(!owner())return false;
@@ -306,11 +318,11 @@ bool Renderer::drawTransient(std::span<const Vertex> v,std::span<const std::uint
     stats.transientBytes+=info.bytes;
     return emit(reinterpret_cast<const Vertex*>(data),reinterpret_cast<const std::uint16_t*>(data+align16(v.size_bytes())),info,material->payload,tx,u);
 }
-bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& info,Prepared& p,const std::array<TextureHandle,3>& tx,const DrawUniforms& u){
+bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& info,Prepared& p,const std::array<TextureHandle,3>& tx,const DrawUniforms& u,bool uniformValidated){
     if(!open)return fail(Error::protocol);
     if(stats.frameDraws>=limits.drawsPerFrame)return fail(Error::budget);
     if((p.state.depthTest||p.state.depthWrite)&&!hasDepth)return fail(Error::invalidAsset);
-    if(!validateUniforms(u,info.highestBone))return fail(Error::invalidAsset,"invalid palette, projection, channel/light, fog or sampler uniforms");
+    if(!uniformValidated&&!validateUniforms(u,info.highestBone))return fail(Error::invalidAsset,"invalid palette, projection, channel/light, fog or sampler uniforms");
     if((u.material.suppliedMask&p.parameterMask)!=p.parameterMask)return fail(Error::invalidAsset,"required dynamic material colors were not supplied");
     if(u.samplerMask&~p.state.textureMask)return fail(Error::invalidAsset,"sampler override targets an unused texture unit");
     if(u.imageOverrideMask&~p.state.textureMask)return fail(Error::invalidAsset,"image override targets an unused texture unit");

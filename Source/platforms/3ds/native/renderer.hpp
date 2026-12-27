@@ -98,7 +98,8 @@ private:
     void discardShaders();
     MeshHandle uploadMesh(std::span<const std::byte>,std::span<const std::byte>,const GeometryInfo&);
     bool borrowFramebuffer(TextureHandle&,float& scaleS,float& scaleT);
-    bool emit(const Vertex*,const std::uint16_t*,const GeometryInfo&,Prepared&,const std::array<TextureHandle,3>&,const DrawUniforms&);
+    bool drawValidated(MeshBankHandle,unsigned,MaterialHandle,const std::array<TextureHandle,3>&,const DrawUniforms&);
+    bool emit(const Vertex*,const std::uint16_t*,const GeometryInfo&,Prepared&,const std::array<TextureHandle,3>&,const DrawUniforms&,bool uniformValidated=false);
     Limits limits{};Statistics stats{};Error failure=Error::none;
     const char* failureDetail=nullptr;
     const void* ownerTls{};
