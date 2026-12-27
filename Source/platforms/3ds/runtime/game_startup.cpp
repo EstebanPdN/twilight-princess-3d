@@ -115,6 +115,7 @@
 #include "JSystem/JParticle/JPANative.h"
 #include "../native/channel_default.hpp"
 #include "../native/video_images.hpp"
+#include "pgo.hpp"
 #if defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
 #include "../native/model_profile.hpp"
 #endif
@@ -3587,7 +3588,11 @@ int runOriginalGame(){
                         if(measureWay==measure3d::Way::draws)writeMeasureDraws(measureResult,place,measureRun.counted());
                     }
                     const auto next=measureRun.then();
-                    if(next==measure3d::Run::Step::finished)break;
+                    if(next==measure3d::Run::Step::finished){
+                        // The counting build: what these places ran, for DUSK_PGO=use.
+                        pgo::dump("sdmc:/3ds/zeldatp/measure");
+                        break;
+                    }
                     if(next==measure3d::Run::Step::travel){
                         const auto& to=measureRun.place();
                         developerWarp(to.name,to.room,to.point,to.layer,0,false);
