@@ -14,3 +14,4 @@
 ::logHead$|::logRing$|::flushChunk$|::logLock$	the log ring: every access under logLock (main.cpp logText), from any thread
 ^dusk::native::overlap::(callers|others)$	atomics of a diagnostic build: memcpys back to front, noted by whichever thread makes one and printed at the end of the run (memory_overlap.cpp)
 ^dusk::native::words::language$	one byte. The game thread stores the language of the console, read once at the start: in the title, and in loadAssets before the first snapshot. The painter draws nothing until gLock gives it that snapshot, and a later title stores the same value
+^__gcov	arc counters of the profile counting image only (DUSK_PGO=generate, -fprofile-update=single): every thread adds to them without a lock on purpose, nothing reads them but pgo::dump after the tour has ended; a lost count only blurs the profile. Never present in a normal or release image.
