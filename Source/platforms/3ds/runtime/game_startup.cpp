@@ -176,6 +176,7 @@
 #include "gx_indirect_gpu.hpp"
 #endif
 #include "developer_script.hpp"
+#include "measure_3d.hpp"
 #include "frame_telemetry.hpp"
 #include "tour_cadence.hpp"
 #include "tour_load_cost.hpp"
@@ -486,6 +487,7 @@ unsigned readGxOverlapLevel(){
     return text[0]=='0'?0u:text[0]=='1'?1u:2u;
 }
 BootStage bootStage;bool hasBootStage{},bootStageFromTest{};
+measure3d::Plan measurePlan; // no places: an ordinary start
 #if DUSK_TRANSLATOR
 bool readRasterCarrierDiagnostic(){
     auto* file=std::fopen("sdmc:/3ds/zeldatp/raster-carrier.txt","rb");
@@ -647,7 +649,25 @@ std::size_t readTextureHalfPolicy(std::array<NativeTextureFingerprint,64>& polic
     return count;
 }
 #endif
+// One start, one run: the file is put aside first, so that the next start is
+// an ordinary one whatever happens in this one.
+bool readMeasurePlan(){
+#if defined(DUSK_PICA_GAME_DRAW)
+    constexpr char asked[]="sdmc:/3ds/zeldatp/measure-3d.txt",begun[]="sdmc:/3ds/zeldatp/measure-3d-begun.txt";
+    auto* file=std::fopen(asked,"rb");
+    if(!file)return false;
+    char text[1024];const auto count=std::fread(text,1,sizeof(text),file);std::fclose(file);
+    std::remove(begun);std::rename(asked,begun);
+    measurePlan.read({text,count});
+    if(!measurePlan.count)measurePlan.read(measure3d::usualPlaces);
+    OSReport("Native 3D measurement: %u places, %u s a stretch, %u lines rejected\n",measurePlan.count,measurePlan.seconds,measurePlan.rejected);
+    return true;
+#else
+    return false;
+#endif
+}
 void readBootStage(){
+    if(readMeasurePlan()){bootStage=measurePlan.places[0];hasBootStage=true;return;}
     auto* file=std::fopen("sdmc:/3ds/zeldatp/boot-stage.txt","rb");
     if(!file){
         // An ordinary boot retains the original opening scene. A resumed or
@@ -972,6 +992,7 @@ void developerLoadout(int form,std::uint32_t seed){
         dComIfGs_setLife(dComIfGs_getMaxLifeGauge());
         std::snprintf(loadoutText,sizeof(loadoutText),"%s, fixed: Ordon sword, lantern (X), boomerang (Y)",form?"wolf":"human");
     }
+    if(measurePlan.count)dComIfGs_setTime(165.f); // every place at the same hour
     zoneStartLife=dComIfGs_getLife();
     dComIfGs_setTransformStatus(form?TF_STATUS_WOLF:TF_STATUS_HUMAN);
     // The form only follows that status once transforming is unlocked (event
@@ -1426,6 +1447,23 @@ void developerReport(std::FILE* file){
         unsigned(dComIfGs_getLife()),unsigned(zoneStartLife),lifeRefills);
     memory_peaks::write(file); // its own section: keep it last
 }
+#if defined(DUSK_PICA_GAME_DRAW)
+// A row of the 3D measurement, in /3ds/zeldatp/measure/NNN.csv. Written between
+// two stretches: the pictures that follow are not counted. Returns the file's number.
+unsigned writeMeasureRow(unsigned number,const char* row){
+    char path[64];
+    mkdir("sdmc:/3ds/zeldatp/measure",0777);
+    const auto name=[&]{std::snprintf(path,sizeof(path),"sdmc:/3ds/zeldatp/measure/%03u.csv",number);};
+    const bool fresh=!number;
+    if(fresh){struct stat info;do{++number;name();}while(number<999&&stat(path,&info)==0);}
+    name();
+    if(auto* file=std::fopen(path,"ab")){
+        if(fresh)std::fputs(measure3d::Run::header(),file);
+        std::fputs(row,file);std::fclose(file);
+    }
+    return number;
+}
+#endif
 // Test zones: each phase starts with the zone's starting life. Never at zero:
 // the death sequence has begun and the zone is reported "died".
 void refillTestLife(){
@@ -1732,6 +1770,7 @@ void applyTravelLoadout(){
 void applyBootStageLoadout(){
     // The boot stage's own request follows at once: not a change by the game.
     travelRequested=true;
+    if(measurePlan.count){developerSession=true;developerLoadout(0,0);return;}
     if(!bootStageFromTest){
         // boot-loadout.txt (scripted runs): "SEED [wolf]", the automatic test's
         // random state for that hexadecimal seed, the three twilights cleared
@@ -2179,9 +2218,12 @@ int runOriginalGame(){
 #if defined(DUSK_PICA_GAME_DRAW)
     // Two eyes: a second picture a tick by the measured cost, and only when
     // asked for less detail far away (stereo_rate.hpp).
-    const bool stereoPairs=!options.present("stereo-60-off.txt"),stereoDetail=options.present("stereo-detail.txt");
+    bool stereoPairs=!options.present("stereo-60-off.txt"),stereoDetail=options.present("stereo-detail.txt");
     presentation::ahead=!options.present("replay-ahead-off.txt");
     StereoRate stereoRate;
+    measure3d::Run measureRun{measurePlan};
+    unsigned measureResult=0;
+    std::uint64_t measureSince=0;
 #endif
 #if defined(DUSK_GAME_DIAGNOSTICS)
     closeupTrial=options.present("stereo-closeups.txt");
@@ -3135,7 +3177,7 @@ int runOriginalGame(){
             presentation::classic=prefs::current.classic;
             // Two eyes already draw every picture twice: a second picture
             // comes only where its cost fits in the tick.
-            const bool wantsPairs=prefs::current.unlocked,eyesUp=stereo::sliderUp();
+            const bool wantsPairs=prefs::current.unlocked || measurePlan.count,eyesUp=stereo::sliderUp();
             presentation::bothEyes=eyesUp && stereoPairs && stereoRate.pairs;
             presentation::unlocked=wantsPairs && (!eyesUp || presentation::bothEyes);
             const bool steadyPlay=!lockPicture && realSpeed &&
@@ -3497,6 +3539,42 @@ int runOriginalGame(){
                         OSReport("Native stereo rate: %u pictures a tick, detail %.2f (ready %.1f ms, GPU %.1f ms an image%s%s)\n",
                             stereoRate.pairs?2u:1u,double(stereoRate.detail),double(picture.readyMs),double(picture.gpuMs),
                             picture.late?", late":"",picture.lost?", replay lost":"");
+                }
+#endif
+#if defined(DUSK_PICA_GAME_DRAW)
+                if(measurePlan.count){
+                    if(!measureSince)measureSince=gxProfileTick();
+                    const auto ms=[](std::uint64_t t){return float(double(t)*1000.0/nativeTickFrequency);};
+                    const auto& place=measureRun.place();
+                    const auto top=platformTopScreenCounts();
+                    measure3d::Picture picture;
+                    picture.now=double(gxProfileTick()-measureSince)/nativeTickFrequency;
+                    picture.inPlace=daPy_getPlayerActorClass() && !dComIfGp_isEnableNextStage() && !transitionHeld() &&
+                        !std::strcmp(dComIfGp_getStartStageName(),place.name) && dComIfGp_getStartStageRoomNo()==place.room;
+                    picture.steady=steadyPlay && !dComIfGp_event_runCheck();
+                    picture.eyes=eyesUp && stereo::presentedStereo();
+                    picture.paired=pairBegun;picture.ahead=stereo::presentedAhead();
+                    picture.ticks=ticks;
+                    std::copy(top.shown,top.shown+4,picture.shown);
+                    picture.gpuMs=ms(sample.gpu.gpuListTicks+sample.gpu.gpuCopyTicks+sample.gpu.gpuFillTicks)/(pairBegun?2.f:1.f);
+                    picture.readyMs=ms(pictureWorked-pictureStart);
+                    picture.loopMs=ms(sample.loopTicks);
+                    if(measureRun.observe(picture)==measure3d::Run::Step::row){
+                        refillTestLife();
+                        measureResult=writeMeasureRow(measureResult,measureRun.row());
+                    }
+                    const auto next=measureRun.then();
+                    if(next==measure3d::Run::Step::finished)break;
+                    if(next==measure3d::Run::Step::travel){
+                        const auto& to=measureRun.place();
+                        developerWarp(to.name,to.room,to.point,to.layer,0,false);
+                    }
+                    if(measureRun.changed()){
+                        stereoPairs=measureRun.way()!=measure3d::Way::thirty;
+                        presentation::ahead=measureRun.way()==measure3d::Way::ahead;
+                        stereoRate.reset();
+                    }
+                    measure3d::pad={true,measureRun.stick()};
                 }
 #endif
                 if(lastSceneWasReduced())++reducedScenePictures;

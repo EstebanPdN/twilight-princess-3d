@@ -56,7 +56,7 @@ def wiring():
     ]
     needed.extend([
         ('native/game_draw.cpp','snapshot::sourceX(lx,c.canvasWidth,scale.classic)', 'copy the active columns'),
-        ('runtime/game_startup.cpp','constboolwantsPairs=prefs::current.unlocked,eyesUp=stereo::sliderUp();','title honours the selected frame rate'),
+        ('runtime/game_startup.cpp','constboolwantsPairs=prefs::current.unlocked||measurePlan.count,eyesUp=stereo::sliderUp();','title honours the selected frame rate'),
         ('runtime/stereo_ctru.cpp','if(recordNearest==skyAtInfinity)e.convergence=0.f;', 'stars use infinite depth'),
         ('runtime/stereo_ctru.cpp','returnseen.behind?0.f:settings.pop/settings.pixels;', 'keep effects behind dialogue'),
     ])
