@@ -331,7 +331,7 @@ public:
     bool scissorIs(unsigned left,unsigned top,unsigned right,unsigned bottom)const{
         return scissored&&scissorBox==std::array<unsigned,4>{left,top,right,bottom};
     }
-    const Statistics& statistics()const{return stats;} struct ImageShare {std::array<std::size_t,6> placed{},left{},away{};std::size_t largestLeft{};unsigned crowded{};}; ImageShare imageShare()const; // KB of images by need: with a copy, without, and out of sight.
+    const Statistics& statistics()const{return stats;} struct ImageShare {std::array<std::size_t,9> placed{},left{},away{};std::size_t largestLeft{};unsigned crowded{};}; ImageShare imageShare()const; // KB of images by need: with a copy, without, and out of sight.
     const char* resourceFailure()const{return exhausted;}
     const Limits& limitsInUse()const{return limits;}
     void setModelLimits(std::size_t meshBytes,std::size_t textureBytes){limits.meshBytes=meshBytes;limits.textureBytes=textureBytes;}
@@ -400,12 +400,12 @@ private:
     static constexpr std::size_t copyBytesAPicture=256u<<10;
     std::array<TextureHandle,64> copyQueue{};
     unsigned copiesQueued{};
-    bool copiesRead{},copyRefused{},copyFreed{},copiesByNeed{true};
+    bool copiesRead{},copyRefused{},copyFreed{},copiesByNeed{true},copyGaps{};unsigned gapsClosed{};
     static void* linearBytes(const Texture&);
     void makeCopies(); // The last picture's lists are done and this one has none.
     bool placeCopy(Texture&);
     void dropCopy(Texture&); // Same moment.
-    void* makeRoom(Texture&); // Those that need theirs less make way.
+    void* makeRoom(Texture&);void closeGaps();void sortQueue(); // Those that need theirs less make way.
     // Out of sight for two seconds or more.
     bool resting(const Texture& t)const{return std::uint32_t(stats.frames)-t.drawn>=60;}
     bool copyAcross(const void* linear,void* video,std::size_t bytes); // By the transfer engine.

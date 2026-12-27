@@ -452,7 +452,7 @@ void* Renderer::makeRoom(Texture& t){
         Texture* least=nullptr;
         for(auto& s:textures)if(auto& o=s.payload;lesser(o)&&(!least||before(o,*least)))least=&o;
         // The free bytes lie in pieces: it does not ask the others again.
-        if(!least){t.crowded=true;return nullptr;}
+        if(!least){t.crowded=copyGaps=true;return nullptr;}
         const bool gone=resting(*least);dropCopy(*least);
         if(gone)least->copy=Copy::undrawn; // It asks again when it is drawn.
         else{least->copy=Copy::refused;copyRefused=true;}
@@ -546,7 +546,7 @@ void Renderer::shareMeshes(){
     placeMeshes();
 }
 void Renderer::makeCopies(){
-    shareMeshes();
+    shareMeshes();closeGaps();
     const bool read=videoImages.load(std::memory_order_relaxed)==VideoImages::read;
     if(read!=copiesRead){
         copiesRead=read;
@@ -579,7 +579,7 @@ void Renderer::makeCopies(){
     if(!copiesQueued)return;
     // Its 384,000 bytes in one piece, before the images break up what is left.
     if(!chainTarget)chainTarget=makeChainTarget();
-    std::size_t bytes=0;unsigned done=0,made=0;
+    std::size_t bytes=0;unsigned done=0,made=0;if(copiesByNeed)sortQueue();
     for(;done<copiesQueued&&made<copiesAPicture&&bytes<copyBytesAPicture;++done){
         auto* s=lookup(textures,copyQueue[done].value);
         if(!s||s->payload.copy!=Copy::queued)continue; // Released since.
@@ -3329,10 +3329,27 @@ bool Renderer::releaseAfterContextDestroyed(){
 }
 #include <bit>
 namespace dusk::pica {
+// An image found free bytes enough for it, in pieces too small. Everything out,
+// once in ten seconds at most, and back in with those that need it most first
+// and of these the largest: the pieces are one again.
+void Renderer::closeGaps(){
+    if(gapsClosed)--gapsClosed;
+    if(!copyGaps||gapsClosed)return;
+    copyGaps=false;gapsClosed=300;
+    for(auto& s:textures)if(auto& t=s.payload;t.other){dropCopy(t);t.copy=Copy::undrawn;}
+    copyRefused=copyFreed=true; // Those left out ask again too.
+}
+void Renderer::sortQueue(){
+    const auto rank=[&](TextureHandle h){
+        auto* s=lookup(textures,h.value);
+        return s?std::pair{unsigned(s->payload.need),s->payload.bytes}:std::pair{0u,std::size_t(0)};
+    };
+    std::stable_sort(copyQueue.begin(),copyQueue.begin()+copiesQueued,[&](TextureHandle a,TextureHandle b){return rank(a)>rank(b);});
+}
 Renderer::ImageShare Renderer::imageShare()const{
     ImageShare out;
     for(const auto& s:textures)if(const auto& t=s.payload;s.live&&t.bytes&&t.copy!=Copy::never){
-        const auto k=std::min(5u,t.need<2?0u:unsigned(std::bit_width(unsigned(t.need)))-1);
+        const auto k=std::min(8u,t.need<2?0u:unsigned(std::bit_width(unsigned(t.need)))-1);
         if(resting(t)){if(t.other)out.away[k]+=t.bytes;}
         else if(t.other)out.placed[k]+=t.bytes;
         else{out.left[k]+=t.bytes;out.largestLeft=std::max(out.largestLeft,t.bytes);out.crowded+=t.crowded;}

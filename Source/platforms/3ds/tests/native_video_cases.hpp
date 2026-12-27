@@ -104,8 +104,8 @@ void imagesInVideoMemory(){
     {   // Not enough for all: the one read far too fine takes the memory of one
         // that needs it less, which stays out. The other way round nobody goes,
         // nor when they are shared out by arrival.
-        static_assert(imageNeed(4,0,false,false)==4&&imageNeed(4,-128,false,false)==8&&imageNeed(4,-488,false,false)==16&&imageNeed(4,-2048,false,false)==16&&
-                      imageNeed(4,300,false,false)==4&&imageNeed(1,0,true,false)==4&&imageNeed(8,0,true,true)==8);
+        static_assert(imageNeed(4,0,false,false)==4&&imageNeed(4,-128,false,false)==16&&imageNeed(4,-488,false,false)==64&&imageNeed(4,-2048,false,false)==64&&
+                      imageNeed(4,300,false,false)==4&&imageNeed(1,0,true,false)==16&&imageNeed(8,0,true,true)==8);
         picture([&]{assert(video(a)&&video(late));});
         left=nativeMock::videoSpace;nativeMock::videoSpace=videoReserve;made=copies();
         const auto needy=image(6,{16,16,TextureFormat::rgba8});const auto plain=image(7,fourBits);

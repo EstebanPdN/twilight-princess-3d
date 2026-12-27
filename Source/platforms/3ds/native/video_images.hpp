@@ -29,12 +29,12 @@ inline std::atomic<VideoImages> videoImages{VideoImages::read};
 // needs it more takes the place of those that need it less, else whoever was
 // drawn first keeps it (the control).
 inline std::atomic<bool> imagesByNeed{true};
-// Bytes that a pixel misses, in halves, with each whole level read too fine
-// counted twice, up to two. `bias` in 256ths, as the PICA has it. An image of
-// one level drawn without depth is one of the flat ones, close to its own size.
+// Bytes that a pixel misses, in halves: four times as many with each whole level
+// read too fine, up to two. `bias` in 256ths, as the PICA has it. An image of one
+// level drawn without depth is one of the flat ones, close to its own size.
 constexpr unsigned imageNeed(unsigned halfBytes,int bias,bool oneLevel,bool flat){
     const int finer=oneLevel?(flat?0:2):(128-bias)/256;
-    return halfBytes<<std::clamp(finer,0,2);
+    return halfBytes<<2*std::clamp(finer,0,2);
 }
 // Meshes, the same way (A/B "vrammeshes"): the vertex unit reads every index of
 // a draw, and the vertices it does not hold, from the memory the processor and
