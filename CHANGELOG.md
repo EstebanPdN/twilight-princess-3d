@@ -10,7 +10,7 @@ builds in between, which the source mentions by names such as `Alpha 21`, are in
 - Less GPU time a picture with the slider up, with the same picture: the commonest world
   meshes use vertex programs without branches, video memory goes to the images that need it
   most, and the GPU no longer stands still between two pictures. On a New 3DS with the
-  slider at the top, 26 of 29 outdoor places measured hold 30 FPS. Zora's Domain and one part
+  slider at the top, 25 of 29 outdoor places measured hold 30 FPS. Zora's Domain and one part
   of Hyrule Field still fall a little short.
 - The 60 FPS option may also draw a second picture with the slider up, where the measured
   cost of a picture leaves the time. No place measured so far has left it.
