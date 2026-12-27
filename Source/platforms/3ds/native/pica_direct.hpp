@@ -348,15 +348,47 @@ inline bool drawPacket(Span& s,u32 indexWord,u32 count,bool strip=false){
     w[pica_indexed::addressWord]=indexWord;w[pica_indexed::countWord]=count;
     s.offset+=pica_indexed::count;return true;
 }
-// A vertex program of ours as shaderProgramConfigure sends it: the code and the
-// operand descriptors (none: they are there already), then where it starts.
-struct VertexProgram { const u32* code{};u32 words{};const u32* operands{};u32 operandCount{},entry{}; };
-inline bool program(Span& s,const VertexProgram& p,bool send){
-    if(send){
-        if(!add(s,0x2cb,0u))return false; // VSH_CODETRANSFER_CONFIG, _DATA, _END
-        for(u32 at=0;at<p.words;at+=128)if(!add(s,0x2cc,p.code+at,std::min<u32>(p.words-at,128)))return false;
-        if(!add(s,0x2bf,1u)||!add(s,0x2d5,0u)||!add(s,0x2d6,p.operands,p.operandCount))return false; // VSH_OPDESCS_CONFIG, _DATA
+// Two sets of vertex programs that do not fit in the PICA's 512 instructions
+// together: Citro3D's (`general`, at 0) and our cases (`cases`, against the
+// end). Each has its place, so only what the other set wrote over goes out
+// again. The operand descriptors are one table of both
+// (Tools/3ds/share_descriptors.py): the first ones are the general program's.
+struct SharedCode {
+    static constexpr u32 memory=512,maxCases=8;
+    const u32 *general{},*cases{},*operands{};
+    u32 generalWords{},words{},generalOperands{},operandCount{},generalEntry{},count{};
+    u32 starts[maxCases+1]{}; // Of each case in `cases`, then `words`.
+    u32 base()const{return memory-words;}
+};
+// What the PICA has now: the case it runs (-1: the general program), the cases
+// in its memory, and whether the last descriptors are there.
+struct CodeState { int program{-1};u32 held{};bool operands{};bool operator==(const CodeState&)const=default; };
+inline bool code(Span& s,const u32* from,u32 at,u32 words){
+    if(!add(s,0x2cb,at))return false; // VSH_CODETRANSFER_CONFIG, _DATA, _END
+    for(u32 n=0;n<words;n+=128)if(!add(s,0x2cc,from+n,std::min<u32>(words-n,128)))return false;
+    return add(s,0x2bf,1u);
+}
+inline bool program(Span& s,const SharedCode& c,int wanted,CodeState& state){
+    CodeState next=state;
+    if(wanted>=0){
+        if(!next.operands){
+            const u32 n=c.operandCount-c.generalOperands;
+            if(n&&(!add(s,0x2d5,c.generalOperands)||!add(s,0x2d6,c.operands+c.generalOperands,n)))return false; // VSH_OPDESCS_CONFIG, _DATA
+            next.operands=true;
+        }
+        if(!(next.held>>wanted&1u)){
+            const u32 start=c.starts[wanted];
+            if(!code(s,c.cases+start,c.base()+start,c.starts[wanted+1]-start))return false;
+            next.held|=1u<<wanted;
+        }
+    }else for(u32 n=0;n<c.count;++n)if(next.held>>n&1u){
+        const u32 first=c.base()+c.starts[n];
+        while(n+1<c.count&&(next.held>>(n+1)&1u))++n;
+        const u32 end=std::min(c.base()+c.starts[n+1],c.generalWords);
+        if(first<end&&!code(s,c.general+first,first,end-first))return false;
     }
-    return add(s,0x2ba,0x7fff0000u|p.entry); // VSH_ENTRYPOINT
+    if(wanted<0)next.held=0;
+    if(next.program!=wanted&&!add(s,0x2ba,0x7fff0000u|(wanted<0?c.generalEntry:c.base()+c.starts[wanted])))return false; // VSH_ENTRYPOINT
+    next.program=wanted;state=next;return true;
 }
 }

@@ -50,6 +50,8 @@ inline unsigned meshPlace(Way way) { return way == Way::nomesh ? 0 : way == Way:
 inline const char* name(Way way) { return names[unsigned(way)]; }
 // `pictures`: what the top screen shows as each stretch ends is kept too.
 inline std::atomic<bool> pictures{};
+// The stretch being measured, from 1, for the function profiler (profile.hpp); 0 between them.
+inline std::atomic<unsigned> stretch{};
 inline constexpr unsigned phaseCount = 16; // the tags of gpu_sync.hpp and of the shadow passes
 
 inline constexpr const char* usualPlaces =

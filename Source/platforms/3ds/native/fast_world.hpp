@@ -159,8 +159,8 @@ enum class Form : std::uint8_t {
     mirror, // unit 1 made from the posed normal
 };
 struct Straight { std::uint16_t bools; Form form; };
-inline constexpr Straight straightCases[]{{0x1383,Form::shadow},{0x630e,Form::plain},{0x438f,Form::mirror},{0x1303,Form::plain},
-    {0x4303,Form::plain},{0x430f,Form::plain},{0x138b,Form::shadow}};
+inline constexpr Straight straightCases[]{{0x138b,Form::shadow},{0x1303,Form::plain},{0x430f,Form::plain},{0x4303,Form::plain},
+    {0x630e,Form::plain},{0x1383,Form::shadow},{0x438f,Form::mirror}};
 constexpr bool holds(const Row* u,Form form){
     if(form==Form::plain)return true;
     if(u[63][0]!=0.f||u[63][2]!=0.f||u[94][3]!=0.f)return false;

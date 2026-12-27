@@ -1915,7 +1915,7 @@ bool Renderer::directDraw(unsigned count,const std::uint16_t* indices){
         direct::access(s,directShadow,wanted,directCounts);
     }
     direct::uniforms(s,applied.rows,directRows,directCounts);directRows={};
-    direct::switches(s,directLoop,citro::loopWord(),directBools,citro::boolWord(),directCounts);if(before&(citro::flagVshCode|BIT(8)))straightNow=-1;const int straightSent=sendProgram(s);
+    direct::switches(s,directLoop,citro::loopWord(),directBools,citro::boolWord(),directCounts);if(before&citro::flagVshCode)straightNow={};if(before&BIT(8))straightNow.program=-1;const auto straightSent=sendProgram(s);
     // Room was checked for the worst case; an overflow would mean a lost
     // command, so the shadow cannot be trusted and nothing is drawn.
     if(s.overflow){
@@ -3380,27 +3380,32 @@ bool Renderer::loadStraight(){
     straightBinary=DVLB_ParseFile(reinterpret_cast<u32*>(const_cast<unsigned char*>(native_straight_world_shader)),native_straight_world_shader_size);
     if(!straightBinary)return false;
     using namespace dusk::native;
-    bool fits=straightBinary->numDVLE==std::size(fast_world::straightCases)&&straightBinary->DVLP.codeSize<=512&&straightBinary->DVLP.opdescSize<=128;
-    for(u32 n=0;fits&&n<straightBinary->numDVLE;++n)fits=abi::sameInterface(abi::dvle(straightBinary,n),abi::dvle(binaries[fastWorldSlot],0));
+    const auto &general=binaries[fastWorldSlot]->DVLP,&cases=straightBinary->DVLP;
+    auto& c=straightCode;c={general.codeData,cases.codeData,cases.opcdescData,general.codeSize,cases.codeSize,general.opdescSize,cases.opdescSize,abi::start(binaries[fastWorldSlot],0),straightBinary->numDVLE,{}};
+    bool fits=c.count==std::size(fast_world::straightCases)&&c.count<=c.maxCases&&c.words<=c.memory&&c.operandCount>=c.generalOperands&&c.operandCount<=128&&
+              !std::memcmp(general.opcdescData,c.operands,c.generalOperands*sizeof(u32));
+    for(u32 n=0;fits&&n<c.count;++n){
+        c.starts[n]=abi::start(straightBinary,n);
+        fits=(n?c.starts[n]>c.starts[n-1]:!c.starts[n])&&c.starts[n]<c.words&&abi::sameInterface(abi::dvle(straightBinary,n),abi::dvle(binaries[fastWorldSlot],0));
+    }
+    c.starts[c.count]=c.words;
     if(!fits){DVLB_Free(straightBinary);straightBinary=nullptr;}
-    OSReport("Native PICA straight programs: %s\n",fits?"on":"not as expected, off");
+    OSReport("Native PICA straight programs: %s (%u and %u instructions, %u descriptors)\n",fits?"on":"not as expected, off",unsigned(c.generalWords),unsigned(c.words),unsigned(c.operandCount));
     return fits;
 }
 // The program of the next draw, before it: what the PICA holds then.
-int Renderer::sendProgram(direct::Span& s){
-    if(!fastWorldProgram(unsigned(applied.variant)))return straightNow;
-    if(straightWanted==straightNow)return straightNow;
-    const auto of=[](DVLB_s* b,unsigned n){return direct::VertexProgram{b->DVLP.codeData,b->DVLP.codeSize,b->DVLP.opcdescData,b->DVLP.opdescSize,dusk::native::abi::start(b,n)};};
-    direct::program(s,straightWanted<0?of(binaries[fastWorldSlot],0):of(straightBinary,unsigned(straightWanted)),(straightWanted<0)!=(straightNow<0));
-    return straightWanted;
+direct::CodeState Renderer::sendProgram(direct::Span& s){
+    auto next=straightNow;
+    if(straightBinary&&unsigned(applied.variant)==fastWorldSlot)direct::program(s,straightCode,straightWanted,next);
+    return next;
 }
 #else
 bool Renderer::loadStraight(){return false;}
-int Renderer::sendProgram(direct::Span&){return -1;}
+direct::CodeState Renderer::sendProgram(direct::Span&){return {};}
 #endif
 // Citro3D draws next: with its own program, whose code it sends again.
 void Renderer::leaveStraight(){
-    if(straightNow>=0)citro::flags()|=BIT(8)|citro::flagVshCode;
-    straightNow=-1;
+    if(straightNow.held||straightNow.program>=0)citro::flags()|=BIT(8)|citro::flagVshCode;
+    straightNow={};
 }
 }

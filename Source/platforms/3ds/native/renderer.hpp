@@ -704,7 +704,7 @@ private:
     // each of its draws. Direct: the words wait for the next draw (directBools,
     // directLoop) while Citro3D's copies already hold them.
     void setFastWorld(unsigned location,bool motion,NormalForm form,const fast_world::Quad& quad,bool pair);
-    bool directBools{},directLoop{};DVLB_s* straightBinary{};int straightWanted{-1},straightNow{-1};int sendProgram(direct::Span& s);void leaveStraight();bool loadStraight(); // The straight programs, by place: the next draw's and the PICA's; -1: Citro3D's.
+    bool directBools{},directLoop{};DVLB_s* straightBinary{};int straightWanted{-1};direct::CodeState straightNow{};direct::SharedCode straightCode{};direct::CodeState sendProgram(direct::Span& s);void leaveStraight();bool loadStraight(); // The straight programs, by place: the next draw's and what the PICA has; -1: Citro3D's.
     direct::Statistics directCounts{};
     std::uint64_t directFallbacks{};
     struct {std::array<std::atomic<std::uint64_t>,3*direct::groups+6> values{};} directPublished;

@@ -80,7 +80,9 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shb
     COMMAND "${PICASSO}" -o "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shbin.unchecked" "${CMAKE_CURRENT_SOURCE_DIR}/native/straight_0.v.pica" "${CMAKE_CURRENT_SOURCE_DIR}/native/straight_1.v.pica" "${CMAKE_CURRENT_SOURCE_DIR}/native/straight_2.v.pica" "${CMAKE_CURRENT_SOURCE_DIR}/native/straight_3.v.pica" "${CMAKE_CURRENT_SOURCE_DIR}/native/straight_4.v.pica" "${CMAKE_CURRENT_SOURCE_DIR}/native/straight_5.v.pica" "${CMAKE_CURRENT_SOURCE_DIR}/native/straight_6.v.pica"
     COMMAND "${DUSK_SHADER_PYTHON}" -I "${DUSK_SHADER_CHECK}" "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shbin.unchecked"
     COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shbin.unchecked" "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shbin"
-    DEPENDS "${DUSK_SHADER_CHECK}" native/straight_0.v.pica native/straight_1.v.pica native/straight_2.v.pica native/straight_3.v.pica
+    COMMAND "${DUSK_SHADER_PYTHON}" -I "${CMAKE_CURRENT_SOURCE_DIR}/../../../Tools/3ds/share_descriptors.py" "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shbin.unchecked" "${CMAKE_CURRENT_BINARY_DIR}/native_fast_rigid_projective.shbin" "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shbin"
+    COMMAND "${DUSK_SHADER_PYTHON}" -I "${DUSK_SHADER_CHECK}" "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shbin"
+    DEPENDS "${DUSK_SHADER_CHECK}" "${CMAKE_CURRENT_SOURCE_DIR}/../../../Tools/3ds/share_descriptors.py" "${CMAKE_CURRENT_BINARY_DIR}/native_fast_rigid_projective.shbin" native/straight_0.v.pica native/straight_1.v.pica native/straight_2.v.pica native/straight_3.v.pica
         native/straight_4.v.pica native/straight_5.v.pica native/straight_6.v.pica VERBATIM)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world_shader.cpp"
     COMMAND "${CMAKE_COMMAND}" "-DINPUT=${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shbin"

@@ -3584,7 +3584,7 @@ int runOriginalGame(){
                                  int(steadyPlay),int(dComIfGp_event_runCheck()),int(dComIfGp_isPauseFlag()),int(transitionHeld()),
                                  int(transitionWarming()),unsigned(frameRetraceInterval()),int(dComIfGp_isEnableNextStage()),measureRun.row());
                         refillTestLife();
-                        measureResult=writeMeasureRow(measureResult,measureRun.row()); if(measure3d::pictures.load(std::memory_order_relaxed)&&measure3d::timed(measureWay)){static unsigned taken=0;writeMeasurePicture(measureResult,place,measure3d::name(measureWay),taken++);} dusk::pica::game::reportImages();
+                        measure3d::stretch.store(0,std::memory_order_relaxed); measureResult=writeMeasureRow(measureResult,measureRun.row()); if(measure3d::pictures.load(std::memory_order_relaxed)&&measure3d::timed(measureWay)){static unsigned taken=0;writeMeasurePicture(measureResult,place,measure3d::name(measureWay),taken++);} dusk::pica::game::reportImages();
                         if(measureWay==measure3d::Way::draws)writeMeasureDraws(measureResult,place,measureRun.counted());
                     }
                     const auto next=measureRun.then();
@@ -3606,7 +3606,7 @@ int runOriginalGame(){
                         platformSetGpuDiagnostics(measure3d::timed(measureWay),measureWay==measure3d::Way::draws);
                         platformSetGpuAblation(measure3d::leftOut(measureWay));
                         dusk::pica::videoMeshPlace.store(measure3d::meshPlace(measureWay),std::memory_order_relaxed);
-                        dusk::pica::imagesByNeed.store(measureWay!=measure3d::Way::arrival,std::memory_order_relaxed); dusk::pica::fast_world::straightOn.store(measureWay!=measure3d::Way::general,std::memory_order_relaxed); dusk::pica::program_census::wanted.store(measureWay==measure3d::Way::programs,std::memory_order_relaxed); entry::armEntryWindow("measure",0,false); // Where the CPU's time of this stretch goes, in the log.
+                        dusk::pica::imagesByNeed.store(measureWay!=measure3d::Way::arrival,std::memory_order_relaxed); dusk::pica::fast_world::straightOn.store(measureWay!=measure3d::Way::general,std::memory_order_relaxed); dusk::pica::program_census::wanted.store(measureWay==measure3d::Way::programs,std::memory_order_relaxed); {static unsigned stretches=0;measure3d::stretch.store(++stretches,std::memory_order_relaxed);} entry::armEntryWindow("measure",0,false); // Where the CPU's time of this stretch goes, in the log.
                         stereoRate.reset();
                     }
                     measure3d::pad={true,measureRun.stick()};
@@ -4402,3 +4402,4 @@ int runOriginalGame(){
     return 0;
 }
 }
+namespace dusk::native { unsigned measuredStretch(){return measure3d::stretch.load(std::memory_order_relaxed);} } // dev_console.cpp devConsoleProfileCase

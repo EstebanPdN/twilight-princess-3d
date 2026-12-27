@@ -1,9 +1,9 @@
 ; The fast world program (Tools/3ds/fast_world.py) for the draws with the bools
-; 0x1383, texture coordinates `shadow` (fast_world.hpp straightCases): its
+; 0x138b, texture coordinates `shadow` (fast_world.hpp straightCases): its
 ; instructions for them, in an order without the waits of the PICA's vertex unit
 ; (Tools/3ds/vertex_schedule.py). The outputs come last: one written early stops the PICA.
 ; test_vertex_schedule.py: every output has the fast program's bits.
-; measured on a New 3DS: 82.8 ns a vertex, 206.2 the fast program.
+; measured on a New 3DS: 83.0 ns a vertex, 205.9 the fast program.
 .fvec u[95]
 .in nativePosition v0
 .in nativeNormal v1
@@ -72,10 +72,11 @@
     mad r15.x, -r0.z, r11.x, -r0.z
     dp4 r5.x, u[64], r14
     dp4 r5.y, u[65], r14
-    mad r4.xyz, r3.yyyy, u[56], r4
     dp4 r5.z, u[66], r14
+    mad r4.xyz, r3.yyyy, u[56], r4
     dp4 r15.x, u[67].zzzw, r15
     dp4 r8.x, u[48], r0
+    mov r10.w, u[81].w
     min r4, k.y, r4
     dp4 r8.z, u[50], r0
     mul r10.xyz, r10, r4

@@ -18,8 +18,9 @@ FORMS={
     'shadow':{(63,0):0,(63,1):1,(63,2):0,(63,3):0,(59,3):0,(67,1):1,(67,0):0,(94,3):0,'v7.w':0},
     'mirror':{(63,0):0,(63,1):2,(63,2):0,(63,3):1,(67,1):0,(94,3):0,'v7.w':0},
 }
-# (bools, form), the most used first: 13 places of the game, 2026-12-27.
-CASES=[(0x1383,'shadow'),(0x630e,'plain'),(0x438f,'mirror'),(0x1303,'plain'),(0x4303,'plain'),(0x430f,'plain'),(0x138b,'shadow')]
+# (bools, form), the most used last (13 places of the game, 2026-12-27): there
+# they overlap the least of the fast program (native/pica_direct.hpp SharedCode).
+CASES=[(0x138b,'shadow'),(0x1303,'plain'),(0x430f,'plain'),(0x4303,'plain'),(0x630e,'plain'),(0x1383,'shadow'),(0x438f,'mirror')]
 # What the compares of that block have on the right.
 RIGHT={'r15.x':0,'r0.w':1,'r14.z':1,'r9.w':1,'r14.w':2}
 

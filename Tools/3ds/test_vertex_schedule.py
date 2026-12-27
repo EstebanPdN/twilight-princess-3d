@@ -3,6 +3,10 @@ sources: the same bits in every output, on the same draws.
 
 Run: python3 -m unittest test_vertex_schedule   (from Tools/3ds)
 """
+import os,subprocess,tempfile
+from pathlib import Path
+from check_pica_shader import load
+from share_descriptors import field,share
 import random
 import re
 import unittest
@@ -85,6 +89,27 @@ class VertexSchedule(unittest.TestCase):
                 v,t=vertex(g),temporaries(g);ran=dict(bools=b,ints=[(0,0,0)])
                 self.assertEqual(mapped(run(self.source,v,u,t,**ran)[0]),mapped(run(plain,v,u,t,**ran)[0]),(n,hex(word)))
         self.assertLessEqual(size,512);print(f'\nstraight world programs: {len(cases)}, {size} instructions, 150 draws each bit-identical')
+
+    def test_shared_code(self):
+        """The descriptors that both binaries share, and the parts sent as draws change program."""
+        picasso=Path(os.environ.get('DEVKITPRO','/opt/devkitpro'))/'tools/bin/picasso'
+        if not picasso.exists():self.skipTest('no picasso')
+        with tempfile.TemporaryDirectory() as folder:
+            at=Path(folder);(at/'general.v.pica').write_text(self.source)
+            for name,files in (('general',[at/'general.v.pica']),('own',[NATIVE/f'straight_{n}.v.pica' for n in range(len(CASES))])):
+                subprocess.run([picasso,'-o',at/(name+'.shbin'),*files],check=True)
+            general,own=((at/(name+'.shbin')).read_bytes() for name in ('general','own'))
+            (at/'cases.shbin').write_bytes(share(own,general))
+            (code,table,main),(before,was,_),(after,now,cases)=(load(at/(name+'.shbin')) for name in ('general','own','cases'))
+            self.assertEqual(list(now[:len(table)]),list(table))
+            for old,new in zip(before,after,strict=True): # The same instruction with the same descriptor.
+                mask=field(old);self.assertEqual(old&~mask,new&~mask)
+                if mask:self.assertEqual(was[old&mask],now[new&mask])
+            starts=[entry for entry,_,_ in cases];self.assertEqual(starts,sorted(starts))
+            text='\n'.join(' '.join('%x'%x for x in (len(words),*words)) for words in (code,table,[main[0][0]],after,now,starts))
+            (at/'words').write_text(text)
+            subprocess.run(['clang++','-std=c++20','-O1','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',NATIVE.parent/'tests/shared_code_test.cpp','-o',at/'test'],check=True)
+            print('\n'+subprocess.run([at/'test',at/'words'],check=True,capture_output=True,text=True).stdout)
 
 
 if __name__=='__main__':unittest.main()
