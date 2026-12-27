@@ -78,7 +78,7 @@ struct Picture {
 class Run {
 public:
     enum class Step : std::uint8_t {none, travel, row, finished};
-    static constexpr double loadLimit = 120, settleSeconds = 4, settleLimit = 45, discard = 3;
+    static constexpr double loadLimit = 120, settleSeconds = 4, settleLimit = 60, discard = 3, awayLimit = 2;
 
     explicit Run(const Plan& plan) : plan(plan) {}
     const BootStage& place() const { return plan.places[index]; }
@@ -101,16 +101,18 @@ public:
             else if (p.now - started > loadLimit) return leave("not-loaded");
             return Step::none;
         case Phase::settle:
-            if (!p.inPlace) return leave("left");
-            if (!p.steady) calm = -1;
+            // The curtain falls again after the first picture of a stage: a
+            // place counts once it has stood still, not once it was seen.
+            if (!p.inPlace || !p.steady) calm = -1;
             else if (calm < 0) calm = p.now;
             if (calm >= 0 && p.now - calm >= settleSeconds) { begin(0, p); return Step::none; }
-            if (p.now - started > settleLimit) return leave("not-steady");
+            if (p.now - started > settleLimit) return leave(p.inPlace ? "not-steady" : "left");
             return Step::none;
         case Phase::measure: break;
         case Phase::over: return Step::finished;
         }
-        if (!p.inPlace) return leave("left");
+        if (p.inPlace) seen = p.now;
+        else if (p.now - seen > awayLimit) return leave("left");
         const double since = p.now - started;
         if (since < discard) {
             std::copy(p.shown, p.shown + 4, first);
@@ -118,7 +120,7 @@ public:
             return Step::none;
         }
         ++pictures; ticks += p.ticks; eyes += p.eyes; pairs += p.paired; aheads += p.paired && p.ahead;
-        late += p.ticks > 1; unsteady += !p.steady;
+        late += p.ticks > 1; unsteady += !p.steady || !p.inPlace;
         gpu += double(p.gpuMs); ready += double(p.readyMs); longest = std::max(longest, p.loopMs);
         if (since < plan.seconds + discard) return Step::none;
         write(p);
@@ -139,7 +141,7 @@ private:
     const Plan& plan;
     Phase phase{Phase::load};
     unsigned index{}, stretch{};
-    double started{-1}, calm{-1}, from{};
+    double started{-1}, calm{-1}, from{}, seen{};
     bool fresh{}, moving{};
     std::uint32_t first[4]{};
     unsigned pictures{}, ticks{}, eyes{}, pairs{}, aheads{}, late{}, unsteady{};
@@ -148,7 +150,7 @@ private:
     char line[320]{};
 
     void begin(unsigned which, const Picture& p) {
-        phase = Phase::measure; stretch = which; started = from = p.now; fresh = true;
+        phase = Phase::measure; stretch = which; started = from = seen = p.now; fresh = true;
         std::copy(p.shown, p.shown + 4, first);
         pictures = ticks = eyes = pairs = aheads = late = unsteady = 0;
         gpu = ready = 0; longest = 0;

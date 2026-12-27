@@ -1,5 +1,6 @@
 #include "../runtime/measure_3d.hpp"
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -32,6 +33,10 @@ int main() {
         p.now += step;
         p.steady = p.eyes = true;
         p.inPlace = p.now > loaded && travels != 1 && !(travels == 2 && rows.size() == 14);
+        // As on the console: one picture of the stage, then the curtain.
+        if (p.now > loaded + step && p.now < loaded + 3) p.inPlace = false;
+        // A short absence in the middle of a stretch is not a departure.
+        if (rows.size() == 5 && std::fmod(p.now, 7.) < .5) p.inPlace = false;
         p.paired = way != Way::thirty; p.ahead = way == Way::ahead;
         p.ticks = 1; p.gpuMs = 12; p.readyMs = 15; p.loopMs = 33;
         if (p.paired) p.shown[0] += 2; else ++p.shown[1];

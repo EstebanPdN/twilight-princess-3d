@@ -3560,6 +3560,9 @@ int runOriginalGame(){
                     picture.readyMs=ms(pictureWorked-pictureStart);
                     picture.loopMs=ms(sample.loopTicks);
                     if(measureRun.observe(picture)==measure3d::Run::Step::row){
+                        OSReport("Native 3D measurement row (steady=%d event=%d pause=%d held=%d warming=%d interval=%u next=%d): %.110s\n",
+                                 int(steadyPlay),int(dComIfGp_event_runCheck()),int(dComIfGp_isPauseFlag()),int(transitionHeld()),
+                                 int(transitionWarming()),unsigned(frameRetraceInterval()),int(dComIfGp_isEnableNextStage()),measureRun.row());
                         refillTestLife();
                         measureResult=writeMeasureRow(measureResult,measureRun.row());
                     }
