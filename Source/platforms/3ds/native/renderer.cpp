@@ -422,7 +422,7 @@ bool Renderer::placeCopy(Texture& t){
     if(t.other||inVram(t.value.data)||!t.bytes||t.bytes%16)return false;
     void* copy=twoEyes?nullptr:loan.take(t.bytes);
     if(!copy&&videoFits(t.bytes,vramSpaceFree()))copy=vramMemAlign(t.bytes,0x80);
-    if(!copy)copy=makeRoom(t);
+    if(!copy&&makeRoom(t)&&!(copy=vramMemAlign(t.bytes,0x80)))t.crowded=copyGaps=true; // Something else lies between them.
     if(!copy)return false;
     if(!copyAcross(t.value.data,copy,t.bytes)){giveCopy(copy);return false;}
     t.other=copy;t.copy=Copy::made;
@@ -435,8 +435,8 @@ void Renderer::dropCopy(Texture& t){
     t.value.data=linear;t.other=nullptr;t.copy=Copy::never;
     giveCopy(copy);copyFreed=true;--stats.videoImages;stats.videoBytes-=t.bytes;
 }
-void* Renderer::makeRoom(Texture& t){
-    if(!copiesByNeed||t.crowded)return nullptr;
+bool Renderer::makeRoom(Texture& t){
+    if(!copiesByNeed||t.crowded)return false;
     // The stretch of neighbours that costs the others least, in need times bytes
     // and nothing for those out of sight, and less than t brings. All of the
     // others going, as before, left the picture without images for one that
@@ -450,14 +450,13 @@ void* Renderer::makeRoom(Texture& t){
         // Bytes enough in pieces: closeGaps() makes one of them.
         std::size_t room=free;
         for(const auto& [_,o]:at)if(o->need<t.need||resting(*o))room+=o->bytes;
-        copyGaps|=videoFits(t.bytes,room);return nullptr;
+        copyGaps|=videoFits(t.bytes,room);return false;
     }
     for(auto n=least.first;n<least.first+least.count;++n){
         auto& o=*at[n].second;const bool gone=resting(o);dropCopy(o);
         o.copy=gone?Copy::undrawn:Copy::refused;copyRefused|=!gone; // Gone: it asks again when it is drawn.
     }
-    if(void* copy=vramMemAlign(t.bytes,0x80))return copy;
-    t.crowded=copyGaps=true;return nullptr; // Something else lies between them.
+    return true;
 }
 // The bytes of a part of a mesh and where they start, in linear memory. Motion
 // samples stay there: a draw reads one frame of many.
@@ -524,6 +523,7 @@ void Renderer::placeMeshes(){
         bytes+=size;++made;++stats.videoMeshes;stats.videoMeshBytes+=size;
     }
 }
+void Renderer::dropCopies(){for(auto& s:textures)if(auto& t=s.payload;t.other){dropCopy(t);t.copy=Copy::undrawn;}}
 void Renderer::shareMeshes(){
     meshLevel=videoMeshes.load(std::memory_order_relaxed);
     if(meshLevel==VideoMeshes::off)return;
@@ -531,7 +531,7 @@ void Renderer::shareMeshes(){
     if(meshPlaceAsked&&room!=meshAsked){
         // Another size (an A/B): everything out, and shared out again.
         for(unsigned n=0;n<meshes.size();++n)dropParts(n);
-        for(auto& s:textures)if(auto& t=s.payload;t.other){dropCopy(t);t.copy=Copy::undrawn;}
+        dropCopies();
         if(meshMemory)vramFree(meshMemory);
         meshMemory=nullptr;meshPlace={};meshRoom=0;meshPlaceAsked=meshGaps=false;copyFreed=true;
         meshPieces.clear();nextPiece=lastPiece=0;
