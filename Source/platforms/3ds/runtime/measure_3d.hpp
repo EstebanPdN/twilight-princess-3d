@@ -53,6 +53,7 @@ inline unsigned meshPlace(Way way) { return way == Way::nomesh ? 0 : way == Way:
 inline const char* name(Way way) { return names[unsigned(way)]; }
 // `pictures`: what the top screen shows as each stretch ends is kept too.
 inline std::atomic<bool> pictures{};
+inline bool owners{};
 // The stretch being measured, from 1, for the function profiler (profile.hpp); 0 between them.
 inline std::atomic<unsigned> stretch{};
 inline constexpr unsigned phaseCount = 16; // the tags of gpu_sync.hpp and of the shadow passes
@@ -111,6 +112,7 @@ struct Plan {
             if (line == "camera still") { still = true; continue; }
             if (line.starts_with("ways ")) { readWays(line.substr(5)); continue; }
             if (line == "pictures") { pictures.store(true, std::memory_order_relaxed); continue; }
+            if (line == "owners") { owners = true; continue; } // What late pictures spend their time on, in the log. Slower.
             char whole[64];
             BootStage place;
             const auto fits = [&](const char* format) {

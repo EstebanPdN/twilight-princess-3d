@@ -660,7 +660,7 @@ bool readMeasurePlan(){
     if(!file)return false;
     char text[1024];const auto count=std::fread(text,1,sizeof(text),file);std::fclose(file);
     std::remove(begun);std::rename(asked,begun);
-    measurePlan.read({text,count});
+    measurePlan.read({text,count}); if(measure3d::owners)entry::spikeOwnersMs=37;
     if(!measurePlan.count)measurePlan.read(measure3d::usualPlaces);
     OSReport("Native 3D measurement: %u places, %u s a stretch, %u lines rejected\n",measurePlan.count,measurePlan.seconds,measurePlan.rejected);
     return true;
@@ -3259,7 +3259,7 @@ int runOriginalGame(){
 #endif
             requestReducedScene(features::on(features::More::sceneScale)&&(!autoSceneScale||sceneScale.reduced)&&
                                 !transitionHeld()&&!transitionWarming()&&!developerDepthAuditRequested(frame+1));
-            if(!beginFramebufferFrame())fatal("Original game framebuffer begin failed");
+            keepLastPicture(fapGm_HIO_c::isCaptureScreen()||g_dComIfG_gameInfo.drawlist.mPeekZ.mCount||developerSession&&!measurePlan.count||measureWay==measure3d::Way::before); if(!beginFramebufferFrame())fatal("Original game framebuffer begin failed");
 #if defined(DUSK_PICA_GAME_DRAW)
             // platformBeginGpuFrame has completed prior shared GPU work before
             // either renderer may recycle its resident/retired allocations.

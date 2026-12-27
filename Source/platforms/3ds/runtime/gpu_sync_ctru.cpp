@@ -1468,6 +1468,10 @@ static bool closeBehindLists(gxCmdQueue_s* input,std::uint8_t flags){
     LightLock_Unlock(&lifecycleGate);
     return room;
 }
+bool platformPictureUntouched(){
+    u32 offset{};GPUCMD_GetBuffer(nullptr,nullptr,&offset);
+    return firstDrawDue&&firstListDue&&!offset;
+}
 void platformStartGpuQueue(){
     auto* input=queue.load(std::memory_order_acquire);
     if(LightLock_TryLock(&lifecycleGate))return; // The event thread has it: the first list starts the queue.

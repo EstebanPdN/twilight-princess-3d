@@ -85,6 +85,9 @@ void updateVideoPresentation();
 // ---- the picture's targets (native_framebuffer.cpp) ----
 bool initializeFramebuffers(FramebufferHandle,unsigned pixelWidth,unsigned pixelHeight);
 bool beginFramebufferFrame();
+// Before it: the game reads the last picture before its first clear. If not,
+// that clear may already be queued as the picture begins.
+void keepLastPicture(bool wanted);
 // The stereo reduced scene (stereo.hpp): the world drawn at 320x192 and
 // composed onto the 400x240 main target before the HUD.
 void requestReducedScene(bool enabled);

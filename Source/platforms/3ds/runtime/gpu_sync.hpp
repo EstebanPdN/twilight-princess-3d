@@ -77,6 +77,8 @@ void platformSetGpuWakeOnIdle(bool on);
 void platformSetGpuCloseBehind(bool on);
 // The picture's begin leaves the queue stopped: what is queued so far runs now.
 void platformStartGpuQueue();
+// Nothing has been drawn since the picture began.
+bool platformPictureUntouched();
 // Runs first whenever a command list goes to the GPU queue (the
 // GX_ProcessCommandList wrapper), on the thread that hands it over: the
 // native renderer publishes the transient bytes its deferred draws wrote
