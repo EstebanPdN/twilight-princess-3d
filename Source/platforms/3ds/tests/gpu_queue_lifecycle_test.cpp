@@ -208,7 +208,7 @@ extern "C" void C3D_FrameEnd(u8) {
     assert(!callbackActive);C3D_FrameSplit(GX_CMDLIST_FLUSH);
     const auto before=submitted;const auto pending=device.size();
     add(4);add(4);add(4);
-    assert(submitted==before&&device.size()==pending); // stopped until all swap state is assembled
+    assert(pending||(submitted==before&&device.size()==pending)); // stopped until all swap state is assembled
     tailAssembled=true;inFrame=false;gxCmdQueueRun(&queue);
 }
 // Production command-list submission wraps this SDK call (--wrap on ARM).
@@ -427,6 +427,29 @@ int main(int argc, char** argv) {
         assert(platformEndGpuFrame(0)&&tailAssembled&&!inFrame&&queue.numEntries==4);
         assert(platformCompleteGpu(500000000)==GpuCompletion::complete);
         assert(submitted==34&&completed==34&&device.empty());
+    } else if (!std::strcmp(name,"close-behind")) {
+        // The end goes behind lists the PICA still draws, without a wait; the
+        // screens are swapped once, with the last transfer.
+        platformSetGpuCloseBehind(true);queue.callback=finishPicture;
+        for(unsigned picture=1;picture<=2;++picture){
+            assert(platformBeginGpuFrame(0)&&platformBeginGpuCommands());refreshNow();
+            const auto done=completed;
+            offset=8;assert(platformSubmitGpu());offset=8;assert(platformSubmitGpu());offset=8;
+            const u64 began=tick;const auto naps=slept;
+            assert(platformEndGpuFrame(GX_CMDLIST_FLUSH)&&tailAssembled&&!inFrame&&completed==done);
+            assert(slept==naps&&tick-began<nativeTickFrequency/1000&&device.size()==1&&queue.numEntries==6);
+            for(unsigned i=0;i<5;++i){event();assert(topAsked==picture-1);}
+            event();assert(topAsked==picture&&device.empty()&&completed==done+6);refreshNow();
+        }
+        // The next begin waits for a picture that is still drawing.
+        assert(platformBeginGpuFrame(0)&&platformBeginGpuCommands());
+        offset=8;assert(platformSubmitGpu());offset=8;
+        assert(platformEndGpuFrame(GX_CMDLIST_FLUSH)&&!device.empty());refreshNow();
+        assert(platformBeginGpuFrame(0)&&device.empty()&&topAsked==3&&!queue.numEntries);refreshNow();
+        // No room behind the lists: it waits for them, as before.
+        queue.callback=nullptr;gxCmdQueueRun(&queue);for(unsigned i=0;i<28;++i)add(1);
+        offset=8;tailAssembled=false;assert(platformEndGpuFrame(GX_CMDLIST_FLUSH)&&tailAssembled&&queue.numEntries==4);
+        result=platformCompleteGpu(500000000);
     } else if (!std::strcmp(name,"begin")) {
         add(4);assert(!platformBeginGpuFrame(C3D_FRAME_NONBLOCK));
         assert(queue.numEntries==1&&submitted==0&&!platformGpuFailurePending());

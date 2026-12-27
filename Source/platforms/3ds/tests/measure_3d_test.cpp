@@ -27,7 +27,8 @@ int main() {
     Plan probe;
     probe.read("camera still\nways phases nofill hidden notexture novertex onevertex draws\nF_SP113 0 0");
     assert(probe.wayCount == 7 && probe.still && !probe.rejected && probe.stretches() == 14 && probe.way(13) == Way::phases);
-    assert(timed(Way::phases) && timed(Way::draws) && !timed(Way::forced));
+    assert(timed(Way::phases) && timed(Way::draws) && !timed(Way::forced) && !timed(Way::tail));
+    assert(single(Way::thirty) && single(Way::before) && !single(Way::close) && !single(Way::phases));
     assert(leftOut(Way::nofill) == 1 && leftOut(Way::hidden) == 32768 && leftOut(Way::onepixel) == 16 && !leftOut(Way::draws) && !leftOut(Way::phases));
     {
         Run still(probe);

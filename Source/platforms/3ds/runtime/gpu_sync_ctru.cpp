@@ -1233,7 +1233,7 @@ TopScreenCounts platformTopScreenCounts(){
     return {{c.shown[1],c.shown[2],c.shown[3],c.shown[4]},c.locked,c.kept,c.late,topWaits,
         std::uint32_t(topWaitTicks*1000000/nativeTickFrequency)};
 }
-static bool endGpuFrame(std::uint8_t flags,PicturePace* pace){
+static bool closeBehindLists(gxCmdQueue_s* input,std::uint8_t flags); static bool endGpuFrame(std::uint8_t flags,PicturePace* pace){
     auto* input=queue.load(std::memory_order_acquire);
     if(!input||platformGpuOwner()!=OSGetCurrentThread()){queueFailure.store(true,std::memory_order_release);return false;}
     // Without a per-frame FrameSync, a very short frame after a late one could
@@ -1247,7 +1247,7 @@ static bool endGpuFrame(std::uint8_t flags,PicturePace* pace){
         for(unsigned tries=0;tries<4&&C3D_FrameCounter(0)==idleRetrace;++tries)gspWaitForVBlank0();
         telemetry.presentWaitTicks+=std::uint64_t(svcGetSystemTick())-presentStart;
     }
-    const auto waitStart=std::uint64_t(svcGetSystemTick());
+    const auto waitStart=std::uint64_t(svcGetSystemTick()); if(!pace&&closeBehindLists(input,flags))return true;
     const auto result=idleAndLock(input,waitStart,queueTicks(queueTimeout));
     telemetry.endWaitTicks+=std::uint64_t(svcGetSystemTick())-waitStart;
     if(result!=GpuCompletion::complete){noteFailure(result);return false;}
@@ -1446,3 +1446,26 @@ bool renderCurrent(){
 }
 }
 #endif
+// The end of a picture queued behind its lists while the PICA still draws them
+// (platformSetGpuCloseBehind). The transfers to the screens then start with the
+// last list's end, and the loop goes on to the next picture, whose begin waits
+// for all of it. The gate keeps the event thread out until Citro3D has set its
+// swap flags, so the queue cannot be seen finished half way.
+namespace dusk::native {
+static bool closeBehind{};
+void platformSetGpuCloseBehind(bool on){closeBehind=on;}
+static bool closeBehindLists(gxCmdQueue_s* input,std::uint8_t flags){
+    if(!closeBehind||drawTimes)return false;
+    LightLock_Lock(&lifecycleGate);
+    u32 size{},offset{};GPUCMD_GetBuffer(nullptr,&size,&offset);
+    // One list, a clear and the SDK's three transfers at most.
+    const bool room=validQueue(input)&&input->maxEntries-input->numEntries>=5&&offset<=size&&(!offset||size-offset>=12);
+    if(room){
+        duskGxGapKind=2;
+        stereo::endFrame();
+        C3D_FrameEnd(flags);
+    }
+    LightLock_Unlock(&lifecycleGate);
+    return room;
+}
+}

@@ -2459,11 +2459,11 @@ int runOriginalGame(){
         unsigned value=0;if(std::fscanf(file,"%u",&value)==1&&value>0&&value<=4096)chunkDraws=value;
         std::fclose(file);
     }
-    // The first part of a picture holds 8 draws, then 16, 32, 64.
+    // The first part of a picture holds 2 draws, then 4, 8, up to 64.
     // The console's PICA idled 7-9 ms at the start of every picture of the
     // owner's Alpha 15 dumps (the clear and the sky waited for 64 prepared
     // draws). gpu-first-part.txt holds another count; 0 restores Alpha 15.
-    unsigned firstPart=8;
+    unsigned firstPart=2;
     if(auto* file=options.open("gpu-first-part.txt")){
         unsigned value=0;if(std::fscanf(file,"%u",&value)==1&&value<=4096)firstPart=value;
         std::fclose(file);
@@ -2495,7 +2495,7 @@ int runOriginalGame(){
     }
 #endif
     platformSetGpuChunkDraws(gpuChunksOff?0:chunkDraws);
-    platformSetGpuFirstPart(firstPart);
+    platformSetGpuFirstPart(firstPart); platformSetGpuCloseBehind(!options.present("close-behind-off.txt"));
     // A part held back behind two jobs in a queue that is not executing
     // starts the queue (gpu_sync.hpp). Measured on the New 3DS:
     // in D_MN01 room 8 the holds cost 20 ms of 38 to 70 % of the pictures;
@@ -3598,7 +3598,7 @@ int runOriginalGame(){
                         developerWarp(to.name,to.room,to.point,to.layer,0,false);
                     }
                     if(measureRun.changed()){
-                        stereoPairs=measureRun.way()!=measure3d::Way::thirty;
+                        stereoPairs=!measure3d::single(measureRun.way()); platformSetGpuCloseBehind(measureRun.way()!=measure3d::Way::before); platformSetGpuFirstPart(measureRun.way()>measure3d::Way::draws?8:firstPart);
                         measureForced=measureRun.way()==measure3d::Way::forced;
                         measureWay=measureRun.way();
                         if(measure3d::timed(measureWay))stereoPairs=false;

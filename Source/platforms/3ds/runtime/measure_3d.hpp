@@ -30,11 +30,14 @@ namespace dusk::native::measure3d {
 // `arrival` is `phases` with VRAM given to the images drawn first (imagesByNeed).
 // `halfmesh` and `nomesh` give half or all of the meshes' place in VRAM to images. `programs` counts vertices by program (program_census.hpp).
 // `general` is `phases` without the straight vertex programs (native/fast_world.hpp).
+// `before` is `30` whose end waits for its lists, with eight draws in the first
+// list (platformSetGpuCloseBehind); `tail` has the eight draws only.
 // `draws` sends one draw a list and writes the dearest ones in NNN-draws.csv.
-enum class Way : std::uint8_t {thirty, close, ahead, forced, phases, nofill, hidden, notexture, novertex, onevertex, onepixel, arrival, halfmesh, nomesh, programs, general, draws};
+enum class Way : std::uint8_t {thirty, close, ahead, forced, phases, nofill, hidden, notexture, novertex, onevertex, onepixel, arrival, halfmesh, nomesh, programs, general, draws, before, tail};
 inline constexpr const char* names[]{"30", "60-close", "60-ahead", "forced", "phases",
-    "nofill", "hidden", "notexture", "novertex", "onevertex", "onepixel", "arrival", "halfmesh", "nomesh", "programs", "general", "draws"};
-inline bool timed(Way way) { return way >= Way::phases; }
+    "nofill", "hidden", "notexture", "novertex", "onevertex", "onepixel", "arrival", "halfmesh", "nomesh", "programs", "general", "draws", "before", "tail"};
+inline bool timed(Way way) { return way >= Way::phases && way <= Way::draws; }
+inline bool single(Way way) { return way == Way::thirty || way > Way::draws; }
 inline unsigned leftOut(Way way) {
     switch (way) {
     case Way::nofill: return 1;

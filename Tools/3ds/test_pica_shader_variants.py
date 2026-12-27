@@ -191,10 +191,12 @@ def coverage(problems):
         text = path.read_text(errors='replace')
         for line in text.splitlines():
             code = line.split('//', 1)[0]
-            # pica_direct.hpp's program() names the same registers by number. It sends
-            # the code of a DVLB_ParseFile'd binary as it is, and only that function may.
+            # pica_direct.hpp's code() and program() name the same registers by number.
+            # They send words of DVLB_ParseFile'd binaries as they are (the operand
+            # table that two of them share is joined before this gate runs), and only
+            # those lines may.
             byNumber = re.search(r'add\(\w+,\s*0x0?(2cb|2cc|2d5|2d6)\b', code)
-            if byNumber and not (path.name == 'pica_direct.hpp' and re.search(r'p\.(code|operands)|,0u\)', code)):
+            if byNumber and not (path.name == 'pica_direct.hpp' and re.search(r'0x2cb,at\)|0x2cc,from\+n,|0x2d5,c\.generalOperands\)|0x2d6,c\.operands\+c\.generalOperands,n\)', code)):
                 problems.append('%s: writes shader code by register number' % path.relative_to(ROOT))
             if re.search(r'GPUREG_[VG]SH_(CODETRANSFER|OPDESCS)', code):
                 problems.append('%s: writes shader code or operand descriptors itself (a generated program)' % path.relative_to(ROOT))

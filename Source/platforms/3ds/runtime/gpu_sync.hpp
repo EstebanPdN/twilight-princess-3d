@@ -72,6 +72,9 @@ std::uint32_t platformTakeGpuLastParts();
 // Waits for the queue end with its last job (true, every build) or at the next
 // step of the wait's clock, 100 us and then 1 ms (A/B "lastpart").
 void platformSetGpuWakeOnIdle(bool on);
+// The picture's end goes behind lists the PICA still draws (true) instead of
+// waiting for them. Not for the paced end nor with one draw a list.
+void platformSetGpuCloseBehind(bool on);
 // Runs first whenever a command list goes to the GPU queue (the
 // GX_ProcessCommandList wrapper), on the thread that hands it over: the
 // native renderer publishes the transient bytes its deferred draws wrote
