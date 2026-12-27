@@ -184,7 +184,8 @@ D-pad chooses a row and changes it, and B saves and goes back.
 - **60 FPS** holds for both positions of the 3D slider. The game still thinks 30 times a second,
   like the original, and draws one more picture between two steps, with the models and the
   camera halfway. The text, the movies and some effects keep the original rate. With the
-  slider up it does so only where the GPU has the time, and aims at 30 elsewhere.
+  slider up it does so only where the GPU has the time, and aims at 30 elsewhere. No
+  place measured so far has had it with the slider up.
 - **Lock-on Gyro** lets you turn the view a little by moving the console during
   Z-targeting with L. It works with Hold and Switch. The camera returns to its
   usual direction when the lock ends. This setting is independent of first-person

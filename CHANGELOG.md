@@ -7,12 +7,15 @@ builds in between, which the source mentions by names such as `Alpha 21`, are in
 ## Unreleased
 
 3D
-- Up to 60 FPS with the slider up too, in the places where the GPU has the time. The
-  game measures what a picture costs and goes back to 30 as soon as two do not fit.
-  The frame rate option (60 or 30) holds for both positions of the slider.
+- Less GPU time a picture with the slider up, with the same picture: the commonest world
+  meshes use vertex programs without branches, video memory goes to the images that need it
+  most, and the GPU no longer stands still between two pictures. On a New 3DS with the
+  slider at the top, 26 of 29 outdoor places measured hold 30 FPS. Zora's Domain and one part
+  of Hyrule Field still fall a little short.
+- The 60 FPS option may also draw a second picture with the slider up, where the measured
+  cost of a picture leaves the time. No place measured so far has left it.
 - The second picture of a step is drawn while the game computes the next one, instead of
-  after it. Nothing in the picture changes; there is time for 60 FPS in more places, with
-  the slider down as well.
+  after it. Nothing in the picture changes.
 
 ## v1.2
 
