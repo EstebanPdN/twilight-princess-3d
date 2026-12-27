@@ -126,6 +126,12 @@ struct GpuFrameTelemetry {
 GpuFrameTelemetry platformTakeGpuTelemetry();
 // The PICA's working time by tag (GpuPhase and the shadow passes), since the start.
 const std::uint64_t* platformGpuPhaseTicks();
+// The dearest draws while drawTimes was on, summed since the last call: draws
+// alike in part of the picture, mesh, texture and blend are one line. `out` gets
+// comma separated lines, each `prefix` first, then part, indices, index address,
+// texture unit 0 (width, height, format, address), units on, blend word, depth
+// and mask word, lists and milliseconds a picture, for `pictures` pictures.
+unsigned platformTakeGpuDrawTable(char* out,unsigned capacity,const char* prefix,unsigned pictures,unsigned lines);
 // GPU time per painter phase (sdmc:/3ds/zeldatp/gpu-phases.txt). The
 // painter marks each pass (m_Do_graphic.cpp GX_DEBUG_GROUP); with phases on,
 // a mark takes the GPU (the owner check syncs the second-core worker), splits

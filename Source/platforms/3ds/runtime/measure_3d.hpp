@@ -23,8 +23,24 @@
 namespace dusk::native::measure3d {
 // `forced` draws the second image although it does not fit: what it costs in
 // truth. `phases` is `thirty` with the GPU's time told by part of the picture.
-enum class Way : std::uint8_t {thirty, close, ahead, forced, phases};
-inline constexpr const char* names[]{"30", "60-close", "60-ahead", "forced", "phases"};
+// The next five are `phases` with a part of the GPU's work left out, so what is
+// left tells the price of that part (platformSetGpuAblation): no pixels, every
+// pixel behind another, no textures, one triangle a draw, one vertex a draw.
+// `draws` sends one draw a list and writes the dearest ones in NNN-draws.csv.
+enum class Way : std::uint8_t {thirty, close, ahead, forced, phases, nofill, hidden, notexture, novertex, onevertex, draws};
+inline constexpr const char* names[]{"30", "60-close", "60-ahead", "forced", "phases",
+    "nofill", "hidden", "notexture", "novertex", "onevertex", "draws"};
+inline bool timed(Way way) { return way >= Way::phases; }
+inline unsigned leftOut(Way way) {
+    switch (way) {
+    case Way::nofill: return 1;
+    case Way::hidden: return 32768;
+    case Way::notexture: return 64;
+    case Way::novertex: return 2;
+    case Way::onevertex: return 4;
+    default: return 0;
+    }
+}
 inline const char* name(Way way) { return names[unsigned(way)]; }
 inline constexpr unsigned phaseCount = 16; // the tags of gpu_sync.hpp and of the shadow passes
 
@@ -36,17 +52,19 @@ struct Plan {
     static constexpr unsigned capacity = 32;
     BootStage places[capacity]{};
     unsigned count{}, seconds{8}, rejected{};
-    Way ways[8]{Way::thirty, Way::close, Way::ahead};
+    static constexpr unsigned wayLimit = 12;
+    Way ways[wayLimit]{Way::thirty, Way::close, Way::ahead};
     unsigned wayCount{3};
     unsigned round() const { return 2 * wayCount; }       // there and back
-    unsigned stretches() const { return 2 * round(); }    // still, then turning
+    bool still{};             // `camera still`: it never turns
+    unsigned stretches() const { return still ? round() : 2 * round(); } // still, then turning
     Way way(unsigned stretch) const {
         const unsigned at = stretch % round();
         return ways[at < wayCount ? at : round() - 1 - at];
     }
     void readWays(std::string_view text) {
         unsigned read = 0;
-        Way found[8]{};
+        Way found[wayLimit]{};
         while (!text.empty()) {
             const auto end = text.find(' ');
             const auto word = text.substr(0, end);
@@ -77,6 +95,7 @@ struct Plan {
                 if (value >= 4 && value <= 120) seconds = value; else ++rejected;
                 continue;
             }
+            if (line == "camera still") { still = true; continue; }
             if (line.starts_with("ways ")) { readWays(line.substr(5)); continue; }
             char whole[64];
             BootStage place;
@@ -113,7 +132,7 @@ public:
     const BootStage& place() const { return plan.places[index]; }
     Way way() const { return phase == Phase::measure ? plan.way(stretch) : Way::thirty; }
     // The C-Stick: the second half of a place turns the camera.
-    int stick() const { return phase == Phase::measure && stretch >= plan.stretches() / 2 ? 100 : 0; }
+    int stick() const { return phase == Phase::measure && turning() ? 100 : 0; }
     // The way changes with this picture: what was learned of the last is void.
     bool changed() { const bool was = fresh; fresh = false; return was; }
     const char* row() const { return line; }
@@ -144,6 +163,7 @@ public:
         if (p.inPlace) seen = p.now;
         else if (p.now - seen > awayLimit) return leave("left");
         const double since = p.now - started;
+        ++all;
         if (since < discard) {
             mark(p);
             from = p.now;
@@ -153,7 +173,7 @@ public:
         late += p.ticks > 1; unsteady += !p.steady || !p.inPlace;
         gpu += double(p.gpuMs); ready += double(p.readyMs); longest = std::max(longest, p.loopMs);
         if (since < plan.seconds + discard) return Step::none;
-        write(p);
+        write(p); total = all;
         if (stretch + 1 < plan.stretches()) begin(stretch + 1, p);
         else { next(); }
         return Step::row;
@@ -166,7 +186,10 @@ public:
         return Step::travel;
     }
 
+    unsigned counted() const { return total; } // pictures of the last row, with the ones left out at its start
+
 private:
+    bool turning() const { return stretch >= plan.round(); }
     enum class Phase : std::uint8_t {load, settle, measure, over};
     const Plan& plan;
     Phase phase{Phase::load};
@@ -175,6 +198,7 @@ private:
     bool fresh{}, moving{};
     std::uint32_t first[4]{};
     std::uint64_t phasesBefore[phaseCount]{};
+    unsigned all{}, total{};
     unsigned pictures{}, ticks{}, eyes{}, pairs{}, aheads{}, late{}, unsteady{};
     double gpu{}, ready{};
     float longest{};
@@ -188,7 +212,7 @@ private:
         phase = Phase::measure; stretch = which; started = from = seen = p.now; fresh = true;
         mark(p);
         pictures = ticks = eyes = pairs = aheads = late = unsteady = 0;
-        gpu = ready = 0; longest = 0;
+        gpu = ready = 0; longest = 0; all = 0;
     }
     void next() {
         stretch = 0; started = -1; fresh = true;
@@ -208,7 +232,7 @@ private:
         for (unsigned i = 0; i < 4; ++i) shown += on[i] = p.shown[i] - first[i];
         int used = std::snprintf(line, sizeof line,
             "%u,%s,%d,%d,%s,%u,%s,%u,%.2f,%u,%u,%lu,%.2f,%.3f,%u,%u,%u,%u,%.2f,%.2f,%.1f,%lu,%lu,%lu,%lu",
-            index + 1, at.name, at.room, at.point, stretch < plan.stretches() / 2 ? "still" : "turn", stretch + 1,
+            index + 1, at.name, at.room, at.point, turning() ? "turn" : "still", stretch + 1,
             name(way()), eyes * 2 > pictures ? 2u : 1u, seconds, pictures, ticks, (unsigned long)shown,
             shown / seconds, ticks / seconds / (60000.0 / 1001 / 2), pairs, aheads, late, unsteady,
             gpu / n, ready / n, double(longest),

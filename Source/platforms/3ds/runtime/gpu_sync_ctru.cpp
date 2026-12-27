@@ -36,6 +36,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <new>
 #include <utility>
 extern "C" OSThread* OSGetCurrentThread();
 extern "C" void OSReport(const char*,...);
@@ -169,6 +171,8 @@ extern "C" void duskGxJobTimesTake(void* out,unsigned bytes);
 extern "C" volatile u32 duskGxGapKind;
 extern "C" volatile u32 duskGxQueueTag;
 extern "C" volatile u32 duskGxQueueOwner;
+extern "C" volatile u32 duskGxOwnerTiming;
+extern "C" void duskGxOwnerTimesTake(u32*,u16*,u32*,u16*);
 namespace {
 // Gate held. The handler runs Citro3D's completion callback, which asks for
 // the buffer swaps (__wrap_gfxScreenSwapBuffers).
@@ -187,6 +191,33 @@ namespace {
 // the sums as [measure gpu textures]. Diagnostic only: never with drawTimes off.
 struct TextureShadow{u32 config{},dim{},lod{},type{},colorOp{};};
 TextureShadow textureShadow;
+// The same lists by draw (platformTakeGpuDrawTable): the registers that name
+// one, as the open list leaves them. A new kind takes the next line; once all
+// are taken the rest share line 0.
+struct DrawKind {
+    u32 phase{},count{},indices{},dim{},type{},address{},config{},blend{},depth{};
+    bool operator==(const DrawKind&) const=default;
+};
+constexpr unsigned drawKindCapacity=832; // DUSK_GX_OWNERS
+struct DrawKinds { std::array<DrawKind,drawKindCapacity> kind; unsigned used{1}; };
+std::unique_ptr<DrawKinds> drawKinds;
+DrawKind drawShadow;
+u32 drawKindNow(){
+    if(!drawKinds)return 0;
+    drawShadow.phase=currentPhase;
+    auto& kinds=*drawKinds;
+    for(unsigned n=1;n<kinds.used;++n)if(kinds.kind[n]==drawShadow)return n;
+    if(kinds.used==drawKindCapacity)return 0;
+    kinds.kind[kinds.used]=drawShadow;
+    return kinds.used++;
+}
+void drawWrite(unsigned reg,u32 value,u32 mask){
+    u32* target=reg==0x80?&drawShadow.config:reg==0x82?&drawShadow.dim:reg==0x85?&drawShadow.address:reg==0x8E?&drawShadow.type:
+        reg==0x101?&drawShadow.blend:reg==0x107?&drawShadow.depth:reg==0x227?&drawShadow.indices:reg==0x228?&drawShadow.count:nullptr;
+    if(!target)return;
+    u32 bits{};for(unsigned b=0;b<4;++b)if(mask&(1u<<b))bits|=0xFFu<<(8*b);
+    *target=(*target&~bits)|(value&bits);
+}
 void shadowWrite(unsigned reg,u32 value,u32 mask){
     u32 bits{};for(unsigned b=0;b<4;++b)if(mask&(1u<<b))bits|=0xFFu<<(8*b);
     u32* target=reg==0x80?&textureShadow.config:reg==0x82?&textureShadow.dim:reg==0x84?&textureShadow.lod:
@@ -200,10 +231,14 @@ void readOpenList(){
         const unsigned reg=header&0xFFFF,mask=(header>>16)&15,extra=(header>>20)&255;
         const bool consecutive=header>>31;
         if(at+2+extra>offset)break;
-        shadowWrite(reg,buffer[at],mask);
-        for(unsigned i=0;i<extra;++i)shadowWrite(consecutive?reg+1+i:reg,buffer[at+2+i],mask);
+        shadowWrite(reg,buffer[at],mask);drawWrite(reg,buffer[at],mask);
+        for(unsigned i=0;i<extra;++i){
+            const unsigned to=consecutive?reg+1+i:reg;
+            shadowWrite(to,buffer[at+2+i],mask);drawWrite(to,buffer[at+2+i],mask);
+        }
         at+=2+extra+(extra&1);
     }
+    duskGxQueueOwner=drawKindNow();
     const auto& s=textureShadow;
     if(!(s.config&1)){duskGxQueueTexClass=0;return;}
     const unsigned side=std::max((s.dim>>16)&0x7FF,s.dim&0x7FF);
@@ -635,6 +670,8 @@ void ablateGpuList(u32* list,u32 bytes,unsigned mode){
                 if(target==GPUREG_VIEWPORT_WIDTH||target==GPUREG_VIEWPORT_HEIGHT)value=f32tof24(0.5f);
                 else if(target==GPUREG_VIEWPORT_INVW||target==GPUREG_VIEWPORT_INVH)value=f32tof31(2.0f)<<1;
             }
+            // Every pixel fails its depth test: what drawing front to back could save at most.
+            if((mode&32768u)&&target==GPUREG_DEPTH_COLOR_MASK)value=(value&~0x71u)|1u;
             // No texture unit is read.
             if((mode&64u)&&target==GPUREG_TEXUNIT_CONFIG)value&=~7u;
             // No probe changes the vertex layout (3dbrew: a vertex's byte count
@@ -697,11 +734,11 @@ extern "C" Result __wrap_GX_ProcessCommandList(u32* list,u32 bytes,u8 flags) {
     if(const unsigned mode=gpuAblation.load(std::memory_order_relaxed),sent=gpuAblationSent.load(std::memory_order_relaxed);mode||sent)[[unlikely]]{
         // A change of mode: Citro3D sends its viewport, its scissor rectangle
         // and its texture units again (C3DiF_Viewport, C3DiF_Scissor,
-        // C3DiF_TexStatus). NEVER its vertex buffers (C3DiF_BufInfo, BIT(3)):
+        // C3DiF_TexStatus), and its fragment state (C3DiF_Effect). NEVER its vertex buffers (C3DiF_BufInfo, BIT(3)):
         // the native paths write those registers themselves, Citro3D's copy is
         // stale, and sending it stopped the New 3DS's PICA at the first change
         // of mode in two runs (83e8e9f4 and a2d06d54).
-        if(mode!=sent&&renderOwner.load(std::memory_order_acquire)==OSGetCurrentThread()){__C3D_Context.flags|=BIT(6)|BIT(7)|BIT(14);gpuAblationSent.store(mode,std::memory_order_relaxed);}
+        if(mode!=sent&&renderOwner.load(std::memory_order_acquire)==OSGetCurrentThread()){__C3D_Context.flags|=BIT(4)|BIT(6)|BIT(7)|BIT(14);gpuAblationSent.store(mode,std::memory_order_relaxed);}
         if(mode)ablateGpuList(list,bytes,mode);
     }
     dusk::native::gpuCanaryListSubmitted(list,bytes);
@@ -851,7 +888,35 @@ bool platformEnsureGpuWords(std::uint32_t words){
 
 void platformSetGpuChunkDraws(unsigned draws){chunkDraws=pictureLimit=draws;drawsSinceSubmit=0;partDraws=firstPart&&firstPart<chunkDraws?firstPart:0;}
 void platformSetGpuFirstPart(unsigned draws){firstPart=draws;partDraws=firstPart&&firstPart<chunkDraws?firstPart:0;}
-void platformSetGpuDiagnostics(bool phases,bool oneDrawPerList){gpuPhasesOn=phases||oneDrawPerList;drawTimes=oneDrawPerList;}
+void platformSetGpuDiagnostics(bool phases,bool oneDrawPerList){
+    gpuPhasesOn=phases||oneDrawPerList;
+#if defined(DUSK_PICA_GAME_DRAW)
+    if(oneDrawPerList&&!drawKinds)drawKinds.reset(new(std::nothrow) DrawKinds{});
+    if(oneDrawPerList!=drawTimes)duskGxOwnerTiming=oneDrawPerList&&drawKinds;
+#endif
+    drawTimes=oneDrawPerList;
+}
+unsigned platformTakeGpuDrawTable(char* out,unsigned capacity,const char* prefix,unsigned pictures,unsigned lines){
+    unsigned used=0;
+    struct Times { u32 ticks[drawKindCapacity];u16 lists[drawKindCapacity];u32 phase[16];u16 phaseLists[16]; };
+    const std::unique_ptr<Times> times(new(std::nothrow) Times);
+    if(!drawKinds||!times||!pictures||!capacity)return 0;
+    duskGxOwnerTimesTake(times->ticks,times->lists,times->phase,times->phaseLists);
+    static const char* const parts[gpuPhaseCount]={"frame","sky","world","shadow","actor","xlu","particle","effect","2d"};
+    while(lines--){
+        const unsigned n=unsigned(std::max_element(times->ticks,times->ticks+drawKindCapacity)-times->ticks);
+        if(!times->ticks[n])break;
+        const auto& k=drawKinds->kind[n];
+        const int size=std::snprintf(out+used,capacity-used,"%s,%s,%lu,%08lx,%lu,%lu,%lu,%08lx,%lu,%08lx,%08lx,%.2f,%.4f\n",prefix,
+            !n?"other":k.phase<gpuPhaseCount?parts[k.phase]:"?",(unsigned long)k.count,(unsigned long)k.indices,(unsigned long)(k.dim>>16&0x7FF),
+            (unsigned long)(k.dim&0x7FF),(unsigned long)(k.type&15),(unsigned long)k.address,(unsigned long)(k.config&7),(unsigned long)k.blend,
+            (unsigned long)k.depth,double(times->lists[n])/pictures,times->ticks[n]*1000.0/nativeTickFrequency/pictures);
+        if(size<0||used+unsigned(size)>=capacity){out[used]=0;break;}
+        used+=unsigned(size);times->ticks[n]=0;
+    }
+    drawKinds->used=1;
+    return used;
+}
 // Holds nest: a retained screen is recorded inside a HUD tape recording.
 void platformHoldGpuChunks(bool hold){
     static unsigned holds;

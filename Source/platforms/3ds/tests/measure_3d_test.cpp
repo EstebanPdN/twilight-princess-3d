@@ -24,6 +24,23 @@ int main() {
     assert(chosen.wayCount == 3 && chosen.rejected == 1 && chosen.stretches() == 12);
     assert(chosen.way(1) == Way::forced && chosen.way(3) == Way::phases && chosen.way(5) == Way::thirty && chosen.way(7) == Way::forced);
 
+    Plan probe;
+    probe.read("camera still\nways phases nofill hidden notexture novertex onevertex draws\nF_SP113 0 0");
+    assert(probe.wayCount == 7 && probe.still && !probe.rejected && probe.stretches() == 14 && probe.way(13) == Way::phases);
+    assert(timed(Way::phases) && timed(Way::draws) && !timed(Way::forced));
+    assert(leftOut(Way::nofill) == 1 && leftOut(Way::hidden) == 32768 && !leftOut(Way::draws) && !leftOut(Way::phases));
+    {
+        Run still(probe);
+        Picture q;
+        unsigned rows = 0, step = 0;
+        for (; step < 20000 && still.then() != Step::finished; ++step) {
+            q.now += 1. / 30; q.inPlace = q.steady = q.eyes = true; q.ticks = 1; ++q.shown[1];
+            assert(!still.stick());
+            if (still.observe(q) == Step::row) { ++rows; assert(std::strstr(still.row(), ",still,") && still.counted() > probe.seconds * 30 + 80); }
+        }
+        assert(rows == 14 && step < 20000);
+    }
+
     // The second place never loads and the third is left in the middle.
     Run run(plan);
     Picture p;

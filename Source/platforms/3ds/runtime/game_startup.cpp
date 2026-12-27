@@ -1463,6 +1463,20 @@ unsigned writeMeasureRow(unsigned number,const char* row){
     }
     return number;
 }
+// The dearest draws of a `draws` stretch, in /3ds/zeldatp/measure/NNN-draws.csv.
+void writeMeasureDraws(unsigned number,const BootStage& place,unsigned pictures){
+    char path[64],prefix[48];
+    std::snprintf(path,sizeof(path),"sdmc:/3ds/zeldatp/measure/%03u-draws.csv",number);
+    std::snprintf(prefix,sizeof(prefix),"%s,%d,%d",place.name,place.room,place.point);
+    constexpr unsigned capacity=24u<<10;
+    const std::unique_ptr<char[]> text(new(std::nothrow) char[capacity]);
+    if(!text)return;
+    const unsigned bytes=platformTakeGpuDrawTable(text.get(),capacity,prefix,pictures,150);
+    if(auto* file=std::fopen(path,"ab")){
+        if(!std::ftell(file))std::fputs("stage,room,point,part,indices,address,width,height,format,texture,units,blend,depth,lists,ms\n",file);
+        std::fwrite(text.get(),1,bytes,file);std::fclose(file);
+    }
+}
 #endif
 // Test zones: each phase starts with the zone's starting life. Never at zero:
 // the death sequence has begun and the zone is reported "died".
@@ -2223,6 +2237,7 @@ int runOriginalGame(){
     StereoRate stereoRate;
     measure3d::Run measureRun{measurePlan};
     unsigned measureResult=0;
+    auto measureWay=measure3d::Way::thirty;
     bool measureForced=false; // two images although they do not fit
     std::uint64_t measureSince=0;
 #endif
@@ -3568,6 +3583,7 @@ int runOriginalGame(){
                                  int(transitionWarming()),unsigned(frameRetraceInterval()),int(dComIfGp_isEnableNextStage()),measureRun.row());
                         refillTestLife();
                         measureResult=writeMeasureRow(measureResult,measureRun.row());
+                        if(measureWay==measure3d::Way::draws)writeMeasureDraws(measureResult,place,measureRun.counted());
                     }
                     const auto next=measureRun.then();
                     if(next==measure3d::Run::Step::finished)break;
@@ -3578,9 +3594,11 @@ int runOriginalGame(){
                     if(measureRun.changed()){
                         stereoPairs=measureRun.way()!=measure3d::Way::thirty;
                         measureForced=measureRun.way()==measure3d::Way::forced;
-                        if(measureRun.way()==measure3d::Way::phases)stereoPairs=false;
+                        measureWay=measureRun.way();
+                        if(measure3d::timed(measureWay))stereoPairs=false;
                         presentation::ahead=measureForced || measureRun.way()==measure3d::Way::ahead;
-                        platformSetGpuDiagnostics(measureRun.way()==measure3d::Way::phases,false);
+                        platformSetGpuDiagnostics(measure3d::timed(measureWay),measureWay==measure3d::Way::draws);
+                        platformSetGpuAblation(measure3d::leftOut(measureWay));
                         stereoRate.reset();
                     }
                     measure3d::pad={true,measureRun.stick()};
