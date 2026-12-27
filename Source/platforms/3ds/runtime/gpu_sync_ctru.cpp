@@ -931,6 +931,8 @@ void reportGpuTimes(){
     r={};
 }
 }
+std::uint64_t phaseTicksSinceStart[16]{};
+const std::uint64_t* platformGpuPhaseTicks(){return phaseTicksSinceStart;}
 GpuFrameTelemetry platformTakeGpuTelemetry(){
     auto value=telemetry;telemetry={};
     GxJobTimes times{};duskGxJobTimesTake(&times,sizeof(times));
@@ -943,7 +945,7 @@ GpuFrameTelemetry platformTakeGpuTelemetry(){
      r.idleFirst+=times.idleFirst;r.idleLast+=times.idleLast;
      r.longest+=times.longestList;r.jobs+=times.jobs;r.listCount+=times.lists;++r.pictures;
      r.longestMs=std::max(r.longestMs,float(times.longestList*1000.0/nativeTickFrequency));
-     for(unsigned phase=0;phase<16;++phase){r.phase[phase]+=times.tagBusy[phase];r.phaseLists[phase]+=times.tagJobs[phase];}}
+     for(unsigned phase=0;phase<16;++phase){phaseTicksSinceStart[phase]+=times.tagBusy[phase];r.phase[phase]+=times.tagBusy[phase];r.phaseLists[phase]+=times.tagJobs[phase];}}
     if(++framesSinceReport>=reportFrames){
         bool any=finePolls||coarsePolls;for(const auto& reason:completeByReason)any|=reason.count!=0;
         if(any)reportCompletes();else framesSinceReport=0;

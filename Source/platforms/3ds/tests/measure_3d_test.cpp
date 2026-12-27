@@ -19,6 +19,11 @@ int main() {
     assert(plan.places[0].layer == 2 && plan.places[1].layer == -1);
     Plan empty; empty.read(""); assert(!empty.count);
 
+    Plan chosen;
+    chosen.read("ways 30 forced phases\nways 30 90\nF_SP103 0 22");
+    assert(chosen.wayCount == 3 && chosen.rejected == 1 && chosen.stretches() == 12);
+    assert(chosen.way(1) == Way::forced && chosen.way(3) == Way::phases && chosen.way(5) == Way::thirty && chosen.way(7) == Way::forced);
+
     // The second place never loads and the third is left in the middle.
     Run run(plan);
     Picture p;

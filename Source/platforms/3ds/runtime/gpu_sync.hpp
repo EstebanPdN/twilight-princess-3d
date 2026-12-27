@@ -124,6 +124,8 @@ struct GpuFrameTelemetry {
     std::uint32_t gpuJobs{},gpuLists{};
 };
 GpuFrameTelemetry platformTakeGpuTelemetry();
+// The PICA's working time by tag (GpuPhase and the shadow passes), since the start.
+const std::uint64_t* platformGpuPhaseTicks();
 // GPU time per painter phase (sdmc:/3ds/zeldatp/gpu-phases.txt). The
 // painter marks each pass (m_Do_graphic.cpp GX_DEBUG_GROUP); with phases on,
 // a mark takes the GPU (the owner check syncs the second-core worker), splits

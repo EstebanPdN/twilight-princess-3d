@@ -2223,6 +2223,7 @@ int runOriginalGame(){
     StereoRate stereoRate;
     measure3d::Run measureRun{measurePlan};
     unsigned measureResult=0;
+    bool measureForced=false; // two images although they do not fit
     std::uint64_t measureSince=0;
 #endif
 #if defined(DUSK_GAME_DIAGNOSTICS)
@@ -3178,7 +3179,7 @@ int runOriginalGame(){
             // Two eyes already draw every picture twice: a second picture
             // comes only where its cost fits in the tick.
             const bool wantsPairs=prefs::current.unlocked || measurePlan.count,eyesUp=stereo::sliderUp();
-            presentation::bothEyes=eyesUp && stereoPairs && stereoRate.pairs;
+            presentation::bothEyes=eyesUp && stereoPairs && (stereoRate.pairs || measureForced);
             presentation::unlocked=wantsPairs && (!eyesUp || presentation::bothEyes);
             const bool steadyPlay=!lockPicture && realSpeed &&
                 !logicPace.fixed && !transitionHeld() && !transitionWarming() &&
@@ -3557,6 +3558,8 @@ int runOriginalGame(){
                     picture.ticks=ticks;
                     std::copy(top.shown,top.shown+4,picture.shown);
                     picture.gpuMs=ms(sample.gpu.gpuListTicks+sample.gpu.gpuCopyTicks+sample.gpu.gpuFillTicks)/(pairBegun?2.f:1.f);
+                    {const auto* tags=platformGpuPhaseTicks();
+                     for(unsigned i=0;i<measure3d::phaseCount;++i)picture.phases[i]=tags[i]*1000000/nativeTickFrequency;}
                     picture.readyMs=ms(pictureWorked-pictureStart);
                     picture.loopMs=ms(sample.loopTicks);
                     if(measureRun.observe(picture)==measure3d::Run::Step::row){
@@ -3574,7 +3577,10 @@ int runOriginalGame(){
                     }
                     if(measureRun.changed()){
                         stereoPairs=measureRun.way()!=measure3d::Way::thirty;
-                        presentation::ahead=measureRun.way()==measure3d::Way::ahead;
+                        measureForced=measureRun.way()==measure3d::Way::forced;
+                        if(measureRun.way()==measure3d::Way::phases)stereoPairs=false;
+                        presentation::ahead=measureForced || measureRun.way()==measure3d::Way::ahead;
+                        platformSetGpuDiagnostics(measureRun.way()==measure3d::Way::phases,false);
                         stereoRate.reset();
                     }
                     measure3d::pad={true,measureRun.stick()};

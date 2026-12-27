@@ -15,7 +15,7 @@ def wiring():
     def text(path):
         return ''.join((NATIVE / path).read_text().split())
     needed = [
-        ('runtime/game_startup.cpp', 'presentation::bothEyes=eyesUp&&stereoPairs&&stereoRate.pairs;', 'the measured choice'),
+        ('runtime/game_startup.cpp', 'presentation::bothEyes=eyesUp&&stereoPairs&&(stereoRate.pairs||measureForced);', 'the measured choice'),
         ('runtime/game_startup.cpp', 'presentation::unlocked=wantsPairs&&(!eyesUp||presentation::bothEyes);', 'one eye as before'),
         ('runtime/game_startup.cpp', 'dusk::pica::level_choice::coarser=eyesUp&&stereoDetail?stereoRate.detail:1.f;',
          'whole detail with one eye'),

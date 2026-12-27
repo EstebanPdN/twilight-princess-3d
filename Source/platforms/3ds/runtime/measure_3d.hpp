@@ -10,21 +10,23 @@
 // row of CSV is written for every stretch and the game then closes itself.
 //
 // A line of the file: STAGE ROOM POINT [LAYER], as in boot-stage.txt; or
-// `seconds N` for the length of a stretch.
+// `seconds N` for the length of a stretch, or `ways 30 forced phases` for the
+// ways that take turns.
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <string_view>
 #include "boot_stage.hpp"
 
 namespace dusk::native::measure3d {
-enum class Way : std::uint8_t {thirty, close, ahead};
-inline const char* name(Way way) {
-    return way == Way::thirty ? "30" : way == Way::close ? "60-close" : "60-ahead";
-}
-inline constexpr Way order[]{Way::thirty, Way::close, Way::ahead, Way::ahead, Way::close, Way::thirty};
-inline constexpr unsigned stretches = 2 * sizeof(order) / sizeof(order[0]);
+// `forced` draws the second image although it does not fit: what it costs in
+// truth. `phases` is `thirty` with the GPU's time told by part of the picture.
+enum class Way : std::uint8_t {thirty, close, ahead, forced, phases};
+inline constexpr const char* names[]{"30", "60-close", "60-ahead", "forced", "phases"};
+inline const char* name(Way way) { return names[unsigned(way)]; }
+inline constexpr unsigned phaseCount = 16; // the tags of gpu_sync.hpp and of the shadow passes
 
 inline constexpr const char* usualPlaces =
     "F_SP103 0 22\nF_SP108 0 3\nF_SP109 0 0\nF_SP121 0 4\n"
@@ -34,6 +36,31 @@ struct Plan {
     static constexpr unsigned capacity = 32;
     BootStage places[capacity]{};
     unsigned count{}, seconds{8}, rejected{};
+    Way ways[8]{Way::thirty, Way::close, Way::ahead};
+    unsigned wayCount{3};
+    unsigned round() const { return 2 * wayCount; }       // there and back
+    unsigned stretches() const { return 2 * round(); }    // still, then turning
+    Way way(unsigned stretch) const {
+        const unsigned at = stretch % round();
+        return ways[at < wayCount ? at : round() - 1 - at];
+    }
+    void readWays(std::string_view text) {
+        unsigned read = 0;
+        Way found[8]{};
+        while (!text.empty()) {
+            const auto end = text.find(' ');
+            const auto word = text.substr(0, end);
+            text.remove_prefix(end == text.npos ? text.size() : end + 1);
+            if (word.empty()) continue;
+            unsigned which = 0;
+            while (which < std::size(names) && word != names[which]) ++which;
+            if (which == std::size(names) || read == std::size(found)) { ++rejected; return; }
+            found[read++] = Way(which);
+        }
+        if (!read) { ++rejected; return; }
+        std::copy(found, found + read, ways);
+        wayCount = read;
+    }
 
     void read(std::string_view text) {
         while (!text.empty()) {
@@ -50,6 +77,7 @@ struct Plan {
                 if (value >= 4 && value <= 120) seconds = value; else ++rejected;
                 continue;
             }
+            if (line.starts_with("ways ")) { readWays(line.substr(5)); continue; }
             char whole[64];
             BootStage place;
             const auto fits = [&](const char* format) {
@@ -71,6 +99,7 @@ struct Picture {
     unsigned ticks{};
     std::uint32_t shown[4]{};  // pictures on show for 1, 2, 3 and 4+ refreshes, since the start
     float gpuMs{};             // of one image
+    std::uint64_t phases[phaseCount]{}; // GPU microseconds by part, since the start
     float readyMs{};           // the game's own work and the first image
     float loopMs{};
 };
@@ -82,15 +111,16 @@ public:
 
     explicit Run(const Plan& plan) : plan(plan) {}
     const BootStage& place() const { return plan.places[index]; }
-    Way way() const { return phase == Phase::measure ? order[stretch % 6] : Way::thirty; }
+    Way way() const { return phase == Phase::measure ? plan.way(stretch) : Way::thirty; }
     // The C-Stick: the second half of a place turns the camera.
-    int stick() const { return phase == Phase::measure && stretch >= stretches / 2 ? 100 : 0; }
+    int stick() const { return phase == Phase::measure && stretch >= plan.stretches() / 2 ? 100 : 0; }
     // The way changes with this picture: what was learned of the last is void.
     bool changed() { const bool was = fresh; fresh = false; return was; }
     const char* row() const { return line; }
     static const char* header() {
         return "place,stage,room,point,camera,stretch,way,eyes,seconds,pictures,ticks,shown,fps,speed,"
-               "pairs,ahead,late,unsteady,gpu_ms,ready_ms,loop_max_ms,on1,on2,on3,on4\n";
+               "pairs,ahead,late,unsteady,gpu_ms,ready_ms,loop_max_ms,on1,on2,on3,on4,"
+               "frame,sky,world,shadow,actor,xlu,particle,effect,2d,g9,g10,g11,g12,g13,g14,g15\n";
     }
 
     Step observe(const Picture& p) {
@@ -115,7 +145,7 @@ public:
         else if (p.now - seen > awayLimit) return leave("left");
         const double since = p.now - started;
         if (since < discard) {
-            std::copy(p.shown, p.shown + 4, first);
+            mark(p);
             from = p.now;
             return Step::none;
         }
@@ -124,7 +154,7 @@ public:
         gpu += double(p.gpuMs); ready += double(p.readyMs); longest = std::max(longest, p.loopMs);
         if (since < plan.seconds + discard) return Step::none;
         write(p);
-        if (stretch + 1 < stretches) begin(stretch + 1, p);
+        if (stretch + 1 < plan.stretches()) begin(stretch + 1, p);
         else { next(); }
         return Step::row;
     }
@@ -144,14 +174,19 @@ private:
     double started{-1}, calm{-1}, from{}, seen{};
     bool fresh{}, moving{};
     std::uint32_t first[4]{};
+    std::uint64_t phasesBefore[phaseCount]{};
     unsigned pictures{}, ticks{}, eyes{}, pairs{}, aheads{}, late{}, unsteady{};
     double gpu{}, ready{};
     float longest{};
-    char line[320]{};
+    char line[512]{};
 
+    void mark(const Picture& p) {
+        std::copy(p.shown, p.shown + 4, first);
+        std::copy(p.phases, p.phases + phaseCount, phasesBefore);
+    }
     void begin(unsigned which, const Picture& p) {
         phase = Phase::measure; stretch = which; started = from = seen = p.now; fresh = true;
-        std::copy(p.shown, p.shown + 4, first);
+        mark(p);
         pictures = ticks = eyes = pairs = aheads = late = unsteady = 0;
         gpu = ready = 0; longest = 0;
     }
@@ -171,13 +206,17 @@ private:
         const double seconds = p.now - from, n = std::max(1u, pictures);
         std::uint32_t on[4], shown = 0;
         for (unsigned i = 0; i < 4; ++i) shown += on[i] = p.shown[i] - first[i];
-        std::snprintf(line, sizeof line,
-            "%u,%s,%d,%d,%s,%u,%s,%u,%.2f,%u,%u,%lu,%.2f,%.3f,%u,%u,%u,%u,%.2f,%.2f,%.1f,%lu,%lu,%lu,%lu\n",
-            index + 1, at.name, at.room, at.point, stretch < stretches / 2 ? "still" : "turn", stretch + 1,
+        int used = std::snprintf(line, sizeof line,
+            "%u,%s,%d,%d,%s,%u,%s,%u,%.2f,%u,%u,%lu,%.2f,%.3f,%u,%u,%u,%u,%.2f,%.2f,%.1f,%lu,%lu,%lu,%lu",
+            index + 1, at.name, at.room, at.point, stretch < plan.stretches() / 2 ? "still" : "turn", stretch + 1,
             name(way()), eyes * 2 > pictures ? 2u : 1u, seconds, pictures, ticks, (unsigned long)shown,
             shown / seconds, ticks / seconds / (60000.0 / 1001 / 2), pairs, aheads, late, unsteady,
             gpu / n, ready / n, double(longest),
             (unsigned long)on[0], (unsigned long)on[1], (unsigned long)on[2], (unsigned long)on[3]);
+        // By picture of the game: both images when two are drawn.
+        for (unsigned i = 0; i < phaseCount; ++i)
+            used += std::snprintf(line + used, sizeof line - used, ",%.2f", double(p.phases[i] - phasesBefore[i]) / 1000 / n);
+        std::snprintf(line + used, sizeof line - used, "\n");
     }
 };
 
