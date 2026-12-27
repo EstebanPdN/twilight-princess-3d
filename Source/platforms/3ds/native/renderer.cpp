@@ -3327,3 +3327,16 @@ bool Renderer::releaseAfterContextDestroyed(){
     samplerViews={};transient=nullptr;boardCorners=nullptr;boardIndices=nullptr;ready=false;ownerTls=nullptr;stats={};failure=Error::none;return true;
 }
 }
+#include <bit>
+namespace dusk::pica {
+Renderer::ImageShare Renderer::imageShare()const{
+    ImageShare out;
+    for(const auto& s:textures)if(const auto& t=s.payload;s.live&&t.bytes&&t.copy!=Copy::never){
+        const auto k=std::min(5u,t.need<2?0u:unsigned(std::bit_width(unsigned(t.need)))-1);
+        if(resting(t)){if(t.other)out.away[k]+=t.bytes;}
+        else if(t.other)out.placed[k]+=t.bytes;
+        else{out.left[k]+=t.bytes;out.largestLeft=std::max(out.largestLeft,t.bytes);out.crowded+=t.crowded;}
+    }
+    return out;
+}
+}

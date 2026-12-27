@@ -2672,3 +2672,19 @@ const dusk::pica::UniformBinding* dusk::pica::chain::binding(const SourceIdentit
     return source.sha256==key ? game::nativeAssets.chainBinding(source) : nullptr;
 }
 #endif
+#if defined(__3DS__)
+extern "C" void OSReport(const char* format,...);
+#endif
+namespace dusk::pica::game {
+void reportImages(){
+#if defined(__3DS__)
+    const auto x=nativeRenderer.imageShare();char line[256];int at=0;
+    for(const auto& [name,kinds]:{std::pair{"placed",&x.placed},{"left",&x.left},{"away",&x.away}}){
+        at+=std::snprintf(line+at,sizeof(line)-at," %s",name);
+        for(const auto bytes:*kinds)at+=std::snprintf(line+at,sizeof(line)-at,"/%u",unsigned(bytes>>10));
+    }
+    OSReport("Native images in VRAM, KB by need 1 2 4 8 16 32:%s; largest left %u, crowded %u, free %lu, meshes %u\n",line,
+             unsigned(x.largestLeft>>10),x.crowded,static_cast<unsigned long>(vramSpaceFree()>>10),unsigned(nativeRenderer.statistics().videoMeshBytes>>10));
+#endif
+}
+}

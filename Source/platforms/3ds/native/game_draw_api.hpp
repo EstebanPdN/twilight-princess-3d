@@ -464,7 +464,7 @@ MeshPlaceReport meshPlaceReport();
 // out of this picture and counted, no reason to end the game (test 118: an
 // event sent the camera away and the clouds of D_MN07 R15 ended it). Called on
 // both sides of the queue (runQueuedOrLeaveOut).
-void leftOut(const char* what);
+void leftOut(const char* what); void reportImages(); // reportImages: one line of the log, who has the images' place in VRAM.
 unsigned drawsLeftOut();
 struct FlatStatistics {unsigned long queued,local,refused,vertices;};
 const FlatStatistics& flatStatistics();

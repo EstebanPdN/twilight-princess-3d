@@ -3584,7 +3584,7 @@ int runOriginalGame(){
                                  int(steadyPlay),int(dComIfGp_event_runCheck()),int(dComIfGp_isPauseFlag()),int(transitionHeld()),
                                  int(transitionWarming()),unsigned(frameRetraceInterval()),int(dComIfGp_isEnableNextStage()),measureRun.row());
                         refillTestLife();
-                        measureResult=writeMeasureRow(measureResult,measureRun.row());
+                        measureResult=writeMeasureRow(measureResult,measureRun.row()); dusk::pica::game::reportImages();
                         if(measureWay==measure3d::Way::draws)writeMeasureDraws(measureResult,place,measureRun.counted());
                     }
                     const auto next=measureRun.then();
