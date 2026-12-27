@@ -289,7 +289,7 @@ void Renderer::discardShaders(){
         if(programInitialized[i]){shaderProgramFree(&programs[i]);programInitialized[i]=false;}
         if(binaries[i]){DVLB_Free(binaries[i]);binaries[i]=nullptr;}
         uniformLocations[i]=-1;
-    }
+    } if(straightBinary){DVLB_Free(straightBinary);straightBinary=nullptr;}
 }
 bool Renderer::initialize(const Limits& cfg){
     if(ready)return fail(Error::protocol);
@@ -342,7 +342,7 @@ bool Renderer::initialize(const Limits& cfg){
         const int rows=i==billboardSlot?52:i<2||i==6||i==13||i==14?57:i<4||i==7?64:95;
         if(uniformLocations[i]<0||uniformLocations[i]+rows>96){discardShaders();return fail(Error::backend);}
     }
-    // The billboard streams follow the transient budget in the same block.
+    loadStraight(); // The billboard streams follow the transient budget in the same block.
     const std::size_t boardOffset=align16(cfg.transientBytes);
     transient=static_cast<std::byte*>(linearMemAlign(boardOffset+boardCornerBytes+boardIndexBytes,16));
     if(!transient){discardShaders();return fail(Error::allocation);}
@@ -1763,7 +1763,7 @@ void Renderer::replayState(direct::Span& s){
 // send its bool copy again after both (C3D_BindProgram, the restore).
 // Direct: they go out with the draw (directDraw); else Citro3D sends them.
 void Renderer::setFastWorld(unsigned location,bool motion,NormalForm form,const fast_world::Quad& quad,bool pair){
-    const auto f=fast_world::flags(applied.rows.data()+location,motion,form,quad,pair);
+    const auto f=fast_world::flags(applied.rows.data()+location,motion,form,quad,pair);straightWanted=straightBinary&&fast_world::straightOn.load(std::memory_order_relaxed)?fast_world::straight(applied.rows.data()+location,f.bools,motion):-1;
     if(!applied.boolsValid||citro::bools()!=f.bools){
         citro::setBools(f.bools);applied.boolsValid=true;
         if(direct)directBools=true;else citro::markBools();
@@ -1789,7 +1789,7 @@ bool Renderer::drawIndexed(unsigned count,const std::uint16_t* indices){
         use->drawn[0]+=count;
         if(const unsigned part=drawnPart(indices);part<meshParts)use->drawn[part]+=count;
     }
-    indices=seenByPica(indices);
+    if(program_census::wanted.load(std::memory_order_relaxed)){countProgram(count,indices);} indices=seenByPica(indices);
     if(!direct){C3D_DrawElements(primitiveMode(),int(count),C3D_UNSIGNED_SHORT,indices);return true;}
     return directDraw(count,indices);
 }
@@ -1801,7 +1801,7 @@ void Renderer::directFallback(unsigned count,const std::uint16_t* indices){
     if(directBools)citro::markBools();
     if(directLoop)citro::markLoop();
     directBools=directLoop=false;
-    // Citro3D draws with all the access its bind turns on.
+    leaveStraight(); // Citro3D draws with all the access its bind turns on.
     if(directShadow.access!=boundAccess){citro::flags()|=citro::flagFrameBuf;directShadow.access=boundAccess;}
     directRows={};directShadow.forget();++directFallbacks;
     C3D_DrawElements(primitiveMode(),int(count),C3D_UNSIGNED_SHORT,indices);
@@ -1823,7 +1823,7 @@ bool Renderer::directDraw(unsigned count,const std::uint16_t* indices){
     // Worst case of this draw: every group in full (40+34+3*8+6+6*6 words),
     // 95 rows in two runs and the draw: 812 words. emit() reserved 8192.
     auto s=citro::span();
-    if(s.room()<1024){if(replay)return false;directFallback(count,indices);return true;}
+    if(s.room()<2048){if(replay)return false;directFallback(count,indices);return true;}
     // The first draws compare the context fields read here with the values
     // this renderer handed to the setters (the layout of a library it was
     // not built against would differ): on a mismatch the direct path stops.
@@ -1915,7 +1915,7 @@ bool Renderer::directDraw(unsigned count,const std::uint16_t* indices){
         direct::access(s,directShadow,wanted,directCounts);
     }
     direct::uniforms(s,applied.rows,directRows,directCounts);directRows={};
-    direct::switches(s,directLoop,citro::loopWord(),directBools,citro::boolWord(),directCounts);
+    direct::switches(s,directLoop,citro::loopWord(),directBools,citro::boolWord(),directCounts);if(before&(citro::flagVshCode|BIT(8)))straightNow=-1;const int straightSent=sendProgram(s);
     // Room was checked for the worst case; an overflow would mean a lost
     // command, so the shadow cannot be trusted and nothing is drawn.
     if(s.overflow){
@@ -1926,7 +1926,7 @@ bool Renderer::directDraw(unsigned count,const std::uint16_t* indices){
         directBools=directLoop=false;
         return false;
     }
-    directBools=directLoop=false;
+    directBools=directLoop=false;straightNow=straightSent;
     citro::commit(s);
     directCounts.words[direct::groupDraw]+=dusk::native::pica_indexed::count;++directCounts.draws;
 #if !defined(__3DS__) || defined(DUSK_GAME_DIAGNOSTICS)
@@ -2223,7 +2223,7 @@ bool Renderer::quick(const Vertex* v,const std::uint16_t* ix,const GeometryInfo&
             use->drawn[0]+=count;
             if(const unsigned part=drawnPart(from);part<meshParts)use->drawn[part]+=count;
         }
-        citro::issue(count,seenByPica(from),GPU_TRIANGLES);
+        if(program_census::wanted.load(std::memory_order_relaxed)){countProgram(count,from);} citro::issue(count,seenByPica(from),GPU_TRIANGLES);
     };
     stereoProjectionRow=int(location)+48;
 #if defined(__3DS__)
@@ -3339,6 +3339,10 @@ void Renderer::closeGaps(){
     for(auto& s:textures)if(auto& t=s.payload;t.crowded=false,t.other){dropCopy(t);t.copy=Copy::undrawn;}
     copyRefused=copyFreed=true; // Those left out ask again too.
 }
+void Renderer::countProgram(unsigned count,const std::uint16_t* indices)const{
+    const auto slot=unsigned(applied.variant);const bool fast=fastWorldProgram(slot);const unsigned bits=fast?citro::bools():0;
+    program_census::count(program_census::keyOf(slot,bits,bits>>5&1u?(citro::loopWord()&255u)+1:0u),bits>>fast_world::tailBit&1u?program_census::tailOf(applied.rows.data()+uniformLocations[slot]):0u,count,indices);
+}
 // The copies in VRAM of its own, by address: a loaned one is no neighbour.
 std::vector<std::pair<std::uintptr_t,Renderer::Texture*>> Renderer::copiesByAddress(){
     std::vector<std::pair<std::uintptr_t,Texture*>> out;out.reserve(stats.videoImages);
@@ -3364,5 +3368,39 @@ Renderer::ImageShare Renderer::imageShare()const{
         else{out.left[k]+=t.bytes;out.largestLeft=std::max(out.largestLeft,t.bytes);out.crowded+=t.crowded;}
     }
     return out;
+}
+#if defined(__3DS__)
+}
+#include "../runtime/ctru_shader_abi.hpp"
+extern const unsigned char native_straight_world_shader[];
+extern const unsigned int native_straight_world_shader_size;
+namespace dusk::pica {
+// The host's Citro3D has no code to send: its draws stay with the fast program.
+bool Renderer::loadStraight(){
+    straightBinary=DVLB_ParseFile(reinterpret_cast<u32*>(const_cast<unsigned char*>(native_straight_world_shader)),native_straight_world_shader_size);
+    if(!straightBinary)return false;
+    using namespace dusk::native;
+    bool fits=straightBinary->numDVLE==std::size(fast_world::straightCases)&&straightBinary->DVLP.codeSize<=512&&straightBinary->DVLP.opdescSize<=128;
+    for(u32 n=0;fits&&n<straightBinary->numDVLE;++n)fits=abi::sameInterface(abi::dvle(straightBinary,n),abi::dvle(binaries[fastWorldSlot],0));
+    if(!fits){DVLB_Free(straightBinary);straightBinary=nullptr;}
+    OSReport("Native PICA straight programs: %s\n",fits?"on":"not as expected, off");
+    return fits;
+}
+// The program of the next draw, before it: what the PICA holds then.
+int Renderer::sendProgram(direct::Span& s){
+    if(!fastWorldProgram(unsigned(applied.variant)))return straightNow;
+    if(straightWanted==straightNow)return straightNow;
+    const auto of=[](DVLB_s* b,unsigned n){return direct::VertexProgram{b->DVLP.codeData,b->DVLP.codeSize,b->DVLP.opcdescData,b->DVLP.opdescSize,dusk::native::abi::start(b,n)};};
+    direct::program(s,straightWanted<0?of(binaries[fastWorldSlot],0):of(straightBinary,unsigned(straightWanted)),(straightWanted<0)!=(straightNow<0));
+    return straightWanted;
+}
+#else
+bool Renderer::loadStraight(){return false;}
+int Renderer::sendProgram(direct::Span&){return -1;}
+#endif
+// Citro3D draws next: with its own program, whose code it sends again.
+void Renderer::leaveStraight(){
+    if(straightNow>=0)citro::flags()|=BIT(8)|citro::flagVshCode;
+    straightNow=-1;
 }
 }

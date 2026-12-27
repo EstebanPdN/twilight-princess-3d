@@ -2685,6 +2685,16 @@ void reportImages(){
     }
     OSReport("Native images in VRAM, KB by need 1 2 4 .. 256:%s; largest left %u, crowded %u, free %lu, meshes %u\n",line,
              unsigned(x.largestLeft>>10),x.crowded,static_cast<unsigned long>(vramSpaceFree()>>10),unsigned(nativeRenderer.statistics().videoMeshBytes>>10));
+    namespace census=program_census;if(!census::used)return;
+    syncQueue();census::sort();
+    if(census::lost)OSReport("Native vertex programs: %u draws not counted\n",census::lost);
+    OSReport("Native vertex programs: %u changes of slot, %u with the common cases apart\n",census::binds,census::turns);
+    for(unsigned n=0;n<std::min(census::used,40u);++n){
+        const auto& e=census::entries[n];
+        OSReport("Native vertex program slot %lu bools %04lx loops %lu tail %08lx: draws %lu indices %llu computed %llu\n",static_cast<unsigned long>(e.key&255),static_cast<unsigned long>(e.key>>8&0xffff),
+                 static_cast<unsigned long>(e.key>>24),static_cast<unsigned long>(e.tail),static_cast<unsigned long>(e.draws),static_cast<unsigned long long>(e.indices),static_cast<unsigned long long>(e.computed));
+    }
+    census::clear();
 #endif
 }
 }

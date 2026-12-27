@@ -41,7 +41,9 @@
 //   0x2b0 VSH_BOOLUNIFORM, 0x2b1 VSH_INTUNIFORM_I0 (diagnostic A/B "fastworld":
 //         the fast world program's b0-b14 and loop counter, Citro3D's words)
 //   the indexed-triangle packet of runtime/pica_indexed_packet.hpp
-// Nothing else: no vertex attribute format, shader, output map, framebuffer
+//   0x2ba VSH_ENTRYPOINT, 0x2bf and 0x2cb-0x2cc VSH_CODETRANSFER, 0x2d5-0x2d6
+//         VSH_OPDESCS: the straight world programs (fast_world.hpp)
+// Nothing else: no vertex attribute format, output map, framebuffer
 // address or format, viewport, scissor or fog table word (those stay with
 // Citro3D).
 //
@@ -345,5 +347,16 @@ inline bool drawPacket(Span& s,u32 indexWord,u32 count,bool strip=false){
     if(strip)w[0]=0x100; // GPU_TRIANGLE_STRIP, including primitive restart.
     w[pica_indexed::addressWord]=indexWord;w[pica_indexed::countWord]=count;
     s.offset+=pica_indexed::count;return true;
+}
+// A vertex program of ours as shaderProgramConfigure sends it: the code and the
+// operand descriptors (none: they are there already), then where it starts.
+struct VertexProgram { const u32* code{};u32 words{};const u32* operands{};u32 operandCount{},entry{}; };
+inline bool program(Span& s,const VertexProgram& p,bool send){
+    if(send){
+        if(!add(s,0x2cb,0u))return false; // VSH_CODETRANSFER_CONFIG, _DATA, _END
+        for(u32 at=0;at<p.words;at+=128)if(!add(s,0x2cc,p.code+at,std::min<u32>(p.words-at,128)))return false;
+        if(!add(s,0x2bf,1u)||!add(s,0x2d5,0u)||!add(s,0x2d6,p.operands,p.operandCount))return false; // VSH_OPDESCS_CONFIG, _DATA
+    }
+    return add(s,0x2ba,0x7fff0000u|p.entry); // VSH_ENTRYPOINT
 }
 }

@@ -114,7 +114,7 @@
 #include "../native/actor_fog.hpp"
 #include "JSystem/JParticle/JPANative.h"
 #include "../native/channel_default.hpp"
-#include "../native/video_images.hpp"
+#include "../native/video_images.hpp" // and, in it, program_census.hpp
 #include "pgo.hpp"
 #if defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
 #include "../native/model_profile.hpp"
@@ -1478,7 +1478,7 @@ void writeMeasureDraws(unsigned number,const BootStage& place,unsigned pictures)
         if(!std::ftell(file))std::fputs("stage,room,point,part,indices,address,image0,image1,image2,blend,depth,lists,ms\n",file);
         std::fwrite(text.get(),1,bytes,file);std::fclose(file);
     }
-}
+} /* What the top screen shows (left eye, 240 x 400, B G R) as a measure ends: NNN-place-way-n.bgr. */ void writeMeasurePicture(unsigned number,const BootStage& place,const char* way,unsigned n){ GSPGPU_CaptureInfo lcd{};char path[80];std::snprintf(path,sizeof(path),"sdmc:/3ds/zeldatp/measure/%03u-%s-%d-%s-%u.bgr",number,place.name,place.room,way,n); if(R_FAILED(GSPGPU_ImportDisplayCaptureInfo(&lcd))||!lcd.screencapture[0].framebuf0_vaddr)return; if(auto* file=std::fopen(path,"wb")){std::fwrite(lcd.screencapture[0].framebuf0_vaddr,1,240*400*3,file);std::fclose(file);} }
 #endif
 // Test zones: each phase starts with the zone's starting life. Never at zero:
 // the death sequence has begun and the zone is reported "died".
@@ -3584,7 +3584,7 @@ int runOriginalGame(){
                                  int(steadyPlay),int(dComIfGp_event_runCheck()),int(dComIfGp_isPauseFlag()),int(transitionHeld()),
                                  int(transitionWarming()),unsigned(frameRetraceInterval()),int(dComIfGp_isEnableNextStage()),measureRun.row());
                         refillTestLife();
-                        measureResult=writeMeasureRow(measureResult,measureRun.row()); dusk::pica::game::reportImages();
+                        measureResult=writeMeasureRow(measureResult,measureRun.row()); if(measure3d::pictures.load(std::memory_order_relaxed)&&measure3d::timed(measureWay)){static unsigned taken=0;writeMeasurePicture(measureResult,place,measure3d::name(measureWay),taken++);} dusk::pica::game::reportImages();
                         if(measureWay==measure3d::Way::draws)writeMeasureDraws(measureResult,place,measureRun.counted());
                     }
                     const auto next=measureRun.then();
@@ -3606,7 +3606,7 @@ int runOriginalGame(){
                         platformSetGpuDiagnostics(measure3d::timed(measureWay),measureWay==measure3d::Way::draws);
                         platformSetGpuAblation(measure3d::leftOut(measureWay));
                         dusk::pica::videoMeshPlace.store(measure3d::meshPlace(measureWay),std::memory_order_relaxed);
-                        dusk::pica::imagesByNeed.store(measureWay!=measure3d::Way::arrival,std::memory_order_relaxed);
+                        dusk::pica::imagesByNeed.store(measureWay!=measure3d::Way::arrival,std::memory_order_relaxed); dusk::pica::fast_world::straightOn.store(measureWay!=measure3d::Way::general,std::memory_order_relaxed); dusk::pica::program_census::wanted.store(measureWay==measure3d::Way::programs,std::memory_order_relaxed); entry::armEntryWindow("measure",0,false); // Where the CPU's time of this stretch goes, in the log.
                         stereoRate.reset();
                     }
                     measure3d::pad={true,measureRun.stick()};

@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <iterator>
 #include <string_view>
+#include <atomic>
 #include "boot_stage.hpp"
 
 namespace dusk::native::measure3d {
@@ -27,11 +28,12 @@ namespace dusk::native::measure3d {
 // left tells the price of that part (platformSetGpuAblation): no pixels, every
 // pixel behind another, no textures, one triangle a draw, one vertex a draw.
 // `arrival` is `phases` with VRAM given to the images drawn first (imagesByNeed).
-// `halfmesh` and `nomesh` give half or all of the meshes' place in VRAM to images.
+// `halfmesh` and `nomesh` give half or all of the meshes' place in VRAM to images. `programs` counts vertices by program (program_census.hpp).
+// `general` is `phases` without the straight vertex programs (native/fast_world.hpp).
 // `draws` sends one draw a list and writes the dearest ones in NNN-draws.csv.
-enum class Way : std::uint8_t {thirty, close, ahead, forced, phases, nofill, hidden, notexture, novertex, onevertex, onepixel, arrival, halfmesh, nomesh, draws};
+enum class Way : std::uint8_t {thirty, close, ahead, forced, phases, nofill, hidden, notexture, novertex, onevertex, onepixel, arrival, halfmesh, nomesh, programs, general, draws};
 inline constexpr const char* names[]{"30", "60-close", "60-ahead", "forced", "phases",
-    "nofill", "hidden", "notexture", "novertex", "onevertex", "onepixel", "arrival", "halfmesh", "nomesh", "draws"};
+    "nofill", "hidden", "notexture", "novertex", "onevertex", "onepixel", "arrival", "halfmesh", "nomesh", "programs", "general", "draws"};
 inline bool timed(Way way) { return way >= Way::phases; }
 inline unsigned leftOut(Way way) {
     switch (way) {
@@ -46,6 +48,8 @@ inline unsigned leftOut(Way way) {
 }
 inline unsigned meshPlace(Way way) { return way == Way::nomesh ? 0 : way == Way::halfmesh ? 512u << 10 : 1024u << 10; }
 inline const char* name(Way way) { return names[unsigned(way)]; }
+// `pictures`: what the top screen shows as each stretch ends is kept too.
+inline std::atomic<bool> pictures{};
 inline constexpr unsigned phaseCount = 16; // the tags of gpu_sync.hpp and of the shadow passes
 
 inline constexpr const char* usualPlaces =
@@ -101,6 +105,7 @@ struct Plan {
             }
             if (line == "camera still") { still = true; continue; }
             if (line.starts_with("ways ")) { readWays(line.substr(5)); continue; }
+            if (line == "pictures") { pictures.store(true, std::memory_order_relaxed); continue; }
             char whole[64];
             BootStage place;
             const auto fits = [&](const char* format) {

@@ -23,6 +23,7 @@
 // radial fog (fogSpread) and the last bits of a pair of lights (flags).
 #include "contracts.hpp"
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 
@@ -148,4 +149,30 @@ constexpr Flags flags(const Row* rows,bool motion,NormalForm form=NormalForm::ro
     out.bools=bits;
     return out;
 }
+// The commonest draws have a program each without a branch, its instructions in
+// an order without the waits (native/straight_N.v.pica, N the place here;
+// Tools/3ds/world_cases.py): what the fast program does with these bools and,
+// inside the block of b7, with these rows. Seven fill the PICA's code memory.
+enum class Form : std::uint8_t {
+    plain,  // b7 off
+    shadow, // unit 0 projected from the vertex's own position, unit 1 made from the first coordinates
+    mirror, // unit 1 made from the posed normal
+};
+struct Straight { std::uint16_t bools; Form form; };
+inline constexpr Straight straightCases[]{{0x1383,Form::shadow},{0x630e,Form::plain},{0x438f,Form::mirror},{0x1303,Form::plain},
+    {0x4303,Form::plain},{0x430f,Form::plain},{0x138b,Form::shadow}};
+constexpr bool holds(const Row* u,Form form){
+    if(form==Form::plain)return true;
+    if(u[63][0]!=0.f||u[63][2]!=0.f||u[94][3]!=0.f)return false;
+    return form==Form::shadow?u[63][1]==1.f&&u[63][3]==0.f&&u[59][3]==0.f&&u[67][1]==1.f&&u[67][0]==0.f:
+                              u[63][1]==2.f&&u[63][3]==1.f&&u[67][1]==0.f;
+}
+// The place of a draw's program, or -1: the fast one draws it.
+constexpr int straight(const Row* rows,std::uint16_t bools,bool motion){
+    if(motion)return -1;
+    for(int n=0;const auto& c:straightCases){if(c.bools==bools&&holds(rows,c.form))return n;++n;}
+    return -1;
+}
+// Off for a comparison (measure_3d.hpp, way `general`).
+inline std::atomic<bool> straightOn{true};
 }

@@ -118,3 +118,4 @@ template<typename Place> Stretch cheapestStretch(std::size_t count,std::size_t b
     return best;
 }
 }
+#include "program_census.hpp"

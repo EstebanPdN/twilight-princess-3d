@@ -704,7 +704,7 @@ private:
     // each of its draws. Direct: the words wait for the next draw (directBools,
     // directLoop) while Citro3D's copies already hold them.
     void setFastWorld(unsigned location,bool motion,NormalForm form,const fast_world::Quad& quad,bool pair);
-    bool directBools{},directLoop{};
+    bool directBools{},directLoop{};DVLB_s* straightBinary{};int straightWanted{-1},straightNow{-1};int sendProgram(direct::Span& s);void leaveStraight();bool loadStraight(); // The straight programs, by place: the next draw's and the PICA's; -1: Citro3D's.
     direct::Statistics directCounts{};
     std::uint64_t directFallbacks{};
     struct {std::array<std::atomic<std::uint64_t>,3*direct::groups+6> values{};} directPublished;
@@ -715,7 +715,7 @@ private:
     // The indexed triangle draw of emit/emitCaster: C3D_DrawElements, or the
     // direct path (directDraw). False: the direct path refused this draw and
     // Citro3D could not take it either (no draw went out).
-    bool drawIndexed(unsigned count,const std::uint16_t* indices);
+    bool drawIndexed(unsigned count,const std::uint16_t* indices);void countProgram(unsigned count,const std::uint16_t* indices)const;
 #if defined(DUSK_GAME_DIAGNOSTICS) || defined(DUSK_TEST_ORDERED_STRIP)
     strips::View activeStrip{};
     bool stripDrawing{};

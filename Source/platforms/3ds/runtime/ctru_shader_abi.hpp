@@ -12,6 +12,7 @@
 #include <3ds.h>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace dusk::native::abi {
 #if defined(__3DS__)
@@ -41,6 +42,18 @@ static_assert(sizeof(Dvle) == 92 && offsetof(Dvle, dvlp) == 8 && offsetof(Dvle, 
 // Program n of a parsed shader binary.
 inline DVLE_s* dvle(DVLB_s* binary, unsigned n) {
     return reinterpret_cast<DVLE_s*>(reinterpret_cast<std::uint8_t*>(binary->DVLE) + n * sizeof(layout::Dvle));
+}
+// Its first instruction in the binary's code.
+inline u32 start(DVLB_s* binary, unsigned n) { return reinterpret_cast<const layout::Dvle*>(dvle(binary, n))->mainOffset; }
+// Same outputs in the same registers, same constants and first uniform: the
+// PICA goes from one program to the other by code and start alone.
+inline bool sameInterface(const DVLE_s* one, const DVLE_s* other) {
+    const auto& a = *reinterpret_cast<const layout::Dvle*>(one);
+    const auto& b = *reinterpret_cast<const layout::Dvle*>(other);
+    return a.outmapMask == b.outmapMask && !std::memcmp(a.outmapData, b.outmapData, sizeof(a.outmapData)) &&
+           a.outmapMode == b.outmapMode && a.outmapClock == b.outmapClock && a.constTableSize == b.constTableSize &&
+           !std::memcmp(a.constTableData, b.constTableData, a.constTableSize * sizeof(*a.constTableData)) &&
+           a.uniformTableSize && b.uniformTableSize && a.uniformTableData->startReg == b.uniformTableData->startReg;
 }
 #else
 // Host tests compile their stand-in SDK with this compiler's enum size.
