@@ -143,7 +143,7 @@ inline unsigned long long writtenAt(const void* p){
 // Six megabytes of VRAM: only the transfer engine writes it, and what a list
 // reads there was copied before the list was handed over.
 inline std::map<void*,std::size_t> video;
-inline std::size_t videoSpace=4827136;
+inline std::size_t videoSpace=4827136;inline std::size_t videoPiece=~std::size_t(0); // The largest one in one piece.
 inline unsigned videoCopies{},failCopyAt{};
 inline struct CopyDraws {unsigned draws{},compact{},samples{},streams{},ownList{};} copyDraws;
 inline bool inVideo(const void* p){
@@ -169,7 +169,7 @@ inline void linearFree(void* p){
 }
 inline u32 vramSpaceFree(){return u32(nativeMock::videoSpace);}
 inline void* vramMemAlign(std::size_t n,std::size_t align){
-    using namespace nativeMock;if(n>videoSpace)return nullptr;
+    using namespace nativeMock;if(n>videoSpace||n>videoPiece)return nullptr;
     void* p=nullptr;if(posix_memalign(&p,align,n))return nullptr;std::memset(p,0xee,n);video[p]=n;videoSpace-=n;c3d::order[p]=c3d::nextOrder++;return p;
 }
 inline void vramFree(void* p){

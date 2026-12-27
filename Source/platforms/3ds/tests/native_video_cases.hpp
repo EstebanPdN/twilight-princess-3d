@@ -131,6 +131,17 @@ void imagesInVideoMemory(){
         for(unsigned n=0;n<4;++n)picture([&]{(void)video(a);(void)video(late);});
         assert(r->statistics().videoImages==2);
     }
+    {   // Bytes enough, in pieces too small: the others make way in vain, once.
+        // Then all go out and come back, the one that needs it most first.
+        const auto big=image(6,{32,32,TextureFormat::rgba8});nativeMock::videoPiece=big.texels.size()-1;
+        picture([&]{assert(video(a)&&video(late)&&!video(big));});
+        picture([&]{assert(!video(big)&&!video(a));});
+        nativeMock::videoPiece=~std::size_t(0);
+        picture([&]{assert(!video(big)&&!video(a)&&!video(late));});
+        picture([&]{assert(video(big)&&video(a)&&video(late));});
+        made=copies();for(unsigned n=0;n<4;++n)picture([&]{assert(video(big)&&video(a));});assert(copies()==made);
+        assert(r->release(big.handle));picture(nothing);
+    }
     // A copy the queue refuses, or has no place for: the memory goes back and
     // the draws go on with the linear bytes.
     left=nativeMock::videoSpace;const auto broken=image(7,wide),stuck=image(8,wide);
