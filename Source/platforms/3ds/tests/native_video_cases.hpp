@@ -117,6 +117,11 @@ void imagesInVideoMemory(){
         const auto again=image(8,{16,16,TextureFormat::rgba8});
         picture([&]{assert(!video(again));});
         for(unsigned n=0;n<4;++n)picture([&]{assert(video(again)&&!video(late));});
+        // One out of sight for sixty pictures makes way for a new one.
+        for(unsigned n=0;n<60;++n)picture([&]{(void)video(late);});
+        const auto fresh=image(9,wide);made=copies();
+        picture([&]{assert(!video(fresh));});picture([&]{assert(video(fresh)&&!video(again)&&copies()==made+1);});
+        assert(r->release(fresh.handle));picture(nothing);
         imagesByNeed=false;
         picture([&]{assert(!video(late)&&!video(again));});
         picture([&]{assert(video(late)&&!video(again));});

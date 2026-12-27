@@ -438,17 +438,24 @@ void Renderer::dropCopy(Texture& t){
 void* Renderer::makeRoom(Texture& t){
     if(!copiesByNeed||t.crowded)return nullptr;
     const auto lesser=[&](const Texture& o){
-        return o.other&&o.need<t.need&&!loan.holds(o.value.data==linearBytes(o)?o.other:o.value.data);
+        return o.other&&(o.need<t.need||resting(o))&&!loan.holds(o.value.data==linearBytes(o)?o.other:o.value.data);
+    };
+    // Those out of sight go first, whatever their need, the longest gone before.
+    const auto before=[&](const Texture& a,const Texture& b){
+        if(resting(a)!=resting(b))return resting(a);
+        return (resting(a)||a.need==b.need)?a.drawn<b.drawn:a.need<b.need;
     };
     std::size_t room=vramSpaceFree();
     for(const auto& s:textures)if(lesser(s.payload))room+=s.payload.bytes;
     if(!videoFits(t.bytes,room))return nullptr;
     for(;;){
         Texture* least=nullptr;
-        for(auto& s:textures)if(auto& o=s.payload;lesser(o)&&(!least||o.need<least->need||(o.need==least->need&&o.drawn<least->drawn)))least=&o;
+        for(auto& s:textures)if(auto& o=s.payload;lesser(o)&&(!least||before(o,*least)))least=&o;
         // The free bytes lie in pieces: it does not ask the others again.
         if(!least){t.crowded=true;return nullptr;}
-        dropCopy(*least);least->copy=Copy::refused;copyRefused=true;
+        const bool gone=resting(*least);dropCopy(*least);
+        if(gone)least->copy=Copy::undrawn; // It asks again when it is drawn.
+        else{least->copy=Copy::refused;copyRefused=true;}
         if(videoFits(t.bytes,vramSpaceFree()))if(void* copy=vramMemAlign(t.bytes,0x80))return copy;
     }
 }
@@ -520,9 +527,17 @@ void Renderer::placeMeshes(){
 void Renderer::shareMeshes(){
     meshLevel=videoMeshes.load(std::memory_order_relaxed);
     if(meshLevel==VideoMeshes::off)return;
+    const std::size_t room=videoMeshPlace.load(std::memory_order_relaxed)&~127u;
+    if(meshPlaceAsked&&room!=meshAsked){
+        // Another size (an A/B): everything out, and shared out again.
+        for(unsigned n=0;n<meshes.size();++n)dropParts(n);
+        for(auto& s:textures)if(auto& t=s.payload;t.other){dropCopy(t);t.copy=Copy::undrawn;}
+        if(meshMemory)vramFree(meshMemory);
+        meshMemory=nullptr;meshPlace={};meshRoom=0;meshPlaceAsked=meshGaps=false;copyFreed=true;
+        meshPieces.clear();nextPiece=lastPiece=0;
+    }
     if(!meshPlaceAsked){
-        meshPlaceAsked=true;
-        const std::size_t room=videoMeshPlace.load(std::memory_order_relaxed)&~127u;
+        meshPlaceAsked=true;meshAsked=room;
         if(videoFits(room,vramSpaceFree()))meshMemory=vramMemAlign(room,0x80);
         if(meshMemory){meshPlace.lend(meshMemory,room);meshRoom=room;}
     }

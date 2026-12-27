@@ -3605,6 +3605,7 @@ int runOriginalGame(){
                         presentation::ahead=measureForced || measureRun.way()==measure3d::Way::ahead;
                         platformSetGpuDiagnostics(measure3d::timed(measureWay),measureWay==measure3d::Way::draws);
                         platformSetGpuAblation(measure3d::leftOut(measureWay));
+                        dusk::pica::videoMeshPlace.store(measure3d::meshPlace(measureWay),std::memory_order_relaxed);
                         dusk::pica::imagesByNeed.store(measureWay!=measure3d::Way::arrival,std::memory_order_relaxed);
                         stereoRate.reset();
                     }

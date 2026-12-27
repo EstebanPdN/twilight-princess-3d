@@ -406,6 +406,8 @@ private:
     bool placeCopy(Texture&);
     void dropCopy(Texture&); // Same moment.
     void* makeRoom(Texture&); // Those that need theirs less make way.
+    // Out of sight for two seconds or more.
+    bool resting(const Texture& t)const{return std::uint32_t(stats.frames)-t.drawn>=60;}
     bool copyAcross(const void* linear,void* video,std::size_t bytes); // By the transfer engine.
     // An image nobody has drawn for so many pictures gives its copy up once
     // another finds no room (makeCopies).
@@ -417,7 +419,7 @@ private:
     std::array<MeshUse,1023> meshUse{}; // By slot; the drawing side counts.
     std::vector<MeshPiece> meshPieces; // Of the last choice, the best first.
     std::size_t nextPiece{},lastPiece{};
-    VideoLoan meshPlace;void* meshMemory{};std::size_t meshRoom{};
+    VideoLoan meshPlace;void* meshMemory{};std::size_t meshRoom{},meshAsked{};
     unsigned meshPictures{},meshChoices{};
     bool meshPlaceAsked{},meshGaps{};
     VideoMeshes meshLevel{}; // This picture's.
