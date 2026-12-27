@@ -20,6 +20,22 @@ namespace dusk::pica {
 // rooms, 0.5 to 1.9 ms less on core 0, the same pictures).
 enum class VideoImages:unsigned {off,made,read};
 inline std::atomic<VideoImages> videoImages{VideoImages::read};
+// Which image has the memory when it is not enough for all (New 3DS,
+// 2026-12-27, pixels of 5.7 ns with any image from VRAM). One read at the level
+// that fits the screen costs nothing more from FCRAM with half a byte a texel,
+// and a tenth more with two. Read finer than that, by a negative bias or for
+// want of smaller levels, one of two bytes costs 10 ns a pixel at two texels a
+// pixel and 40 ns at four, against 5.6 and 10 to 15 from VRAM. So an image that
+// needs it more takes the place of those that need it less, else whoever was
+// drawn first keeps it (the control).
+inline std::atomic<bool> imagesByNeed{true};
+// Bytes that a pixel misses, in halves, with each whole level read too fine
+// counted twice, up to two. `bias` in 256ths, as the PICA has it. An image of
+// one level drawn without depth is one of the flat ones, close to its own size.
+constexpr unsigned imageNeed(unsigned halfBytes,int bias,bool oneLevel,bool flat){
+    const int finer=oneLevel?(flat?0:2):(128-bias)/256;
+    return halfBytes<<std::clamp(finer,0,2);
+}
 // Meshes, the same way (A/B "vrammeshes"): the vertex unit reads every index of
 // a draw, and the vertices it does not hold, from the memory the processor and
 // the screen share. The CPU goes on reading the linear bytes (visibility, cuts).

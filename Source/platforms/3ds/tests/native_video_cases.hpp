@@ -101,6 +101,31 @@ void imagesInVideoMemory(){
         picture([&]{assert(video(a)&&video(tight)&&!video(late));});picture([&]{assert(video(late)&&copies()==made+2);});
         assert(r->release(tight.handle));picture(nothing);
     }
+    {   // Not enough for all: the one read far too fine takes the memory of one
+        // that needs it less, which stays out. The other way round nobody goes,
+        // nor when they are shared out by arrival.
+        static_assert(imageNeed(4,0,false,false)==4&&imageNeed(4,-128,false,false)==8&&imageNeed(4,-488,false,false)==16&&imageNeed(4,-2048,false,false)==16&&
+                      imageNeed(4,300,false,false)==4&&imageNeed(1,0,true,false)==4&&imageNeed(8,0,true,true)==8);
+        picture([&]{assert(video(a)&&video(late));});
+        left=nativeMock::videoSpace;nativeMock::videoSpace=videoReserve;made=copies();
+        const auto needy=image(6,{16,16,TextureFormat::rgba8});const auto plain=image(7,fourBits);
+        // Two bytes a texel make way for four only once their bytes suffice.
+        picture([&]{assert(!video(needy)&&!video(plain));});
+        picture([&]{assert(video(a)&&video(late)&&!video(needy)&&!video(plain)&&copies()==made);});
+        nativeMock::videoSpace=videoReserve+needy.texels.size()-late.texels.size();
+        assert(r->release(needy.handle));picture(nothing);
+        const auto again=image(8,{16,16,TextureFormat::rgba8});
+        picture([&]{assert(!video(again));});
+        for(unsigned n=0;n<4;++n)picture([&]{assert(video(again)&&!video(late));});
+        imagesByNeed=false;
+        picture([&]{assert(!video(late)&&!video(again));});
+        picture([&]{assert(video(late)&&!video(again));});
+        imagesByNeed=true;
+        for(const auto& i:{needy,plain,again})(void)r->release(i.handle);
+        nativeMock::videoSpace+=left-videoReserve-needy.texels.size()+late.texels.size();
+        for(unsigned n=0;n<4;++n)picture([&]{(void)video(a);(void)video(late);});
+        assert(r->statistics().videoImages==2);
+    }
     // A copy the queue refuses, or has no place for: the memory goes back and
     // the draws go on with the linear bytes.
     left=nativeMock::videoSpace;const auto broken=image(7,wide),stuck=image(8,wide);

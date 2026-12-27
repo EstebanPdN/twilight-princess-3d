@@ -26,10 +26,11 @@ namespace dusk::native::measure3d {
 // The next five are `phases` with a part of the GPU's work left out, so what is
 // left tells the price of that part (platformSetGpuAblation): no pixels, every
 // pixel behind another, no textures, one triangle a draw, one vertex a draw.
+// `arrival` is `phases` with VRAM given to the images drawn first (imagesByNeed).
 // `draws` sends one draw a list and writes the dearest ones in NNN-draws.csv.
-enum class Way : std::uint8_t {thirty, close, ahead, forced, phases, nofill, hidden, notexture, novertex, onevertex, onepixel, draws};
+enum class Way : std::uint8_t {thirty, close, ahead, forced, phases, nofill, hidden, notexture, novertex, onevertex, onepixel, arrival, draws};
 inline constexpr const char* names[]{"30", "60-close", "60-ahead", "forced", "phases",
-    "nofill", "hidden", "notexture", "novertex", "onevertex", "onepixel", "draws"};
+    "nofill", "hidden", "notexture", "novertex", "onevertex", "onepixel", "arrival", "draws"};
 inline bool timed(Way way) { return way >= Way::phases; }
 inline unsigned leftOut(Way way) {
     switch (way) {

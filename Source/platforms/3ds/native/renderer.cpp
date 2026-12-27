@@ -422,6 +422,7 @@ bool Renderer::placeCopy(Texture& t){
     if(t.other||inVram(t.value.data)||!t.bytes||t.bytes%16)return false;
     void* copy=twoEyes?nullptr:loan.take(t.bytes);
     if(!copy&&videoFits(t.bytes,vramSpaceFree()))copy=vramMemAlign(t.bytes,0x80);
+    if(!copy)copy=makeRoom(t);
     if(!copy)return false;
     if(!copyAcross(t.value.data,copy,t.bytes)){giveCopy(copy);return false;}
     t.other=copy;t.copy=Copy::made;
@@ -433,6 +434,23 @@ void Renderer::dropCopy(Texture& t){
     void* const linear=linearBytes(t);void* const copy=t.value.data==linear?t.other:t.value.data;
     t.value.data=linear;t.other=nullptr;t.copy=Copy::never;
     giveCopy(copy);copyFreed=true;--stats.videoImages;stats.videoBytes-=t.bytes;
+}
+void* Renderer::makeRoom(Texture& t){
+    if(!copiesByNeed||t.crowded)return nullptr;
+    const auto lesser=[&](const Texture& o){
+        return o.other&&o.need<t.need&&!loan.holds(o.value.data==linearBytes(o)?o.other:o.value.data);
+    };
+    std::size_t room=vramSpaceFree();
+    for(const auto& s:textures)if(lesser(s.payload))room+=s.payload.bytes;
+    if(!videoFits(t.bytes,room))return nullptr;
+    for(;;){
+        Texture* least=nullptr;
+        for(auto& s:textures)if(auto& o=s.payload;lesser(o)&&(!least||o.need<least->need||(o.need==least->need&&o.drawn<least->drawn)))least=&o;
+        // The free bytes lie in pieces: it does not ask the others again.
+        if(!least){t.crowded=true;return nullptr;}
+        dropCopy(*least);least->copy=Copy::refused;copyRefused=true;
+        if(videoFits(t.bytes,vramSpaceFree()))if(void* copy=vramMemAlign(t.bytes,0x80))return copy;
+    }
 }
 // The bytes of a part of a mesh and where they start, in linear memory. Motion
 // samples stay there: a draw reads one frame of many.
@@ -518,6 +536,10 @@ void Renderer::makeCopies(){
     if(read!=copiesRead){
         copiesRead=read;
         for(auto& s:textures)if(s.payload.other)std::swap(s.payload.value.data,s.payload.other);
+    }
+    if(const bool need=imagesByNeed.load(std::memory_order_relaxed);need!=copiesByNeed){
+        copiesByNeed=need; // Shared out again from nothing.
+        for(auto& s:textures)if(auto& t=s.payload;t.other){dropCopy(t);t.copy=Copy::undrawn;}
     }
     if(const bool two=dusk::native::stereo::frameActive();two!=twoEyes){
         twoEyes=two;copyFreed=true;
@@ -2306,6 +2328,11 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
         t->payload.drawn=std::uint32_t(stats.frames);
         if(t->payload.copy==Copy::undrawn&&copiesQueued<copyQueue.size()&&videoImages.load(std::memory_order_relaxed)!=VideoImages::off){
             t->payload.copy=Copy::queued;copyQueue[copiesQueued++]=tx[n];
+            const auto& image=t->payload.value;const bool own=samplerMask&(1u<<n);
+            const int bias=own?samplers[n].lodBias:std::int16_t(std::uint16_t(image.lodBias)<<3)>>3;
+            const bool oneLevel=own?samplers[n].firstLevel>=samplers[n].lastLevel:image.minLevel>=image.maxLevel;
+            t->payload.need=std::uint8_t(std::max<unsigned>(t->payload.need,
+                imageNeed(unsigned(halfBytes(image.fmt)),bias,oneLevel,!p.state.depthTest)));
         }
         if(n==1&&t->payload.other&&!unitReadsVideo(n,t->payload.value.fmt))linearOnly=linearBytes(t->payload);
         if(!prepared&&(u.samplerMask&(1u<<n))&&!validateSampler(u.samplers[n],bound[n]->maxLevel+1))return fail(Error::invalidAsset);

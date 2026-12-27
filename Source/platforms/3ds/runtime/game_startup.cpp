@@ -114,6 +114,7 @@
 #include "../native/actor_fog.hpp"
 #include "JSystem/JParticle/JPANative.h"
 #include "../native/channel_default.hpp"
+#include "../native/video_images.hpp"
 #if defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
 #include "../native/model_profile.hpp"
 #endif
@@ -3599,6 +3600,7 @@ int runOriginalGame(){
                         presentation::ahead=measureForced || measureRun.way()==measure3d::Way::ahead;
                         platformSetGpuDiagnostics(measure3d::timed(measureWay),measureWay==measure3d::Way::draws);
                         platformSetGpuAblation(measure3d::leftOut(measureWay));
+                        dusk::pica::imagesByNeed.store(measureWay!=measure3d::Way::arrival,std::memory_order_relaxed);
                         stereoRate.reset();
                     }
                     measure3d::pad={true,measureRun.stick()};

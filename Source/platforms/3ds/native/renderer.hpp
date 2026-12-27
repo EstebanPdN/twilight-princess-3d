@@ -45,6 +45,15 @@ constexpr std::size_t videoReserve=256u<<10;
 constexpr bool videoFits(std::size_t bytes,std::size_t freeBytes) {
     return bytes && bytes%16==0 && freeBytes>=videoReserve && bytes<=freeBytes-videoReserve;
 }
+constexpr unsigned halfBytes(GPU_TEXCOLOR format) {
+    switch(format){
+    case GPU_RGBA8: return 8;
+    case GPU_RGB8: return 6;
+    case GPU_RGBA5551: case GPU_RGB565: case GPU_RGBA4: case GPU_LA8: case GPU_HILO8: return 4;
+    case GPU_L8: case GPU_A8: case GPU_LA4: case GPU_ETC1A4: return 2;
+    default: return 1;
+    }
+}
 // 3dbrew's pitfall: a four-bit image in VRAM read by unit 1.
 constexpr bool unitReadsVideo(unsigned unit,GPU_TEXCOLOR format) {
     return unit!=1 || (format!=GPU_ETC1 && format!=GPU_L4 && format!=GPU_A4);
@@ -381,6 +390,8 @@ private:
         // value.data is the copy, the copy while draws read the linear ones.
         void* other{};Copy copy=Copy::never;
         std::uint32_t drawn{}; // The last picture that drew it (stats.frames).
+        std::uint8_t need{}; // Of the draw that asked for the copy (imageNeed).
+        bool crowded{}; // Others made way and it found no room even so.
     };
     // Images drawn for the first time in the last picture (emit), copied at
     // the start of the next: no list of it exists yet, so the copies run
@@ -389,11 +400,12 @@ private:
     static constexpr std::size_t copyBytesAPicture=256u<<10;
     std::array<TextureHandle,64> copyQueue{};
     unsigned copiesQueued{};
-    bool copiesRead{},copyRefused{},copyFreed{};
+    bool copiesRead{},copyRefused{},copyFreed{},copiesByNeed{true};
     static void* linearBytes(const Texture&);
     void makeCopies(); // The last picture's lists are done and this one has none.
     bool placeCopy(Texture&);
     void dropCopy(Texture&); // Same moment.
+    void* makeRoom(Texture&); // Those that need theirs less make way.
     bool copyAcross(const void* linear,void* video,std::size_t bytes); // By the transfer engine.
     // An image nobody has drawn for so many pictures gives its copy up once
     // another finds no room (makeCopies).
