@@ -52,6 +52,12 @@ float clipA{}, clipB{};
 std::uint64_t stereoPictures{}, allPictures{}, switches{};
 std::uint64_t copies[unsigned(Copy::count)]{};
 bool guardMissingReported{};
+#if defined(DUSK_PICA_GAME_DRAW)
+// This picture's presentation is over (presentAhead), and how it went. Written
+// by the thread that owns the GPU, as everything of a picture here.
+bool sentAhead{}, sentOkay{};
+unsigned long aheadPictures{}, aheadGivenUp{};
+#endif
 std::uint64_t eyeFailuresAtBegin{};
 std::uint64_t eyeFailures(){
     return copies[unsigned(Copy::room)]+copies[unsigned(Copy::viewport)]+copies[unsigned(Copy::capture)]+
@@ -199,6 +205,9 @@ void setMonoProbe(bool mono){ monoProbe.store(mono,std::memory_order_relaxed); }
 void beginFrame() {
     pairBound = false;
     presentation::paired=false;
+#if defined(DUSK_PICA_GAME_DRAW)
+    sentAhead = false;
+#endif
     ++allPictures;
     eyeFailuresAtBegin=eyeFailures();
     // New 2DS XL has only the main target. It still needs the second
@@ -226,9 +235,9 @@ void beginFrame() {
     }
     frameStereo = want;
 #if defined(DUSK_PICA_GAME_DRAW)
-    // A picture has two eyes or two instants, never both: with the slider up
-    // the game runs at 30 pictures a second.
-    presentation::paired = presentation::requested && !want && linked && mainTarget && guard &&
+    // Two instants with two eyes are four images: only while the measured
+    // cost of the pictures before leaves the time (stereo_rate.hpp).
+    presentation::paired = presentation::requested && (!want || presentation::bothEyes) && linked && mainTarget && guard &&
                             !gpuCanaryWatchesDraws() && !reducedSceneRequested();
 #endif
     if (!want) separation = 0.f;
@@ -248,7 +257,28 @@ void beginFrame() {
     if (allPictures % 1800 == 0 && stereoPictures) report();
 }
 #if defined(DUSK_PICA_GAME_DRAW)
-bool finishPresentation() {
+namespace {
+bool present();
+}
+void presentAhead(bool (*wanted)()) {
+    if (sentAhead || !presentation::paired || !linked || !mainTarget) return;
+    if (!platformAwaitGpu(wanted)) {
+        ++aheadGivenUp;
+        return;
+    }
+    ++aheadPictures;
+    sentOkay = present();
+    sentAhead = true;
+}
+bool presentedAhead() { return sentAhead; }
+bool finishPresentation() { return sentAhead ? sentOkay : present(); }
+void reportAhead() {
+    if (aheadPictures || aheadGivenUp)
+        OSReport("Native second images: %lu started during the logic, %lu left for the picture's close\n", aheadPictures, aheadGivenUp);
+    aheadPictures = aheadGivenUp = 0;
+}
+namespace {
+bool present() {
     if (!linked || !mainTarget) { presentation::cancelReplay(); return true; }
     if (presentation::classic) {
         // Clear the side columns after all effects, including full-screen
@@ -283,6 +313,7 @@ bool finishPresentation() {
     // ordinary FrameEnd fence protects the other LCD buffer.
     if(!presentation::renderCurrent())return false;
     return true;
+}
 }
 #endif
 void endFrame() {

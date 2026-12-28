@@ -4,7 +4,7 @@ order, payload bytes and 8-byte alignment of every record, the game thread
 taking over what the worker has not drawn, wraps, ring-full partial drains and
 overlaps; draws that read the game's memory, which the game rewrites while the
 queue is at work (Queue::borrowing); the short laps of a drawing side that
-keeps up (Queue::place); eleven planted faults; ASan/UBSan and ThreadSanitizer
+keeps up (Queue::place); twelve planted faults; ASan/UBSan and ThreadSanitizer
 builds, plus an ARM compile. Build outputs go to a temporary folder that is
 deleted afterwards."""
 import os
@@ -28,6 +28,7 @@ FAULTS=(('no record borrows','loans_[loanCount_++]=loan;return;','return;',REWRO
         ('a lap that ends forgets a loan','if(head_==tail.load(std::memory_order_acquire)){','{',REWROTE),
         ('a drawn loan outlives its lap','loanCount_=0; // everything','// everything','q.borrowing('),
             ('a lap that starts over records still to be drawn','if(head_>=consumed&&consumed>words)','if(head_>=consumed&&consumed)','FAIL'),
+            ('the game thread asks for the GPU in vain','gameWants_.store(true,std::memory_order_release);','','FAIL'),
             ('a lap without its wrap record','ring_[head_]=header(Kind::wrap,1);','','FAIL'))
 
 def main():

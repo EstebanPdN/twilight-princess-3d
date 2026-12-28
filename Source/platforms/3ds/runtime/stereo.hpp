@@ -50,6 +50,14 @@ void unlinkTop();
 void beginFrame();
 void endFrame();
 bool finishPresentation();
+// The drawing thread, once the picture's last draw is submitted: waits for the
+// first image, sends it to the screen and starts the second one, all of it
+// finishPresentation's work, which then has nothing left to do. Gives up while
+// it still waits as soon as `wanted` says that the game thread needs the GPU.
+void presentAhead(bool (*wanted)());
+// This picture's second image was started that way (after the queue's join).
+bool presentedAhead();
+void reportAhead(); // one log line, every 300 pictures
 // gfxScreenSwapBuffers wrap: the top picture being presented has two eyes.
 bool presentedStereo();
 // At submission, after the drawing threads have joined. Includes omitted

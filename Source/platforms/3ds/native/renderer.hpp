@@ -45,6 +45,15 @@ constexpr std::size_t videoReserve=256u<<10;
 constexpr bool videoFits(std::size_t bytes,std::size_t freeBytes) {
     return bytes && bytes%16==0 && freeBytes>=videoReserve && bytes<=freeBytes-videoReserve;
 }
+constexpr unsigned halfBytes(GPU_TEXCOLOR format) {
+    switch(format){
+    case GPU_RGBA8: return 8;
+    case GPU_RGB8: return 6;
+    case GPU_RGBA5551: case GPU_RGB565: case GPU_RGBA4: case GPU_LA8: case GPU_HILO8: return 4;
+    case GPU_L8: case GPU_A8: case GPU_LA4: case GPU_ETC1A4: return 2;
+    default: return 1;
+    }
+}
 // 3dbrew's pitfall: a four-bit image in VRAM read by unit 1.
 constexpr bool unitReadsVideo(unsigned unit,GPU_TEXCOLOR format) {
     return unit!=1 || (format!=GPU_ETC1 && format!=GPU_L4 && format!=GPU_A4);
@@ -322,7 +331,7 @@ public:
     bool scissorIs(unsigned left,unsigned top,unsigned right,unsigned bottom)const{
         return scissored&&scissorBox==std::array<unsigned,4>{left,top,right,bottom};
     }
-    const Statistics& statistics()const{return stats;}
+    const Statistics& statistics()const{return stats;} struct ImageShare {std::array<std::size_t,9> placed{},left{},away{};std::size_t largestLeft{};unsigned crowded{};}; ImageShare imageShare()const; // KB of images by need: with a copy, without, and out of sight.
     const char* resourceFailure()const{return exhausted;}
     const Limits& limitsInUse()const{return limits;}
     void setModelLimits(std::size_t meshBytes,std::size_t textureBytes){limits.meshBytes=meshBytes;limits.textureBytes=textureBytes;}
@@ -381,6 +390,8 @@ private:
         // value.data is the copy, the copy while draws read the linear ones.
         void* other{};Copy copy=Copy::never;
         std::uint32_t drawn{}; // The last picture that drew it (stats.frames).
+        std::uint8_t need{}; // Of the draw that asked for the copy (imageNeed).
+        bool crowded{}; // Others made way and it found no room even so.
     };
     // Images drawn for the first time in the last picture (emit), copied at
     // the start of the next: no list of it exists yet, so the copies run
@@ -389,11 +400,15 @@ private:
     static constexpr std::size_t copyBytesAPicture=256u<<10;
     std::array<TextureHandle,64> copyQueue{};
     unsigned copiesQueued{};
-    bool copiesRead{},copyRefused{},copyFreed{};
+    bool copiesRead{},copyRefused{},copyFreed{},copiesByNeed{true},copyGaps{};unsigned gapsClosed{};
     static void* linearBytes(const Texture&);
     void makeCopies(); // The last picture's lists are done and this one has none.
     bool placeCopy(Texture&);
     void dropCopy(Texture&); // Same moment.
+    void dropCopies(); // All of them out; each asks again when it is drawn.
+    bool makeRoom(Texture&);std::vector<std::pair<std::uintptr_t,Texture*>> copiesByAddress();void closeGaps();void sortQueue(); // Those that need theirs less make way.
+    // Out of sight for two seconds or more.
+    bool resting(const Texture& t)const{return std::uint32_t(stats.frames)-t.drawn>=60;}
     bool copyAcross(const void* linear,void* video,std::size_t bytes); // By the transfer engine.
     // An image nobody has drawn for so many pictures gives its copy up once
     // another finds no room (makeCopies).
@@ -405,7 +420,7 @@ private:
     std::array<MeshUse,1023> meshUse{}; // By slot; the drawing side counts.
     std::vector<MeshPiece> meshPieces; // Of the last choice, the best first.
     std::size_t nextPiece{},lastPiece{};
-    VideoLoan meshPlace;void* meshMemory{};std::size_t meshRoom{};
+    VideoLoan meshPlace;void* meshMemory{};std::size_t meshRoom{},meshAsked{};
     unsigned meshPictures{},meshChoices{};
     bool meshPlaceAsked{},meshGaps{};
     VideoMeshes meshLevel{}; // This picture's.
@@ -690,7 +705,7 @@ private:
     // each of its draws. Direct: the words wait for the next draw (directBools,
     // directLoop) while Citro3D's copies already hold them.
     void setFastWorld(unsigned location,bool motion,NormalForm form,const fast_world::Quad& quad,bool pair);
-    bool directBools{},directLoop{};
+    bool directBools{},directLoop{};DVLB_s* straightBinary{};int straightWanted{-1};direct::CodeState straightNow{};direct::SharedCode straightCode{};direct::CodeState sendProgram(direct::Span& s);void leaveStraight();bool loadStraight(); // The straight programs, by place: the next draw's and what the PICA has; -1: Citro3D's.
     direct::Statistics directCounts{};
     std::uint64_t directFallbacks{};
     struct {std::array<std::atomic<std::uint64_t>,3*direct::groups+6> values{};} directPublished;
@@ -701,7 +716,7 @@ private:
     // The indexed triangle draw of emit/emitCaster: C3D_DrawElements, or the
     // direct path (directDraw). False: the direct path refused this draw and
     // Citro3D could not take it either (no draw went out).
-    bool drawIndexed(unsigned count,const std::uint16_t* indices);
+    bool drawIndexed(unsigned count,const std::uint16_t* indices);void countProgram(unsigned count,const std::uint16_t* indices)const;
 #if defined(DUSK_GAME_DIAGNOSTICS) || defined(DUSK_TEST_ORDERED_STRIP)
     strips::View activeStrip{};
     bool stripDrawing{};

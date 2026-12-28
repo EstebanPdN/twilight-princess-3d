@@ -1,0 +1,92 @@
+; The fast world program (Tools/3ds/fast_world.py) for the draws with the bools
+; 0x4303, texture coordinates `plain` (fast_world.hpp straightCases): its
+; instructions for them, in an order without the waits of the PICA's vertex unit
+; (Tools/3ds/vertex_schedule.py). The outputs come last: one written early stops the PICA.
+; test_vertex_schedule.py: every output has the fast program's bits.
+; measured on a New 3DS: 90.2 ns a vertex, 169.7 the fast program.
+.fvec u[95]
+.in nativePosition v0
+.in nativeNormal v1
+.in nativeUv0 v2
+.in nativeUv1 v3
+.in nativeUv2 v4
+.in nativeColor v5
+.in nativeBoneRows v6
+.in nativeWeights v7
+.constf k(0.0,1.0,0.00392156862745098,0.000000000001)
+.out outpos position
+.out outcolor color
+.out outtex0 texcoord0.st
+.out - texcoord0w outtex0.p
+.out outtex1 texcoord1.st
+.out outtex2 texcoord2.st
+.entry straight3
+.proc straight3
+    mova a0.x, v6.x
+    mov r0.w, k.y
+    mov r15, k.xxxy
+    mul r10, k.z, v5
+    dp3 r9.x, u[a0.x+24], v1
+    dp3 r9.z, u[a0.x+26], v1
+    dp4 r0.x, u[a0.x+0], v0
+    dp4 r0.y, u[a0.x+1], v0
+    dp4 r0.z, u[a0.x+2], v0
+    dp3 r9.y, u[a0.x+25], v1
+    mov r4, u[52]
+    add r11, u[82], -r0.xxxx
+    add r12, u[83], -r0.yyyy
+    dp3 r3.x, r9, r9
+    mul r14, r11, r11
+    dp4 r8.y, u[49], r0
+    add r13, u[84], -r0.zzzz
+    mad r14, r12, r12, r14
+    max r3.x, k.w, r3.x
+    mul r2, u[85], r11
+    rsq r3.x, r3.x
+    mad r14, r13, r13, r14
+    mad r2, r12, u[86], r2
+    dp4 r8.w, u[51], r0
+    mul r1.xyz, r9, r3.x
+    rsq r5.x, r14.x
+    rsq r5.y, r14.y
+    mul r3, r11, r1.xxxx
+    rsq r5.z, r14.z
+    rsq r5.w, r14.w
+    mad r3, r12, r1.yyyy, r3
+    mad r2, r13, u[87], r2
+    mad r7, r14, u[90], r0.wwww
+    dp3 r11.x, u[70], r8.ywww
+    mul r6, r14, r5
+    mad r3, r13, r1.zzzz, r3
+    rcp r11.y, r8.w
+    mad r2, r2, r5, u[88]
+    mad r7, r6, u[89], r7
+    max r3, k.xxxx, r3
+    mul r11.x, r11.x, r11.y
+    mul r3, r3, r5
+    rcp r1.x, r7.x
+    max r2, k.xxxx, r2
+    mul r11.x, r11.x, r11.x
+    mul r3, r3, r2
+    rcp r1.y, r7.y
+    min r11.x, u[70].w, r11.x
+    dp4 r8.x, u[48], r0
+    mad r15.x, -r0.z, r11.x, -r0.z
+    rcp r1.z, r7.z
+    rcp r1.w, r7.w
+    mul r3, r3, r1
+    dp4 r15.x, u[67].zzzw, r15
+    dp4 r8.z, u[50], r0
+    dp4 r2.x, u[91], r3
+    dp4 r2.y, u[92], r3
+    dp4 r2.z, u[93], r3
+    add r4, r4, r2
+    min r4, k.y, r4
+    mul r10.xyz, r10, r4
+    mov outtex0, v2.xyww
+    mov outtex1, v3
+    mov outtex2, r15
+    mov outpos, r8
+    mov outcolor, r10
+    end
+.end

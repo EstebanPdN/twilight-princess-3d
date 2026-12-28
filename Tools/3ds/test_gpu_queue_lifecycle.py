@@ -122,7 +122,7 @@ extern "C" u32 C3D_FrameCounter(int);
         probe_switch.parent.mkdir(parents=True, exist_ok=True)
         probe_switch.touch()
         for name in ('delayed', 'postcopy', 'timeout', 'flushfailure', 'foreign',
-                     'stoppedfull', 'stoppedquery', 'unrelatedirq', 'headroom', 'tail', 'reserve-timeout', 'bad-reserve', 'callback', 'frame-tail', 'begin', 'lid', 'frame-timeout',
+                     'stoppedfull', 'stoppedquery', 'await', 'await-wanted', 'await-refused', 'unrelatedirq', 'headroom', 'tail', 'reserve-timeout', 'bad-reserve', 'callback', 'frame-tail', 'close-behind', 'begin', 'lid', 'frame-timeout',
                      'submit', 'submit-backlog', 'stopped-start', 'present-guard', 'present-paced', 'refresh-lock', 'refresh-black', 'refresh-lost', 'chunk-draws',
                      'poll-step', 'wake-on-idle', 'last-part', 'idle-kinds', 'complete-reasons', 'gpu-time', 'shadow-gpu-time', 'gpu-list-capture',
                      'raw-present', 'raw-short', 'raw-split', 'lost-list', 'stopped-list', 'lost-present', 'lost-copy', 'late-transfer', 'wrong-transfer'):

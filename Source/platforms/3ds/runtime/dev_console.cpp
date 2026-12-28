@@ -4708,7 +4708,7 @@ bool devConsoleWantsArrival(){return harnessBuilt&&caseClockActive();}
 // ordinary phases run (idle to still), 0 in the phases that change the build's
 // own behaviour (one core, plain, the section timers, the menu) and outside.
 unsigned devConsoleProfileCase(){
-    return tour.state==tourRun&&!storyZone(tour.index)&&tour.phase<=stillPhase?tour.index+1:0;
+    unsigned measuredStretch(); if(const unsigned stretch=measuredStretch())return stretch; return tour.state==tourRun&&!storyZone(tour.index)&&tour.phase<=stillPhase?tour.index+1:0;
 }
 bool devConsoleWantsEnemy(){return harness.ticks&&tour.state==tourRun&&!storyZone(tour.index)&&(tour.phase==3||tour.phase==targetPhase);}
 void devConsoleTourTick(const TourTick& t){

@@ -208,7 +208,7 @@ extern "C" void C3D_FrameEnd(u8) {
     assert(!callbackActive);C3D_FrameSplit(GX_CMDLIST_FLUSH);
     const auto before=submitted;const auto pending=device.size();
     add(4);add(4);add(4);
-    assert(submitted==before&&device.size()==pending); // stopped until all swap state is assembled
+    assert(pending||(submitted==before&&device.size()==pending)); // stopped until all swap state is assembled
     tailAssembled=true;inFrame=false;gxCmdQueueRun(&queue);
 }
 // Production command-list submission wraps this SDK call (--wrap on ARM).
@@ -350,6 +350,34 @@ int main(int argc, char** argv) {
         add(4);
         result = platformQueryGpu();
         assert(result == GpuCompletion::notReady && queue.lastEntry == 0 && queue.numEntries == 1 && submitted == 0);
+    } else if (!std::strcmp(name, "await")) {
+        // The drawing thread before a second image: every job of the first is
+        // over, a stopped queue is started and nothing is added or cleared.
+        add(1);add(4);add(1);
+        assert(platformAwaitGpu([]{return false;}));
+        assert(submitted==3&&completed==3&&queue.numEntries==3&&queue.lastEntry==3);
+        assert(platformQueryGpu()==GpuCompletion::complete);
+        // Room for all of the second one's, which only an idle queue can give.
+        assert(platformReserveGpuEntries(32,500000000)==GpuCompletion::complete&&queue.numEntries==0);
+    } else if (!std::strcmp(name, "await-wanted")) {
+        // The game thread asks for the GPU while the first image is drawn: no
+        // job is waited for, and the gate is free for it.
+        static unsigned asked;add(1);add(1);stalled=true;
+        const auto before=tick;
+        assert(!platformAwaitGpu([]{return ++asked>=4;}));
+        assert(asked==4&&tick-before<nativeTickFrequency/1000&&completed==0&&queue.numEntries==2);
+        stalled=false;assert(platformCompleteGpu(500000000)==GpuCompletion::complete&&completed==2);
+        // Asked for as it ends: left to the one who asks.
+        assert(!platformAwaitGpu([]{return true;}));
+        // A job that never ends is not this wait's to report.
+        add(1);stalled=true;
+        assert(!platformAwaitGpu([]{return false;})&&queue.numEntries&&!probesRecorded);
+        stalled=false;
+    } else if (!std::strcmp(name, "await-refused")) {
+        add(1);offset=8; // a list still open
+        assert(!platformAwaitGpu([]{return false;})&&submitted==0&&offset==8);
+        offset=0;current=&foreign;
+        assert(!platformAwaitGpu([]{return false;})&&submitted==0);
     } else if (!std::strcmp(name, "headroom")) {
         for(unsigned i=0;i<31;++i)add(1);
         assert(platformReserveGpuEntries(2,500000000)==GpuCompletion::complete);
@@ -399,6 +427,29 @@ int main(int argc, char** argv) {
         assert(platformEndGpuFrame(0)&&tailAssembled&&!inFrame&&queue.numEntries==4);
         assert(platformCompleteGpu(500000000)==GpuCompletion::complete);
         assert(submitted==34&&completed==34&&device.empty());
+    } else if (!std::strcmp(name,"close-behind")) {
+        // The end goes behind lists the PICA still draws, without a wait; the
+        // screens are swapped once, with the last transfer.
+        platformSetGpuCloseBehind(true);queue.callback=finishPicture;
+        for(unsigned picture=1;picture<=2;++picture){
+            assert(platformBeginGpuFrame(0)&&platformBeginGpuCommands());refreshNow();
+            const auto done=completed;
+            offset=8;assert(platformSubmitGpu());offset=8;assert(platformSubmitGpu());offset=8;
+            const u64 began=tick;const auto naps=slept;
+            assert(platformEndGpuFrame(GX_CMDLIST_FLUSH)&&tailAssembled&&!inFrame&&completed==done);
+            assert(slept==naps&&tick-began<nativeTickFrequency/1000&&device.size()==1&&queue.numEntries==6);
+            for(unsigned i=0;i<5;++i){event();assert(topAsked==picture-1);}
+            event();assert(topAsked==picture&&device.empty()&&completed==done+6);refreshNow();
+        }
+        // The next begin waits for a picture that is still drawing.
+        assert(platformBeginGpuFrame(0)&&platformBeginGpuCommands());
+        offset=8;assert(platformSubmitGpu());offset=8;
+        assert(platformEndGpuFrame(GX_CMDLIST_FLUSH)&&!device.empty());refreshNow();
+        assert(platformBeginGpuFrame(0)&&device.empty()&&topAsked==3&&!queue.numEntries);refreshNow();
+        // No room behind the lists: it waits for them, as before.
+        queue.callback=nullptr;gxCmdQueueRun(&queue);for(unsigned i=0;i<28;++i)add(1);
+        offset=8;tailAssembled=false;assert(platformEndGpuFrame(GX_CMDLIST_FLUSH)&&tailAssembled&&queue.numEntries==4);
+        result=platformCompleteGpu(500000000);
     } else if (!std::strcmp(name,"begin")) {
         add(4);assert(!platformBeginGpuFrame(C3D_FRAME_NONBLOCK));
         assert(queue.numEntries==1&&submitted==0&&!platformGpuFailurePending());

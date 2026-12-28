@@ -1,4 +1,5 @@
 #include "pose_frames.hpp"
+#include "frame_replay.hpp"
 #include "player_options.hpp"
 #include <cstdlib>
 #if defined(DUSK_PICA_GAME_DRAW)
@@ -39,6 +40,10 @@
 #include "gyro_aim.hpp"
 #include "stereo.hpp"
 #include "stereo_math.hpp"
+#include "stereo_rate.hpp"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "../native/level_choice.hpp"
+#endif
 #include "ordon_render.hpp"
 #include "story_chapter_checkpoint.hpp"
 #include "story_chapter_game.hpp"
@@ -109,6 +114,8 @@
 #include "../native/actor_fog.hpp"
 #include "JSystem/JParticle/JPANative.h"
 #include "../native/channel_default.hpp"
+#include "../native/video_images.hpp" // and, in it, program_census.hpp
+#include "pgo.hpp"
 #if defined(DUSK_PICA_GAME_DRAW) && defined(DUSK_GAME_DIAGNOSTICS)
 #include "../native/model_profile.hpp"
 #endif
@@ -171,6 +178,7 @@
 #include "gx_indirect_gpu.hpp"
 #endif
 #include "developer_script.hpp"
+#include "measure_3d.hpp"
 #include "frame_telemetry.hpp"
 #include "tour_cadence.hpp"
 #include "tour_load_cost.hpp"
@@ -481,6 +489,7 @@ unsigned readGxOverlapLevel(){
     return text[0]=='0'?0u:text[0]=='1'?1u:2u;
 }
 BootStage bootStage;bool hasBootStage{},bootStageFromTest{};
+measure3d::Plan measurePlan; // no places: an ordinary start
 #if DUSK_TRANSLATOR
 bool readRasterCarrierDiagnostic(){
     auto* file=std::fopen("sdmc:/3ds/zeldatp/raster-carrier.txt","rb");
@@ -642,7 +651,25 @@ std::size_t readTextureHalfPolicy(std::array<NativeTextureFingerprint,64>& polic
     return count;
 }
 #endif
+// One start, one run: the file is put aside first, so that the next start is
+// an ordinary one whatever happens in this one.
+bool readMeasurePlan(){
+#if defined(DUSK_PICA_GAME_DRAW)
+    constexpr char asked[]="sdmc:/3ds/zeldatp/measure-3d.txt",begun[]="sdmc:/3ds/zeldatp/measure-3d-begun.txt";
+    auto* file=std::fopen(asked,"rb");
+    if(!file)return false;
+    char text[1024];const auto count=std::fread(text,1,sizeof(text),file);std::fclose(file);
+    std::remove(begun);std::rename(asked,begun);
+    measurePlan.read({text,count}); if(measure3d::owners)entry::spikeOwnersMs=37;
+    if(!measurePlan.count)measurePlan.read(measure3d::usualPlaces);
+    OSReport("Native 3D measurement: %u places, %u s a stretch, %u lines rejected\n",measurePlan.count,measurePlan.seconds,measurePlan.rejected);
+    return true;
+#else
+    return false;
+#endif
+}
 void readBootStage(){
+    if(readMeasurePlan()){bootStage=measurePlan.places[0];hasBootStage=true;return;}
     auto* file=std::fopen("sdmc:/3ds/zeldatp/boot-stage.txt","rb");
     if(!file){
         // An ordinary boot retains the original opening scene. A resumed or
@@ -967,6 +994,7 @@ void developerLoadout(int form,std::uint32_t seed){
         dComIfGs_setLife(dComIfGs_getMaxLifeGauge());
         std::snprintf(loadoutText,sizeof(loadoutText),"%s, fixed: Ordon sword, lantern (X), boomerang (Y)",form?"wolf":"human");
     }
+    if(measurePlan.count)dComIfGs_setTime(165.f); // every place at the same hour
     zoneStartLife=dComIfGs_getLife();
     dComIfGs_setTransformStatus(form?TF_STATUS_WOLF:TF_STATUS_HUMAN);
     // The form only follows that status once transforming is unlocked (event
@@ -1421,6 +1449,37 @@ void developerReport(std::FILE* file){
         unsigned(dComIfGs_getLife()),unsigned(zoneStartLife),lifeRefills);
     memory_peaks::write(file); // its own section: keep it last
 }
+#if defined(DUSK_PICA_GAME_DRAW)
+// A row of the 3D measurement, in /3ds/zeldatp/measure/NNN.csv. Written between
+// two stretches: the pictures that follow are not counted. Returns the file's number.
+unsigned writeMeasureRow(unsigned number,const char* row){
+    char path[64];
+    mkdir("sdmc:/3ds/zeldatp/measure",0777);
+    const auto name=[&]{std::snprintf(path,sizeof(path),"sdmc:/3ds/zeldatp/measure/%03u.csv",number);};
+    const bool fresh=!number;
+    if(fresh){struct stat info;do{++number;name();}while(number<999&&stat(path,&info)==0);}
+    name();
+    if(auto* file=std::fopen(path,"ab")){
+        if(fresh)std::fputs(measure3d::Run::header(),file);
+        std::fputs(row,file);std::fclose(file);
+    }
+    return number;
+}
+// The dearest draws of a `draws` stretch, in /3ds/zeldatp/measure/NNN-draws.csv.
+void writeMeasureDraws(unsigned number,const BootStage& place,unsigned pictures){
+    char path[64],prefix[48];
+    std::snprintf(path,sizeof(path),"sdmc:/3ds/zeldatp/measure/%03u-draws.csv",number);
+    std::snprintf(prefix,sizeof(prefix),"%s,%d,%d",place.name,place.room,place.point);
+    constexpr unsigned capacity=32u<<10;
+    const std::unique_ptr<char[]> text(new(std::nothrow) char[capacity]);
+    if(!text)return;
+    const unsigned bytes=platformTakeGpuDrawTable(text.get(),capacity,prefix,pictures,150);
+    if(auto* file=std::fopen(path,"ab")){
+        if(!std::ftell(file))std::fputs("stage,room,point,part,indices,address,image0,image1,image2,blend,depth,lists,ms\n",file);
+        std::fwrite(text.get(),1,bytes,file);std::fclose(file);
+    }
+} /* What the top screen shows (left eye, 240 x 400, B G R) as a measure ends: NNN-place-way-n.bgr. */ void writeMeasurePicture(unsigned number,const BootStage& place,const char* way,unsigned n){ GSPGPU_CaptureInfo lcd{};char path[80];std::snprintf(path,sizeof(path),"sdmc:/3ds/zeldatp/measure/%03u-%s-%d-%s-%u.bgr",number,place.name,place.room,way,n); if(R_FAILED(GSPGPU_ImportDisplayCaptureInfo(&lcd))||!lcd.screencapture[0].framebuf0_vaddr)return; if(auto* file=std::fopen(path,"wb")){std::fwrite(lcd.screencapture[0].framebuf0_vaddr,1,240*400*3,file);std::fclose(file);} }
+#endif
 // Test zones: each phase starts with the zone's starting life. Never at zero:
 // the death sequence has begun and the zone is reported "died".
 void refillTestLife(){
@@ -1727,6 +1786,7 @@ void applyTravelLoadout(){
 void applyBootStageLoadout(){
     // The boot stage's own request follows at once: not a change by the game.
     travelRequested=true;
+    if(measurePlan.count){developerSession=true;developerLoadout(0,0);return;}
     if(!bootStageFromTest){
         // boot-loadout.txt (scripted runs): "SEED [wolf]", the automatic test's
         // random state for that hexadecimal seed, the three twilights cleared
@@ -2171,6 +2231,18 @@ int runOriginalGame(){
 #endif
     movie::configure(!options.present("movie-off.txt"));
     bool closeupTrial=false;
+#if defined(DUSK_PICA_GAME_DRAW)
+    // Two eyes: a second picture a tick by the measured cost, and only when
+    // asked for less detail far away (stereo_rate.hpp).
+    bool stereoPairs=!options.present("stereo-60-off.txt"),stereoDetail=options.present("stereo-detail.txt");
+    presentation::ahead=!options.present("replay-ahead-off.txt");
+    StereoRate stereoRate;
+    measure3d::Run measureRun{measurePlan};
+    unsigned measureResult=0;
+    auto measureWay=measure3d::Way::thirty;
+    bool measureForced=false; // two images although they do not fit
+    std::uint64_t measureSince=0;
+#endif
 #if defined(DUSK_GAME_DIAGNOSTICS)
     closeupTrial=options.present("stereo-closeups.txt");
     if(auto* input=options.open("ordon41.txt")){
@@ -2387,11 +2459,11 @@ int runOriginalGame(){
         unsigned value=0;if(std::fscanf(file,"%u",&value)==1&&value>0&&value<=4096)chunkDraws=value;
         std::fclose(file);
     }
-    // The first part of a picture holds 8 draws, then 16, 32, 64.
+    // The first part of a picture holds 2 draws, then 4, 8, up to 64.
     // The console's PICA idled 7-9 ms at the start of every picture of the
     // owner's Alpha 15 dumps (the clear and the sky waited for 64 prepared
     // draws). gpu-first-part.txt holds another count; 0 restores Alpha 15.
-    unsigned firstPart=8;
+    unsigned firstPart=2;
     if(auto* file=options.open("gpu-first-part.txt")){
         unsigned value=0;if(std::fscanf(file,"%u",&value)==1&&value<=4096)firstPart=value;
         std::fclose(file);
@@ -2423,7 +2495,7 @@ int runOriginalGame(){
     }
 #endif
     platformSetGpuChunkDraws(gpuChunksOff?0:chunkDraws);
-    platformSetGpuFirstPart(firstPart);
+    platformSetGpuFirstPart(firstPart); platformSetGpuCloseBehind(!options.present("close-behind-off.txt"));
     // A part held back behind two jobs in a queue that is not executing
     // starts the queue (gpu_sync.hpp). Measured on the New 3DS:
     // in D_MN01 room 8 the holds cost 20 ms of 38 to 70 % of the pictures;
@@ -3121,17 +3193,25 @@ int runOriginalGame(){
             // The original scheduler still owns every gameplay tick. The
             // additional render uses only camera history and completed lists.
             presentation::classic=prefs::current.classic;
-            // Two eyes already draw every picture twice: 60 FPS is for 2D only.
-            presentation::unlocked=prefs::current.unlocked && !stereo::sliderUp();
-            const bool freeRate=presentation::unlocked && !lockPicture && realSpeed &&
+            // Two eyes already draw every picture twice: a second picture
+            // comes only where its cost fits in the tick.
+            const bool wantsPairs=prefs::current.unlocked || measurePlan.count,eyesUp=stereo::sliderUp();
+            presentation::bothEyes=eyesUp && stereoPairs && (stereoRate.pairs || measureForced);
+            presentation::unlocked=wantsPairs && (!eyesUp || presentation::bothEyes);
+            const bool steadyPlay=!lockPicture && realSpeed &&
                 !logicPace.fixed && !transitionHeld() && !transitionWarming() &&
                 !movie::playing() && !dComIfGp_isPauseFlag() && (opening || daPy_getPlayerActorClass()) &&
                 frameRetraceInterval()==2;
+            const bool freeRate=presentation::unlocked && steadyPlay;
             auto* liveCamera=freeRate ? reinterpret_cast<camera_class*>(fpcM_SearchByName(fpcNm_CAMERA_e)) : nullptr;
             presentation::requested=presentation::camera.request(liveCamera && !fpcM_IsCreating(fpcM_GetID(liveCamera))
                 ? liveCamera->view.viewMtx : nullptr,ticks);
 #endif
             if(!platformBeginGpuFrame(stackedWaits?C3D_FRAME_SYNCDRAW:0))fatal("Original game GPU frame admission failed");
+#if defined(DUSK_PICA_GAME_DRAW)
+            const auto pictureStart=gxProfileTick();
+            dusk::pica::level_choice::coarser=eyesUp && stereoDetail?stereoRate.detail:1.f;
+#endif
             collectGxArchiveRetirements();
             fpcDt_CollectMarksAfterGpu();
             // Inspect only actors that survived collection of the previous frame.
@@ -3179,7 +3259,7 @@ int runOriginalGame(){
 #endif
             requestReducedScene(features::on(features::More::sceneScale)&&(!autoSceneScale||sceneScale.reduced)&&
                                 !transitionHeld()&&!transitionWarming()&&!developerDepthAuditRequested(frame+1));
-            if(!beginFramebufferFrame())fatal("Original game framebuffer begin failed");
+            keepLastPicture(fapGm_HIO_c::isCaptureScreen()||g_dComIfG_gameInfo.drawlist.mPeekZ.mCount||developerSession&&!measurePlan.count||measureWay==measure3d::Way::before); if(!beginFramebufferFrame())fatal("Original game framebuffer begin failed");
 #if defined(DUSK_PICA_GAME_DRAW)
             // platformBeginGpuFrame has completed prior shared GPU work before
             // either renderer may recycle its resident/retired allocations.
@@ -3265,7 +3345,7 @@ int runOriginalGame(){
             duskNativeTickPaint=duskNativeTickDraw=true;
             // The next paint shows this picture: it follows the previous paint by these ticks.
             previousTicks=ticks;
-            const auto executionTicks=gxProfileTick()-executionStart;
+            const auto pictureWorked=gxProfileTick(),executionTicks=pictureWorked-executionStart;
             entry::entryMark(entry::segExec);
             // The picture is closed by this thread alone. The painter ends
             // with a sync (duskNativePainterDone) or, with the overlap, the
@@ -3329,6 +3409,8 @@ int runOriginalGame(){
             // picture before is on show, then keep this one until that one has
             // had its refreshes (refresh_lock.hpp): two, or what the scene's
             // display wait asks for.
+            const auto pictureSent=gxProfileTick();
+            const bool pairBegun=presentation::paired||stereo::presentedAhead();
             platformSettleTopScreen();
             if(!stereo::finishPresentation())fatal("Top screen presentation failed");
             platformHoldTopPictures(lockPicture||movie::playing()?0:presentation::paired?1:frameRetraceInterval());
@@ -3379,6 +3461,9 @@ int runOriginalGame(){
             reportGxWorker(false);reportGxFront(false);gxFrontPictureEnd();reportGxCulling();reportGxFade();reportGxCensus();reportVertexPlans();
 #else
             reportDrawQueue(false);
+#endif
+#if defined(DUSK_PICA_GAME_DRAW)
+            if((frame+1)%300==0)stereo::reportAhead();
 #endif
             if((frame+1)%300==0)logicPace.report([](const char* format,auto... values){OSReport(format,values...);});
             if((frame+1)%300==0)reportPicturePace();
@@ -3444,6 +3529,89 @@ int runOriginalGame(){
                 const auto audioState=nativeAudioStatus();
                 const u32 audioNow=audioState.mixTicks;sample.audioMixTicks=u32(audioNow-telemetryAudio);telemetryAudio=audioNow;
                 sample.gpu=platformTakeGpuTelemetry();sample.gpuTailMilliseconds=C3D_GetDrawingTime();
+#if defined(DUSK_PICA_GAME_DRAW)
+                if(!eyesUp || !stereo::frameActive())stereoRate.reset();
+                else{
+                    const auto ms=[](std::uint64_t t){return float(double(t)*1000.0/nativeTickFrequency);};
+                    // The display wait lies inside the picture; it is no work.
+                    const auto work=[&](std::uint64_t t){return ms(t>sample.paceTicks?t-sample.paceTicks:0);};
+                    const auto& gpu=sample.gpu;
+                    StereoRate::Picture picture;
+                    picture.gpuMs=ms(gpu.gpuListTicks+gpu.gpuCopyTicks+gpu.gpuFillTicks)/(pairBegun?2.f:1.f);
+                    // With the second image started during the logic the
+                    // two run side by side: the tick lasts as long as the
+                    // longer one, not as both. Before the first pair that is
+                    // an expectation; a pair that waited for the close counts
+                    // in full.
+                    const bool aside=presentation::ahead && drawQueueDrawing() && (!pairBegun || stereo::presentedAhead());
+                    const float logicMs=aside?work(pictureWorked-pictureStart)-picture.gpuMs:work(pictureSent-pictureStart);
+                    picture.readyMs=std::max(logicMs,work(gpu.firstListTicks)+picture.gpuMs);
+                    picture.allowed=stereoPairs && wantsPairs;
+                    picture.steady=steadyPlay && gpu.gpuJobs;
+                    picture.late=ticks>1;
+                    picture.lost=pairBegun && presentation::replayLost();
+                    const bool pairs=stereoRate.pairs;const float detail=stereoRate.detail;
+                    stereoRate.observe(picture);
+                    static unsigned reports=0;
+                    if((pairs!=stereoRate.pairs || detail!=stereoRate.detail) && reports++<64)
+                        OSReport("Native stereo rate: %u pictures a tick, detail %.2f (ready %.1f ms, GPU %.1f ms an image%s%s)\n",
+                            stereoRate.pairs?2u:1u,double(stereoRate.detail),double(picture.readyMs),double(picture.gpuMs),
+                            picture.late?", late":"",picture.lost?", replay lost":"");
+                }
+#endif
+#if defined(DUSK_PICA_GAME_DRAW)
+                if(measurePlan.count){
+                    if(!measureSince)measureSince=gxProfileTick();
+                    const auto ms=[](std::uint64_t t){return float(double(t)*1000.0/nativeTickFrequency);};
+                    const auto& place=measureRun.place();
+                    const auto top=platformTopScreenCounts();
+                    measure3d::Picture picture;
+                    picture.now=double(gxProfileTick()-measureSince)/nativeTickFrequency;
+                    picture.inPlace=daPy_getPlayerActorClass() && !dComIfGp_isEnableNextStage() && !transitionHeld() &&
+                        !std::strcmp(dComIfGp_getStartStageName(),place.name) && dComIfGp_getStartStageRoomNo()==place.room;
+                    picture.steady=steadyPlay && !dComIfGp_event_runCheck();
+                    picture.eyes=eyesUp && stereo::presentedStereo();
+                    picture.paired=pairBegun;picture.ahead=stereo::presentedAhead();
+                    picture.ticks=ticks;
+                    std::copy(top.shown,top.shown+4,picture.shown);
+                    picture.gpuMs=ms(sample.gpu.gpuListTicks+sample.gpu.gpuCopyTicks+sample.gpu.gpuFillTicks)/(pairBegun?2.f:1.f);
+                    {const auto* tags=platformGpuPhaseTicks();
+                     for(unsigned i=0;i<measure3d::phaseCount;++i)picture.phases[i]=tags[i]*1000000/nativeTickFrequency;}
+                    picture.readyMs=ms(pictureWorked-pictureStart);
+                    picture.loopMs=ms(sample.loopTicks);
+                    if(measureRun.observe(picture)==measure3d::Run::Step::row){
+                        OSReport("Native 3D measurement row (steady=%d event=%d pause=%d held=%d warming=%d interval=%u next=%d): %.110s\n",
+                                 int(steadyPlay),int(dComIfGp_event_runCheck()),int(dComIfGp_isPauseFlag()),int(transitionHeld()),
+                                 int(transitionWarming()),unsigned(frameRetraceInterval()),int(dComIfGp_isEnableNextStage()),measureRun.row());
+                        refillTestLife();
+                        measure3d::stretch.store(0,std::memory_order_relaxed); measureResult=writeMeasureRow(measureResult,measureRun.row()); if(measure3d::pictures.load(std::memory_order_relaxed)&&measure3d::timed(measureWay)){static unsigned taken=0;writeMeasurePicture(measureResult,place,measure3d::name(measureWay),taken++);} dusk::pica::game::reportImages();
+                        if(measureWay==measure3d::Way::draws)writeMeasureDraws(measureResult,place,measureRun.counted());
+                    }
+                    const auto next=measureRun.then();
+                    if(next==measure3d::Run::Step::finished){
+                        // The counting build: what these places ran, for DUSK_PGO=use.
+                        pgo::dump("sdmc:/3ds/zeldatp/measure");
+                        break;
+                    }
+                    if(next==measure3d::Run::Step::travel){
+                        const auto& to=measureRun.place();
+                        developerWarp(to.name,to.room,to.point,to.layer,0,false);
+                    }
+                    if(measureRun.changed()){
+                        stereoPairs=!measure3d::single(measureRun.way()); platformSetGpuCloseBehind(measureRun.way()!=measure3d::Way::before); platformSetGpuFirstPart(measureRun.way()>measure3d::Way::draws?8:firstPart);
+                        measureForced=measureRun.way()==measure3d::Way::forced;
+                        measureWay=measureRun.way();
+                        if(measure3d::timed(measureWay))stereoPairs=false;
+                        presentation::ahead=measureForced || measureRun.way()==measure3d::Way::ahead;
+                        platformSetGpuDiagnostics(measure3d::timed(measureWay),measureWay==measure3d::Way::draws);
+                        platformSetGpuAblation(measure3d::leftOut(measureWay));
+                        dusk::pica::videoMeshPlace.store(measure3d::meshPlace(measureWay),std::memory_order_relaxed);
+                        dusk::pica::imagesByNeed.store(measureWay!=measure3d::Way::arrival,std::memory_order_relaxed); dusk::pica::fast_world::straightOn.store(measureWay!=measure3d::Way::general,std::memory_order_relaxed); dusk::pica::program_census::wanted.store(measureWay==measure3d::Way::programs,std::memory_order_relaxed); {static unsigned stretches=0;measure3d::stretch.store(++stretches,std::memory_order_relaxed);} entry::armEntryWindow("measure",0,false); // Where the CPU's time of this stretch goes, in the log.
+                        stereoRate.reset();
+                    }
+                    measure3d::pad={true,measureRun.stick()};
+                }
+#endif
                 if(lastSceneWasReduced())++reducedScenePictures;
                 if(reducedScenePictures&&frame%300==0)
                     OSReport("Native reduced scene pictures: %u / %llu, queued=%u\n",reducedScenePictures,
@@ -4234,3 +4402,4 @@ int runOriginalGame(){
     return 0;
 }
 }
+namespace dusk::native { unsigned measuredStretch(){return measure3d::stretch.load(std::memory_order_relaxed);} } // dev_console.cpp devConsoleProfileCase

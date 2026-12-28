@@ -2672,3 +2672,29 @@ const dusk::pica::UniformBinding* dusk::pica::chain::binding(const SourceIdentit
     return source.sha256==key ? game::nativeAssets.chainBinding(source) : nullptr;
 }
 #endif
+#if defined(__3DS__)
+extern "C" void OSReport(const char* format,...);
+#endif
+namespace dusk::pica::game {
+void reportImages(){
+#if defined(__3DS__)
+    const auto x=nativeRenderer.imageShare();char line[320];int at=0;
+    for(const auto& [name,kinds]:{std::pair{"placed",&x.placed},{"left",&x.left},{"away",&x.away}}){
+        at+=std::snprintf(line+at,sizeof(line)-at," %s",name);
+        for(const auto bytes:*kinds)at+=std::snprintf(line+at,sizeof(line)-at,"/%u",unsigned(bytes>>10));
+    }
+    OSReport("Native images in VRAM, KB by need 1 2 4 .. 256:%s; largest left %u, crowded %u, free %lu, meshes %u\n",line,
+             unsigned(x.largestLeft>>10),x.crowded,static_cast<unsigned long>(vramSpaceFree()>>10),unsigned(nativeRenderer.statistics().videoMeshBytes>>10));
+    namespace census=program_census;if(!census::used)return;
+    syncQueue();census::sort();
+    if(census::lost)OSReport("Native vertex programs: %u draws not counted\n",census::lost);
+    OSReport("Native vertex programs: %u changes of slot, %u with the common cases apart\n",census::binds,census::turns);
+    for(unsigned n=0;n<std::min(census::used,40u);++n){
+        const auto& e=census::entries[n];
+        OSReport("Native vertex program slot %lu bools %04lx loops %lu tail %08lx: draws %lu indices %llu computed %llu\n",static_cast<unsigned long>(e.key&255),static_cast<unsigned long>(e.key>>8&0xffff),
+                 static_cast<unsigned long>(e.key>>24),static_cast<unsigned long>(e.tail),static_cast<unsigned long>(e.draws),static_cast<unsigned long long>(e.indices),static_cast<unsigned long long>(e.computed));
+    }
+    census::clear();
+#endif
+}
+}

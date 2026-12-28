@@ -44,7 +44,7 @@ def wiring():
         ('runtime/screen_tape_ctru.cpp', 't.stereoEpoch==stereo::modeEpoch()', 'screen tape mode'),
         ('gx_command_draw.cpp', 'conststereo::ClipSpacestereoClip(transform.clipProjection().data());', 'CPU route note'),
         ('runtime/stereo_ctru.cpp', 'floatslider=configured?osGet3DSliderState():0.f;', 'no slider on New 2DS XL'),
-        ('runtime/stereo_ctru.cpp', 'presentation::paired=presentation::requested&&!want&&linked&&mainTarget&&guard&&', 'mono replay without stereo buffers'),
+        ('runtime/stereo_ctru.cpp', 'presentation::paired=presentation::requested&&(!want||presentation::bothEyes)&&linked&&mainTarget&&guard&&', 'mono replay without stereo buffers, two eyes by measured cost'),
         ('runtime/stereo_ctru.cpp', 'constboolwant=wantsStereo(slider,settings,linked,guard,reducedSceneRequested());', 'eye count'),
         ('runtime/stereo_ctru.cpp', 'frameStereo=want;', 'apply eye count'),
         ('runtime/stereo_ctru.cpp', 'returnframeStereo&&pairBound&&!holds;', 'skip second draw in mono'),
@@ -56,7 +56,7 @@ def wiring():
     ]
     needed.extend([
         ('native/game_draw.cpp','snapshot::sourceX(lx,c.canvasWidth,scale.classic)', 'copy the active columns'),
-        ('runtime/game_startup.cpp','presentation::unlocked=prefs::current.unlocked&&!stereo::sliderUp();','title honours the selected frame rate'),
+        ('runtime/game_startup.cpp','constboolwantsPairs=prefs::current.unlocked||measurePlan.count,eyesUp=stereo::sliderUp();','title honours the selected frame rate'),
         ('runtime/stereo_ctru.cpp','if(recordNearest==skyAtInfinity)e.convergence=0.f;', 'stars use infinite depth'),
         ('runtime/stereo_ctru.cpp','returnseen.behind?0.f:settings.pop/settings.pixels;', 'keep effects behind dialogue'),
     ])

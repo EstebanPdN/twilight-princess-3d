@@ -72,6 +72,13 @@ std::uint32_t platformTakeGpuLastParts();
 // Waits for the queue end with its last job (true, every build) or at the next
 // step of the wait's clock, 100 us and then 1 ms (A/B "lastpart").
 void platformSetGpuWakeOnIdle(bool on);
+// The picture's end goes behind lists the PICA still draws (true) instead of
+// waiting for them. Not for the paced end nor with one draw a list.
+void platformSetGpuCloseBehind(bool on);
+// The picture's begin leaves the queue stopped: what is queued so far runs now.
+void platformStartGpuQueue();
+// Nothing has been drawn since the picture began.
+bool platformPictureUntouched();
 // Runs first whenever a command list goes to the GPU queue (the
 // GX_ProcessCommandList wrapper), on the thread that hands it over: the
 // native renderer publishes the transient bytes its deferred draws wrote
@@ -124,6 +131,14 @@ struct GpuFrameTelemetry {
     std::uint32_t gpuJobs{},gpuLists{};
 };
 GpuFrameTelemetry platformTakeGpuTelemetry();
+// The PICA's working time by tag (GpuPhase and the shadow passes), since the start.
+const std::uint64_t* platformGpuPhaseTicks();
+// The dearest draws while drawTimes was on, summed since the last call: draws
+// alike in part of the picture, mesh, texture and blend are one line. `out` gets
+// comma separated lines, each `prefix` first, then part, indices, index address,
+// texture unit 0 (width, height, format, address), units on, blend word, depth
+// and mask word, lists and milliseconds a picture, for `pictures` pictures.
+unsigned platformTakeGpuDrawTable(char* out,unsigned capacity,const char* prefix,unsigned pictures,unsigned lines);
 // GPU time per painter phase (sdmc:/3ds/zeldatp/gpu-phases.txt). The
 // painter marks each pass (m_Do_graphic.cpp GX_DEBUG_GROUP); with phases on,
 // a mark takes the GPU (the owner check syncs the second-core worker), splits
@@ -171,6 +186,10 @@ void platformSetGpuStoppedStart(bool start);
 void platformGpuStoppedStarts(bool& mode,std::uint32_t& held,std::uint32_t& started);
 // Nonblocking observation of the real queue and pending CPU command buffer.
 GpuCompletion platformQueryGpu();
+// The GPU's owner waits until every submitted job is done (true), or until
+// `wanted` holds, a list is still open or half a second has passed (false).
+// It submits and changes nothing.
+bool platformAwaitGpu(bool (*wanted)());
 // Sticky failure state: fatal containment must bypass APT/UI/GPU teardown.
 // A deliberate nonblocking FrameBegin miss does not set it.
 bool platformGpuFailurePending();

@@ -370,7 +370,7 @@ def thr4_native_queue(read_rel, check):
           and re.search(r';\s*finishDrawQueuePicture\(\);', startup) is not None
           and ordered(startup, ['for(unsigned tick=0;tick<ticks;++tick){', 'fapGm_Execute();', 'previousTicks=ticks;', 'finishDrawQueuePicture();']),
           "the picture's close syncs unconditionally after its ticks (finishDrawQueuePicture)")
-    check(re.search(r'if\(threadRunning&&q\.beginOverlap\(\)\)return;\s*q\.sync\(drawqueue::SyncCause::frameEnd\);',
+    check(re.search(r'if\(threadRunning&&q\.beginOverlap\(presentation::paired&&presentation::ahead\)\)return;\s*q\.sync\(drawqueue::SyncCause::frameEnd\);',
                     body(queue, r'void drawQueuePainterEnd\(\)\{') or '') is not None
           and re.match(r'\{\s*using namespace dusk::native;\s*drawQueuePainterEnd\(\);',
                        body(startup, r'extern "C" void duskNativePainterDone\(\)\{') or '') is not None
@@ -462,7 +462,7 @@ def thr4_gx_worker(read_rel, check):
           and sites(read_rel, r'(?<!void )\bfpcDt_CollectMarksAfterGpu\(\);') == ['platforms/3ds/runtime/game_startup.cpp'] * 2,
           'retired blocks and marks are released only at the picture start before its ticks, and at shutdown after the worker stopped')
     check('overlap=queue.beginOverlap();' in (body(startup, r'void painterDoneBody\(\)\{') or '')
-          and sites(read_rel, r'\.beginOverlap\(\)') == ['platforms/3ds/runtime/game_startup.cpp', 'platforms/3ds/runtime/native_queue_ctru.cpp'],
+          and sites(read_rel, r'\.beginOverlap\(') == ['platforms/3ds/runtime/game_startup.cpp', 'platforms/3ds/runtime/native_queue_ctru.cpp'],
           "an overlap begins only at the painter's end (painterDoneBody, drawQueuePainterEnd: inside a tick)")
 
 
@@ -547,8 +547,8 @@ THR4_MUTANTS = (
     ('platforms/3ds/runtime/native_queue_ctru.cpp', '    q.sync();\n    drawQueueOverlapHook=nullptr;\n', '    drawQueueOverlapHook=nullptr;\n'),
     ('platforms/3ds/runtime/native_queue_ctru.cpp', '    q.sync(drawqueue::SyncCause::frameEnd,threadRunning?24000:0);\n',
      '    if(threadRunning)q.sync(drawqueue::SyncCause::frameEnd,24000);\n'),
-    ('platforms/3ds/runtime/native_queue_ctru.cpp', '    if(threadRunning&&q.beginOverlap())return;\n    q.sync(drawqueue::SyncCause::frameEnd);\n',
-     '    if(threadRunning&&q.beginOverlap())return;\n'),
+    ('platforms/3ds/runtime/native_queue_ctru.cpp', '    if(threadRunning&&q.beginOverlap(presentation::paired&&presentation::ahead))return;\n    q.sync(drawqueue::SyncCause::frameEnd);\n',
+     '    if(threadRunning&&q.beginOverlap(presentation::paired&&presentation::ahead))return;\n'),
     ('platforms/3ds/runtime/native_queue.hpp', 'waitForPictureWorker(finishBudgetMicroseconds);\n            drain(cause);',
      'waitForPictureWorker(finishBudgetMicroseconds);\n            else drain(cause);'),
     ('platforms/3ds/runtime/native_queue.hpp', '    bool busy()const{return owned_.load(std::memory_order_relaxed);}', '    bool busy()const{return overlapping_.load(std::memory_order_relaxed);}'),

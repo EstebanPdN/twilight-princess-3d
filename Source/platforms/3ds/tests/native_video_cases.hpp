@@ -101,6 +101,47 @@ void imagesInVideoMemory(){
         picture([&]{assert(video(a)&&video(tight)&&!video(late));});picture([&]{assert(video(late)&&copies()==made+2);});
         assert(r->release(tight.handle));picture(nothing);
     }
+    {   // Not enough for all: the one read far too fine takes the memory of one
+        // that needs it less, which stays out. The other way round nobody goes,
+        // nor when they are shared out by arrival.
+        static_assert(imageNeed(4,0,false,false)==4&&imageNeed(4,-128,false,false)==16&&imageNeed(4,-488,false,false)==64&&imageNeed(4,-2048,false,false)==64&&
+                      imageNeed(4,300,false,false)==4&&imageNeed(1,0,true,false)==16&&imageNeed(8,0,true,true)==8);
+        picture([&]{assert(video(a)&&video(late));});
+        left=nativeMock::videoSpace;nativeMock::videoSpace=videoReserve;made=copies();
+        const auto needy=image(6,{16,16,TextureFormat::rgba8});const auto plain=image(7,fourBits);
+        // Two bytes a texel make way for four only once their bytes suffice.
+        picture([&]{assert(!video(needy)&&!video(plain));});
+        picture([&]{assert(video(a)&&video(late)&&!video(needy)&&!video(plain)&&copies()==made);});
+        nativeMock::videoSpace=videoReserve+needy.texels.size()-late.texels.size();
+        assert(r->release(needy.handle));picture(nothing);
+        const auto again=image(8,{16,16,TextureFormat::rgba8});
+        picture([&]{assert(!video(again));});
+        for(unsigned n=0;n<4;++n)picture([&]{assert(video(again)&&!video(late));});
+        // One out of sight for sixty pictures makes way for a new one.
+        for(unsigned n=0;n<60;++n)picture([&]{(void)video(late);});
+        const auto fresh=image(9,wide);made=copies();
+        picture([&]{assert(!video(fresh));});picture([&]{assert(video(fresh)&&!video(again)&&copies()==made+1);});
+        assert(r->release(fresh.handle));picture(nothing);
+        imagesByNeed=false;
+        picture([&]{assert(!video(late)&&!video(again));});
+        picture([&]{assert(video(late)&&!video(again));});
+        imagesByNeed=true;
+        for(const auto& i:{needy,plain,again})(void)r->release(i.handle);
+        nativeMock::videoSpace+=left-videoReserve-needy.texels.size()+late.texels.size();
+        for(unsigned n=0;n<4;++n)picture([&]{(void)video(a);(void)video(late);});
+        assert(r->statistics().videoImages==2);
+    }
+    {   // Bytes enough, in pieces too small: the others make way in vain, once.
+        // Then all go out and come back, the one that needs it most first.
+        const auto big=image(6,{32,32,TextureFormat::rgba8});nativeMock::videoPiece=big.texels.size()-1;
+        picture([&]{assert(video(a)&&video(late)&&!video(big));});
+        picture([&]{assert(!video(big)&&!video(a));});
+        nativeMock::videoPiece=~std::size_t(0);
+        picture([&]{assert(!video(big)&&!video(a)&&!video(late));});
+        picture([&]{assert(video(big)&&video(a)&&video(late));});
+        made=copies();for(unsigned n=0;n<4;++n)picture([&]{assert(video(big)&&video(a));});assert(copies()==made);
+        assert(r->release(big.handle));picture(nothing);
+    }
     // A copy the queue refuses, or has no place for: the memory goes back and
     // the draws go on with the linear bytes.
     left=nativeMock::videoSpace;const auto broken=image(7,wide),stuck=image(8,wide);
@@ -111,6 +152,22 @@ void imagesInVideoMemory(){
     assert(r->begin(&target)&&r->end());nativeMock::complete();videoImages=level;
     assert(r->releaseAfterContextDestroyed()&&nativeMock::video.empty()&&nativeMock::videoSpace==space&&nativeMock::allocations.empty());
     std::puts("PASS images in video memory: copied as the picture after their first draw starts, the same bytes, unit 1 and the CPU on the linear ones where they must, eight copies or 256 KB a picture, refused ones asked for again once a copy goes, one that nobody has drawn for 128 pictures gives way, memory back after the last picture that reads it");
+}
+// Who makes way for an image: the cheapest run of neighbours in one bank.
+static void imagesMakeWay(){
+    constexpr std::uintptr_t a=0x1f000000,b=0x1f300000;const auto best=[](std::vector<CopyPlace> v,std::size_t bytes,std::size_t spare,std::uint64_t worth){
+        const auto s=cheapestStretch(v.size(),bytes,spare,worth,[&](std::size_t n){return v[n];});return std::pair{s.first,s.count};};
+    using P=std::pair<std::size_t,std::size_t>;
+    assert(best({},256,0,9)==(P{0,0}));
+    // Two cheap ones apart do not make one piece; the two beside each other do.
+    const std::vector<CopyPlace> v{{a,128,1,true},{a+128,128,90,false},{a+256,128,4,true},{a+384,128,5,true},{a+512,128,1,true}};
+    assert(best(v,128,0,99)==(P{0,1})&&best(v,256,0,99)==(P{3,2})&&best(v,384,0,99)==(P{2,3})&&best(v,512,0,99)==(P{0,0}));
+    assert(best(v,256,0,6)==(P{0,0})&&best(v,256,0,7)==(P{3,2})&&best(v,256,128,99)==(P{4,1}));
+    // Free bytes beside a run count, but not the reserve, nor over the banks.
+    const std::vector<CopyPlace> gap{{a,128,9,false},{a+256,128,3,true},{a+512,128,9,false}};
+    assert(best(gap,384,256,99)==(P{1,1})&&best(gap,384,128,99)==(P{0,0})&&best(gap,512,512,99)==(P{0,0}));
+    assert(best({{b-128,128,1,true},{b,128,1,true}},256,0,99)==(P{0,0})&&best({{b-128,128,1,true},{b,128,2,true}},256,128,99)==(P{1,1}));
+    std::puts("PASS who makes way for an image: neighbours that leave one piece, the cheapest, for less than it brings");
 }
 // Meshes copied the same way (renderer.hpp videoMeshes), their vertices and
 // their lists apart, into a place of their own that the ones drawn most for

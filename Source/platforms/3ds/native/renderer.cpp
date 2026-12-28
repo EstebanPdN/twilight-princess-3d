@@ -289,7 +289,7 @@ void Renderer::discardShaders(){
         if(programInitialized[i]){shaderProgramFree(&programs[i]);programInitialized[i]=false;}
         if(binaries[i]){DVLB_Free(binaries[i]);binaries[i]=nullptr;}
         uniformLocations[i]=-1;
-    }
+    } if(straightBinary){DVLB_Free(straightBinary);straightBinary=nullptr;}
 }
 bool Renderer::initialize(const Limits& cfg){
     if(ready)return fail(Error::protocol);
@@ -342,7 +342,7 @@ bool Renderer::initialize(const Limits& cfg){
         const int rows=i==billboardSlot?52:i<2||i==6||i==13||i==14?57:i<4||i==7?64:95;
         if(uniformLocations[i]<0||uniformLocations[i]+rows>96){discardShaders();return fail(Error::backend);}
     }
-    // The billboard streams follow the transient budget in the same block.
+    loadStraight(); // The billboard streams follow the transient budget in the same block.
     const std::size_t boardOffset=align16(cfg.transientBytes);
     transient=static_cast<std::byte*>(linearMemAlign(boardOffset+boardCornerBytes+boardIndexBytes,16));
     if(!transient){discardShaders();return fail(Error::allocation);}
@@ -422,6 +422,7 @@ bool Renderer::placeCopy(Texture& t){
     if(t.other||inVram(t.value.data)||!t.bytes||t.bytes%16)return false;
     void* copy=twoEyes?nullptr:loan.take(t.bytes);
     if(!copy&&videoFits(t.bytes,vramSpaceFree()))copy=vramMemAlign(t.bytes,0x80);
+    if(!copy&&makeRoom(t)&&!(copy=vramMemAlign(t.bytes,0x80)))t.crowded=copyGaps=true; // Something else lies between them.
     if(!copy)return false;
     if(!copyAcross(t.value.data,copy,t.bytes)){giveCopy(copy);return false;}
     t.other=copy;t.copy=Copy::made;
@@ -433,6 +434,29 @@ void Renderer::dropCopy(Texture& t){
     void* const linear=linearBytes(t);void* const copy=t.value.data==linear?t.other:t.value.data;
     t.value.data=linear;t.other=nullptr;t.copy=Copy::never;
     giveCopy(copy);copyFreed=true;--stats.videoImages;stats.videoBytes-=t.bytes;
+}
+bool Renderer::makeRoom(Texture& t){
+    if(!copiesByNeed||t.crowded)return false;
+    // The stretch of neighbours that costs the others least, in need times bytes
+    // and nothing for those out of sight, and less than t brings. All of the
+    // others going, as before, left the picture without images for one that
+    // often found no piece large enough even so.
+    const auto free=vramSpaceFree();const auto at=copiesByAddress();
+    const auto cost=[&](const Texture& o){return resting(o)?0ull:std::uint64_t(o.need)*o.bytes;};
+    const auto least=cheapestStretch(at.size(),t.bytes,free>videoReserve?free-videoReserve:0,std::uint64_t(t.need)*t.bytes,
+        [&](std::size_t n){
+            const auto& o=*at[n].second;return CopyPlace{at[n].first,o.bytes,cost(o),o.need<t.need||resting(o)};});
+    if(!least.count){
+        // Bytes enough in pieces: closeGaps() makes one of them.
+        std::size_t room=free;
+        for(const auto& [_,o]:at)if(o->need<t.need||resting(*o))room+=o->bytes;
+        copyGaps|=videoFits(t.bytes,room);return false;
+    }
+    for(auto n=least.first;n<least.first+least.count;++n){
+        auto& o=*at[n].second;const bool gone=resting(o);dropCopy(o);
+        o.copy=gone?Copy::undrawn:Copy::refused;copyRefused|=!gone; // Gone: it asks again when it is drawn.
+    }
+    return true;
 }
 // The bytes of a part of a mesh and where they start, in linear memory. Motion
 // samples stay there: a draw reads one frame of many.
@@ -499,12 +523,21 @@ void Renderer::placeMeshes(){
         bytes+=size;++made;++stats.videoMeshes;stats.videoMeshBytes+=size;
     }
 }
+void Renderer::dropCopies(){for(auto& s:textures)if(auto& t=s.payload;t.other){dropCopy(t);t.copy=Copy::undrawn;}}
 void Renderer::shareMeshes(){
     meshLevel=videoMeshes.load(std::memory_order_relaxed);
     if(meshLevel==VideoMeshes::off)return;
+    const std::size_t room=videoMeshPlace.load(std::memory_order_relaxed)&~127u;
+    if(meshPlaceAsked&&room!=meshAsked){
+        // Another size (an A/B): everything out, and shared out again.
+        for(unsigned n=0;n<meshes.size();++n)dropParts(n);
+        dropCopies();
+        if(meshMemory)vramFree(meshMemory);
+        meshMemory=nullptr;meshPlace={};meshRoom=0;meshPlaceAsked=meshGaps=false;copyFreed=true;
+        meshPieces.clear();nextPiece=lastPiece=0;
+    }
     if(!meshPlaceAsked){
-        meshPlaceAsked=true;
-        const std::size_t room=videoMeshPlace.load(std::memory_order_relaxed)&~127u;
+        meshPlaceAsked=true;meshAsked=room;
         if(videoFits(room,vramSpaceFree()))meshMemory=vramMemAlign(room,0x80);
         if(meshMemory){meshPlace.lend(meshMemory,room);meshRoom=room;}
     }
@@ -513,11 +546,15 @@ void Renderer::shareMeshes(){
     placeMeshes();
 }
 void Renderer::makeCopies(){
-    shareMeshes();
+    shareMeshes();closeGaps();
     const bool read=videoImages.load(std::memory_order_relaxed)==VideoImages::read;
     if(read!=copiesRead){
         copiesRead=read;
         for(auto& s:textures)if(s.payload.other)std::swap(s.payload.value.data,s.payload.other);
+    }
+    if(const bool need=imagesByNeed.load(std::memory_order_relaxed);need!=copiesByNeed){
+        copiesByNeed=need; // Shared out again from nothing.
+        for(auto& s:textures)if(auto& t=s.payload;t.other){dropCopy(t);t.copy=Copy::undrawn;}
     }
     if(const bool two=dusk::native::stereo::frameActive();two!=twoEyes){
         twoEyes=two;copyFreed=true;
@@ -542,7 +579,7 @@ void Renderer::makeCopies(){
     if(!copiesQueued)return;
     // Its 384,000 bytes in one piece, before the images break up what is left.
     if(!chainTarget)chainTarget=makeChainTarget();
-    std::size_t bytes=0;unsigned done=0,made=0;
+    std::size_t bytes=0;unsigned done=0,made=0;if(copiesByNeed)sortQueue();
     for(;done<copiesQueued&&made<copiesAPicture&&bytes<copyBytesAPicture;++done){
         auto* s=lookup(textures,copyQueue[done].value);
         if(!s||s->payload.copy!=Copy::queued)continue; // Released since.
@@ -1368,7 +1405,7 @@ const Level* Renderer::pictureLevel(MeshHandle mh,const std::byte* run,const Dra
     // The first mesh drawn of those that change together chooses for them all.
     if(model.picture!=picture){
         const int last=model.picture+1==picture?int(model.level):-1;
-        const auto level=level_choice::settle(level_choice::next(levels,level_choice::pixel(u,boneBoxes(run),head.reach),last),last,model.hold);
+        const auto level=level_choice::settle(level_choice::next(levels,level_choice::pixel(u,boneBoxes(run),head.reach)*level_choice::coarser,last),last,model.hold);
 #if defined(DUSK_GAME_DIAGNOSTICS)
         if(last>=0&&level!=model.level){
             ++profile::levelSteps;
@@ -1726,7 +1763,7 @@ void Renderer::replayState(direct::Span& s){
 // send its bool copy again after both (C3D_BindProgram, the restore).
 // Direct: they go out with the draw (directDraw); else Citro3D sends them.
 void Renderer::setFastWorld(unsigned location,bool motion,NormalForm form,const fast_world::Quad& quad,bool pair){
-    const auto f=fast_world::flags(applied.rows.data()+location,motion,form,quad,pair);
+    const auto f=fast_world::flags(applied.rows.data()+location,motion,form,quad,pair);straightWanted=straightBinary&&fast_world::straightOn.load(std::memory_order_relaxed)?fast_world::straight(applied.rows.data()+location,f.bools,motion):-1;
     if(!applied.boolsValid||citro::bools()!=f.bools){
         citro::setBools(f.bools);applied.boolsValid=true;
         if(direct)directBools=true;else citro::markBools();
@@ -1752,7 +1789,7 @@ bool Renderer::drawIndexed(unsigned count,const std::uint16_t* indices){
         use->drawn[0]+=count;
         if(const unsigned part=drawnPart(indices);part<meshParts)use->drawn[part]+=count;
     }
-    indices=seenByPica(indices);
+    if(program_census::wanted.load(std::memory_order_relaxed)){countProgram(count,indices);} indices=seenByPica(indices);
     if(!direct){C3D_DrawElements(primitiveMode(),int(count),C3D_UNSIGNED_SHORT,indices);return true;}
     return directDraw(count,indices);
 }
@@ -1764,7 +1801,7 @@ void Renderer::directFallback(unsigned count,const std::uint16_t* indices){
     if(directBools)citro::markBools();
     if(directLoop)citro::markLoop();
     directBools=directLoop=false;
-    // Citro3D draws with all the access its bind turns on.
+    leaveStraight(); // Citro3D draws with all the access its bind turns on.
     if(directShadow.access!=boundAccess){citro::flags()|=citro::flagFrameBuf;directShadow.access=boundAccess;}
     directRows={};directShadow.forget();++directFallbacks;
     C3D_DrawElements(primitiveMode(),int(count),C3D_UNSIGNED_SHORT,indices);
@@ -1786,7 +1823,7 @@ bool Renderer::directDraw(unsigned count,const std::uint16_t* indices){
     // Worst case of this draw: every group in full (40+34+3*8+6+6*6 words),
     // 95 rows in two runs and the draw: 812 words. emit() reserved 8192.
     auto s=citro::span();
-    if(s.room()<1024){if(replay)return false;directFallback(count,indices);return true;}
+    if(s.room()<2048){if(replay)return false;directFallback(count,indices);return true;}
     // The first draws compare the context fields read here with the values
     // this renderer handed to the setters (the layout of a library it was
     // not built against would differ): on a mismatch the direct path stops.
@@ -1878,7 +1915,7 @@ bool Renderer::directDraw(unsigned count,const std::uint16_t* indices){
         direct::access(s,directShadow,wanted,directCounts);
     }
     direct::uniforms(s,applied.rows,directRows,directCounts);directRows={};
-    direct::switches(s,directLoop,citro::loopWord(),directBools,citro::boolWord(),directCounts);
+    direct::switches(s,directLoop,citro::loopWord(),directBools,citro::boolWord(),directCounts);if(before&citro::flagVshCode)straightNow={};if(before&BIT(8))straightNow.program=-1;const auto straightSent=sendProgram(s);
     // Room was checked for the worst case; an overflow would mean a lost
     // command, so the shadow cannot be trusted and nothing is drawn.
     if(s.overflow){
@@ -1889,7 +1926,7 @@ bool Renderer::directDraw(unsigned count,const std::uint16_t* indices){
         directBools=directLoop=false;
         return false;
     }
-    directBools=directLoop=false;
+    directBools=directLoop=false;straightNow=straightSent;
     citro::commit(s);
     directCounts.words[direct::groupDraw]+=dusk::native::pica_indexed::count;++directCounts.draws;
 #if !defined(__3DS__) || defined(DUSK_GAME_DIAGNOSTICS)
@@ -2186,7 +2223,7 @@ bool Renderer::quick(const Vertex* v,const std::uint16_t* ix,const GeometryInfo&
             use->drawn[0]+=count;
             if(const unsigned part=drawnPart(from);part<meshParts)use->drawn[part]+=count;
         }
-        citro::issue(count,seenByPica(from),GPU_TRIANGLES);
+        if(program_census::wanted.load(std::memory_order_relaxed)){countProgram(count,from);} citro::issue(count,seenByPica(from),GPU_TRIANGLES);
     };
     stereoProjectionRow=int(location)+48;
 #if defined(__3DS__)
@@ -2306,6 +2343,11 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
         t->payload.drawn=std::uint32_t(stats.frames);
         if(t->payload.copy==Copy::undrawn&&copiesQueued<copyQueue.size()&&videoImages.load(std::memory_order_relaxed)!=VideoImages::off){
             t->payload.copy=Copy::queued;copyQueue[copiesQueued++]=tx[n];
+            const auto& image=t->payload.value;const bool own=samplerMask&(1u<<n);
+            const int bias=own?samplers[n].lodBias:std::int16_t(std::uint16_t(image.lodBias)<<3)>>3;
+            const bool oneLevel=own?samplers[n].firstLevel>=samplers[n].lastLevel:image.minLevel>=image.maxLevel;
+            t->payload.need=std::uint8_t(std::max<unsigned>(t->payload.need,
+                imageNeed(unsigned(halfBytes(image.fmt)),bias,oneLevel,!p.state.depthTest)));
         }
         if(n==1&&t->payload.other&&!unitReadsVideo(n,t->payload.value.fmt))linearOnly=linearBytes(t->payload);
         if(!prepared&&(u.samplerMask&(1u<<n))&&!validateSampler(u.samplers[n],bound[n]->maxLevel+1))return fail(Error::invalidAsset);
@@ -3283,5 +3325,87 @@ bool Renderer::releaseAfterContextDestroyed(){
     chainTarget=chainMain=nullptr;chainTexture={};chainOpen=false;cuts={};
     C3D_TexDelete(&unusedSampler);linearFree(transient);discardShaders();
     samplerViews={};transient=nullptr;boardCorners=nullptr;boardIndices=nullptr;ready=false;ownerTls=nullptr;stats={};failure=Error::none;return true;
+}
+}
+#include <bit>
+namespace dusk::pica {
+// An image found free bytes enough for it, in pieces too small. Everything out,
+// once in ten seconds at most, and back in with those that need it most first
+// and of these the largest: the pieces are one again.
+void Renderer::closeGaps(){
+    if(gapsClosed)--gapsClosed;
+    if(!copyGaps||gapsClosed)return;
+    copyGaps=false;gapsClosed=300;
+    for(auto& s:textures)if(auto& t=s.payload;t.crowded=false,t.other){dropCopy(t);t.copy=Copy::undrawn;}
+    copyRefused=copyFreed=true; // Those left out ask again too.
+}
+void Renderer::countProgram(unsigned count,const std::uint16_t* indices)const{
+    const auto slot=unsigned(applied.variant);const bool fast=fastWorldProgram(slot);const unsigned bits=fast?citro::bools():0;
+    program_census::count(program_census::keyOf(slot,bits,bits>>5&1u?(citro::loopWord()&255u)+1:0u),bits>>fast_world::tailBit&1u?program_census::tailOf(applied.rows.data()+uniformLocations[slot]):0u,count,indices);
+}
+// The copies in VRAM of its own, by address: a loaned one is no neighbour.
+std::vector<std::pair<std::uintptr_t,Renderer::Texture*>> Renderer::copiesByAddress(){
+    std::vector<std::pair<std::uintptr_t,Texture*>> out;out.reserve(stats.videoImages);
+    for(auto& s:textures)if(auto& o=s.payload;o.other){
+        void* const copy=o.value.data==linearBytes(o)?o.other:o.value.data;
+        if(!loan.holds(copy))out.emplace_back(reinterpret_cast<std::uintptr_t>(copy),&o);
+    }
+    std::sort(out.begin(),out.end());return out;
+}
+void Renderer::sortQueue(){
+    const auto rank=[&](TextureHandle h){
+        auto* s=lookup(textures,h.value);
+        return s?std::pair{unsigned(s->payload.need),s->payload.bytes}:std::pair{0u,std::size_t(0)};
+    };
+    std::stable_sort(copyQueue.begin(),copyQueue.begin()+copiesQueued,[&](TextureHandle a,TextureHandle b){return rank(a)>rank(b);});
+}
+Renderer::ImageShare Renderer::imageShare()const{
+    ImageShare out;
+    for(const auto& s:textures)if(const auto& t=s.payload;s.live&&t.bytes&&t.copy!=Copy::never){
+        const auto k=std::min(8u,t.need<2?0u:unsigned(std::bit_width(unsigned(t.need)))-1);
+        if(resting(t)){if(t.other)out.away[k]+=t.bytes;}
+        else if(t.other)out.placed[k]+=t.bytes;
+        else{out.left[k]+=t.bytes;out.largestLeft=std::max(out.largestLeft,t.bytes);out.crowded+=t.crowded;}
+    }
+    return out;
+}
+#if defined(__3DS__)
+}
+#include "../runtime/ctru_shader_abi.hpp"
+extern const unsigned char native_straight_world_shader[];
+extern const unsigned int native_straight_world_shader_size;
+namespace dusk::pica {
+// The host's Citro3D has no code to send: its draws stay with the fast program.
+bool Renderer::loadStraight(){
+    straightBinary=DVLB_ParseFile(reinterpret_cast<u32*>(const_cast<unsigned char*>(native_straight_world_shader)),native_straight_world_shader_size);
+    if(!straightBinary)return false;
+    using namespace dusk::native;
+    const auto &general=binaries[fastWorldSlot]->DVLP,&cases=straightBinary->DVLP;
+    auto& c=straightCode;c={general.codeData,cases.codeData,cases.opcdescData,general.codeSize,cases.codeSize,general.opdescSize,cases.opdescSize,abi::start(binaries[fastWorldSlot],0),straightBinary->numDVLE,{}};
+    bool fits=c.count==std::size(fast_world::straightCases)&&c.count<=c.maxCases&&c.words<=c.memory&&c.operandCount>=c.generalOperands&&c.operandCount<=128&&
+              !std::memcmp(general.opcdescData,c.operands,c.generalOperands*sizeof(u32));
+    for(u32 n=0;fits&&n<c.count;++n){
+        c.starts[n]=abi::start(straightBinary,n);
+        fits=(n?c.starts[n]>c.starts[n-1]:!c.starts[n])&&c.starts[n]<c.words&&abi::sameInterface(abi::dvle(straightBinary,n),abi::dvle(binaries[fastWorldSlot],0));
+    }
+    c.starts[c.count]=c.words;
+    if(!fits){DVLB_Free(straightBinary);straightBinary=nullptr;}
+    OSReport("Native PICA straight programs: %s (%u and %u instructions, %u descriptors)\n",fits?"on":"not as expected, off",unsigned(c.generalWords),unsigned(c.words),unsigned(c.operandCount));
+    return fits;
+}
+// The program of the next draw, before it: what the PICA holds then.
+direct::CodeState Renderer::sendProgram(direct::Span& s){
+    auto next=straightNow;
+    if(straightBinary&&unsigned(applied.variant)==fastWorldSlot)direct::program(s,straightCode,straightWanted,next);
+    return next;
+}
+#else
+bool Renderer::loadStraight(){return false;}
+direct::CodeState Renderer::sendProgram(direct::Span&){return {};}
+#endif
+// Citro3D draws next: with its own program, whose code it sends again.
+void Renderer::leaveStraight(){
+    if(straightNow.held||straightNow.program>=0)citro::flags()|=BIT(8)|citro::flagVshCode;
+    straightNow={};
 }
 }

@@ -6,6 +6,9 @@
 #include "native_queue.hpp"
 #include "native_queue_sync.hpp"
 #include "bootstrap.hpp"
+#if defined(__3DS__)
+#include "gpu_sync.hpp"
+#endif
 #include <cstdio>
 #include <array>
 #include <cstring>
@@ -37,6 +40,12 @@ std::size_t usedBytes{};
 bool inFrame{};
 bool pendingClear{};
 std::uint32_t clearColor{},clearDepth{};
+// The game clears every picture before it draws, nearly always as the last one.
+// So the fill is queued as the picture begins and runs while the game gets to
+// its first draw; the game's own clear is then already done, if it is the same
+// and nothing was drawn before it. Not while the game still has to read the
+// last picture (keepLastPicture): its depth peeks and its screen captures.
+bool gameCleared{},clearedEarly{},lastPictureRead{true};
 constexpr std::size_t budget=4*1024*1024;
 // Every function below that changes or clears the target starts with this:
 // the records queued for the drawing thread were issued for the target as it
@@ -95,7 +104,14 @@ bool beginFramebufferFrame(){
     renderedScene=previousDepth;
     sceneSelected=false;
 #endif
-    inFrame=true;return true;
+    inFrame=true;clearedEarly=false;
+#if defined(__3DS__)
+    if(gameCleared&&!lastPictureRead&&sceneSurface==&mainSurface){
+        if(!platformClearFramebuffer(sceneSurface->handle,clearColor,clearDepth))return false;
+        clearedEarly=true;
+    }
+#endif
+    gameCleared=false;return true;
 }
 #if defined(__3DS__)
 void requestReducedScene(bool enabled){reduceScene=enabled;}
@@ -173,6 +189,10 @@ bool clearFramebufferForRender(std::uint32_t color,std::uint32_t depth){
     if(!inFrame||active!=sceneSurface)return false;
     // JFW explicitly clears the entire main EFB before new drawing. Its latest
     // clear replaces an earlier display-copy clear; submitting both is redundant.
+    gameCleared=true;
+#if defined(__3DS__)
+    if(clearedEarly&&sceneSurface==&mainSurface&&color==clearColor&&depth==clearDepth&&platformPictureUntouched()){pendingClear=false;return true;}
+#endif
     pendingClear=true;clearColor=color;clearDepth=depth;
     return beginFramebufferRender();
 }
@@ -220,14 +240,15 @@ FramebufferHandle mainFramebuffer(){
 #endif
     return sceneSurface->handle;
 }
+void keepLastPicture(bool wanted){lastPictureRead=wanted;}
 bool deferMainFramebufferClear(std::uint32_t color,std::uint32_t depth){
     settle();
     if(!inFrame||active!=sceneSurface)return false;
-    pendingClear=true;clearColor=color;clearDepth=depth;return true;
+    pendingClear=true;clearedEarly=clearedEarly&&color==clearColor&&depth==clearDepth;clearColor=color;clearDepth=depth;return true;
 }
 std::size_t offscreenFramebufferBytes(){return usedBytes;}
 void releaseFramebufferRecords(){
-    mainSurface={};surfaces={};active=nullptr;inFrame=false;pendingClear=false;usedBytes=0;boundExtent={};
+    mainSurface={};surfaces={};active=nullptr;inFrame=false;pendingClear=gameCleared=clearedEarly=false;usedBytes=0;boundExtent={};
     sceneSurface=previousDepth=&mainSurface;
 #if defined(__3DS__)
     renderedActive=nullptr;renderedScene=&mainSurface;

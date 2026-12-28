@@ -134,7 +134,12 @@ public:
     // thread runs the next logic tick while the worker draws them; game code
     // that frees or rewrites what a queued record reads syncs first while
     // overlapping() is true. False: nothing left (sync as usual).
-    bool beginOverlap();
+    // `always`: also with nothing left, so that the worker comes to
+    // Platform::drained while the game thread goes on (frame_replay.hpp).
+    bool beginOverlap(bool always=false);
+    // Worker, inside Platform::drained: the game thread waits for the GPU, so
+    // what can be left for later should be.
+    bool gameWants()const{return gameWants_.load(std::memory_order_acquire);}
     bool overlapping()const{return overlapping_.load(std::memory_order_relaxed);}
     // What a queued record reads outside itself in the game's own memory
     // (game thread only). borrowed(): the record queued last reads some of
@@ -207,7 +212,7 @@ private:
     alignas(32) std::atomic<std::uint32_t> tail{};
     std::atomic<std::uint32_t> park_{running};
     std::atomic<bool> stopping_{},workerSleeping_{},gameWaiting_{},pictureWaiting_{};
-    std::atomic<bool> overlapping_{},drainNotice_{},drainedBusy_{};
+    std::atomic<bool> overlapping_{},drainNotice_{},drainedBusy_{},gameWants_{};
     static constexpr unsigned spinRounds=4000,parkSpinRounds=2000;
     static constexpr std::uint64_t stuckMicroseconds=20'000'000;
     Counters counters_{};

@@ -73,6 +73,21 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native_scene_rigid_shader
     COMMAND "${CMAKE_COMMAND}" "-DINPUT=${CMAKE_CURRENT_BINARY_DIR}/native_scene_rigid.shbin"
         "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/native_scene_rigid_shader.cpp" -DSYMBOL=native_scene_rigid_shader -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_shader.cmake"
     DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/native_scene_rigid.shbin" embed_shader.cmake VERBATIM)
+# The fast world program's commonest draws without a branch, in the order of
+# native/fast_world.hpp straightCases: one binary, so that going from one to
+# another sends no code (renderer.cpp sendProgram).
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shbin"
+    COMMAND "${PICASSO}" -o "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shbin.unchecked" "${CMAKE_CURRENT_SOURCE_DIR}/native/straight_0.v.pica" "${CMAKE_CURRENT_SOURCE_DIR}/native/straight_1.v.pica" "${CMAKE_CURRENT_SOURCE_DIR}/native/straight_2.v.pica" "${CMAKE_CURRENT_SOURCE_DIR}/native/straight_3.v.pica" "${CMAKE_CURRENT_SOURCE_DIR}/native/straight_4.v.pica" "${CMAKE_CURRENT_SOURCE_DIR}/native/straight_5.v.pica" "${CMAKE_CURRENT_SOURCE_DIR}/native/straight_6.v.pica"
+    COMMAND "${DUSK_SHADER_PYTHON}" -I "${DUSK_SHADER_CHECK}" "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shbin.unchecked"
+    COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shbin.unchecked" "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shbin"
+    COMMAND "${DUSK_SHADER_PYTHON}" -I "${CMAKE_CURRENT_SOURCE_DIR}/../../../Tools/3ds/share_descriptors.py" "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shbin.unchecked" "${CMAKE_CURRENT_BINARY_DIR}/native_fast_rigid_projective.shbin" "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shbin"
+    COMMAND "${DUSK_SHADER_PYTHON}" -I "${DUSK_SHADER_CHECK}" "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shbin"
+    DEPENDS "${DUSK_SHADER_CHECK}" "${CMAKE_CURRENT_SOURCE_DIR}/../../../Tools/3ds/share_descriptors.py" "${CMAKE_CURRENT_BINARY_DIR}/native_fast_rigid_projective.shbin" native/straight_0.v.pica native/straight_1.v.pica native/straight_2.v.pica native/straight_3.v.pica
+        native/straight_4.v.pica native/straight_5.v.pica native/straight_6.v.pica VERBATIM)
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world_shader.cpp"
+    COMMAND "${CMAKE_COMMAND}" "-DINPUT=${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shbin"
+        "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/native_straight_world_shader.cpp" -DSYMBOL=native_straight_world_shader -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_shader.cmake"
+    DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world.shbin" embed_shader.cmake VERBATIM)
 # Camera-facing quads built by the vertex unit (native/billboards.hpp,
 # renderer.cpp drawBillboards): every build.
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native_billboard.shbin"
@@ -102,7 +117,7 @@ add_library(dusk_pica_engine STATIC EXCLUDE_FROM_ALL
     "${CMAKE_CURRENT_BINARY_DIR}/native_scene_shader.cpp" "${CMAKE_CURRENT_BINARY_DIR}/native_scene_rigid_shader.cpp"
     "${CMAKE_CURRENT_BINARY_DIR}/native_scene_uv_shader.cpp" "${CMAKE_CURRENT_BINARY_DIR}/native_scene_rigid_uv_shader.cpp"
     "${CMAKE_CURRENT_BINARY_DIR}/native_scene_projective_shader.cpp" "${CMAKE_CURRENT_BINARY_DIR}/native_scene_rigid_projective_shader.cpp"
-    "${CMAKE_CURRENT_BINARY_DIR}/native_billboard_shader.cpp")
+    "${CMAKE_CURRENT_BINARY_DIR}/native_billboard_shader.cpp" "${CMAKE_CURRENT_BINARY_DIR}/native_straight_world_shader.cpp")
 target_include_directories(dusk_pica_engine PRIVATE "${DEVKITPRO}/libctru/include")
 # -fno-strict-aliasing, as every other file of the image: the engine compares
 # and copies rows of floats, textures and colour stages as words. Without it

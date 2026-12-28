@@ -143,7 +143,7 @@ inline unsigned long long writtenAt(const void* p){
 // Six megabytes of VRAM: only the transfer engine writes it, and what a list
 // reads there was copied before the list was handed over.
 inline std::map<void*,std::size_t> video;
-inline std::size_t videoSpace=4827136;
+inline std::size_t videoSpace=4827136;inline std::size_t videoPiece=~std::size_t(0); // The largest one in one piece.
 inline unsigned videoCopies{},failCopyAt{};
 inline struct CopyDraws {unsigned draws{},compact{},samples{},streams{},ownList{};} copyDraws;
 inline bool inVideo(const void* p){
@@ -169,13 +169,17 @@ inline void linearFree(void* p){
 }
 inline u32 vramSpaceFree(){return u32(nativeMock::videoSpace);}
 inline void* vramMemAlign(std::size_t n,std::size_t align){
-    using namespace nativeMock;if(n>videoSpace)return nullptr;
-    void* p=nullptr;if(posix_memalign(&p,align,n))return nullptr;std::memset(p,0xee,n);video[p]=n;videoSpace-=n;c3d::order[p]=c3d::nextOrder++;return p;
+    using namespace nativeMock;if(n>videoSpace||n>videoPiece)return nullptr;
+    // The first gap of one bank, as the console has them.
+    static const auto bank=static_cast<std::byte*>(std::aligned_alloc(4096,8<<20));auto* at=bank;
+    for(const auto& [q,m]:video){auto* const x=static_cast<std::byte*>(q);if(at+n<=x)break;at=x+(m+align-1)/align*align;}
+    if(at+n>bank+(8<<20))return nullptr;
+    void* p=at;std::memset(p,0xee,n);video[p]=n;videoSpace-=n;c3d::order[p]=c3d::nextOrder++;return p;
 }
 inline void vramFree(void* p){
     using namespace nativeMock;assert(video.count(p));
     for(auto heldPointer:held){const auto a=reinterpret_cast<std::uintptr_t>(p),h=reinterpret_cast<std::uintptr_t>(heldPointer);assert(!(h>=a&&h-a<video[p]));}
-    videoSpace+=video[p];published.erase(p);unwrite(p,video[p]);video.erase(p);c3d::order.erase(p);std::free(p);
+    videoSpace+=video[p];published.erase(p);unwrite(p,video[p]);video.erase(p);c3d::order.erase(p);
 }
 // A plain copy (no gaps), the only kind the renderer makes of an image.
 inline Result GX_TextureCopy(u32* from,u32 fromGap,u32* to,u32 toGap,u32 bytes,u32 flags){

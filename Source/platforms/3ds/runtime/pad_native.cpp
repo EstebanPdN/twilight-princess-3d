@@ -1,3 +1,4 @@
+#include "measure_3d.hpp"
 #include "player_options.hpp"
 #include "gpu_canary.hpp"
 #include "pad_mapping.hpp"
@@ -192,6 +193,9 @@ extern "C" u32 PADRead(PADStatus* status) {
     const circlePosition view=cstick;
     dusk::native::applyScriptedInput(keys, circle.dx, circle.dy);
     dusk::native::applyScriptedCstick(cstick.dx, cstick.dy);
+    if(dusk::native::measure3d::pad.owned){
+        keys=0;circle={};cstick={s16(dusk::native::measure3d::pad.stick),0};
+    }
 #ifdef DUSK_GAME_STARTUP
     // After a restart of the console GPU guard: pass the warnings and logos.
     if(dusk::native::gpuCanaryPressA())keys|=KEY_A;
