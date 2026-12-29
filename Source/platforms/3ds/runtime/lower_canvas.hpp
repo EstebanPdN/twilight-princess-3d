@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include "control_glyph.hpp"
 
 // Software canvas for the 320x240 lower screen. The companion draws in its own
 // logical units (a 4:3 canvas); `setScale` maps them to pixels once. Shapes are
@@ -58,6 +59,10 @@ void drawChamferFrame(float x0, float y0, float x1, float y1, float ch, float th
 void fillDisc(float cx, float cy, float radius, Rgba color);
 void fillDiscVGrad(float cx, float cy, float radius, Rgba top, Rgba bottom);
 void drawRing(float cx, float cy, float radius, float thickness, Rgba color);
+// Logical top left, native pixel dimensions: keep the lettering on the LCD grid.
+// For input viewers, use opacity for released keys; the painter tracks changes
+// to both key and opacity, so a held key needs no separate tile invalidation.
+void drawControl(control::Key key, float x, float y, int width, int height, float opacity = 1.0f);
 
 enum ImageFlags : unsigned { mirrorX = 1, mirrorY = 2, nearest = 4 };
 // Draws `image` (or its sub-rectangle u0..u1, v0..v1 in 0..1) into the logical rect.

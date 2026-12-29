@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'Source'
 RUNTIME = SOURCE / 'platforms/3ds/runtime'
 # Buttons, slots, signs and the names of the port and of characters are the same everywhere.
-SAME = {'I', 'II', 'ZL+X', 'ZL+Y', 'X', 'Y', 'Z', '>', '...', '???', ' ', '', 'Ooccoo', 'Ooccoo Jr.', '-'}
+SAME = {'I', 'II', '>', '...', '???', ' ', '', 'Ooccoo', 'Ooccoo Jr.', '-'}
 SPOKEN = r'(?:drawText|drawFit|textFit|textWidth|cornerLabel|placeholder|setMessage|companionMessage|say)\(([^;]*?)\);'
 # These print only in builds or on machines that are not the console's.
 ELSEWHERE = {'m_Do/m_Do_MemCard.cpp': 'NAND of the Wii', 'm_Do/m_Do_main.cpp': 'command line of the desktop',
@@ -26,6 +26,7 @@ def words():
     for row in table:
         assert len(row) == 5 and all(row), row
         assert len({word.count(b'%s') for word in row}) == 1, row
+        assert all(re.findall(b'\x02.', word) == re.findall(b'\x02.', row[0]) for word in row), row
         for word in row:
             word.decode('cp1252')
     english = [row[0].decode() for row in table]
@@ -41,6 +42,7 @@ def main():
         spoken += re.findall(r'return "([^"]+)";', '\n'.join(re.findall(r'char\* (?:contextLabel|collectContextLabel)\(.*?\n}', text, re.S)))
         spoken += [name for names in re.findall(r'TAB_NAME\[3\] = \{(.*?)\}', text) for name in re.findall(r'"(.*?)"', names)]
         for word in spoken:
+            word = re.sub(r'\\x([0-9a-fA-F]{2})', lambda m: chr(int(m[1], 16)), word)
             if word in SAME or (word not in known and not re.search('[A-Za-z]{2}', re.sub(r'%\S', '', word))):
                 continue
             (seen if word in known else missing).add(word)

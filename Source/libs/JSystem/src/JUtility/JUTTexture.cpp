@@ -19,6 +19,7 @@
 #include "JSystem/JKernel/JKRExpHeap.h"
 #include "JSystem/JKernel/JKRSolidHeap.h"
 #include "../../../../platforms/3ds/runtime/texture_resources.hpp"
+#include "../../../../platforms/3ds/runtime/control_texture.hpp"
 #include "../../../../platforms/3ds/runtime/gx_transform_commands.hpp"
 #include "../../../../platforms/3ds/runtime/gx_state.hpp"
 #include "../../../../platforms/3ds/runtime/gx_copy_images.hpp"
@@ -231,7 +232,9 @@ void JUTTexture::load(GXTexMapID param_0) {
         // allocation rather than retained in a mounted memory archive.
         auto* heap=JKRHeap::findFromRoot(const_cast<ResTIMG*>(mTexInfo));
         s32 remaining=-1;
-        if(heap&&heap->getHeapType()=='EXPH')
+        if(dusk::native::control::isIcon(mTexInfo))
+            remaining=sizeof(dusk::native::control::Icon);
+        else if(heap&&heap->getHeapType()=='EXPH')
             remaining=static_cast<JKRExpHeap*>(heap)->getRemainingAllocationSize(mTexInfo);
         else if(heap&&heap->getHeapType()=='SLID')
             remaining=static_cast<JKRSolidHeap*>(heap)->getRemainingUsedSize(mTexInfo);

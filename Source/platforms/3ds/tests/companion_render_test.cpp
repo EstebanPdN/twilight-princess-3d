@@ -531,15 +531,40 @@ int main(int argc,char**) {
         for (auto& b:s.button) b.bound=bound;
         drawDashboard(s);
         const auto frame=screen();
-        // Compare the filled discs, including the rim. No glyphs in this fixture.
+        // The discs and rims still match outside their distinct X and Y badges.
+        bool different=false;
         for (int y=-20;y<=20;y++) for(int x=-20;x<=20;x++) {
-            if (x*x+y*y>400) continue;
             const int at=(98+y)*320+294+x;
-            assert(frame[at]==frame[at+58*320]);
+            if (x<-7 && y<-7) different|=frame[at]!=frame[at+58*320];
+            else if (x*x+y*y<=400) assert(frame[at]==frame[at+58*320]);
         }
+        assert(different);
         const auto center=frame[98*320+294];
         assert((center>>16)<90 && (center&255)<80);
         assert((frame[98*320+274]>>16)>(bound?140u:75u));
+    }
+    {
+        // In getStringFull, the second byte of the Circle Pad pair is '\n'.
+        // The next button belongs immediately to its right, not on a new line.
+        Snapshot item=s;
+        item.ui.infoSlot=0;
+        item.ui.readerT=1;
+        drawDashboard(item);
+        const auto empty=screen();
+        std::strcpy(item.readerBody,"\x02\x0a\x02\x01");
+        drawDashboard(item);
+        const auto pair=screen();
+        const auto changed=[&](int x,int y) {
+            for (int j=y;j<y+9;++j) for (int i=x;i<x+9;++i)
+                if (empty[j*320+i]!=pair[j*320+i]) return true;
+            return false;
+        };
+        assert(changed(61,56) && changed(71,56) && !changed(61,68));
+        // Switching to a different control in the same box must repaint the tile.
+        item.readerBody[3]=2;
+        drawDashboard(item);
+        assert(screen()!=pair);
+        drawDashboard(s);
     }
     const auto before=screen();
     int passes=0;

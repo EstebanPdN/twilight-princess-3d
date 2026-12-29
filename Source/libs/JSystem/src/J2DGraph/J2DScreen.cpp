@@ -14,6 +14,9 @@
 #include "JSystem/JKernel/JKRHeap.h"
 #include "JSystem/JSupport/JSUMemoryStream.h"
 #include <types.h>
+#if defined(DUSK_TARGET_3DS)
+#include "../../../../platforms/3ds/runtime/control_layout.hpp"
+#endif
 // Retained screens (screen tapes) and HUD change collection replay and skip
 // GX command streams of the translator; the native build draws every screen.
 #if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
@@ -1055,7 +1058,11 @@ bool J2DScreen::setPriority(char const* resName, u32 param_1, JKRArchive* p_arch
     void* res = JKRGetNameResource(resName, p_archive);
     if (res != NULL) {
         JSUMemoryInputStream stream(res, p_archive->getExpandedResSize(res));
-        return setPriority(&stream, param_1, p_archive);
+        const bool loaded = setPriority(&stream, param_1, p_archive);
+#if defined(DUSK_TARGET_3DS)
+        if (loaded) dusk::native::control::adaptLayout(*this, resName);
+#endif
+        return loaded;
     }
 
     return false;

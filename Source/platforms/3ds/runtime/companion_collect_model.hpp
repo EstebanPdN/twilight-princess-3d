@@ -27,8 +27,8 @@ enum : int {
     ART_LETTER = 2,   // clctres ni_item_icon_letter
     ART_SCENT = 3,    // 3..7 clctres ni_nioi_{medicin, child, fish, iria, pou}
     ART_QUIVER = 8,   // 8..10 ItemIcon ni_yadutu{1,2,3}_48
-    ART_MSG = 11,     // 11..31 message icons, one per texture (COLLECT_MSG_TEX)
-    ART_COUNT = 32,
+    ART_MSG = 11,     // 11..20 message icons, one per texture (COLLECT_MSG_TEX)
+    ART_COUNT = 21,
 };
 // The tilted scroll art is a square this much larger than the scroll's height.
 constexpr float COLLECT_TILT_PAD = 1.08f;
@@ -37,20 +37,19 @@ constexpr float COLLECT_TILT_PAD = 1.08f;
 // Index -> texture slot (COutFont_c::getBtiName, d_msg_out_font.cpp:803); -1 none.
 constexpr int COLLECT_MSG_ICONS = 44;
 constexpr std::int8_t COLLECT_MSG_SLOT[COLLECT_MSG_ICONS] = {
-    0, 1, 2, 3, 4, 5, 6, 7, 8, 9,                    // A B C L R X Y Z D-pad stick
-    10, 10, 10, 10, 9, 9, 9, 9, 9, 9,                // 10..19
-    11, 11, 11, 12, 11, 13, 14, 15, 16, 10,          // 20..29: targets, warp, heart, quaver
-    17, -1, -1, -1, -1, -1, -1, -1, -1, -1,          // 30 rupee
-    -1, 18, 19, 20,                                  // 41 bomb bag, 42/43 bullets
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,        // 0..9 and 14..19: drawn controls
+    0, 0, 0, 0, -1, -1, -1, -1, -1, -1,             // 10..13 arrows
+    1, 1, 1, -1, 1, 2, 3, 4, 5, 0,                   // 20..29: targets, A, warp, heart, quaver
+    6, -1, -1, -1, -1, -1, -1, -1, -1, -1,          // 30 rupee
+    -1, 7, 8, 9,                                      // 41 bomb bag, 42/43 bullets
 };
-constexpr int COLLECT_MSG_TEXTURES = 21;
+constexpr int COLLECT_MSG_TEXTURES = 10;
 constexpr const char* COLLECT_MSG_TEX[COLLECT_MSG_TEXTURES] = {
-    "font_00", "font_01", "font_09", "font_04", "font_05", "font_02", "font_03", "font_06",
-    "font_08", "font_07_01", "font_10", "font_15", "font_12", "im_map_icon_portal_4ia_40_05",
+    "font_10", "font_15", "im_map_icon_portal_4ia_40_05",
     "font_16_backlight", "font_13", "font_14", "im_zelda_item_icon_rupy_13", "st_bompoach_lv1",
     "font_46", "font_47",
 };
-constexpr int COLLECT_MSG_ITEMICON_SLOT = 18;  // the bomb bag lives in the ItemIcon archive
+constexpr int COLLECT_MSG_ITEMICON_SLOT = 7;  // the bomb bag lives in the ItemIcon archive
 
 struct CollectSnapshot {
     // Four-byte members first, then two-byte, then bytes: no padding to compare.

@@ -115,7 +115,7 @@ int main(int argc, char** argv) {
     s.button[0] = {0x48, -1, true, true, false};
     s.button[1] = {0x43, 30, true, true, false};
     s.button[2] = {0x45, -1, true, true, false};
-    s.button[3] = {NO_ITEM, -1, false, false, false};
+    s.button[3] = {0x44, -1, true, true, false};
     s.transformUnlocked = true;
     s.transformOk = true;
     s.midnaAvailable = true;
@@ -137,6 +137,17 @@ int main(int argc, char** argv) {
     s.ui.tabRaise[2] = 8;
     drawDashboard(s);
     save(out + "/items.ppm");
+
+    {
+        Snapshot reader = s;
+        reader.ui.infoSlot = 0;
+        reader.ui.readerT = 1;
+        std::strcpy(reader.readerBody,
+                    "\x02\x01 \x02\x02 \x02\x06 \x02\x07   \x02\x04 \x02\x05 \x02\x08\n"
+                    "\x02\x0a \x02\x03 \x02\x09");
+        drawDashboard(reader);
+        save(out + "/items-reader-controls.ppm");
+    }
 
     s.ui.selSlot = 3;
     std::snprintf(s.itemName, sizeof(s.itemName), "Iron Boots");

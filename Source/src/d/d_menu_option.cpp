@@ -39,6 +39,7 @@
 #include "../../platforms/3ds/runtime/companion_bridge.hpp"
 #if defined(DUSK_TARGET_3DS)
 #include "../../platforms/3ds/runtime/player_options.hpp"
+#include "../../platforms/3ds/runtime/control_texture.hpp"
 #include "helpers/native_effects.h"
 #include "d_menu_option_3ds.inc"
 #endif
@@ -218,6 +219,12 @@ void dMenu_Option_c::_create() {
     setBButtonString(0x3F9);
     ResTIMG* timg = (ResTIMG*)dComIfGp_getMain2DArchive()->getResource('TIMG', "tt_block8x8.bti");
     mpBlackTex = JKR_NEW J2DPicture(timg);
+#if defined(DUSK_TARGET_3DS)
+    using dusk::native::control::Key;
+    mTabL = JKR_NEW J2DPicture(dusk::native::control::texture(Key::L));
+    mTabR = JKR_NEW J2DPicture(dusk::native::control::texture(Key::R));
+    mBackB = JKR_NEW J2DPicture(dusk::native::control::texture(Key::B));
+#endif
     JUT_ASSERT(402, mpBlackTex != NULL);
     mpBlackTex->setBlackWhite(JUtility::TColor(0, 0, 0, 0), JUtility::TColor(0, 0, 0, 0xff));
     mpBlackTex->setAlpha(0);
@@ -378,6 +385,12 @@ void dMenu_Option_c::_delete() {
 
     JKR_DELETE(mpBlackTex);
     mpBlackTex = NULL;
+#if defined(DUSK_TARGET_3DS)
+    JKR_DELETE(mTabL);
+    JKR_DELETE(mTabR);
+    JKR_DELETE(mBackB);
+    mTabL = mTabR = mBackB = nullptr;
+#endif
 
     JKR_DELETE(mpWarning);
     mpWarning = NULL;

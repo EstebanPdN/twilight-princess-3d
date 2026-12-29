@@ -95,7 +95,7 @@ void dMenu_Option_c::drawTabs() {
     };
     if(writeError) caption(0,608,failed.get(),true);
     else {
-        caption(17,36,"L",true);
+        mTabL->draw(19.f,400.f,32.f,24.f,false,false,false);
         for(int i=0;i<3;++i) {
             if(page==controls && i==controls) {
                 char label[32];
@@ -105,10 +105,9 @@ void dMenu_Option_c::drawTabs() {
                 text->setFontSize(17,19);
             } else caption(53+i*126,126,tabs[i].get(),page==i);
         }
-        caption(431,36,"R",true);
-        char exit[32];
-        std::snprintf(exit,sizeof(exit),"B  %s",back.get());
-        caption(472,124,exit,false);
+        mTabR->draw(433.f,400.f,32.f,24.f,false,false,false);
+        mBackB->draw(472.f,400.f,24.f,24.f,false,false,false);
+        caption(498,98,back.get(),false);
     }
     text->hide();
 }

@@ -65,7 +65,8 @@ inline constexpr Word table[] = {
     // Wolf Link can't use items | Als Wolf geht das nicht | Impossible en loup | El lobo no puede usar objetos | Il lupo non può usare oggetti
     {{"Wolf Link can't use items", "Als Wolf geht das nicht", "Impossible en loup", "El lobo no puede usar objetos", "Il lupo non pu\xf2 usare oggetti"}},
     // This item only goes on X or Y | Nur für X oder Y | Seulement sur X ou Y | Este objeto solo va en X o Y | Questo va solo su X o Y
-    {{"This item only goes on X or Y", "Nur f\xfcr X oder Y", "Seulement sur X ou Y", "Este objeto solo va en X o Y", "Questo va solo su X o Y"}},
+    // Same picture pairs as getStringFull: X = 02 06, Y = 02 07.
+    {{"This item only goes on \x02\x06 or \x02\x07", "Nur f\xfcr \x02\x06 oder \x02\x07", "Seulement sur \x02\x06 ou \x02\x07", "Este objeto solo va en \x02\x06 o \x02\x07", "Questo va solo su \x02\x06 o \x02\x07"}},
     // Slot I cleared | Feld I ist frei | Case I libérée | Hueco I libre | Casella I libera
     {{"Slot I cleared", "Feld I ist frei", "Case I lib\xe9r\xe9" "e", "Hueco I libre", "Casella I libera"}},
     // Slot II cleared | Feld II ist frei | Case II libérée | Hueco II libre | Casella II libera
@@ -87,7 +88,7 @@ inline constexpr Word table[] = {
     // gear | Ausrüstung | équipement | equipo | equipaggiamento
     {{"gear", "Ausr\xfcstung", "\xe9quipement", "equipo", "equipaggiamento"}},
     // Drag an item onto X, Y, I or II | Item auf X, Y, I oder II ziehen | Glissez un objet sur X, Y, I ou II | Arrastra un objeto a X, Y, I o II | Trascina un oggetto su X, Y, I o II
-    {{"Drag an item onto X, Y, I or II", "Item auf X, Y, I oder II ziehen", "Glissez un objet sur X, Y, I ou II", "Arrastra un objeto a X, Y, I o II", "Trascina un oggetto su X, Y, I o II"}},
+    {{"Drag an item onto \x02\x06, \x02\x07, I or II", "Item auf \x02\x06, \x02\x07, I oder II ziehen", "Glissez un objet sur \x02\x06, \x02\x07, I ou II", "Arrastra un objeto a \x02\x06, \x02\x07, I o II", "Trascina un oggetto su \x02\x06, \x02\x07, I o II"}},
     // Press any button | Taste drücken | Pressez un bouton | Pulsa un botón | Premi un pulsante
     {{"Press any button", "Taste dr\xfc" "cken", "Pressez un bouton", "Pulsa un bot\xf3n", "Premi un pulsante"}},
 };

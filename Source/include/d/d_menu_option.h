@@ -243,6 +243,9 @@ public:
     u8 lastRow[3]{};
     u8 selection = 0, repeat = 0;
     bool writeError = false;
+    J2DPicture* mTabL = nullptr;
+    J2DPicture* mTabR = nullptr;
+    J2DPicture* mBackB = nullptr;
     void nativeMove();
     void drawTabs();
     void nativeRefresh();

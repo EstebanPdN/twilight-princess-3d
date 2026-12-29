@@ -52,6 +52,7 @@ struct dMenu_Option_c {
     bool writeError=false;
     Mock *mpStick=&mock,*mpDrawCursor=&mock;
     Pane names[6][2],values[5][2],frame;
+    Pane *mTabL=&frame,*mTabR=&frame,*mBackB=&frame;
     Pane *field_0x21c[6][2],*mpMenuText[5][2],*field_0x280[6]{};
     dMenu_Option_c(){
         for(int i=0;i<6;i++)for(int k=0;k<2;k++){

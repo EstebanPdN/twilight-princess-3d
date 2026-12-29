@@ -43,4 +43,9 @@ float hudNumberWidth(int value, float digitH);
 void hudNumber(int value, float x, float y, float digitH, float opacity = 1.0f);
 void ammoChip(int ammo, float cx, float bottom, float digitH);
 
+// getStringFull: measure and draw the same inline pictures in both readers.
+const char* spanEnd(const char* p, bool word);
+float spanWidth(const char* begin, const char* end);
+void bodyLine(const CollectSnapshot& c, const char* p, const char* end, float x, float baseline, Rgba color);
+
 }  // namespace dusk::companion

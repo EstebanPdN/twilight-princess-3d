@@ -15,6 +15,7 @@
 namespace dusk::companion {
 using namespace dusk::native::lower;
 using namespace layout;
+using native::control::Key;
 
 namespace {
 Assets gAssets;
@@ -283,13 +284,19 @@ void slotCorner(const Snapshot& s, int i) {  // i 0 = I, 1 = II
     const bool lit = bs.bound && !s.xyHidden;
     beveledButton(x0, y0, x1, y1, lit);
     cornerLabel(i == 0 ? "I" : "II", x0, y0, lit);
-    if (lit && bs.usable && !bs.borrowed && !s.menuOpen)
-        drawText(i == 0 ? "ZL+X" : "ZL+Y", x1-6, y0+19, TEXT_S, TEXT_MAIN, alignRight);
     const float pin = CORNER * (0.07f * s.ui.press[b] - 0.05f * s.ui.pop[b]);
     if (bs.item != NO_ITEM && !s.xyHidden) {
         const float sz = 0.62f * CORNER - pin;
         icon(bs.item, x0 + (CORNER - sz) * 0.5f, y0 + (CORNER - sz) * 0.55f, sz, bs.usable ? 1.0f : 0.5f);
         ammoChip(bs.ammo, (x0 + x1) * 0.5f, y1 - 8, 12);
+    }
+    if (lit && bs.usable && !bs.borrowed && !s.menuOpen) {
+        // Leave the slot number visible at the left of the 45 px plate.
+        const float x = x1 - 32 * PIXEL, y = y0 + 2 * PIXEL;
+        drawControl(Key::ZL, x, y, 14, 9);
+        fillRect(x + 15 * PIXEL, y + 4 * PIXEL, x + 20 * PIXEL, y + 5 * PIXEL, TEXT_MAIN);
+        fillRect(x + 17 * PIXEL, y + 2 * PIXEL, x + 18 * PIXEL, y + 7 * PIXEL, TEXT_MAIN);
+        drawControl(i == 0 ? Key::X : Key::Y, x + 21 * PIXEL, y, 9, 9);
     }
     if (equipMode(s)) {
         drawChamferFrame(x0, y0, x1, y1, 14, 3, s.ui.hotTarget == b ? RING_HOT : SLOT_FRAME);
@@ -323,7 +330,6 @@ void transformCorner(const Snapshot& s) {
 void zCorner(const Snapshot& s) {
     const float x0 = CORNER_X[2], y0 = CORNER_Y[2], x1 = x0 + CORNER, y1 = y0 + CORNER;
     beveledButton(x0, y0, x1, y1, s.midnaLit);
-    cornerLabel("Z", x0, y0, s.midnaLit);
     if (s.midnaAvailable && gAssets.icon) {
         // Midna's portrait: the game's own HUD art when available.
         if (const Image* m = gAssets.icon(ICON_MIDNA)) {
@@ -332,6 +338,7 @@ void zCorner(const Snapshot& s) {
                       s.midnaLit ? 1.0f : 0.4f);
         }
     }
+    drawControl(Key::ZR, x0 + 3 * PIXEL, y0 + 3 * PIXEL, 16, 10, s.midnaLit ? 1.0f : 0.7f);
 }
 
 void xyButton(const Snapshot& s, int xy) {
@@ -361,7 +368,7 @@ void xyButton(const Snapshot& s, int xy) {
         const float size = width > BTN-4 ? TEXT_S * (BTN-4) / width : TEXT_S;
         drawTextOutlined(s.actionText[xy], cx, cy + 5, size, rgba(255, 255, 255), rgba(0, 0, 0, 192), 1, alignCenter);
     }
-    drawText(xy == 0 ? "X" : "Y", bx + 6, by + 13, TEXT_S, lit ? TEXT_MAIN : TEXT_DIM, alignCenter);
+    drawControl(xy == 0 ? Key::X : Key::Y, bx, by, 13, 13, lit || s.wolf ? 1.0f : 0.7f);
     if (equipMode(s)) {
         drawRing(cx, cy, radius, 3, s.ui.hotTarget == xy ? RING_HOT : SLOT_FRAME);
     }
@@ -547,14 +554,17 @@ void infoBox(const Snapshot& s) {
 // ------------------------------------------------------------ pages
 void itemsCaption(const Snapshot& s) {
     const float x = PAGE_X0 + 18, y = 387;
-    if (s.ui.messageFrames > 0 && s.ui.message[0]) {
-        drawFit(s.ui.message, x, y, PAGE_X1 - x - 8,
-                 s.ui.messageWarn ? TEXT_WARN : TEXT_MAIN);
-    } else if (s.itemName[0]) {
+    const bool message = s.ui.messageFrames > 0 && s.ui.message[0];
+    if (!message && s.itemName[0]) {
         drawFit(s.itemName, x, y, PAGE_X1 - x - 8, TEXT_MAIN);
+        return;
+    }
+    const char* text = native::words::say(message ? s.ui.message : "Drag an item onto \x02\x06, \x02\x07, I or II");
+    const Rgba color = !message ? TEXT_DIM : s.ui.messageWarn ? TEXT_WARN : TEXT_MAIN;
+    if (std::strchr(text, 0x02)) {
+        bodyLine(s.collect, text, text + std::strlen(text), x, y, color);
     } else {
-        const char* hint = "Drag an item onto X, Y, I or II";
-        drawFit(hint, x, y, PAGE_X1 - x - 8, TEXT_DIM);
+        drawFit(text, x, y, PAGE_X1 - x - 8, color);
     }
 }
 
@@ -602,26 +612,20 @@ void itemReader(const Snapshot& s) {
     // Word-wrapped body, 8 px text, 12 px pitch.
     const float maxW = bx1 - bx0 - 24, pitch = 22.4f;
     float y = by0 + 22 - float(s.ui.bodyScroll);
-    char line[160];
     const char* p = s.readerBody;
-    while (*p) {
-        int n = 0, lastSpace = -1;
-        while (p[n] && p[n] != '\n' && n < int(sizeof(line)) - 1) {
-            line[n] = p[n];
-            line[n + 1] = 0;
-            if (p[n] == ' ') {
-                lastSpace = n;
-            }
-            if (textWidth(line, TEXT_S) > maxW && lastSpace > 0) {
-                n = lastSpace;
-                break;
-            }
-            ++n;
+    while (*p && y < by1 + pitch) {
+        // The second byte of a picture can itself be a line break (Circle Pad).
+        const char* end = p;
+        while (*end && *end != '\n') {
+            const char* next = end;
+            while (*next == ' ') ++next;
+            next = spanEnd(next, true);
+            if (end != p && spanWidth(p, next) > maxW) break;
+            end = next;
         }
-        line[n] = 0;
-        drawText(line, bx0 + 12, y, TEXT_S, TEXT_MAIN);
+        bodyLine(s.collect, p, end, bx0 + 12, y, TEXT_MAIN);
         y += pitch;
-        p += n;
+        p = end;
         while (*p == ' ' || *p == '\n') {
             ++p;
         }

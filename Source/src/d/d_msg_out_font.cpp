@@ -13,6 +13,8 @@
 #endif
 
 #if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/control_texture.hpp"
+
 static void fontPaneOutOfMemory(int index) {
     JKRHeap* heap = JKRGetCurrentHeap();
     OSPanic(__FILE__, __LINE__, "Original font pane allocation failed: pane=%d heap=%lu free=%lu",
@@ -138,6 +140,22 @@ void COutFont_c::createPane() {
 
 void COutFont_c::createPanes(int first, int end) {
     for (int i = first; i < end; i++) {
+#if defined(DUSK_TARGET_3DS)
+        using namespace dusk::native::control;
+        const Key key = pictureKey(i);
+        if (key != Key::None) {
+            // Keep the original draw offsets, shadows and blend clocks, but
+            // never apply the old controller's colour ramp to a full-colour cap.
+            auto* pane = mpPane[i] = JKR_NEW J2DPicture(texture(key));
+            if (!pane || !pane->getTexture(0)) fontPaneOutOfMemory(i);
+            if (key == Key::Stick || (key >= Key::Up && key <= Key::Items)) {
+                const Key second = key == Key::Stick ? Key::StickTilt : Key::Pad;
+                if (!pane->append(texture(second), 1.0f)) fontPaneOutOfMemory(i);
+                pane->setBlendRatio(1.0f, 0.0f);
+            }
+            continue;
+        }
+#endif
         ResTIMG* img;
         if (i == 41) {
             img = (ResTIMG*)dComIfGp_getItemIconArchive()->getResource('TIMG', getBtiName(i));

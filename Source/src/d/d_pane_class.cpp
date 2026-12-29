@@ -5,6 +5,9 @@
 #include "JSystem/J2DGraph/J2DScreen.h"
 #include "JSystem/J2DGraph/J2DTextBox.h"
 #include "JSystem/J2DGraph/J2DWindow.h"
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/control_layout.hpp"
+#endif
 #include "JSystem/JKernel/JKRArchive.h"
 #include "JSystem/JKernel/JKRExpHeap.h"
 #include "JSystem/JSupport/JSUMemoryStream.h"
@@ -511,7 +514,11 @@ bool dPaneClass_setPriority(void** i_data, JKRHeap* p_heap, J2DScreen* p_screen,
 
     if (len != 0) {
         JSUMemoryInputStream stream(*i_data, len);
-        return p_screen->setPriority(&stream, param_4, p_archive);
+        const bool loaded = p_screen->setPriority(&stream, param_4, p_archive);
+#if defined(DUSK_TARGET_3DS)
+        if (loaded) dusk::native::control::adaptLayout(*p_screen, resName);
+#endif
+        return loaded;
     }
 
     return false;

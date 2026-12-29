@@ -518,6 +518,21 @@ bool canvasReady() {
     return canvas != nullptr;
 }
 
+void drawControl(control::Key key, float x, float y, int width, int height, float opacity) {
+    const int x0 = int(std::round(x * k)), y0 = int(std::round(y * k));
+    if (noteDraw(x0, y0, x0 + width, y0 + height,
+                 Mix().u(8).u(unsigned(key)).u(x0).u(y0).u(width).u(height).f(opacity))) {
+        return;
+    }
+    const float a = opacity * globalAlpha / 255.0f;
+    for (int j = std::max(y0, clipY0); j < std::min(y0 + height, clipY1); ++j) {
+        for (int i = std::max(x0, clipX0); i < std::min(x0 + width, clipX1); ++i) {
+            const Rgba p = hex(control::pixel(key, i - x0, j - y0, width, height));
+            blend(canvas[j * W + i], p.r, p.g, p.b, alpha256(p.a * a));
+        }
+    }
+}
+
 void clear(Rgba c) {
     if (noteDraw(0, 0, W, H, Mix().u(1).c(c))) {
         return;

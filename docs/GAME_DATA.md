@@ -131,6 +131,11 @@ save your progress. Use the normal Save menu for that.
 
 ## Controls
 
+The game draws New 3DS button symbols in the HUD, menus and dialogue, and
+adapts the save prompts to the SD card. Existing `data.twilight` files need
+no reconversion. Resetting damaged save data clears this game's slots, not
+the SD card.
+
 | New 3DS | GameCube controller |
 | --- | --- |
 | Circle Pad | Main stick |

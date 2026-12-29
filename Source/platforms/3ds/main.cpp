@@ -24,6 +24,7 @@ extern int g_kyrEvilJobBootMode;
 #endif
 #endif
 #include "runtime/beta_screen.hpp"
+#include "runtime/control_lcd.hpp"
 #include <3ds.h>
 #include <citro3d.h>
 #include "runtime/ctru_abi.hpp"
@@ -95,6 +96,17 @@ u32 __ctru_linear_heap_size = 8 * 1024 * 1024;
 namespace {
 using namespace dusk::native;
 bool graphicsReady, appSuspended, appSleeping, kernelReady, timingReset;
+// Also used when memory or the game data is unavailable: no font or heap needed.
+void exitPrompt(const char* action = nullptr) {
+    auto* fb = reinterpret_cast<u16*>(gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, nullptr, nullptr));
+    if (action) {
+        std::printf("\x1b[27;4H%-12s      Exit\n", action);
+        control::drawLcd(fb, control::Key::A, 2, 206, 13, 13);
+    } else {
+        std::printf("\x1b[27;7HExit\n");
+    }
+    control::drawLcd(fb, control::Key::Start, action ? 120 : 0, 206, 42, 13);
+}
 #ifdef DUSK_COMMAND_PROBE_STARTUP
 bool commandProbeVisible=true;
 #else
@@ -449,7 +461,8 @@ void setFatalUnattended(bool unattended){fatalUnattended=unattended;}
         svcExitProcess();
     }
     if (graphicsReady && !platformGpuFailurePending()) {
-        std::printf("\x1b[2JNative fatal error\n%.200s\nSTART: exit\n", text);
+        std::printf("\x1b[2JNative fatal error\n%.200s\n", text);
+        exitPrompt();
         while (aptMainLoop()) {
 #ifdef DUSK_GAME_STARTUP
             scanNativeGameInput(); if(nativeGameInput().down&KEY_START)break;
@@ -587,8 +600,8 @@ int main() {
         else std::printf("Not enough memory to start.\nApp limit: %lu MiB. Free: %lu MiB.\n",
                          (unsigned long)(boot::startup.limit>>20),(unsigned long)(boot::startup.available>>20));
         std::printf("\nYour save and options are unchanged.\n"
-                    "Close the game. Power off the system,\nthen try again from the HOME Menu.\n\n%sSTART: Exit\n",
-                    retry?"A: Relaunch    ":"");
+                    "Close the game. Power off the system,\nthen try again from the HOME Menu.\n");
+        exitPrompt(retry ? "Relaunch" : nullptr);
         gfxFlushBuffers();
         // Require a fresh press. Never auto-relaunch under a persistent cap.
         hidScanInput();
@@ -628,7 +641,8 @@ int main() {
         logText("Native entry: data check failed: ");logText(reason);logText("\n");flushNativeLog();
         std::printf("\x1b[2JTwilight Princess 3D\n\n%.190s\n\n"
                     "Check SD:/3ds/zeldatp/data.twilight\n"
-                    "Keep your saves and options.\n\nA: retry    START: exit\n",reason);
+                    "Keep your saves and options.\n",reason);
+        exitPrompt("Retry");
         gfxFlushBuffers();
         bool retry=false;
         while (aptMainLoop()) {

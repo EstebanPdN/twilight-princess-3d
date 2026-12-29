@@ -326,7 +326,9 @@ dMeter2Draw_c::dMeter2Draw_c(JKRExpHeap* mp_heap) {
     if (dusk::version::isLessThanWiiJpn()) {
         if (J2DPicture* b_btn = static_cast<J2DPicture*>(mpScreen->search(MULTI_CHAR('b_btn')))) {
             b_btn->setAlpha(255);
+#if !defined(DUSK_TARGET_3DS)
             b_btn->setWhite(JUtility::TColor(195, 63, 63, 255));
+#endif
         }
 
         for (int i = 0; i < 5; i++) {

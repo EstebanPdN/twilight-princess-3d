@@ -35,6 +35,9 @@
 #include "JSystem/JUtility/JUTConsole.h"
 #include "helpers/platform_features.h"
 #include "helpers/native_message_language.h"
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/storage_prompts.hpp"
+#endif
 #if TARGET_PC
 #include "dusk/game_clock.h"
 #include "dusk/version.hpp"
@@ -1039,6 +1042,16 @@ dScnLogo_c::~dScnLogo_c() {
     dComIfGp_setErrorResArchive(NULL);
     dComIfGp_setCardIconResArchive(mpCardIconCommand->getArchive());
     dComIfGp_setMsgDtArchive(0, mpBmgResCommand->getArchive());
+#if defined(DUSK_TARGET_3DS)
+    // The common bank is mounted once, before file select and the message readers.
+    JKRArchive* messages = mpBmgResCommand->getArchive();
+    if (auto* bank = static_cast<u8*>(messages->getResource('ROOT', "zel_00.bmg"))) {
+        const u32 size = messages->getResSize(bank);
+        if (size != u32(-1)) {
+            dusk::native::storage::adapt({bank, size}, dusk::version::isRegionPal() ? dComIfGs_getPalLanguage() : 0);
+        }
+    }
+#endif
     dComIfGp_setMsgCommonArchive(mpMsgComCommand->getArchive());
     for (int i = 0; i < 7; i++) {
         dComIfGp_setMsgArchive(i, mpMsgResCommand[i]->getArchive());

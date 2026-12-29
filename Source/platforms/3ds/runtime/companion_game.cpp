@@ -542,7 +542,7 @@ bool equipFromCompanion(int btn, int slot) {
         return false;
     }
     if (btn >= 2 && daPy_py_c::checkTradeItem(item)) {
-        setMessage("This item only goes on X or Y", 75, true);
+        setMessage("This item only goes on \x02\x06 or \x02\x07", 75, true);
         sound(Z2SE_SYS_ERROR);
         return false;
     }

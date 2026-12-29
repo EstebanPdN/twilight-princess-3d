@@ -673,6 +673,9 @@ void readCollection(Snapshot& s) {
     }
     gPrevLife = life;
     animate(c);
+    if (s.ui.infoSlot >= 0) {
+        needMessageArt(c, s.readerBody);
+    }
     const bool shown = s.ui.page == Page::collection || (s.ui.prevPage == Page::collection && s.ui.pageT < 1);
     if (!shown) {
         warmOverview(c);

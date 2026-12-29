@@ -405,49 +405,43 @@ void drawMailList(const CollectSnapshot& c, float x0, float y0, float x1, float 
 }
 
 // ------------------------------------------------------------ reader
-struct Tint {
-    Rgba black, white;
-};
-// COutFont_c::createPane (d_msg_out_font.cpp): the controller buttons are tinted.
-Tint msgTint(int idx) {
-    switch (idx) {
-    case 0: return {rgba(255, 255, 255, 0), rgba(98, 163, 46)};   // A
-    case 1: return {rgba(255, 255, 255, 0), rgba(200, 39, 39)};   // B
-    case 2: return {rgba(0, 0, 0, 0), rgba(255, 200, 50)};        // C
-    case 3: case 4: case 5: case 6: case 8:                       // L R X Y D-pad
-        return {rgba(0, 0, 0, 0), rgba(200, 200, 200)};
-    case 7: return {rgba(255, 255, 255, 0), rgba(80, 70, 165)};   // Z
-    default: return {rgba(0, 0, 0, 0), rgba(255, 255, 255)};
+// Only shoulder labels need more than the original 9-pixel square.
+int iconWidth(native::control::Key key) {
+    using native::control::Key;
+    switch (key) {
+    case Key::L: case Key::R: return 12;
+    case Key::ZR: case Key::ZL: return 14;
+    default: return 9;
     }
 }
-// Stand-in while an icon's art is missing: its letter in the button's colour.
-const char* msgLetter(int idx) {
-    static const char* const letters[10] = {"A", "B", "C", "L", "R", "X", "Y", "Z", "+", "o"};
-    if (idx >= 0 && idx < 10) {
-        return letters[idx];
-    }
-    return idx == 42 ? "-" : idx == 43 ? "" : "*";
+float iconAdvance(unsigned idx) {
+    return MSG_SLOT + (iconWidth(native::control::pictureKey(idx)) - 9) * PIXEL;
 }
 
 void msgIcon(const CollectSnapshot& c, int idx, float x, float baseline) {
-    const int slot = idx >= 0 && idx < COLLECT_MSG_ICONS ? COLLECT_MSG_SLOT[idx] : -1;
-    const Tint tint = msgTint(idx);
-    if (const Image* im = slot >= 0 ? art(c, ART_MSG + slot) : nullptr) {
-        const float y = baseline - 14;
-        drawImage(*im, x + 1, y, x + 1 + MSG_ICON, y + MSG_ICON, tint.black, tint.white);
+    const auto key = native::control::pictureKey(idx);
+    if (key != native::control::Key::None) {
+        drawControl(key, x + 1, baseline - 14, iconWidth(key), 9);
         return;
     }
-    drawText(msgLetter(idx), x + MSG_SLOT * 0.5f, baseline, TEXT_S, idx < 10 ? tint.white : TEXT_DIM, alignCenter);
+    const int slot = idx >= 0 && idx < COLLECT_MSG_ICONS ? COLLECT_MSG_SLOT[idx] : -1;
+    if (const Image* im = slot >= 0 ? art(c, ART_MSG + slot) : nullptr) {
+        const float y = baseline - 14;
+        drawImage(*im, x + 1, y, x + 1 + MSG_ICON, y + MSG_ICON);
+        return;
+    }
+    drawText(idx == 42 ? "-" : idx == 43 ? "" : "*", x + MSG_SLOT * 0.5f, baseline, TEXT_S, TEXT_DIM, alignCenter);
 }
+}  // namespace
 
 // One stored body line [p, end): text runs plus inline icons (0x02, index + 1).
-void bodyLine(const CollectSnapshot& c, const char* p, const char* end, float x, float baseline) {
-    char run[192];
+void bodyLine(const CollectSnapshot& c, const char* p, const char* end, float x, float baseline, Rgba color) {
+    char run[256];
     int rl = 0;
     auto flush = [&] {
         if (rl > 0) {
             run[rl] = 0;
-            drawText(run, x, baseline, TEXT_S, TEXT_MAIN);
+            drawText(run, x, baseline, TEXT_S, color);
             x += textWidth(run, TEXT_S);
             rl = 0;
         }
@@ -455,8 +449,9 @@ void bodyLine(const CollectSnapshot& c, const char* p, const char* end, float x,
     while (p < end) {
         if (*p == 0x02 && p + 1 < end) {
             flush();
-            msgIcon(c, std::uint8_t(p[1]) - 1, x, baseline);
-            x += MSG_SLOT;
+            const int idx = std::uint8_t(p[1]) - 1;
+            msgIcon(c, idx, x, baseline);
+            x += iconAdvance(idx);
             p += 2;
             continue;
         }
@@ -468,6 +463,7 @@ void bodyLine(const CollectSnapshot& c, const char* p, const char* end, float x,
     flush();
 }
 
+namespace {
 // The end of the stored line that starts at p (icon pairs may hold a '\n' byte).
 const char* lineEnd(const char* p, const char* limit) {
     while (p < limit && *p && *p != '\n') {
@@ -518,7 +514,7 @@ void drawReader(const CollectSnapshot& c, int view, float x0, float y0, float x1
             const float ly = by0 + 22 + float(i) * READER_LINE_H - scroll;
             if (ly > by0 - READER_LINE_H && ly < textBottom + READER_LINE_H) {
                 const bool hang = c.bodyHang[i >> 5] >> (i & 31) & 1;
-                bodyLine(c, p, e, x0 + 16 + (hang ? MSG_SLOT : 0), ly);
+                bodyLine(c, p, e, x0 + 16 + (hang ? MSG_SLOT : 0), ly, TEXT_MAIN);
             }
             if (e >= limit || *e != '\n') {
                 break;
@@ -559,7 +555,7 @@ float bodyWidth(const char* s) {
     for (const char* p = s;; ++p) {
         if (*p == 0x02 && p[1] != 0) {
             run[rl] = 0;
-            w += textWidth(run, TEXT_S) + MSG_SLOT;
+            w += textWidth(run, TEXT_S) + iconAdvance(std::uint8_t(p[1]) - 1);
             rl = 0;
             ++p;
             continue;
@@ -574,6 +570,9 @@ float bodyWidth(const char* s) {
     run[rl] = 0;
     return w + textWidth(run, TEXT_S);
 }
+
+}  // namespace
+
 // Width of the source span [b, e); e never splits an icon pair.
 float spanWidth(const char* b, const char* e) {
     char span[256];
@@ -582,6 +581,7 @@ float spanWidth(const char* b, const char* e) {
     span[n] = 0;
     return bodyWidth(span);
 }
+
 // End of the source line or word at p: the next newline (or space), icon pairs kept whole.
 const char* spanEnd(const char* p, bool word) {
     while (*p && *p != '\n' && !(word && *p == ' ')) {
@@ -590,6 +590,7 @@ const char* spanEnd(const char* p, bool word) {
     return p;
 }
 
+namespace {
 struct BodyOut {
     CollectSnapshot& c;
     int used = 0;

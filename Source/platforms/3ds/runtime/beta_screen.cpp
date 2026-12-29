@@ -1,4 +1,5 @@
 #include "beta_screen.hpp"
+#include "control_lcd.hpp"
 #include "card_batch.hpp"
 #include "title_screen.hpp"
 #include "title_prompt.hpp"
@@ -230,12 +231,21 @@ void trim(u16* fb){
 void line(u16* fb,Line n,int y,u16 color,const char* number=""){
     const int shift=*number?(7+int(std::strlen(number))*11)/2:0;
     const int x0=(W-lineW)/2-shift;
+    // The two fixed English masks have a baked-in B at x=147..153 or
+    // 153..160. Open the gap equally on both sides for a 13 px button.
+    const int button=n==pressB?150:n==pressBSkip?156:0;
     int end=0;
     for(int j=0;j<lineH;++j)for(int i=0;i<lineW;++i)
         if(const int a=text->lines[n][j][i]){
-            if(x0+i>=0 && x0+i<W){u16& p=at(fb,x0+i,y+j);p=mix(p,color,a);}
+            int x=x0+i;
+            if(button){
+                if(x>=button-3 && x<=button+4)continue;
+                x+=x<button?-3:3;
+            }
+            if(x>=0 && x<W){u16& p=at(fb,x,y+j);p=mix(p,color,a);}
             end=std::max(end,i);
         }
+    if(button)control::drawLcd(fb,control::Key::B,button-6,y+4,13,13);
     for(int k=0;number[k];++k){
         const auto& mask=text->digits[number[k]-'0'];
         for(int j=0;j<lineH;++j)for(int i=0;i<12;++i){
