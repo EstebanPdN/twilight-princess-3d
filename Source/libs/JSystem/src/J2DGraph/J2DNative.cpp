@@ -978,6 +978,7 @@ static bool drawPass(const pica::game::FlatDraw& pass, const Program& program, c
     flat.samplerMask = 0;
     std::array<pica::images::View, 3> views{};
     std::array<const Generator*, 3> generators{};
+    std::array<bool, 3> mirrorCopy{};
     static const Generator identity = {1, 4, NULL};
     for (u8 u = 0; u < compiled.units; u++) {
         const u8 map = compiled.maps[u];
@@ -995,7 +996,8 @@ static bool drawPass(const pica::game::FlatDraw& pass, const Program& program, c
         flat.samplerMask |= u8(1u << u);
         const u8 coord = compiled.coordinates[u];
         generators[u] = coord < 8 && coord < program.combiner.texgenCount ? &program.generators[coord] : &identity;
-        if (making != NULL && (program.maps[map].captured || pica::game::isSnapshot(program.maps[map].image))) {
+        if ((making != NULL || flat.mirrored) && (program.maps[map].captured || pica::game::isSnapshot(program.maps[map].image))) {
+            mirrorCopy[u] = flat.mirrored;  // world effects, not a menu or fade's full-screen copy
             making = NULL;  // the copy of the picture changes size under the same handle
         }
     }
@@ -1067,7 +1069,7 @@ static bool drawPass(const pica::game::FlatDraw& pass, const Program& program, c
                 }
                 // PICA storage keeps the first row at t = 1 (the translator's
                 // 1 - v * scaleV, gx_pica.cpp).
-                v.uv[u] = {s * views[u].scaleU, 1.0f - t * views[u].scaleV};
+                v.uv[u] = {(mirrorCopy[u] ? 1.0f - s : s) * views[u].scaleU, 1.0f - t * views[u].scaleV};
             }
         }
         return true;

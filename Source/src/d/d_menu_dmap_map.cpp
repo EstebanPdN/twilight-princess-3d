@@ -5,6 +5,7 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "helpers/native_texobj.h"
 #include "helpers/platform_features.h"
+#include "helpers/mirror_mode.h"
 
 #include <cmath>
 #include "d/d_com_inf_game.h"
@@ -380,10 +381,6 @@ void dMenu_StageMapCtrl_c::initGetTreasureList(u8 param_0, s8 param_1) {
     field_0xe4 = dTres_c::getTypeGroupNumber(param_0);
 }
 
-inline static s16 rightModeCnvRot(s16 param_0) {
-    return DUSK_DESKTOP_ONLY(dusk::getSettings().game.enableMirrorMode ? -param_0 :) param_0;
-}
-
 bool dMenu_StageMapCtrl_c::getTreasureList(f32* o_posX, f32* o_posY, s8* param_2, u8* o_swbit,
                                            s8* o_roomNo) {
     bool var_r30 = false;
@@ -396,7 +393,7 @@ bool dMenu_StageMapCtrl_c::getTreasureList(f32* o_posX, f32* o_posY, s8* param_2
             cnvPosTo2Dpos(sp10.x, sp10.z, o_posX, o_posY);
 
             if (param_2 != NULL) {
-                *param_2 = rightModeCnvRot((s8)field_0x8c->getAngleY()) >> 8;
+                *param_2 = dusk::mirrorX<s16>((s8)field_0x8c->getAngleY()) >> 8;
             }
 
             if (o_swbit != NULL) {
@@ -417,14 +414,10 @@ bool dMenu_StageMapCtrl_c::getTreasureList(f32* o_posX, f32* o_posY, s8* param_2
     return var_r30;
 }
 
-inline static f32 rightModeCnvPos(f32 param_0) {
-    return DUSK_DESKTOP_ONLY(dusk::getSettings().game.enableMirrorMode ? -param_0 :) param_0;
-}
-
 void dMenu_StageMapCtrl_c::cnvPosTo2Dpos(f32 param_0, f32 param_1, f32* param_2,
                                          f32* param_3) const {
     if (param_2 != NULL) {
-        *param_2 = (0.5f * field_0x94) + rightModeCnvPos((1.0f / field_0xbc) * (param_0 - field_0x9c));
+        *param_2 = (0.5f * field_0x94) + dusk::mirrorX((1.0f / field_0xbc) * (param_0 - field_0x9c));
     }
 
     if (param_3 != NULL) {
@@ -441,7 +434,7 @@ void dMenu_StageMapCtrl_c::getPlayerDrawInfo(f32* i_dispX, f32* i_dispY, s16* i_
     cnvPosTo2Dpos(sp10.x, sp10.z, i_dispX, i_dispY);
 
     if (i_rotY != NULL) {
-        *i_rotY = rightModeCnvRot(dMapInfo_n::getMapPlayerAngleY());
+        *i_rotY = dusk::mirrorX(dMapInfo_n::getMapPlayerAngleY());
     }
 }
 
@@ -455,7 +448,7 @@ s8 dMenu_StageMapCtrl_c::getRestartDrawInfo(f32* i_dispX, f32* i_dispY, s16* i_r
     s16 var_r29 = dMapInfo_n::getMapRestartAngleY();
 
     if (i_rotY != NULL) {
-        *i_rotY = rightModeCnvRot(var_r29);
+        *i_rotY = dusk::mirrorX(var_r29);
     }
 
     return dMapInfo_c::calcNowStayFloorNo(sp10.y, true);

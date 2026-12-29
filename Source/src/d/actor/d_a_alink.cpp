@@ -9,6 +9,7 @@
 #include "../../../platforms/3ds/native/stage_key.hpp"
 #endif
 #include "helpers/platform_features.h"
+#include "helpers/mirror_mode.h"
 
 #include "d/actor/d_a_alink.h"
 #include "d/actor/d_a_alink_platform.h"

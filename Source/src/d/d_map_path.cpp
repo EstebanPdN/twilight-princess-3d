@@ -5,6 +5,7 @@
 
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "helpers/platform_features.h"
+#include "helpers/mirror_mode.h"
 #if defined(DUSK_TARGET_3DS)
 #include <dolphin/gx/GXAurora.h>
 #endif
@@ -1043,7 +1044,7 @@ void dRenderingFDAmap_c::preRenderingMap() {
             s_mapPaint.plane = plane;
         }
     }
-    s_mapPaint.rangeX = field_0x8;
+    s_mapPaint.rangeX = dusk::mirrorX(field_0x8);
     s_mapPaint.rangeY = field_0xc;
     dMapNative::setView(cMtx_getIdentity());
     drawBack();

@@ -5,6 +5,7 @@
 #include "d/d_meter_HIO.h"
 #include "d/d_select_cursor.h"
 #include "global.h"
+#include "helpers/mirror_mode.h"
 
 #if TARGET_PC
 #include "dusk/interp/user_interface.h"
@@ -347,8 +348,8 @@ void dMenuMapCommon_c::drawIcon(f32 i_posX, f32 i_posY, f32 param_3, f32 param_4
                     }
 
                     f32 pos_x = icon_pos_x + i_posX;
-                    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-                    if (dusk::getSettings().game.enableMirrorMode) {
+                    #if TARGET_PC
+                    if (dusk::mirrorMode()) {
                         pos_x = getMirrorCenterPosX(pos_x, 0.0f);
                     }
                     #endif
@@ -373,8 +374,8 @@ void dMenuMapCommon_c::drawIcon(f32 i_posX, f32 i_posY, f32 param_3, f32 param_4
                     }
 
                     f32 pos_x = (icon_pos_x + i_posX);
-                    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-                    if (dusk::getSettings().game.enableMirrorMode) {
+                    #if TARGET_PC
+                    if (dusk::mirrorMode()) {
                         pos_x = getMirrorCenterPosX(pos_x, 0.0f);
                     }
                     #endif
@@ -415,11 +416,12 @@ void dMenuMapCommon_c::drawIcon(f32 i_posX, f32 i_posY, f32 param_3, f32 param_4
 
                 f32 pos_x = i_posX + (icon_pos_x - (icon_size_x / 2));
                 bool r4 = false;
-                #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-                if (dusk::getSettings().game.enableMirrorMode) {
-                    pos_x = getMirrorCenterPosX(i_posX + (icon_pos_x - (icon_size_x / 2)), icon_size_x / 2);
+                #if TARGET_PC
+                if (dusk::mirrorMode()) {
+                    pos_x = getMirrorCenterPosX(pos_x, icon_size_x / 2);
                 }
-
+                #endif
+                #if TARGET_PC && !defined(DUSK_TARGET_3DS)
                 if(mIconInfo[info_idx].icon_no == ICON_GOLD_WOLF_e) {
                     r4 = true;
                 }

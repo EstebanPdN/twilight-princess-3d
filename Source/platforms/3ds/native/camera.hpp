@@ -12,6 +12,16 @@ struct CameraRegion {
 struct CameraProjection {
     Matrix rows{};
     unsigned left{},top{},right{},bottom{}; // Physical PICA scissor bounds.
+    bool mirrored{};
+    void reflectX(unsigned physicalHeight) {
+        // The LCD is sideways: logical X is physical Y. Reflect the entire
+        // canvas, including the viewport offset and its scissor.
+        for (float& v : rows[1]) v = -v;
+        const unsigned oldTop = top;
+        top = physicalHeight - bottom;
+        bottom = physicalHeight - oldTop;
+        mirrored = !mirrored;
+    }
 };
 // One per-pass matrix/region preparation. No vertices, source command decoding,
 // SDK calls, allocation, projection reconstruction or division by vertex W.

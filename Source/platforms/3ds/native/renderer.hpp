@@ -585,6 +585,7 @@ private:
         std::array<std::uint32_t,3> param{},lod{};
         Samplers samplers{};MaterialParameters parameters{};
         std::uint8_t fog{},cull{},pixels{},textures{};
+        bool mirrored{};
         bool valid{};
         std::uint8_t fogStage{}; // 6: none.
         direct::EffectWords effect{};

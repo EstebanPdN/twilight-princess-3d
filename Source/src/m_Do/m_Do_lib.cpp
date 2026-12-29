@@ -10,6 +10,7 @@
 #include "d/d_com_inf_game.h"
 #include <types.h>
 #include "helpers/native_texobj.h"
+#include "helpers/mirror_mode.h"
 #if defined(DUSK_TARGET_3DS)
 #include "../../platforms/3ds/runtime/texture_resources.hpp"
 #include "../../platforms/3ds/runtime/gx_state.hpp"
@@ -175,12 +176,7 @@ void mDoLib_project(Vec* src, Vec* dst) {
         ySize = viewPort->height;
     }
 
-    dst->x = ((0.5f + (multVec.x * calcFloat)) * xSize) + xOffset;
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    if (dusk::getSettings().game.enableMirrorMode) {
-        dst->x = ((0.5f + (-multVec.x * calcFloat)) * xSize) + xOffset;
-    }
-    #endif
+    dst->x = ((0.5f + (dusk::mirrorX(multVec.x) * calcFloat)) * xSize) + xOffset;
 
     dst->y = ((0.5f + (multVec.y * (-calcFloat))) * ySize) + yOffset;
 }

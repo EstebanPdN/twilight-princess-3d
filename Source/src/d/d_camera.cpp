@@ -729,7 +729,7 @@ void dCamera_c::initPad() {
         mPadInfo.mMainStick.mLastPosY = 0.0f;
         mPadInfo.mMainStick.mLastValue = 0.0f;
     } else {
-        mPadInfo.mCStick.mLastPosX = mDoCPd_c::getSubStickX(mPadID);
+        mPadInfo.mCStick.mLastPosX = mDoCPd_c::getSubStickX3D(mPadID);
         mPadInfo.mCStick.mLastPosY = mDoCPd_c::getSubStickY(mPadID);
         mPadInfo.mCStick.mLastValue = mDoCPd_c::getSubStickValue(mPadID);
     }

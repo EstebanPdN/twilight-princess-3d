@@ -219,6 +219,9 @@ endif()
 # Each gameplay option carries its own label and stable save slot. Include
 # only options present in this build, without runtime registration or I/O.
 file(GLOB gameplay_options CONFIGURE_DEPENDS "${DUSK_ROOT}/include/helpers/options/*.h")
+if(NOT DUSK_NATIVE_ONLY)
+    list(REMOVE_ITEM gameplay_options "${DUSK_ROOT}/include/helpers/options/enableMirrorMode.h")
+endif()
 set(option_headers "#include \"helpers/gameplay_option.h\"\n")
 set(option_rows "")
 foreach(header IN LISTS gameplay_options)

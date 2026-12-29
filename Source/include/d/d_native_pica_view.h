@@ -1,6 +1,7 @@
 #pragma once
 #include "d/d_com_inf_game.h"
 #include "m_Do/m_Do_graphic.h"
+#include "helpers/mirror_mode.h"
 #include "../../platforms/3ds/native/game_draw_api.hpp"
 extern "C" bool duskNativeGameDrawBegin(void** target);
 extern "C" void duskNativeGameDrawEnd(void);
@@ -23,7 +24,7 @@ inline bool beginNativeWorldPass(bool* queued = nullptr) {
         for (unsigned c=0;c<4;++c) projection[r][c]=view->projMtx[r][c];
     const CameraRegion region{float(FB_WIDTH),float(FB_HEIGHT),port->x_orig,port->y_orig,
                              port->width,port->height,port->near_z,port->far_z};
-    if (!game::publishCamera(target,projection,region)) {
+    if (!game::publishCamera(target,projection,region,dusk::mirrorMode())) {
         queue ? duskNativeQueuedPassEnd() : duskNativeGameDrawEnd();
         return false;
     }

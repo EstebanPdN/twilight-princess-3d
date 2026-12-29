@@ -15,6 +15,7 @@
 #include <gf/GFLight.h>
 #else
 #include "JSystem/J2DGraph/J2DNativeLook.h"
+#include "helpers/mirror_mode.h"
 #include "helpers/native_gx_free.h"
 #include "helpers/native_texobj.h"
 #include <cstring>
@@ -156,7 +157,14 @@ void dMirror_packet_c::mirrorZdraw(f32* param_0, f32* param_1, f32 param_2, f32 
     j2dnative::drawWorld(look.program, view, corners, 4, j2dnative::Primitive::quads);
 
     if (mViewScale.y > 0.0f) {
-        // Depth only from here on.
+        // This depth-clear rectangle has its own ortho pass, outside the
+        // world camera. Exchange its edges so the winding stays the same.
+        if (dusk::mirrorMode()) {
+            const f32 left = FB_WIDTH - param_5;
+            param_5 = FB_WIDTH - param_3;
+            param_3 = left;
+            param_1[0] = FB_WIDTH - param_1[0] - param_1[2];
+        }
         look.zmode(true, GX_ALWAYS, true);
         look.colorUpdate(false);
         look.alphaUpdate(false);
@@ -177,7 +185,8 @@ void dMirror_packet_c::mirrorZdraw(f32* param_0, f32* param_1, f32 param_2, f32 
         }
         u32 scissor[4];
         dnport::getScissor(&scissor[0], &scissor[1], &scissor[2], &scissor[3]);
-        const f32 clip[4] = {f32(scissor[0]), f32(scissor[1]), f32(scissor[2]), f32(scissor[3])};
+        f32 clip[4] = {f32(scissor[0]), f32(scissor[1]), f32(scissor[2]), f32(scissor[3])};
+        if (dusk::mirrorMode()) clip[0] = FB_WIDTH - clip[0] - clip[2];
         j2dnative::drawProjected(look.program, ortho, param_1, clip, mDoMtx_getIdentity(), screen, 4,
                                  j2dnative::Primitive::quads);
 

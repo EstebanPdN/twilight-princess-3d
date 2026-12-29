@@ -478,14 +478,15 @@ bool GameAssets::produce(const void* instance,unsigned slot,DrawUniforms& out,vo
             const auto uv=rows;
             for(unsigned c=0;c<3;++c){
                 rows[0][c]=((c==2?1.f:0.f)-uv[1][c])*(240.f/256);
-                rows[1][c]=(c==2?1.f:0.f)-uv[0][c]*(400.f/512);
+                const float s=out.mirrored?(c==2?1.f:0.f)-uv[0][c]:uv[0][c];
+                rows[1][c]=(c==2?1.f:0.f)-s*(400.f/512);
             }
             for(unsigned k=0;k<out.warpCount && k<out.warps.size();++k){
                 auto& w=out.warps[k];if(w.unit!=1)continue;
                 auto& m=w.effect.matrix;
                 for(unsigned c=0;c<3;++c){
                     const float s=m[0][c]/float(w.width),t=m[1][c]/float(w.height);
-                    m[0][c]=-t*float(w.width)*(240.f/256);m[1][c]=-s*float(w.height)*(400.f/512);
+                    m[0][c]=-t*float(w.width)*(240.f/256);m[1][c]=(out.mirrored?s:-s)*float(w.height)*(400.f/512);
                 }
             }
             out.depthSnapshot=true;
@@ -516,16 +517,21 @@ bool GameAssets::sceneSnapshot(DrawUniforms& out,unsigned& why) noexcept {
     const bool projected=out.projective.enabled;
     if(projected?out.projective.source>=PositionSource::normal:out.uvTransforms[0].source>2){why=projected?2:3;return false;}
     if(!game::sceneSnapshotScale(scaleU,scaleV)){why=4;return false;}
+    // The copy already contains the reflected scene, while the game's
+    // texture matrices still address it from the unreflected camera.
+    const float offsetU=out.mirrored?scaleU:0.f;
+    if(out.mirrored)scaleU=-scaleU;
     if(projected){
         auto& rows=out.projective.rows;
         for(unsigned c=0;c<4;++c){
-            rows[0][c]*=scaleU;
+            rows[0][c]=rows[0][c]*scaleU+rows[2][c]*offsetU;
             rows[1][c]=rows[2][c]-rows[1][c]*scaleV;
         }
     }else{
         auto& rows=out.uvTransforms[0].rows;
         for(unsigned c=0;c<3;++c){
             rows[0][c]*=scaleU;
+            if(c==2)rows[0][c]+=offsetU;
             rows[1][c]=(c==2?1.f:0.f)-rows[1][c]*scaleV;
         }
     }

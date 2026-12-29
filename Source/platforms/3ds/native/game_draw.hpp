@@ -24,7 +24,7 @@ struct QueuedHead {
 };
 // A flat draw: then `vertices` Vertex records, `indices` (padded to a word),
 // one FlatUniforms record and the draw's parts, if it has any.
-struct FlatUniforms{Matrix viewProjection;std::array<Sampler,3> samplers;std::uint8_t samplerMask;bool screenUv;MaterialParameters parameters;LinearFog fog;};
+struct FlatUniforms{Matrix viewProjection;std::array<Sampler,3> samplers;std::uint8_t samplerMask;bool screenUv,mirrored;MaterialParameters parameters;LinearFog fog;};
 struct QueuedFlat {
     QueuedHead head{};
     MaterialHandle material{};std::array<TextureHandle,3> textures{};

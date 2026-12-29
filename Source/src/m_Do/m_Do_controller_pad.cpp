@@ -4,6 +4,7 @@
  */
 
 #include "m_Do/m_Do_controller_pad.h"
+#include "helpers/mirror_mode.h"
 #include "JSystem/JAWExtSystem/JAWExtSystem.h"
 #include "SSystem/SComponent/c_lib.h"
 #include "d/d_com_inf_game.h"
@@ -27,23 +28,19 @@ DUSK_GAME_DATA JUTGamePad* mDoCPd_c::m_gamePad[4];
 DUSK_GAME_DATA interface_of_controller_pad mDoCPd_c::m_cpadInfo[4];
 DUSK_GAME_DATA interface_of_controller_pad mDoCPd_c::m_debugCpadInfo[4];
 
+#if defined(DUSK_PICA_GAME_DRAW)
+f32 mDoCPd_c::getStickX3D(u32 pad) {
+    return dusk::mirrorX(getStickX(pad));
+}
+#endif
+
 #if TARGET_PC
 s16 mDoCPd_c::getStickAngle3D(u32 pad) {
-#if !defined(DUSK_TARGET_3DS)
-    if (dusk::getSettings().game.enableMirrorMode) {
-        return -getCpadInfo(pad).mMainStickAngle;
-    }
-#endif
-    return getCpadInfo(pad).mMainStickAngle;
+    return dusk::mirrorX(getStickAngle(pad));
 }
 
 f32 mDoCPd_c::getSubStickX3D(u32 pad) {
-#if !defined(DUSK_TARGET_3DS)
-    if (dusk::getSettings().game.enableMirrorMode) {
-        return -getCpadInfo(pad).mCStickPosX;
-    }
-#endif
-    return getCpadInfo(pad).mCStickPosX;
+    return dusk::mirrorX(getSubStickX(pad));
 }
 #endif
 

@@ -8,7 +8,7 @@
 namespace dusk::native::prefs {
 // Game-thread state. Audio reads a single published word per subframe.
 // Separate from the region-specific, interchangeable GameCube save.
-inline constexpr unsigned gameplaySlots = 64, armorSlot = 38, multiplierSlot = 39;
+inline constexpr unsigned gameplaySlots = 64, mirrorSlot = 37, armorSlot = 38, multiplierSlot = 39;
 constexpr unsigned choiceCount(unsigned slot) { return slot == armorSlot ? 5 : slot == multiplierSlot ? 4 : 2; }
 struct Settings {
     unsigned classic = 0, unlocked = 1, shadows = 2, counter = 1;
@@ -35,7 +35,11 @@ struct Settings {
 inline Settings current, saved;
 inline unsigned shadowLimit = 2;
 inline std::atomic<unsigned> mix{100};
-inline void publishAudio() { mix.store(current.volume | (current.mono << 8),std::memory_order_relaxed); }
+inline constexpr unsigned mirrorPan = 1u << 9;
+inline void publishAudio() {
+    mix.store(current.volume | (current.mono << 8) | (current.gameplay[mirrorSlot] ? mirrorPan : 0),
+              std::memory_order_relaxed);
+}
 inline constexpr char path[] = "sdmc:/3ds/zeldatp/options.cfg";
 inline constexpr char temp[] = "sdmc:/3ds/zeldatp/options.tmp";
 inline constexpr char backup[] = "sdmc:/3ds/zeldatp/options.bak";

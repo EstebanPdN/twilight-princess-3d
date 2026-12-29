@@ -63,7 +63,7 @@ FrameCounters frameCounters();
 bool target(void* nativeTarget);
 // Explicit high-level camera publication. Only the retained main display target
 // is admitted yet. Projection is authored clip [-W,0], not a command/register.
-bool publishCamera(void* nativeTarget,const Matrix&,const CameraRegion&);
+bool publishCamera(void* nativeTarget,const Matrix&,const CameraRegion&,bool mirror=false);
 // Cross-thread notification only. The render owner publishes camera data.
 void notifyCameraChange() noexcept;
 void invalidateCamera(); // Unconverted pass/state changes invalidate, never translate.
@@ -136,6 +136,7 @@ struct PassView {
     const Matrix* rows{};
     float canvasWidth{},viewportWidth{};
     std::uint32_t pass{};
+    bool mirrored{};
     // Where ShapePose::plain leaves the number of what the slot holds beside
     // its matrices and its material's parameters: the same number, the same
     // bytes, with every other section and number of the record at its default.
@@ -223,6 +224,7 @@ struct FlatDraw {
     // surface. At one depth the two are the same (drawBillboards, drawLines:
     // not read).
     bool screenUv{};
+    bool mirrored{};
     std::array<std::uint16_t,4> scissor{}; // physical left, top, right, bottom
     Matrix viewProjection{};
     // The draw's parameter colours (Stage::constantBindings) and, for a

@@ -43,6 +43,7 @@
 
 #if defined(DUSK_PICA_GAME_DRAW)
 #include "../../platforms/3ds/native/game_draw_api.hpp"
+#include "helpers/mirror_mode.h"
 #include "../../platforms/3ds/runtime/title_screen.hpp"
 #include "../../platforms/3ds/runtime/presentation.hpp"
 #include "JSystem/J2DGraph/J2DNative.h"
@@ -58,7 +59,7 @@ static void publishNativeSceneCamera(const Mtx44 projection, const view_port_cla
         viewport->near_z, viewport->far_z};
     // Read the game camera/window directly. Failure leaves the native camera
     // unbound; a later model draw reports it. No source graphics state is read.
-    dusk::pica::game::publishCamera(dusk::native::activeFramebuffer(), clip, region);
+    dusk::pica::game::publishCamera(dusk::native::activeFramebuffer(), clip, region, dusk::mirrorMode());
 }
 #endif
 

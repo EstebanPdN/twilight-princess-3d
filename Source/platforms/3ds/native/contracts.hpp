@@ -350,6 +350,7 @@ struct DrawUniforms {
     bool sceneSnapshot:1 = false;
     bool depthSnapshot:1 = false;
     bool waitingForCopy:1 = false;
+    bool mirrored:1 = false; // Winding follows this draw's camera, including queued draws.
     std::uint32_t channelColor{};
     unsigned channelMask{}; // bit 0 replaces vertex RGB, bit 1 replaces alpha
     unsigned pointCount{};

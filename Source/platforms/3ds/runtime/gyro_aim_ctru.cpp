@@ -3,6 +3,7 @@
 // tracker in gyro_aim.hpp. See there for the frame and the rules.
 #include "player_options.hpp"
 #include "gyro_aim.hpp"
+#include "../../../include/helpers/mirror_mode.h"
 #include <cstdlib>
 #include <cstring>
 
@@ -180,7 +181,7 @@ bool gyroAimTake(float& yawLeft, float& pitchDown) {
         return false;
     }
     const float gain = prefs::current.gyro / 100.f;
-    yawLeft *= gain;
+    yawLeft *= dusk::mirrorX(gain);
     pitchDown *= gain;
     if (moved && !announced) {
         announced = true;

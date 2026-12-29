@@ -1077,17 +1077,18 @@ static void koro2_game(fshop_class* i_this) {
         if (i_this->field_0x4010 == 2) {
             static f32 old_stick_x = 0.0f;
 
-            if ((mDoCPd_c::getSubStickX(PAD_1) >= 0.8f && old_stick_x < 0.8f) ||
-                (mDoCPd_c::getSubStickX(PAD_1) <= -0.8f && old_stick_x > -0.8f))
+            const f32 stick_x = mDoCPd_c::getSubStickX3D(PAD_1);
+            if ((stick_x >= 0.8f && old_stick_x < 0.8f) ||
+                (stick_x <= -0.8f && old_stick_x > -0.8f))
             {
-                if (mDoCPd_c::getSubStickX(PAD_1) > 0.0f) {
+                if (stick_x > 0.0f) {
                     ANGLE_ADD(i_this->field_0x4062, 0x4000);
                 } else {
                     ANGLE_ADD(i_this->field_0x4062, -0x4000);
                 }
             }
 
-            old_stick_x = mDoCPd_c::getSubStickX(PAD_1);
+            old_stick_x = stick_x;
             cLib_addCalcAngleS2(&i_this->field_0x4060, i_this->field_0x4062, 4, 0x1000);
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
             if (dusk::gyro::rollgoal_gyro_enabled()) {

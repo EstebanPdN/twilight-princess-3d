@@ -435,6 +435,12 @@ void pixelOverrides(){
     r->setPixelOverride(2);
     assert(r->draw(mesh,a,{tex,{},{}},u)&&depthFn==GPU_GEQUAL&&writeMask==16&&blendState==none);
     assert(c3dState().effect.alphaTest==(u32(GPU_ALWAYS)<<4)&&c3dState().effect.cullMode==u32(GPU_CULL_FRONT_CCW));
+    u.mirrored=true;
+    assert(r->draw(mesh,a,{tex,{},{}},u)&&c3dState().effect.cullMode==u32(GPU_CULL_BACK_CCW));
+    r->setPixelOverride(1);
+    assert(r->draw(mesh,a,{tex,{},{}},u)&&c3dState().effect.cullMode==u32(GPU_CULL_FRONT_CCW));
+    u.mirrored=false;
+    assert(r->draw(mesh,a,{tex,{},{}},u)&&c3dState().effect.cullMode==u32(GPU_CULL_BACK_CCW));
     // A chain still fills its intermediate with its own state; the composite takes the override.
     r->setPixelOverride(1);
     assert(r->draw(mesh,c,{tex,{},{}},u)&&writeMask==15); // Colour written: no override.
@@ -1802,7 +1808,7 @@ bool same(const void* a,const void* b,std::size_t n){return std::memcmp(a,b,n)==
 #define SAME(field) same(&a.field,&b.field,sizeof(a.field))
 // Every field the renderer, the checks and the models read.
 bool sameRead(const DrawUniforms& a,const DrawUniforms& b){
-    if(a.palette.count!=b.palette.count||a.palette.form!=b.palette.form)return false;
+    if(a.palette.count!=b.palette.count||a.palette.form!=b.palette.form||a.mirrored!=b.mirrored)return false;
     const unsigned rows=3*packed::bonesOf(a.palette.count,a.palette.form),normals=3*packed::normalsOf(a.palette.count,a.palette.form);
     if(!same(a.palette.position.data(),b.palette.position.data(),rows*sizeof(Row))||!same(a.palette.normal.data(),b.palette.normal.data(),normals*sizeof(Row)))return false;
     if(!same(a.points.data(),b.points.data(),packed::pointsOf(a.pointCount)*sizeof(PointLight)))return false;
@@ -1833,6 +1839,7 @@ void wild(Random& g,DrawUniforms& u){
     u.lit=g.coin();
     if(g.coin()){u.alphaLit=g.coin();u.alphaAmbient=std::uint8_t(g.next());}
     u.sceneSnapshot=g.below(4)==0;u.depthSnapshot=g.below(2);u.waitingForCopy=g.below(2);
+    u.mirrored=g.coin();
     if(g.coin())u.channelColor=g.next();
     if(g.coin())u.channelMask=g.below(6);
     u.pointCount=g.below(11); // 9 and 10 are refused, but carried.

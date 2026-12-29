@@ -6,6 +6,7 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "helpers/native_texobj.h"
 #include "helpers/platform_features.h"
+#include "helpers/mirror_mode.h"
 
 #include "d/d_map.h"
 #include "JSystem/JHostIO/JORFile.h"
@@ -1171,8 +1172,8 @@ dMap_c::dMap_c(int width, int height, int param_2, int param_3) {
     field_0x91 = 0;
     m_mySelfPointer = this;
 #endif
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    previousMirror = dusk::getSettings().game.enableMirrorMode;
+#if TARGET_PC
+    previousMirror = dusk::mirrorMode();
 #endif
 
     m_res = JKR_NEW_ARGS (0x20) dMap_prm_res_s;
@@ -1644,15 +1645,10 @@ bool dMap_c::isDrawRoomIcon(int param_0, int param_1) const {
 }
 
 void dMap_c::_move(f32 i_centerX, f32 i_centerZ, int i_roomNo, f32 param_3) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    bool currentMirror = dusk::getSettings().game.enableMirrorMode;
-    if (currentMirror != previousMirror) {
-        previousMirror = currentMirror;
-        if (currentMirror) {
-            mCenterX -= 2.0f * mPackX;
-        } else {
-            mCenterX += 2.0f * mPackX;
-        }
+#if TARGET_PC
+    if (previousMirror != dusk::mirrorMode()) {
+        previousMirror = dusk::mirrorMode();
+        mCenterX += 2.0f * dusk::mirrorX(mPackX);
     }
 #endif
     if (mStayRoomNo == -1) {
@@ -1671,9 +1667,9 @@ void dMap_c::_move(f32 i_centerX, f32 i_centerZ, int i_roomNo, f32 param_3) {
         calcMapCmPerTexel(field_0x80, &field_0x58);
         getPack(field_0x80, &mPackX, &mPackZ);
 
-        mCenterX += DUSK_DESKTOP_ONLY(dusk::getSettings().game.enableMirrorMode ? -mPackX :) mPackX;
+        mCenterX += dusk::mirrorX(mPackX);
         mCenterZ -= mPackZ;
-        mCenterX += DUSK_DESKTOP_ONLY(dusk::getSettings().game.enableMirrorMode ? -field_0x64 : ) field_0x64;
+        mCenterX += dusk::mirrorX(field_0x64);
         mCenterZ += mPackPlusZ;
     }
 
@@ -1682,10 +1678,8 @@ void dMap_c::_move(f32 i_centerX, f32 i_centerZ, int i_roomNo, f32 param_3) {
     {
 #if DEBUG
         field_0x64 = 33830.0f;
-#elif TARGET_PC && !defined(DUSK_TARGET_3DS)
-        field_0x64 = dusk::getSettings().game.enableMirrorMode ? 33830.0f : 0.0f;
 #else
-        field_0x64 = 0.0f;
+        field_0x64 = dusk::mirrorMode() ? 33830.0f : 0.0f;
 #endif
         mPackPlusZ = -3710.0f;
 
@@ -1693,10 +1687,8 @@ void dMap_c::_move(f32 i_centerX, f32 i_centerZ, int i_roomNo, f32 param_3) {
 #if DEBUG
         mRightEdgePlus = -(((dMpath_c::getMinZ() - (-127103.67f)) - temp) / field_0x58);
 
-#elif TARGET_PC && !defined(DUSK_TARGET_3DS)
-        mRightEdgePlus = dusk::getSettings().game.enableMirrorMode ? -(((dMpath_c::getMinX() - (-127103.67f)) - temp) / field_0x58) : 0.0f;
 #else
-        mRightEdgePlus = 0.0f;
+        mRightEdgePlus = dusk::mirrorMode() ? -(((dMpath_c::getMinX() - (-127103.67f)) - temp) / field_0x58) : 0.0f;
 #endif
         mTopEdgePlus = ((-22397.0f - dMpath_c::getMinZ()) - temp) / field_0x58;
     } else {
@@ -1738,7 +1730,7 @@ void dMap_c::_move(f32 i_centerX, f32 i_centerZ, int i_roomNo, f32 param_3) {
             calcMapCmPerTexel(field_0x80, &field_0x58);
             getPack(field_0x80, &mPackX, &mPackZ);
 
-            mCenterX += DUSK_DESKTOP_ONLY(dusk::getSettings().game.enableMirrorMode ? -mPackX :) mPackX;
+            mCenterX += dusk::mirrorX(mPackX);
             mCenterZ -= mPackZ;
         }
         break;
@@ -1818,7 +1810,7 @@ void dMap_c::_move(f32 i_centerX, f32 i_centerZ, int i_roomNo, f32 param_3) {
                 calcMapCmPerTexel(field_0x80, &field_0x58);
                 getPack(field_0x80, &mPackX, &mPackZ);
 
-                mCenterX += DUSK_DESKTOP_ONLY(dusk::getSettings().game.enableMirrorMode ? -mPackX :) mPackX;
+                mCenterX += dusk::mirrorX(mPackX);
                 mCenterZ -= mPackZ;
                 field_0x8f = 4;
 #if DEBUG
@@ -1910,7 +1902,7 @@ void dMap_c::_move(f32 i_centerX, f32 i_centerZ, int i_roomNo, f32 param_3) {
 
             sp14 += temp_f31_2 * (spC - sp14);
             sp10 += temp_f31_2 * (sp8 - sp10);
-            mCenterX += DUSK_DESKTOP_ONLY(dusk::getSettings().game.enableMirrorMode ? -sp14 :) sp14;
+            mCenterX += dusk::mirrorX(sp14);
             mCenterZ -= sp10;
             break;
         }

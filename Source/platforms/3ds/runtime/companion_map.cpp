@@ -500,7 +500,7 @@ const Image* mapImage(int kind) {
     const auto fn = assets().icon;
     return fn ? fn(ICON_EXTRA_BASE + MAP_ICON_KEY0 + kind) : nullptr;
 }
-inline float toU(const MapSnapshot& m, float sqX, float x) { return sqX + SQ * 0.5f + (x - m.viewX) / m.cmPerUnit; }
+inline float toU(const MapSnapshot& m, float sqX, float x) { return sqX + SQ * 0.5f + m.xDirection * (x - m.viewX) / m.cmPerUnit; }
 inline float toV(const MapSnapshot& m, float z) { return SQ_Y + SQ * 0.5f + (z - m.viewZ) / m.cmPerUnit; }
 inline bool onSquare(float sqX, float u, float v) { return u >= sqX && u <= sqX + SQ && v >= SQ_Y && v <= SQ_Y + SQ; }
 inline float angleRad(int s16) { return float(s16) * TAU / 65536.0f; }
@@ -522,12 +522,13 @@ void blitRaster(const MapSnapshot& m, float sqX, const Lut& lut) {
         if (r.x1 > r.x0 && r.y1 > r.y0) {
             std::int16_t col[2 * SCREEN_W], row[2 * SCREEN_H];
             const float s = m.cmPerUnit / p.cmPerPx;  // raster pixels per canvas unit
+            const float sx = m.xDirection * s;
             const float ox = (m.viewX - p.cx) / p.cmPerPx + RS * 0.5f, cu = sqX + SQ * 0.5f;
             const float oy = (m.viewZ - p.cz) / p.cmPerPx + RS * 0.5f, cv = SQ_Y + SQ * 0.5f;
             for (int x = r.x0; x < r.x1; ++x) {
                 for (int t = 0; t < 2; ++t) {
                     const float u = (float(x) + 0.25f + 0.5f * float(t)) / k;
-                    const float f = ox + (u - cu) * s;
+                    const float f = ox + (u - cu) * sx;
                     col[2 * (x - r.x0) + t] = u >= sqX && u < sqX + SQ && f >= 0 && f < RS ? std::int16_t(f) : -1;
                 }
             }
@@ -688,7 +689,7 @@ void hollowArrow(float cu, float cv, float size, float angle, float thickness, R
 // The field's player/restart cursor (renderingPlusDoorAndCursor_c::drawCursor):
 // a palette-coloured triangle, outlined dark so it reads on any room colour.
 void fieldCursor(const MapSnapshot& m, float cu, float cv, int angle, int index) {
-    const float a = angleRad(angle), c = std::cos(a), s = std::sin(a), sc = cursorScale;
+    const float a = angleRad(angle) * m.xDirection, c = std::cos(a), s = std::sin(a), sc = cursorScale;
     const float off[3][2] = {{0, 400}, {-200, -240}, {200, -240}};
     float p[6];
     for (int i = 0; i < 3; ++i) {
@@ -814,7 +815,7 @@ void dungeonOverlays(const MapSnapshot& m, float sqX) {
             drawImage(*im, u - ICON * 0.5f, v - ICON * 0.5f, u + ICON * 0.5f, v + ICON * 0.5f, hex(0x00F0AA00),
                       hex(0xFFFFE6FF));
         } else if (ic.kind == MAP_RESTART || ic.rot != 0) {
-            rotatedImage(*im, u, v, ic.kind == MAP_RESTART ? cursorLength : ICON, angleRad(ic.rot), 1.0f);
+            rotatedImage(*im, u, v, ic.kind == MAP_RESTART ? cursorLength : ICON, angleRad(ic.rot) * m.xDirection, 1.0f);
         } else {
             drawImage(*im, u - ICON * 0.5f, v - ICON * 0.5f, u + ICON * 0.5f, v + ICON * 0.5f);
         }
@@ -826,7 +827,7 @@ void dungeonOverlays(const MapSnapshot& m, float sqX) {
     if (!onSquare(sqX, u, v)) {
         return;  // panned off Link: no arrow pretending he is on the border
     }
-    const float a = angleRad(m.linkAngle);
+    const float a = angleRad(m.linkAngle) * m.xDirection;
     const Image* arrow = mapImage(MAP_LINK);
     if (m.linkHere && arrow && arrow->valid()) {
         rotatedImage(*arrow, u, v, cursorLength, a, 1.0f);
@@ -1022,7 +1023,7 @@ void drawMapPage(const Snapshot& s) {
         const std::uint64_t used=p.used;
         std::uint64_t h;
         if(tileTrial.narrowed()){
-            h=mixHash(seed,{m.viewX,m.viewZ,m.cmPerUnit,float(mapRasterTag(m.dungeon,m.floor))});
+            h=mixHash(seed,{m.viewX,m.viewZ,m.cmPerUnit,m.xDirection,float(mapRasterTag(m.dungeon,m.floor))});
             h=mixHash(h,&used,sizeof used);
             for(unsigned group=0;group<MAP_PALETTE;++group)
                 if((used>>group)&1u)h=mixHash(h,&m.palette[group],sizeof m.palette[group]);

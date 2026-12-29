@@ -951,7 +951,7 @@ static int ni_play(ni_class* i_this) {
 #endif
     i_this->mPadMainStickY = mDoCPd_c::getStickY(PAD_1);
     i_this->mPadSubStickY = mDoCPd_c::getSubStickY(PAD_1);
-    i_this->mPadSubStickX = mDoCPd_c::getSubStickX(PAD_1);
+    i_this->mPadSubStickX = mDoCPd_c::getSubStickX3D(PAD_1);
     i_this->mPadAnalogL = mDoCPd_c::getAnalogL(PAD_1);
     i_this->mPadHoldL = mDoCPd_c::getHoldL(PAD_1);
 

@@ -53,7 +53,11 @@ public:
     static u32 getHoldStart(u32 pad) { return getHold(pad) & PAD_BUTTON_START; }
     static f32 getStickX(u32 pad) { return getCpadInfo(pad).mMainStickPosX; }
     static f32 getStickY(u32 pad) { return getCpadInfo(pad).mMainStickPosY; }
+#if defined(DUSK_PICA_GAME_DRAW)
+    static f32 getStickX3D(u32 pad);
+#else
     static f32 getStickX3D(u32 pad) { return getCpadInfo(pad).mMainStickPosX; }
+#endif
     static f32 getStickValue(u32 pad) { return getCpadInfo(pad).mMainStickValue; }
     static s16 getStickAngle(u32 pad) { return getCpadInfo(pad).mMainStickAngle; }
 

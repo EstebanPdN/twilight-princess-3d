@@ -1138,6 +1138,7 @@ bool setShapeScissor(const CameraRegion* region){
     const Matrix identity{Row{1,0,0,0},Row{0,1,0,0},Row{0,0,1,0},Row{0,0,0,1}};
     CameraProjection bounds;
     if(!prepareCamera(identity,*region,mainOutput->frameBuf.width,mainOutput->frameBuf.height,bounds))return false;
+    if(camera.mirrored)bounds.reflectX(mainOutput->frameBuf.height);
     // Within the camera's own scissor (GX's scissor replaced it; the game
     // clamps its rectangle to it).
     const unsigned l=std::max(bounds.left,camera.left),t=std::max(bounds.top,camera.top);
@@ -1173,19 +1174,20 @@ bool target(void* output){
     const auto s=passScissor();
     const bool okay=!hasCamera()||nativeRenderer.scissor(s[0],s[1],s[2],s[3]);lifecycleError=nativeRenderer.error();return okay;
 }
-bool publishCamera(void* output,const Matrix& projection,const CameraRegion& region){
+bool publishCamera(void* output,const Matrix& projection,const CameraRegion& region,bool mirror){
     invalidateCamera();
     if(!initialized||lifetimeFailure||!nativeDraw.frameActive()||!nativeDraw.onOwnerThread()||output!=mainOutput){cameraFailure=true;return false;}
     // Clear before preparing the new rows. A later notification must survive.
     cameraChanged.store(false,std::memory_order_relaxed);
     if(!prepareCamera(projection,region,mainOutput->frameBuf.width,mainOutput->frameBuf.height,camera)){cameraFailure=true;return false;}
+    if(mirror)camera.reflectX(mainOutput->frameBuf.height);
     canvasWidth=region.canvasWidth;viewportWidth=region.width;
     cameraValid=true;cameraFailure=false;return true;
 }
 bool applyCamera(DrawUniforms& uniforms){
     if(!initialized||lifetimeFailure||!nativeDraw.frameActive()||!hasCamera()||currentOutput!=mainOutput)return false;
     uniforms.linearFog.canvasWidth=canvasWidth;uniforms.linearFog.viewportWidth=viewportWidth;
-    uniforms.viewProjection=camera.rows;return true;
+    uniforms.viewProjection=camera.rows;uniforms.mirrored=camera.mirrored;return true;
 }
 bool clear(unsigned char r,unsigned char g,unsigned char b,unsigned char a){
     if(!initialized||lifetimeFailure){lifecycleError=Error::protocol;return false;}
@@ -1605,7 +1607,7 @@ Queued queueShape(const void* instance,unsigned shape,std::span<const void* cons
 #endif
         const auto plainAt=[&](std::byte* at){
             DUSK_PAINT_SPAN(span,prepare);
-            return nativeDraw.preparePlain(instance,shape,at,queueCapacity,*pose,{&camera.rows,canvasWidth,viewportWidth,queuedPass},others,hidden);
+            return nativeDraw.preparePlain(instance,shape,at,queueCapacity,*pose,{&camera.rows,canvasWidth,viewportWidth,queuedPass,camera.mirrored},others,hidden);
         };
         const bool whole=pose&&!cursor;
         if(whole&&plainMode()==1)bytes=plainAt(record);
@@ -2068,6 +2070,7 @@ bool prepareFlat(const Matrix& projection,const CameraRegion& viewport,const Cam
     const unsigned w=mainOutput->frameBuf.width,h=mainOutput->frameBuf.height;
     if(!prepareCamera(projection,viewport,w,h,view)||!prepareCamera(projection,scissor,w,h,clip))return false;
     out.viewProjection=view.rows;
+    out.mirrored=false;
     // What validateUniforms accepts (refused here, not on the drawing side).
     for(const auto& row:out.viewProjection)for(unsigned c=0;c<4;++c){
         const float x=row[c],limit=c==3?0x1p20f:32768.f;
@@ -2084,6 +2087,7 @@ bool prepareFlat(const Matrix& projection,const CameraRegion& viewport,const Cam
 bool prepareFlatCamera(FlatDraw& out){
     if(!initialized||!nativeDraw.frameActive()||!hasCamera()||currentOutput!=mainOutput)return false;
     out.viewProjection=camera.rows;
+    out.mirrored=camera.mirrored;
     out.scissor={std::uint16_t(camera.left),std::uint16_t(camera.top),std::uint16_t(camera.right),std::uint16_t(camera.bottom)};
     out.fog.canvasWidth=canvasWidth;out.fog.viewportWidth=viewportWidth;
     return true;
@@ -2143,7 +2147,7 @@ bool flatRecord(const FlatDraw& d,std::size_t count,std::span<const std::uint16_
     at+=indexBytes;
     // The few uniforms a flat draw has; the drawing side fills a DrawUniforms
     // from them (its 1.4 KB are not built on this core).
-    FlatUniforms u{d.viewProjection,d.samplers,d.samplerMask,d.screenUv,d.parameters,d.fog};
+    FlatUniforms u{d.viewProjection,d.samplers,d.samplerMask,d.screenUv,d.mirrored,d.parameters,d.fog};
     std::memcpy(at,&u,sizeof u);
     if(!d.parts.empty())std::memcpy(at+sizeof u,d.parts.data(),d.parts.size_bytes());
     flatStats.vertices+=count;
@@ -2206,7 +2210,7 @@ bool drawBillboards(const FlatDraw& d,const BillboardFrame& frame,std::span<cons
     head.frame=frame;
     std::byte* at=record;
     std::memcpy(at,&head,sizeof head);at+=sizeof head;
-    FlatUniforms u{d.viewProjection,d.samplers,d.samplerMask,false,d.parameters,d.fog};
+    FlatUniforms u{d.viewProjection,d.samplers,d.samplerMask,false,d.mirrored,d.parameters,d.fog};
     std::memcpy(at,&u,sizeof u);at+=sizeof u;
     std::memcpy(at,quads.data(),quads.size_bytes());
     flatStats.vertices+=quads.size()*4;
@@ -2250,7 +2254,7 @@ bool drawLines(const FlatDraw& d,const LineFrame& frame,void (*fill)(void*,std::
     head.frame=frame;
     std::byte* at=record;
     std::memcpy(at,&head,sizeof head);at+=sizeof head;
-    FlatUniforms u{d.viewProjection,d.samplers,d.samplerMask,false,d.parameters,d.fog};
+    FlatUniforms u{d.viewProjection,d.samplers,d.samplerMask,false,d.mirrored,d.parameters,d.fog};
     std::memcpy(at,&u,sizeof u);at+=sizeof u;
     fill(context,at);
     flatStats.vertices+=linestrips::vertexCount(frame);
@@ -2350,7 +2354,7 @@ const char* runQueued(const void* record,std::size_t bytes,void* output){
             std::memcpy(&compact,bytes0+std::size_t(flat.vertices)*sizeof(Vertex)+indexBytes,sizeof compact);
             // The reusable drawing-side record (no 1.7 KB default built per draw).
             DrawUniforms& u=nativeDraw.drawingDefault();
-            u.viewProjection=compact.viewProjection;u.samplers=compact.samplers;u.samplerMask=compact.samplerMask;
+            u.viewProjection=compact.viewProjection;u.mirrored=compact.mirrored;u.samplers=compact.samplers;u.samplerMask=compact.samplerMask;
             u.material=compact.parameters;u.linearFog=compact.fog;
             nativeDraw.drawingChanged(packed::viewProjection|packed::sampler0*7|packed::material|packed::fog);
             if(compact.screenUv){
@@ -2408,7 +2412,7 @@ const char* runQueued(const void* record,std::size_t bytes,void* output){
             FlatUniforms compact;
             std::memcpy(&compact,bytes0,sizeof compact);
             DrawUniforms& u=nativeDraw.drawingDefault();
-            u.viewProjection=compact.viewProjection;u.samplers=compact.samplers;u.samplerMask=compact.samplerMask;
+            u.viewProjection=compact.viewProjection;u.mirrored=compact.mirrored;u.samplers=compact.samplers;u.samplerMask=compact.samplerMask;
             u.material=compact.parameters;u.linearFog=compact.fog;
             nativeDraw.drawingChanged(packed::viewProjection|packed::sampler0*7|packed::material|packed::fog);
             struct Fill {const BillboardFrame* frame;const std::byte* quads;unsigned count;} fill{&quads.frame,bytes0+sizeof compact,quads.quads};
@@ -2459,7 +2463,7 @@ const char* runQueued(const void* record,std::size_t bytes,void* output){
             FlatUniforms compact;
             std::memcpy(&compact,bytes0,sizeof compact);
             DrawUniforms& u=nativeDraw.drawingDefault();
-            u.viewProjection=compact.viewProjection;u.samplers=compact.samplers;u.samplerMask=compact.samplerMask;
+            u.viewProjection=compact.viewProjection;u.mirrored=compact.mirrored;u.samplers=compact.samplers;u.samplerMask=compact.samplerMask;
             u.material=compact.parameters;u.linearFog=compact.fog;
             nativeDraw.drawingChanged(packed::viewProjection|packed::sampler0*7|packed::material|packed::fog);
             struct Fill {const LineFrame* frame;const std::byte* points;} fill{&frame,bytes0+sizeof compact};

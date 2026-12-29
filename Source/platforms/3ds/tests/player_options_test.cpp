@@ -1,4 +1,5 @@
 #include "../../../include/helpers/gameplay_option.h"
+#include "../../../include/helpers/options/enableMirrorMode.h"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -35,10 +36,15 @@ int main(int argc, char** argv) {
     assert(damage == 3);
     damage.adjust(1);
     assert(damage == 0);
+    enableMirrorMode.adjust(1);
     toggle(63).adjust(-1);
     damage.adjust(1);
     assert(save());
     assert(!load(2,true,false) && toggle(63) && damage == 1 && !toggle(0));
+    assert(enableMirrorMode && (mix.load() & mirrorPan));
+    enableMirrorMode.adjust(-1);
+    publishAudio();
+    assert(!enableMirrorMode && !(mix.load() & mirrorPan));
     toggle(0).adjust(1);
     assert(save());
     std::string bad(64,'0');

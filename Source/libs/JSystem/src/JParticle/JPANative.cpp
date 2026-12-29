@@ -304,6 +304,7 @@ u32 packed(GXColor c) {
 struct Storage {
     unsigned units;
     f32 scaleU[2], scaleV[2];
+    bool mirrorU{};
 };
 
 // The GPU's vertex of one corner, every field written once (the record is
@@ -322,7 +323,7 @@ Uv gpuCoord(const Coord& c, const Storage& storage) {
         uv[0] = {keep<settled>(c.s), keep<settled>(c.t)};
     } else {
         // 1 - t is zero or at least 2^-24.
-        uv[0] = {keep<settled>(c.s * storage.scaleU[0]), 1.0f - c.t * storage.scaleV[0]};
+        uv[0] = {keep<settled>((storage.mirrorU ? 1.f - c.s : c.s) * storage.scaleU[0]), 1.0f - c.t * storage.scaleV[0]};
     }
     if (storage.units > 1) {
         uv[1] = {keep<settled>(c.rawS * storage.scaleU[1]), 1.0f - c.rawT * storage.scaleV[1]};
@@ -711,6 +712,10 @@ void submit(const f32 (*projection)[4] = nullptr) {
     dusk::native_effects::counters.particleTilted += flat.screenUv;
     Storage storage{};
     storage.units = lastCompiled.units < 2 ? lastCompiled.units : 2;
+    const bool mirrorCopy = flat.mirrored && storage.units && bound[0].texture &&
+                            pica::game::isSnapshot(bound[0].texture->getTexInfo());
+    // Clipping generates new coordinates from the original projection below.
+    storage.mirrorU = mirrorCopy && projection == nullptr;
     for (unsigned u = 0; u < storage.units; u++) {
         storage.scaleU[u] = bound[u].view.scaleU;
         storage.scaleV[u] = bound[u].view.scaleV;
@@ -777,6 +782,10 @@ void submit(const f32 (*projection)[4] = nullptr) {
                 continue;
             }
             if (!clipped.count) {++outside;continue;}
+            if (mirrorCopy) {
+                for (unsigned k = 0; k < clipped.count; ++k)
+                    clipped.points[k].uv[0][0] = scaleU - clipped.points[k].uv[0][0];
+            }
             if (!pica::game::drawFlat(flat,{clipped.points.data(),clipped.count},clipped.indices())) {
                 ++stats.refusedDraw;++failed;
                 continue;

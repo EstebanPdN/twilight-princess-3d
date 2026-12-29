@@ -1,6 +1,7 @@
 #include "companion_map_list.hpp"
 #include "companion_pages.hpp"
 #include "companion_switch_watch.hpp"
+#include "helpers/mirror_mode.h"
 #include <3ds.h>
 #include <algorithm>
 #include <cmath>
@@ -1500,6 +1501,7 @@ void readMap(Snapshot& s) {
             gM.pickT = 0;
         }
     }
+    n.xDirection = dusk::mirrorX(1.f);
     n.pickOpen = gM.pickOpen;
     n.pickT = gM.pickT;
     n.raster = gM.serial;
@@ -1574,7 +1576,7 @@ bool mapTouchDown(Snapshot& s, float x, float y) {
 }
 
 // Drags pan the map with the finger once past a small slop.
-void mapTouchMove(Snapshot&, float x, float y) {
+void mapTouchMove(Snapshot& s, float x, float y) {
     Pan& p = gM.pan;
     if (!p.active) {
         return;
@@ -1592,7 +1594,7 @@ void mapTouchMove(Snapshot&, float x, float y) {
     if (!gM.view.valid) {
         return;
     }
-    gM.view.cx -= dx;
+    gM.view.cx -= dx * s.map.xDirection;
     gM.view.cz -= dz;
     saveView();
 }

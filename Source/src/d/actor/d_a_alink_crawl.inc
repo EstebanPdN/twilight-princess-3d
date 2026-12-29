@@ -36,42 +36,12 @@ void daAlink_c::setCrawlMoveDirectionArrow() {
         bvar = FALSE;
     }
 
+    const bool reverseX = bool(bvar) != dusk::mirrorMode();
     if (field_0x3198 & 4) {
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        if (dusk::getSettings().game.enableMirrorMode) {
-            if (!bvar) {
-                direction |= data_80452F39;
-            } else {
-                direction |= data_80452F38;
-            }
-        } else
-        #endif
-        {
-            if (!bvar) {
-                direction |= data_80452F38;
-            } else {
-                direction |= data_80452F39;
-            }
-        }
+        direction |= reverseX ? data_80452F39 : data_80452F38;
     }
-
     if (field_0x3198 & 8) {
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        if (dusk::getSettings().game.enableMirrorMode) {
-            if (!bvar) {
-                direction |= data_80452F38;
-            } else {
-                direction |= data_80452F39;
-            }
-        } else
-        #endif
-        {
-            if (!bvar) {
-                direction |= data_80452F39;
-            } else {
-                direction |= data_80452F38;
-            }
-        }
+        direction |= reverseX ? data_80452F38 : data_80452F39;
     }
 
     if (field_0x3198 & 1) {

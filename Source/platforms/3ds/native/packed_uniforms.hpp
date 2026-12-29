@@ -56,6 +56,7 @@ struct Head {
     std::uint8_t lit{},samplerMask{},warpCount{},alphaLit{},alphaAmbient{},flags{};
 };
 static_assert(sizeof(Head)%4==0&&alignof(Head)==4);
+constexpr std::uint8_t mirrored = 1u << 3;
 // Bits 4-5 of the flags (at most 2: unpack refuses flags past 47).
 constexpr NormalForm formOf(const Head& h){return NormalForm(h.flags>>4);}
 // A constant (read-only data): no initialization at run time, nothing the
@@ -142,6 +143,7 @@ inline void reset(DrawUniforms& u,const Dirty& dirty){
         if(s&(sampler0<<n))restore(u.samplers[n],d.samplers[n]);
     }
     u.ambient=d.ambient;u.lit=d.lit;u.alphaLit=d.alphaLit;u.alphaAmbient=d.alphaAmbient;u.sceneSnapshot=d.sceneSnapshot;u.depthSnapshot=u.waitingForCopy=false;u.channelColor=d.channelColor;u.channelMask=d.channelMask;
+    u.mirrored=false;
     u.pointCount=d.pointCount;u.motionWidth=d.motionWidth;u.motionPhase=d.motionPhase;
     u.samplerMask=d.samplerMask;u.warpCount=d.warpCount;u.warpRefusals=d.warpRefusals;
 }
@@ -170,7 +172,9 @@ inline std::size_t pack(const DrawUniforms& u,std::byte* out,std::size_t capacit
     if(bytes>capacity)return 0;
     Head h;h.bytes=std::uint32_t(bytes);h.sections=sections;h.paletteCount=u.palette.count;h.channelColor=u.channelColor;
     h.channelMask=u.channelMask;h.pointCount=u.pointCount;h.motionWidth=u.motionWidth;h.motionPhase=u.motionPhase;h.ambient=u.ambient;
-    h.warpRefusals=u.warpRefusals;h.lit=u.lit?1:0;h.alphaLit=u.alphaLit?1:0;h.alphaAmbient=u.alphaAmbient;h.flags=u.sceneSnapshot|(u.depthSnapshot<<1)|(u.waitingForCopy<<2)|(unsigned(form)<<4);h.samplerMask=u.samplerMask;h.warpCount=u.warpCount;
+    h.warpRefusals=u.warpRefusals;h.lit=u.lit?1:0;h.alphaLit=u.alphaLit?1:0;h.alphaAmbient=u.alphaAmbient;
+    h.flags=u.sceneSnapshot|(u.depthSnapshot<<1)|(u.waitingForCopy<<2)|(u.mirrored?mirrored:0)|(unsigned(form)<<4);
+    h.samplerMask=u.samplerMask;h.warpCount=u.warpCount;
     std::byte* at=put(out,h);
     at=putPalette(at,u.palette,deriveNormals);
     if(sections&viewProjection)at=put(at,u.viewProjection);
@@ -215,6 +219,7 @@ inline void apply(const Head& h,const std::byte* at,unsigned count,NormalForm fo
     const unsigned warps=warpsOf(h.warpCount);
     std::memcpy(static_cast<void*>(u.warps.data()),at,warps*sizeof(UnitWarp));
     u.ambient=h.ambient;u.lit=h.lit!=0;u.alphaLit=h.alphaLit!=0;u.alphaAmbient=h.alphaAmbient;u.sceneSnapshot=(h.flags&1)!=0;u.depthSnapshot=(h.flags&2)!=0;u.waitingForCopy=(h.flags&4)!=0;u.channelColor=h.channelColor;u.channelMask=h.channelMask;u.pointCount=h.pointCount;
+    u.mirrored=(h.flags&mirrored)!=0;
     u.motionWidth=h.motionWidth;u.motionPhase=h.motionPhase;u.samplerMask=h.samplerMask;u.warpCount=h.warpCount;u.warpRefusals=h.warpRefusals;
     // Rows past this record's counts keep what earlier records left (never
     // read): remember the most any record wrote, so a reset restores them.

@@ -1,5 +1,6 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "helpers/platform_features.h"
+#include "helpers/mirror_mode.h"
 
 #include "d/d_menu_fmap.h"
 #include "SSystem/SComponent/c_math.h"
@@ -2751,11 +2752,7 @@ void dMenu_Fmap_c::drawIcon(f32 param_0, bool param_1) {
     if (mProcess == PROC_PORTAL_DEMO1) {
         is_portal_demo1 = 1;
     }
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    if(dusk::getSettings().game.enableMirrorMode) {
-        angle = 0x10000 - angle;
-    }
-    #endif
+    angle = dusk::mirrorX(angle);
     mpDraw2DBack->setIcon2DPos(0x11, stage_name, pos.x, pos.z, cM_sht2d(angle),
                                is_portal_demo1, param_1);
     
@@ -2844,11 +2841,7 @@ void dMenu_Fmap_c::drawPlayEnterIcon() {
             angle = dComIfGs_getPlayerFieldLastStayAngleY();
             SAFE_STRCPY(stage_name, dComIfGs_getPlayerFieldLastStayName());
         }
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        if(dusk::getSettings().game.enableMirrorMode) {
-            angle = 0x10000 - angle;
-        }
-        #endif
+        angle = dusk::mirrorX(angle);
         mpDraw2DBack->setIcon2DPos(0x15, stage_name, pos.x, pos.z, cM_sht2d(angle), 0, false);
     }
 }

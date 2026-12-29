@@ -2056,13 +2056,15 @@ static void demo_camera_shop(npc_henna_class* i_this) {
         }
 #endif
 
-        if (((mDoCPd_c::getStickX3D(0) >= 0.8f && old_stick_x < 0.8f) ||
-             (mDoCPd_c::getStickX3D(0) <= -0.8f && old_stick_x > -0.8f) ||
-             (mDoCPd_c::getSubStickX(0) >= 0.8f && old_stick_sx < 0.8f) ||
-             (mDoCPd_c::getSubStickX(0) <= -0.8f && old_stick_sx > -0.8f)) &&
+        const f32 stick_x = mDoCPd_c::getStickX3D(0);
+        const f32 stick_sx = mDoCPd_c::getSubStickX3D(0);
+        if (((stick_x >= 0.8f && old_stick_x < 0.8f) ||
+             (stick_x <= -0.8f && old_stick_x > -0.8f) ||
+             (stick_sx >= 0.8f && old_stick_sx < 0.8f) ||
+             (stick_sx <= -0.8f && old_stick_sx > -0.8f)) &&
             i_this->field_0x754 >= 15)
         {
-            if (mDoCPd_c::getStickX3D(0) >= 0.5f || mDoCPd_c::getSubStickX(0) >= 0.5f) {
+            if (stick_x >= 0.5f || stick_sx >= 0.5f) {
                 unk_bss_5134++;
             } else {
                 unk_bss_5134--;
@@ -2073,8 +2075,8 @@ static void demo_camera_shop(npc_henna_class* i_this) {
             i_this->field_0x754 = 1;
         }
 
-        old_stick_x = mDoCPd_c::getStickX3D(0);
-        old_stick_sx = mDoCPd_c::getSubStickX(0);
+        old_stick_x = stick_x;
+        old_stick_sx = stick_sx;
 
         fshop_class* fshop = (fshop_class*)fpcM_SearchNamed(s_shop_sub, i_this, fpcNm_FSHOP_e);
         fshop->field_0x400c = unk_bss_5134;

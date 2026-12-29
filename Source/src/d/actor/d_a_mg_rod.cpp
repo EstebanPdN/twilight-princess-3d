@@ -27,6 +27,7 @@
 #include <cstring>
 #if defined(DUSK_TARGET_3DS)
 #include "../../../platforms/3ds/runtime/fishing_stick.hpp"
+#include "helpers/mirror_mode.h"
 #endif
 #if TARGET_PC
 #include "dusk/version.hpp"
@@ -4663,7 +4664,7 @@ static void play_camera(dmg_rod_class* i_this) {
 #if defined(DUSK_TARGET_3DS)
     // The view while the lure is in the water: the C-Stick with the camera's options.
     i_this->field_0x13b0 = mDoCPd_c::getSubStickY(PAD_1);
-    i_this->field_0x13ac = mDoCPd_c::getSubStickX(PAD_1);
+    i_this->field_0x13ac = mDoCPd_c::getSubStickX3D(PAD_1);
 #else
     i_this->field_0x13b0 = i_this->rod_substick_y;
     i_this->field_0x13ac = i_this->rod_substick_x;
@@ -5502,7 +5503,7 @@ static void play_camera_u(dmg_rod_class* i_this) {
 #if defined(DUSK_TARGET_3DS)
     // The view while the lure is in the water: the C-Stick with the camera's options.
     i_this->field_0x13b0 = mDoCPd_c::getSubStickY(PAD_1);
-    i_this->field_0x13ac = mDoCPd_c::getSubStickX(PAD_1);
+    i_this->field_0x13ac = mDoCPd_c::getSubStickX3D(PAD_1);
 #else
     i_this->field_0x13b0 = i_this->rod_substick_y;
     i_this->field_0x13ac = i_this->rod_substick_x;
@@ -6019,7 +6020,7 @@ static int dmg_rod_Execute(dmg_rod_class* i_this) {
             use = Use::fight;
         }
         const Stick rod = l_rod.take(use, physical, {mDoCPd_c::getStickX(PAD_1), mDoCPd_c::getStickY(PAD_1)});
-        i_this->rod_substick_x = rod.x;
+        i_this->rod_substick_x = dusk::mirrorX(rod.x);
         i_this->rod_substick_y = rod.y;
     }
 #endif

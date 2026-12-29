@@ -170,6 +170,18 @@ static void fixedFieldCursors(){
                     assert(count==21); // fully covered pixels of the R0 triangle, excluding its rim
                 }
             }
+            // Reflecting the view is equivalent to reflecting positions
+            // and headings in world space. Exercise the live tile cache.
+            m.xDirection=-1;
+            drawDashboard(s);
+            const auto reflected=screen();
+            assert(reflected!=frame);
+            m.xDirection=1;
+            std::swap(m.linkX,m.restartX);
+            m.linkAngle=m.restartAngle=std::int16_t(-angle);
+            drawDashboard(s);
+            assert(screen()==reflected);
+            m.linkAngle=m.restartAngle=std::int16_t(angle);
         }
     }
     mapListDrop();
@@ -195,6 +207,16 @@ static void mapPanBorder(){
         assert(mapListTake());
         m.raster=mapListGive(viewAt(dx,dz));
         assert(buffered==draw());
+        if(!axis){
+            m.xDirection=-1;
+            drawDashboard(s);
+            const auto reflected=screen();
+            assert(reflected!=buffered);
+            for(int i=0;i<320*240;++i)
+                if(reflected[i]==0xe05030u)assert(sign*(i%320-160)<0);
+            assert(std::count(reflected.begin(),reflected.end(),0xe05030u)>8);
+            m.xDirection=1;
+        }
     }
     mapListDrop();
     std::puts("PASS panning into all four offscreen margins, exact visible pixels");

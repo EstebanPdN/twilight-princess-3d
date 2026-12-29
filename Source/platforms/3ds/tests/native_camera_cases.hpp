@@ -1,5 +1,6 @@
 #pragma once
 #include <thread>
+#include "../../../include/helpers/mirror_mode.h"
 #include "native_camera_fixture.hpp"
 
 namespace {
@@ -144,6 +145,13 @@ void nativeCameraFrame(C3D_RenderTarget& surface){
         return nativeMock::scissor[1]==l&&nativeMock::scissor[2]==t&&nativeMock::scissor[3]==r&&nativeMock::scissor[4]==b;};
     CameraRegion part{608,448,304,224,76,56,0,1};
     assert(game::setShapeScissor(&part)&&!game::shapesClippedAway&&game::target(&surface)&&bounds(90,150,120,200));
+    assert(game::publishCamera(&surface,projection,region,true)&&game::applyCamera(out));
+    assert(out.mirrored&&out.viewProjection[1][0]==.5f&&out.viewProjection[0][1]==.5f);
+    assert(game::setShapeScissor(&part)&&game::target(&surface)&&bounds(90,200,120,250));
+    game::FlatDraw flat;
+    assert(game::prepareFlatCamera(flat)&&flat.mirrored&&flat.viewProjection==out.viewProjection);
+    assert(game::prepareFlat(projection,region,region,flat)&&!flat.mirrored&&flat.viewProjection[1][0]==-.5f);
+    assert(game::publishCamera(&surface,projection,region)&&game::applyCamera(out)&&!out.mirrored);
     part.x=0;part.width=608; // Wider than the camera's region: within it.
     assert(game::setShapeScissor(&part)&&game::target(&surface)&&bounds(90,100,120,300));
     for(const CameraRegion none:{CameraRegion{608,448,609,449,0,0,0,1},CameraRegion{608,448,0,0,100,448,0,1},

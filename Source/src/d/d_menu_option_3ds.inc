@@ -160,6 +160,7 @@ void dMenu_Option_c::nativeAdjust(int direction) {
         break;
     default:
         gameplayMenu.rows[gameplayMenu.start(page-gameplay)+selection].adjust(direction);
+        prefs::publishAudio();
         break;
     }
 }

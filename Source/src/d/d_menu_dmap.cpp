@@ -1,6 +1,7 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "helpers/native_gx_free.h"
 #include "helpers/platform_features.h"
+#include "helpers/mirror_mode.h"
 
 #include "d/d_menu_dmap.h"
 #include "JSystem/J2DGraph/J2DAnmLoader.h"
@@ -565,6 +566,12 @@ void dMenu_DmapBg_c::baseScreenInit() {
                                    dComIfGp_getDmapResArchive());
     JUT_ASSERT(1362, fg != false);
     dPaneClass_showNullPane(mFloorScreen);
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (dusk::mirrorMode()) {
+        static_cast<J2DPicture*>(mFloorScreen->search(MULTI_CHAR('rink')))->setMirror(J2DMirror_X);
+        static_cast<J2DPicture*>(mBaseScreen->search(MULTI_CHAR('map000')))->setMirror(J2DMirror_X);
+    }
+#endif
 
     mBaseScreen->search(MULTI_CHAR('w_btn_n'))->hide();
 
@@ -1069,18 +1076,16 @@ void dMenu_DmapBg_c::draw() {
 
         f32 local_28c = mpBackTexture->getBounds().i.x;
 
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
-            if(dusk::getSettings().game.enableMirrorMode) {
-                CPaneMgr mgr;
-                Vec local_94 = mgr.getGlobalVtxCenter(mMapPane, true, 0);
-                local_28c = (local_94.x * 2.0f) - (local_28c + 0.5f * mpBackTexture->getWidth()) - 0.5f * mpBackTexture->getWidth();
-            }
-        #endif
+        if (dusk::mirrorMode()) {
+            CPaneMgr mgr;
+            Vec local_94 = mgr.getGlobalVtxCenter(mMapPane, true, 0);
+            local_28c = local_94.x * 2.0f - local_28c - mpBackTexture->getWidth();
+        }
 
         mpBackTexture->setBlackWhite(color_black, color_white);
         mpBackTexture->draw(local_28c, field_0xd94 + mpBackTexture->getBounds().i.y, mpBackTexture->getWidth(),
                             mpBackTexture->getHeight(),
-                            DUSK_DESKTOP_ONLY(dusk::getSettings().game.enableMirrorMode ? true :) false,
+                            dusk::mirrorMode(),
                             false,
                             false);
 
@@ -2101,7 +2106,7 @@ void dMenu_Dmap_c::mapControl() {
         f32 temp_f28 = (var_f29 / 100.0f) * var_f31;
         f32 sp18 = temp_f28 * cM_ssin(stick_angle);
         f32 sp14 = temp_f28 * cM_scos(stick_angle);
-        mMapCtrl->setPlusZoomCenterX(DUSK_DESKTOP_ONLY(dusk::getSettings().game.enableMirrorMode ? -sp18 :) sp18);
+        mMapCtrl->setPlusZoomCenterX(dusk::mirrorX(sp18));
         mMapCtrl->setPlusZoomCenterZ(sp14);
 #endif
     }

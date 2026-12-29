@@ -357,7 +357,7 @@ std::byte* nativePlainRecord(const void* instance, const dusk::pica::UniformBind
     head.ambient = {1.f, 1.f, 1.f};
     head.warpRefusals = 0;
     head.lit = head.samplerMask = head.warpCount = head.alphaLit = head.alphaAmbient = 0;
-    head.flags = std::uint8_t(form << 4); // neither input is a copy of the scene
+    head.flags = std::uint8_t(form << 4) | (view.mirrored ? packed::mirrored : 0);
     to = words<64>(to, view.rows);
     if (slot.sceneInputs & pica::lightingInput) {
         // An alpha channel with lights of its own is the general way's.

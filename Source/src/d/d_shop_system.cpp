@@ -7,6 +7,7 @@
 
 #include "d/d_shop_system.h"
 #include "helpers/platform_features.h"
+#include "helpers/mirror_mode.h"
 #include "SSystem/SComponent/c_math.h"
 #include "d/d_a_shop_item_static.h"
 #include "d/d_item.h"
@@ -1619,23 +1620,11 @@ BOOL dShopSystem_c::checkShopOpen() {
 }
 
 bool dShopSystem_c::checkLeftTrigger(STControl* i_stick) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    if (dusk::getSettings().game.enableMirrorMode) {
-        return i_stick->checkRightTrigger();
-    }
-#endif
-
-    return i_stick->checkLeftTrigger();
+    return dusk::mirrorMode() ? i_stick->checkRightTrigger() : i_stick->checkLeftTrigger();
 }
 
 bool dShopSystem_c::checkRightTrigger(STControl* i_stick) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-    if (dusk::getSettings().game.enableMirrorMode) {
-        return i_stick->checkLeftTrigger();
-    }
-#endif
-
-    return i_stick->checkRightTrigger();
+    return dusk::mirrorMode() ? i_stick->checkLeftTrigger() : i_stick->checkRightTrigger();
 }
 
 bool dShopSystem_c::dpdMove() {

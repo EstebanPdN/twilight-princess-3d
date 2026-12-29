@@ -1646,7 +1646,7 @@ bool Renderer::sameState(const KeptState& k,const Prepared& p,const std::array<T
                          const Samplers& samplers,const DrawUniforms& u,unsigned fog)const{
     const unsigned units=p.state.textureMask;
     if(!k.valid||k.material!=&p||k.serial!=p.serial||k.fog!=fog||k.cull!=cullOverride||k.pixels!=pixelOverride)return false;
-    if(k.other!=other)return false;
+    if(k.other!=other||k.mirrored!=u.mirrored)return false;
     for(unsigned n=0;n<3;++n)if(units&(1u<<n)){
         const auto& t=*bound[n];
         if(k.images[n]!=tx[n].value||k.data[n]!=t.data||k.param[n]!=t.param||k.lod[n]!=lodWord(t)||!(k.samplers[n]==samplers[n]))return false;
@@ -1659,6 +1659,7 @@ void Renderer::keepState(KeptState& k,const Prepared& p,const std::array<Texture
     k.valid=false;
     if(!now.effect||!now.status||now.stages!=63||((now.texConfig&7u)&~now.units))return;
     k.material=&p;k.serial=p.serial;k.fog=std::uint8_t(fog);k.cull=cullOverride;k.pixels=pixelOverride;k.other=other;
+    k.mirrored=u.mirrored;
     for(unsigned n=0;n<3;++n)if(p.state.textureMask&(1u<<n)){
         const auto& t=*bound[n];
         k.images[n]=tx[n].value;k.data[n]=t.data;k.param[n]=t.param;k.lod[n]=lodWord(t);k.samplers[n]=samplers[n];
@@ -2564,7 +2565,7 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
         if(u.motionWidth==64)put(54,{1.f/2048,1.f/2048,0,0});
         // A snapshot is oriented like the game image. The two signed
         // offsets above are texels of the scene copy, with T inverted.
-        else if(projected&&u.sceneSnapshot)put(54,{20.f/1024*snapshot::drawn.x/snapshot::storageW,-10.f/1024*snapshot::drawn.y/snapshot::storageH,0,0});
+        else if(projected&&u.sceneSnapshot)put(54,{(u.mirrored?-20.f:20.f)/1024*snapshot::drawn.x/snapshot::storageW,-10.f/1024*snapshot::drawn.y/snapshot::storageH,0,0});
         else if(projected)put(54,{-10.f/1024/224*(240.f/256),-20.f/1024/304*(400.f/512),0,0});
         else put(54,{2*delta,delta,0,0});
     }
@@ -2963,6 +2964,9 @@ bool Renderer::emit(const Vertex* v,const std::uint16_t* ix,const GeometryInfo& 
         fragment.blend[0]=fragment.blend[1]=GPU_BLEND_ADD;fragment.blend[2]=fragment.blend[4]=GPU_ONE;fragment.blend[3]=fragment.blend[5]=GPU_ZERO;
         if(pixelOverride==depthAlways){fragment.alphaTest=false;fragment.alphaFunc=GPU_ALWAYS;fragment.alphaReference=0;fragment.cull=GPU_CULL_FRONT_CCW;}
     }
+    // Reflection reverses winding, including the depth-only override above.
+    if(u.mirrored&&fragment.cull!=GPU_CULL_NONE)
+        fragment.cull=fragment.cull==GPU_CULL_FRONT_CCW?GPU_CULL_BACK_CCW:GPU_CULL_FRONT_CCW;
     // Every fragment has alpha 1 (Model::solidAlpha proved the blend): the
     // colour replaces the picture's, and its depth hides the later surfaces
     // that a depth-only pass before it would have hidden.

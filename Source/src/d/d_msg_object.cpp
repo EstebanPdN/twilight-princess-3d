@@ -1,6 +1,7 @@
 #include "d/d_native_spike.h"
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "helpers/platform_features.h"
+#include "helpers/mirror_mode.h"
 #include "helpers/native_message_language.h"
 #if TARGET_PC
 #include "dusk/version.hpp"
@@ -731,7 +732,7 @@ int dMsgObject_c::_delete() {
     return 1;
 }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
 struct MirrorMsgOverride {
     u32 gcMsgId;
     u32 wiiMsgId;
@@ -976,8 +977,14 @@ u32 dMsgObject_c::getRevoMessageIndex(u32 param_1) {
     if (param_1 == getMirrorMsgOverride(param_1)) {
         return param_1;
     }
-#else 
-    if (!g_MsgObject_HIO_c.mMessageDisplay) { return param_1; } 
+#elif defined(DUSK_PICA_GAME_DRAW)
+    // Message numbers repeat across groups. Only follow a directional
+    // alternative if this group's BMG actually links the two messages.
+    const bool mirror = dusk::mirrorMode() && !g_MsgObject_HIO_c.mMessageDisplay;
+    const u32 alternative = mirror ? getMirrorMsgOverride(param_1) : param_1;
+    if (!g_MsgObject_HIO_c.mMessageDisplay && alternative == param_1) return param_1;
+#else
+    if (!g_MsgObject_HIO_c.mMessageDisplay) return param_1;
 #endif
 
     u32 msgIndexCount;
@@ -993,7 +1000,13 @@ u32 dMsgObject_c::getRevoMessageIndex(u32 param_1) {
         if (pMsg->entries[i].message_id == param_1) {
             s8* ptr = (s8*)pMsg + pMsg->header.size + pMsg->entries[i].string_offset + 8;
             if (ptr[0] == 26 && ptr[2] == 3 && (s8)ptr[4] == 0) {
-                rv = pMsg->entries[*(BE(int)*)(ptr + 5)].message_id;
+                BE(u32) index;
+                std::memcpy(&index, ptr + 5, sizeof(index));
+                if (index >= msgIndexCount) return param_1;
+                rv = pMsg->entries[index].message_id;
+#if defined(DUSK_PICA_GAME_DRAW)
+                if (mirror && u32(rv) != alternative) return param_1;
+#endif
             } else {
                 rv = param_1;
             }
@@ -1002,6 +1015,9 @@ u32 dMsgObject_c::getRevoMessageIndex(u32 param_1) {
     }
 
     if (i >= msgIndexCount) {
+#if defined(DUSK_PICA_GAME_DRAW)
+        if (mirror) return param_1;
+#endif
         JUT_WARN(1937, "Message Index Not Exist!! %d", param_1)
         rv = 612;
     }

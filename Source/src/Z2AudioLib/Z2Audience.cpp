@@ -7,6 +7,7 @@
 #endif
 #if defined(DUSK_TARGET_3DS)
 #include "dusk/game_clock.h"
+#include "../../platforms/3ds/runtime/player_options.hpp"
 #endif
 #include "Z2AudioLib/Z2Calc.h"
 #include "Z2AudioLib/Z2Param.h"
@@ -718,7 +719,11 @@ f32 Z2Audience::calcRelPosVolume(const Vec& param_0, f32 param_1, int camID) {
 f32 Z2Audience::calcRelPosPan(const Vec& param_0, int camID) {
     Vec local_54 = param_0;
     local_54.y = 0.0f;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_PICA_GAME_DRAW)
+    if (dusk::native::prefs::mix.load(std::memory_order_relaxed) & dusk::native::prefs::mirrorPan) {
+        local_54.x = -local_54.x;
+    }
+#elif TARGET_PC && !defined(DUSK_TARGET_3DS)
     if (dusk::getSettings().game.enableMirrorMode) {
         local_54.x = -local_54.x;
     }

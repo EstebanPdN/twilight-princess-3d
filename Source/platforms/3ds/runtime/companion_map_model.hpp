@@ -69,6 +69,7 @@ static_assert(sizeof(MapIcon) == 16, "MapIcon must stay free of padding");
 struct MapSnapshot {
     float viewX = 0, viewZ = 0;  // world cm at the centre of the map square
     float cmPerUnit = 1;         // world cm per canvas unit
+    float xDirection = 1;        // world to screen and touch to world; -1 in mirror mode
     float texelUnits = 1;        // field: canvas units per game map texel (marker size)
     float zoom = 1;
     float fade = 0;              // dungeon floor-change veil
@@ -91,7 +92,7 @@ struct MapSnapshot {
     MapIcon icons[MAP_ICONS];
     char floorName[MAP_FLOORS][16] = {};
 };
-static_assert(sizeof(MapSnapshot) == 1260, "MapSnapshot must stay free of padding");
+static_assert(sizeof(MapSnapshot) == 1264, "MapSnapshot must stay free of padding");
 
 // GameCube RGB5A3 (the map palettes) to 0xRRGGBBAA.
 inline std::uint32_t mapRgb5a3(std::uint16_t v) {
