@@ -238,9 +238,7 @@ void JUTTexture::load(GXTexMapID param_0) {
         if(remaining<32||!dusk::native::retainTextureResource(this,
             {reinterpret_cast<const u8*>(mTexInfo),static_cast<std::size_t>(remaining)},mTexData)){
             if(dusk::native::gx::commandSkipUnavailableTextures){
-                // Game policy: an image this port has no provider for (the
-                // full map is drawn into a texture at run time) is not bound;
-                // the unit keeps its previous image instead of ending the game.
+                // Game policy: without an image provider the unit keeps its previous image.
                 static unsigned reported;
                 if(reported<8&&++reported)OSReport("Native JUT texture left unbound: %s info=%p format=%u size=%ux%u allocation=%ld caller=%p\n",
                     dusk::native::textureResourceFailure(),mTexInfo,unsigned(mTexInfo->format),unsigned(mTexInfo->width),

@@ -13,6 +13,9 @@
 #if TARGET_PC
 #include "dusk/interp/user_interface.h"
 #endif
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
+#include "../../platforms/3ds/runtime/gx_copy_images.hpp"
+#endif
 
 static u8 twoValueLineInterpolation(u8 i_value1, u8 i_value2, f32 i_param) {
     return (u8)((f32)i_value1 + i_param * ((f32)i_value2 - (f32)i_value1));
@@ -733,15 +736,24 @@ const GXColor* dMenu_FmapMap_c::getColor(int param_0) {
 void dMenu_FmapMap_c::setTexture(u16 i_width, u16 i_height, u16 param_2, u16 param_3) {
     mMapImage_p = NULL;
     mResTIMG = NULL;
-#ifdef TARGET_PC
-    int size = 0x20; // No need to allocate memory for texture
+#if TARGET_PC && (!defined(DUSK_TARGET_3DS) || defined(DUSK_PICA_GAME_DRAW))
+    int size = 0x20; // The renderer owns the pixels.
 #else
-    int size = GXGetTexBufferSize(i_width, i_height, GX_TF_C8, 0, 0);
+    int size = GXGetTexBufferSize(i_width, i_height, GX_TF_C8, GX_FALSE, 0);
 #endif
     mMapImage_p = JKR_NEW_ARRAY_ARGS(u8, size, 0x20);
     init(mMapImage_p, i_width, i_height, param_2, param_3);
     mResTIMG = JKR_NEW_ARGS (0x20) ResTIMG;
     makeResTIMG(mResTIMG, i_width, i_height, mMapImage_p, (u8*)m_palette, 0x1b);
+#if defined(DUSK_TARGET_3DS) && !defined(DUSK_PICA_GAME_DRAW)
+    // The GX translator needs the live palette before the first R8 copy, or
+    // the C8 spot picture cannot bind and samples the last region instead.
+    if (!dusk::native::registerIndexedCopyImage({reinterpret_cast<const u8*>(mResTIMG), sizeof(ResTIMG)},
+                                                mMapImage_p, size,
+                                                {reinterpret_cast<const u8*>(m_palette), sizeof(m_res->palette_data)})) {
+        OSPanic(__FILE__, __LINE__, "Native field map indexed capture registration");
+    }
+#endif
 }
 
 void dMenu_FmapMap_c::setRendering(dMenu_Fmap_world_data_c* i_worldData, int i_startStageNo,
