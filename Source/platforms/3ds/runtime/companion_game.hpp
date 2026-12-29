@@ -7,6 +7,10 @@ namespace dusk::companion {
 void loadItemBindings(bool fresh);
 void saveItemBindings();
 
+// The item wheel commits X/Y after their animation; I/II have no HUD panes.
+bool equipFromWheel(int button, int slot);
+void swapWheelBindings(int button, int slot, int mix);
+
 // Starts the low-priority painter thread once (after the game heaps exist).
 void startCompanion();
 // Once per game frame: reads touches and game state, hands a snapshot to the

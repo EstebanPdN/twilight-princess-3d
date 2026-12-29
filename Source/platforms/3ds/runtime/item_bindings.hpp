@@ -10,19 +10,35 @@ constexpr unsigned empty = 255;
 struct Button {
     unsigned slot = empty, mix = empty;
     bool operator==(const Button&) const = default;
+    bool contains(unsigned pos) const { return pos != empty && (slot == pos || mix == pos); }
     bool valid() const {
         return (slot == empty && mix == empty) ||
                (slot < 24 && (mix == empty || (mix < 24 && mix != slot)));
     }
 };
+
+// A single item moves the target's old binding (including its mix) to the
+// vacated button. Combining consumes the bow instead of moving it there.
+inline void move(Button (&buttons)[4], int target, Button next, bool oldIsTrade) {
+    Button old = buttons[target];
+    if (!old.valid() || old.contains(next.slot) || old.contains(next.mix)) old = {};
+    buttons[target] = next;
+    for (int i = 0; i < 4; ++i) {
+        if (i == target) continue;
+        auto& b = buttons[i];
+        if (b.contains(next.slot) || b.contains(next.mix)) {
+            b = i >= 2 && oldIsTrade ? Button{} : old;
+            old = {}; // A stale duplicate must not duplicate the displaced item too.
+        }
+    }
+}
+
 struct Pair {
     Button button[2]{};
     bool operator==(const Pair&) const = default;
     bool valid() const {
         if (!button[0].valid() || !button[1].valid()) return false;
-        for (unsigned pos : {button[0].slot, button[0].mix})
-            if (pos != empty && (pos == button[1].slot || pos == button[1].mix)) return false;
-        return true;
+        return !button[1].contains(button[0].slot) && !button[1].contains(button[0].mix);
     }
 };
 

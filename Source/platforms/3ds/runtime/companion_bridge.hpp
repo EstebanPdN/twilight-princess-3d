@@ -25,6 +25,7 @@ bool consumeZPress();         // one frame of PAD_TRIGGER_Z (Midna)
 // The physical pad and touch share one edge detector.
 void setShortcutContext(bool gameplay, unsigned available);
 void mapItemShortcuts(std::uint32_t& held);
+int wheelButton();  // Newly pressed ZL/ZR: select index 2/3, or 0 for neither.
 std::uint8_t slotTriggerBits();
 std::uint8_t slotHoldBits();
 

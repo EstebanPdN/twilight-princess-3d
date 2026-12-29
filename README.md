@@ -69,7 +69,7 @@ No disc image or extracted Nintendo game assets are distributed with this projec
 </p>
 
 * **Map** · Zoom in to follow Link. Drag to look around. Five seconds after you let go, the map glides back to Link. You can also change floors in dungeons and warp.
-* **Items** · Drag an item onto X, Y, I or II. Each save slot remembers I and II. Tap them on the screen or use **ZL + X** and **ZL + Y** in human form.
+* **Items** · Drag an item onto X, Y, I or II. Or open the wheel with **D-pad Up** and press **X**, **Y**, **ZL** (I) or **ZR** (II). Each save slot remembers I and II. Tap them on the screen or use **ZL + X** and **ZL + Y** in human form.
 * **Collection** · Check your sword, shield, clothes, Pieces of Heart, Poe Souls and the rest of what you have found.
 
 ### The picture

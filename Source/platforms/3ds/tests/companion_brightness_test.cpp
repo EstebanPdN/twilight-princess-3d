@@ -45,6 +45,13 @@ int main() {
     assert(!pad(0,0,0));
     assert(pad(nativeZL | nativeY,0,0) == (nativeZL | nativeY));
     pad(0,0,0);
+    assert(pad(nativeZL,0,0) == nativeZL && wheelButton() == 2);
+    assert(pad(nativeZL,0,0) == nativeZL && !wheelButton());
+    pad(nativeZL | nativeZR,0,0);
+    assert(wheelButton() == 3);
+    pad(nativeZR,0,0);
+    assert(!wheelButton());
+    pad(0,0,0);
 
     Light b;
     const auto play = [&]{ return b.update(false, false, 0, true, false); };

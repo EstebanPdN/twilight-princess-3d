@@ -138,9 +138,10 @@ save your progress. Use the normal Save menu for that.
 | A / B / X / Y | Corresponding original face buttons |
 | D-pad | Corresponding original directional buttons |
 | L / R | Digital shoulder triggers |
-| ZR | Z trigger |
+| ZL / ZR on the item wheel (D-pad Up) | Assign the highlighted item to I / II. Assign it again to clear the slot. |
+| ZR outside the item wheel | Z trigger |
 | ZL + X / ZL + Y | Use item I / II while playing as a human. Hold the buttons to keep using the item. |
-| ZL alone | Z trigger on release when shortcuts are available, immediately otherwise |
+| ZL alone outside the item wheel | Z trigger on release when shortcuts are available, immediately otherwise |
 | D-pad or Circle Pad on the name screen | Choose a letter. L and R move the cursor in the name. |
 | START | START |
 

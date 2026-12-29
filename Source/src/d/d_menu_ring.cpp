@@ -40,6 +40,10 @@
 #endif
 #include "dusk/version.hpp"
 #endif
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/companion_bridge.hpp"
+#include "../../platforms/3ds/runtime/companion_game.hpp"
+#endif
 
 typedef void (dMenu_Ring_c::*initFunc)();
 static initFunc stick_init[] = {
@@ -1318,6 +1322,18 @@ void dMenu_Ring_c::setActiveCursor() {
                     (this->*stick_init[mStatus])();
                 }
             }
+#if defined(DUSK_TARGET_3DS)
+        } else if (const int button = dusk::companion::wheelButton()) {
+            for (int i = 0; i < MAX_SELECT_ITEM; ++i) {
+                setSelectItemForce(i);
+            }
+            if (dusk::companion::equipFromWheel(button, mItemSlots[mCurrentSlot])) {
+                // A swap may have changed either cached X/Y wheel position.
+                mXButtonSlot = getCursorPos(dComIfGs_getSelectItemIndex(0));
+                mYButtonSlot = getCursorPos(dComIfGs_getSelectItemIndex(1));
+                stick_wait_init();
+            }
+#endif
         } else if (mDoCPd_c::getTrigX(PAD_1) || mDoCPd_c::getTrigY(PAD_1)) {
             // If the player is a wolf or somehow manages to access an item slot with no item, error
             Z2GetAudioMgr()->seStart(Z2SE_SYS_ERROR, NULL, 0, 0, 1.0f, 1.0f, -1.0f, -1.0f, 0);
@@ -1862,6 +1878,9 @@ void dMenu_Ring_c::setSelectItemForce(int i_idx) {
             field_0x674[i_idx] = 0;
         }
     } else if (field_0x674[i_idx] != 0) {
+#if defined(DUSK_TARGET_3DS)
+        dusk::companion::swapWheelBindings(i_idx, field_0x6b4[i_idx], field_0x6b8[i_idx]);
+#endif
         for (int i = 0; i < 2; i++) {
             dComIfGs_setMixItemIndex(i, field_0x6b8[i]);
             dComIfGs_setSelectItemIndex(i, field_0x6b4[i]);

@@ -13,6 +13,30 @@ int main(int argc, char** argv) {
     const File first('P',0,id,"."), second('P',1,id,"."), usa('E',0,id,".");
     Pair p, found;
     assert(!first.load(found));
+    Button buttons[4] = {{4,15}, {6}, {}, {8}};
+    move(buttons, 2, {6}, false); // ZL takes Y; Y was swapped with empty I.
+    assert(buttons[1] == Button{} && buttons[2] == Button{6});
+    move(buttons, 3, {6}, false); // ZR takes I.
+    assert(buttons[2] == Button{8} && buttons[3] == Button{6});
+    move(buttons, 0, {8}, false); // X sends its whole combo to I.
+    assert(buttons[0] == Button{8} && (buttons[2] == Button{4,15}));
+    move(buttons, 3, {15}, false); // Claiming a mix cannot leave a duplicate.
+    assert(buttons[2] == Button{6} && buttons[3] == Button{15});
+    buttons[0] = {4};
+    move(buttons, 0, {15,4}, false); // R combines the bow, not a swap into II.
+    assert(buttons[3] == Button{} && (buttons[0] == Button{15,4}));
+    buttons[1] = {21};
+    move(buttons, 1, {6}, true); // A displaced trade item cannot go on I.
+    assert(buttons[1] == Button{6} && buttons[2] == Button{});
+    move(buttons, 0, {6}, false);
+    assert((buttons[1] == Button{15,4}));
+    buttons[2] = {8};
+    move(buttons, 2, {15,4}, false); // Restore I over X/Y from an older manual save.
+    move(buttons, 3, {6}, false);
+    assert(buttons[0] == Button{} && buttons[1] == Button{8});
+    assert((buttons[2] == Button{15,4}) && buttons[3] == Button{6});
+    const Pair wheel{{buttons[2], buttons[3]}};
+    assert(first.save(wheel) && first.load(found) && found == wheel);
     p.button[0] = {1};
     p.button[1] = {4,15};
     assert(first.save(p) && first.load(found) && found == p);

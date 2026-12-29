@@ -494,23 +494,29 @@ bindings::Pair itemBindings() {
 
 // Use the same swap rule on reload if a newly assigned object still
 // occupies X/Y in the last manual save. Never equip an empty index as an item.
-void moveToButton(int btn, int slot) {
-    const int oldSel = dComIfGs_getSelectItemIndex(btn), oldMix = dComIfGs_getMixItemIndex(btn);
-    dComIfGs_setMixItemIndex(btn, 0xFF);
-    for (int other = 0; other < 4; ++other) {
-        if (other == btn) {
+bool moveToButton(int btn, int slot, int mix = 0xFF, int first = 0) {
+    bindings::Button buttons[4];
+    for (int i = 0; i < 4; ++i)
+        buttons[i] = {dComIfGs_getSelectItemIndex(i), dComIfGs_getMixItemIndex(i)};
+    const auto old = buttons[btn].slot;
+    bindings::move(buttons, btn, {unsigned(slot), unsigned(mix)},
+                   old < INV_SLOTS && daPy_py_c::checkTradeItem(dComIfGs_getItem(old, false)));
+    bool extrasChanged = false;
+    for (int i = first; i < 4; ++i) {
+        if (buttons[i].slot == dComIfGs_getSelectItemIndex(i) &&
+            buttons[i].mix == dComIfGs_getMixItemIndex(i)) {
+            if (i == btn) dComIfGp_setSelectItem(i); // Resolve an unchanged index on reload.
             continue;
         }
-        if (dComIfGs_getSelectItemIndex(other) == slot || dComIfGs_getMixItemIndex(other) == slot) {
-            dComIfGs_setSelectItemIndex(other, oldSel < INV_SLOTS ? u8(oldSel) : 0xFF);
-            dComIfGs_setMixItemIndex(other, oldSel < INV_SLOTS && oldMix < INV_SLOTS ? u8(oldMix) : 0xFF);
-        }
+        dComIfGs_setMixItemIndex(i, u8(buttons[i].mix));
+        dComIfGs_setSelectItemIndex(i, u8(buttons[i].slot));
+        if (i >= 2) extrasChanged = true;
     }
-    dComIfGs_setSelectItemIndex(btn, u8(slot));
+    return extrasChanged;
 }
 
 void plainEquip(int btn, int slot) {
-    moveToButton(btn, slot);
+    if (moveToButton(btn, slot)) saveItemBindings();
     for (int b = 0; b < 4; ++b) {
         dComIfGp_setSelectItem(b);
     }
@@ -523,11 +529,11 @@ void plainEquip(int btn, int slot) {
     gState.ui.pop[btn] = 1;
 }
 
-bool equipFromCompanion(int btn, int slot) {
+bool equipFromCompanion(int btn, int slot, bool fromWheel = false) {
     if (btn < 0 || slot < 0 || slot >= INV_SLOTS || (btn >= 2 && mapBorrowedSlot() == btn - 2)) {
         return false;
     }
-    if (anyMenuOpen()) {
+    if (!fromWheel && anyMenuOpen()) {
         setMessage("Close the menu to equip", 75, true);
         sound(Z2SE_SYS_ERROR);
         return false;
@@ -555,9 +561,7 @@ bool equipFromCompanion(int btn, int slot) {
         sound(Z2SE_SY_CURSOR_CANCEL);
         return true;
     }
-    const auto before = itemBindings();
     plainEquip(btn, slot);
-    if (itemBindings() != before) saveItemBindings();
     return true;
 }
 
@@ -1063,6 +1067,15 @@ void animate() {
 
 }  // namespace
 
+bool equipFromWheel(int button, int slot) {
+    return mapBorrowedSlot() < 0 && equipFromCompanion(button, slot, true);
+}
+
+void swapWheelBindings(int button, int slot, int mix) {
+    // The ring owns the pending X/Y pair. Move only conflicting I/II bindings.
+    if (mapBorrowedSlot() < 0 && moveToButton(button, slot, mix, 2)) saveItemBindings();
+}
+
 void saveItemBindings() {
     // Ooccoo temporarily borrows a button. Only record player choices.
     if (mapBorrowedSlot() >= 0) return;
@@ -1089,12 +1102,12 @@ void loadItemBindings(bool fresh) {
         if (usable(b.slot)) {
             // With no side file, resolve the existing button in place. A
             // duplicate or stale index in an imported save must not move X/Y.
-            if (overrides) moveToButton(i+2, b.slot);
+            const auto mix = usable(b.mix) && b.mix != b.slot ? b.mix : bindings::empty;
+            if (overrides) moveToButton(i+2, b.slot, mix);
             else {
-                dComIfGs_setMixItemIndex(i+2, 0xFF);
+                dComIfGs_setMixItemIndex(i+2, u8(mix));
                 dComIfGs_setSelectItemIndex(i+2, u8(b.slot));
             }
-            if (usable(b.mix) && b.mix != b.slot) dComIfGs_setMixItemIndex(i+2, b.mix);
         } else {
             dComIfGs_setMixItemIndex(i+2, 0xFF);
             dComIfGs_setSelectItemIndex(i+2, 0xFF);

@@ -33,8 +33,15 @@ void setShortcutContext(bool gameplay, unsigned available) {
     shortcutGameplay = gameplay;
     shortcutMask = available;
 }
+static int wheelPress{};
+int wheelButton() { return wheelPress; }
 void mapItemShortcuts(std::uint32_t& held) {
     using namespace dusk::native;
+    // Capture separate edges before the GameCube mapping folds both into Z.
+    static unsigned previousZ{};
+    const unsigned pressed = held & ~previousZ;
+    previousZ = held & (nativeZL | nativeZR);
+    wheelPress = (pressed & nativeZL) ? 2 : (pressed & nativeZR) ? 3 : 0;
     const unsigned face = unsigned(bool(held & nativeX)) | (unsigned(bool(held & nativeY)) << 1);
     const auto result = shortcuts.update(held & nativeZL, face, shortcutGameplay, shortcutMask);
     if (result.suppressed & 1) held &= ~nativeX;

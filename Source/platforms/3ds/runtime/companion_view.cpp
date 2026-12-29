@@ -283,7 +283,9 @@ void slotCorner(const Snapshot& s, int i) {  // i 0 = I, 1 = II
     const bool lit = bs.bound && !s.xyHidden;
     beveledButton(x0, y0, x1, y1, lit);
     cornerLabel(i == 0 ? "I" : "II", x0, y0, lit);
-    if (lit && bs.usable && !bs.borrowed && !s.menuOpen)
+    if (s.winStatus == 2 && !bs.borrowed)
+        drawText(i == 0 ? "ZL" : "ZR", x1-6, y0+19, TEXT_S, TEXT_MAIN, alignRight);
+    else if (lit && bs.usable && !bs.borrowed && !s.menuOpen)
         drawText(i == 0 ? "ZL+X" : "ZL+Y", x1-6, y0+19, TEXT_S, TEXT_MAIN, alignRight);
     const float pin = CORNER * (0.07f * s.ui.press[b] - 0.05f * s.ui.pop[b]);
     if (bs.item != NO_ITEM && !s.xyHidden) {
