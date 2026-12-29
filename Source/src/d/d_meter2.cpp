@@ -1507,7 +1507,7 @@ void dMeter2_c::moveButtonA() {
 #if defined(DUSK_TARGET_3DS)
     // Keep the right edge of the action verb clear of the button face.
     if (dMeter2Info_getWindowStatus() == 0)
-        pos_x[1] -= 20.f;
+        pos_x[1] -= 18.f;
 #endif
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
     for (int i = 0; i < 2; i++) {
