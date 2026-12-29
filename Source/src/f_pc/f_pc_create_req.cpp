@@ -144,6 +144,7 @@ create_request* fpcCtRq_Create(layer_class* i_layer, u32 i_size, create_request_
         req->methods = i_methods;
         req->id = fpcBs_MakeOfId();
         req->process = NULL;
+        req->is_doing = FALSE;
         req->is_cancel = FALSE;
         fpcCtRq_ToCreateQ(req);
     }
