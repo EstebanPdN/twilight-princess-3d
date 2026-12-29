@@ -898,8 +898,7 @@ void dEvDtStaff_c::specialProcDirector() {
         return;
     }
 
-    char* sp2C = dComIfGp_getEventManager().getMyNowCutName(staffId);
-    char* nowCutName = sp2C;
+    char* nowCutName = dComIfGp_getEventManager().getMyNowCutName(staffId);
 
     if (dComIfGp_evmng_getIsAddvance(staffId)) {
         int* idata_flag = dComIfGp_evmng_getMyIntegerP(staffId, "EventFlag");
@@ -986,13 +985,16 @@ void dEvDtStaff_c::specialProcDirector() {
         case 'WAIT':
             specialProc_WaitStart(staffId);
             break;
-        case 'PLAY':
-            if (strcmp(sp2C, "PLAYER_NODRAW") == 0) {
+        case 'PLAY': {
+            // The dispatch key on ARM is only four byte-swapped bytes.
+            const char* name = dComIfGp_getEventManager().getMyNowCutNameStr(staffId);
+            if (strcmp(name, "PLAYER_NODRAW") == 0) {
                 player->onPlayerNoDraw();
-            } else if (strcmp(sp2C, "PLAYER_DRAW") == 0) {
+            } else if (strcmp(name, "PLAYER_DRAW") == 0) {
                 player->offPlayerNoDraw();
             }
             break;
+        }
         case 'NEXT':
             dEvDt_Next_Stage(staffId, 13);
             break;
