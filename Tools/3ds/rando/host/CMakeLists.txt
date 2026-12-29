@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
-project(dusk_seed CXX)
+project(dusk_seed VERSION 1.0.6 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(RANDO_SRC "" CACHE PATH "Dusklight Randomizer v1.0.5 checkout")
-set(DUSKLIGHT_DIR "" CACHE PATH "Dusklight v2.0.2 checkout")
+set(RANDO_SRC "" CACHE PATH "Dusklight Randomizer v${PROJECT_VERSION} checkout")
+set(DUSKLIGHT_DIR "" CACHE PATH "Dusklight v2.0.4 checkout")
 find_package(Git REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 include(FetchContent)
@@ -28,8 +28,8 @@ function(check_revision dir revision)
         message(FATAL_ERROR "Expected ${dir} at ${revision}, got ${head}")
     endif()
 endfunction()
-check_revision("${RANDO_SRC}" 275ed8740969f9f418d187f3a333f558cd399874)
-check_revision("${DUSKLIGHT_DIR}" b245c6bef8b4a370afb2453104a585dd41c97676)
+check_revision("${RANDO_SRC}" 1f24e81303536db4b77f49d057a8ec1f11162000)
+check_revision("${DUSKLIGHT_DIR}" cc279a3f3098c91caedced0031e3462bdfa2373b)
 
 # Work only on an export of the pinned tree. Never configure the mod in place:
 # its top-level CMake generates files inside its source directory.
@@ -59,7 +59,8 @@ target_include_directories(dusk_seed PRIVATE "${tree}" "${DUSKLIGHT_DIR}/sdk/inc
     "${DUSKLIGHT_DIR}/extern/aurora/include" "${DUSKLIGHT_DIR}/extern/aurora/include/dolphin"
     "${DUSKLIGHT_DIR}/include")
 target_compile_definitions(dusk_seed PRIVATE RANDOMIZER_ONLY TARGET_PC=1
-    FULL_RANDOMIZER_VERSION="v1.0.5-HEAD-275ed87" RANDO_DATA_PATH="generator/data/" SOURCE_PATH_SIZE=0)
+    RANDOMIZER_VERSION="${PROJECT_VERSION}" FULL_RANDOMIZER_VERSION="v${PROJECT_VERSION}-HEAD-1f24e81"
+    RANDO_DATA_PATH="generator/data/" SOURCE_PATH_SIZE=0)
 set_target_properties(dusk_seed PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 if(on_device)
     set(native "${CMAKE_CURRENT_SOURCE_DIR}/../../../../Source/platforms/3ds")

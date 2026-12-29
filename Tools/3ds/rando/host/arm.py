@@ -36,7 +36,7 @@ def prepare(root):
                             'std::mt19937 engine(seedEntropy());')
         path.write_text('extern unsigned seedEntropy();\n' + text)
     adapt('seedgen/settings.cpp', ('int maxCount = maxRef;', None, 'int32_t maxCount = maxRef;'))
-    # v1.0.5 writes this field but the standalone config reader skips it.
+    # The mod writes this field but the standalone config reader skips it.
     adapt('seedgen/config.cpp', ('            else if (settingName == PLANDOMIZER)', None,
           '            else if (settingName == GENERATE_SPOILER_LOG)\n'
           '                _isGeneratingSpoilerLog = settingNode.second.as<bool>();\n'

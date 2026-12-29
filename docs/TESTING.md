@@ -46,6 +46,7 @@ that passes with the fault in place would prove nothing.
 | Faster game logic, same result | `test_repeated_work.py`, `test_native_logic.py`, `test_logic_rows.py` |
 | Threads and the drawing queue | `test_first_use_threads.py`, `test_pace_threads.py`, `test_thread_wakes.py` |
 | Saves and SD errors | `test_save_path.py`, `test_disc_wait.py`, `test_missing_model.py` |
+| Randomizer save IDs | `test_rando_seed.py` (PyYAML, no mod checkout needed) |
 | Sound | `test_audio_mixer.py`, `test_audio_pcm.py` |
 | A stopped GPU or a frozen game | `test_gpu_canary.py`, `test_freeze_last_resort.py` |
 

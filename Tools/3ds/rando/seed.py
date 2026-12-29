@@ -1,6 +1,6 @@
-"""Pack the v1.0.5 RandomizerContext for the native game, not a spoiler log.
+"""Pack the format 3 RandomizerContext for the native game, not a spoiler log.
 
-The fixed build reads seeds/<hash>/seed.dat here. The New 3DS companion
+The fixed build reads <hash>/seed.dat here. The New 3DS companion
 packs the same fields directly from the generated context in host/pack.cpp.
 """
 import base64
@@ -32,7 +32,7 @@ class SeedLoader(yaml.BaseLoader):
 
 def pack(seed, name):
     if seed['formatVersion'] != '3' or not name:
-        raise ValueError('expected a Dusklight Randomizer v1.0.5 format 3 seed')
+        raise ValueError('expected a Dusklight Randomizer format 3 seed in its original hash folder')
     data = bytearray()
 
     def put(fmt, *values):

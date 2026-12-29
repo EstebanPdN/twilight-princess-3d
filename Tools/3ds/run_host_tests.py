@@ -20,6 +20,7 @@ that needs something else is skipped, and says what (NEEDS). The log of each tes
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import importlib.util
 import os
 from pathlib import Path
 import re
@@ -170,6 +171,8 @@ def main():
     def missing(name):
         """Why this test cannot run here; empty when it can."""
         script = name.split(' ')[0]
+        if script == 'test_rando_seed' and importlib.util.find_spec('yaml') is None:
+            return 'PyYAML'
         if script == 'test_model_loader_tex1' and sys.platform != 'darwin':
             return 'the linker of macOS'
         if script in NEEDS and not (NEEDS[script] == SDK_SOURCES and os.environ.get('DUSK_SDK_SOURCES')):

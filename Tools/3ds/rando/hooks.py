@@ -45,7 +45,7 @@ const char* ringYesNo(bool flag) { return flag ? ringText().yes : ringText().no;
 def _dispatch(source):
     entries = re.findall(r'^ +ADD_HOOK_(PRE|POST|REPLACE)\((\w+), (\w+)\)', source, re.M)
     declared = set(re.findall(r'^DEFINE_HOOK(?:_SYMBOL)?\(.*?, (\w+)\);', source, re.M))
-    if len(entries) != 103 or declared != {key for _, key, _ in entries}:
+    if len(entries) != 105 or declared != {key for _, key, _ in entries}:
         raise ValueError('Unexpected randomizer hook registrations')
     result = []
     for phase, result_type in [('pre', 'bool'), ('post', 'void')]:
@@ -87,7 +87,7 @@ template<class T> T& arg_ref(void** args, int i) { return *static_cast<T*>(args[
 template<class T> T arg(void** args, int i) { return arg_ref<T>(args, i); }
 '''
     # Keep the original callback bodies and state, without registration or service arguments.
-    body = source[source.index('bool isInZ2SceneMgrSetSceneName'):source.index('ModResult initialize()')]
+    body = source[source.index('std::string prevStage{};'):source.index('ModResult initialize()')]
     body = (body[:body.index('const std::map<u8, const char*> kCustomItemImages')]
             + body[body.index('HookAction hookPreShopSeqDecideYes'):])
     body = re.sub(r'\(ModContext\*, void\*( args)?, void\*( retval)?, void\*(?: userdata)?\)',

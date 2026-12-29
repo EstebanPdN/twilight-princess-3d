@@ -190,7 +190,7 @@ void menu() {
             const auto runs = library();
             const auto it = std::ranges::find(runs, active, &Run::id);
             std::printf("%.45s", it == runs.end() ? "No seed selected" : it->name.c_str());
-            std::printf("\x1b[25;3HOfficial generator 1.0.5  /  New 3DS");
+            std::printf("\x1b[25;3HOfficial generator " RANDOMIZER_VERSION "  /  New 3DS");
             bottom();
             std::printf("\x1b[33;1mA\x1b[0m   Generate and select\n\n  X   Enter a seed name\n  Y   Random name\n\n  R   Randomizer settings\n  L   Saved runs\n\n  START   Exit\n\n\n  Open Twilight Princess 3D after\n  selecting a run. Each run has\n  its own save files.");
             present();

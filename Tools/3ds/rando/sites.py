@@ -91,7 +91,7 @@ def adapt_game(src, out, game):
     # Most implementation paths mirror the hook translation unit's includes.
     units = {name + '.cpp' for name in re.findall(r'^#include "(\w+/[\w/]+)\.h"', hooks, re.M)}
     units.update(('d/d_com_inf_game.cpp', 'd/d_stage.cpp', 'd/d_a_itembase_static.cpp',
-                  'd/actor/d_a_obj_gb.cpp', *FRAGMENTS))
+                  'd/actor/d_a_obj_gb.cpp', 'Z2AudioLib/Z2SceneMgr.cpp', *FRAGMENTS))
     units.difference_update(FRAGMENTS.values())
     manifest = ['set(DUSK_RANDO_ORIGINALS)', 'set(DUSK_RANDO_REPLACEMENTS)']
     for unit in sorted(units):

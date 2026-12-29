@@ -58,8 +58,9 @@ files are for debugging.
 ## Optional Dusklight Randomizer build
 
 Choose either **on-device generation** or **one fixed seed**. Both use the
-official v1.0.5 randomizer and the ordinary game's `data.twilight`, not desktop
-`.dusk` binaries. A normal build does not fetch or compile the randomizer.
+official v1.0.6 randomizer bundled with Dusklight v2.0.4 and the ordinary
+game's `data.twilight`, not desktop `.dusk` binaries. A normal build does
+not fetch or compile the randomizer.
 Keep the dependency checkouts, seed data and outputs private.
 
 Both options need Git, Python with PyYAML and the game prerequisites. The
@@ -69,8 +70,8 @@ battery-embed. Start with these separate checkouts:
 ```sh
 mkdir -p Build
 git clone https://github.com/TwilitRealm/dusklight-randomizer.git Build/rando
-git -C Build/rando checkout --detach 275ed8740969f9f418d187f3a333f558cd399874
-git clone --depth 1 --branch v2.0.2 https://github.com/TwilitRealm/dusklight.git Build/dusk
+git -C Build/rando checkout --detach 1f24e81303536db4b77f49d057a8ec1f11162000
+git clone --depth 1 --branch v2.0.4 https://github.com/TwilitRealm/dusklight.git Build/dusk
 git -C Build/dusk submodule update --init --depth 1 extern/aurora
 ```
 
@@ -105,7 +106,7 @@ python3 Tools/3ds/build_public.py --profile game --build-dir Build/device-game \
    close the game and return to Dusklight Seeds. No PC or recompilation is
    needed between runs.
 
-The companion keeps `settings.yaml`, `preferences.yaml`, `seeds/<hash>/seed.dat`,
+The companion keeps `settings.yaml`, `preferences.yaml`, `seeds/v1.0.6/<hash>/seed.dat`,
 the selection `active.txt` and `<id>/run.bin` in `sdmc:/3ds/zeldatp/randomizer/`.
 The game checks the selected run before mounting a card; if it is missing or
 damaged, select another run or regenerate it. Do not delete a run folder to
@@ -122,14 +123,14 @@ cmake --build Build/generator --target dusk_seed --parallel 4
 Build/generator/dusk_seed Build/my-run TP3D105
 ```
 
-The last line is the path to `seeds/<hash>/seed.dat`. Change `settings.yaml`
+The last line is the path to `seeds/v1.0.6/<hash>/seed.dat`. Change `settings.yaml`
 in `Build/my-run` and run the last command again to change the rules. You can
 also use a trusted `seed.dat` from the same version of the desktop mod.
 Keep the file in its original hash folder: the name determines trap disguises.
 Use the actual path printed by the generator, including any spaces:
 
 ```sh
-SEED="$PWD/Build/my-run/seeds/CastleTown Darbus Renado/seed.dat"
+SEED="$PWD/Build/my-run/seeds/v1.0.6/CastleTown Darbus Renado/seed.dat"
 python3 Tools/3ds/build_public.py --profile game --build-dir Build/seed-game \
   --cmake-option=-DDUSK_PICA_GAME_DRAW=ON --cmake-option=-DDUSK_ACTORS_FOR_SIZE=ON \
   --cmake-option="-DRANDO_SRC=$PWD/Build/rando" \
@@ -147,6 +148,14 @@ seed name. Saves and backups are separate under `sdmc:/3ds/zeldatp/randomizer/<i
 then the normal region and Card A folders.
 Do not import ordinary saves into this folder or share saves across seeds.
 Keep a separate build directory for vanilla play.
+
+To continue a v1.0.5 run, select it with **L** or rebuild with its original
+format 3 `seed.dat` in the same three-word folder. Keep the original files:
+regenerating the same request can give a different world and save ID even
+when the three words match. New exports go in `seeds/v1.0.6/` so the old
+`seeds/<hash>/` files remain intact. The Snowpeak howling and Forest Temple
+music fixes apply when playing existing runs. The updated entrance logic,
+boss exits and stage edits require a newly generated run.
 
 The game uses the external generator, reward logic, flow and stage edits,
 and gameplay callbacks. The desktop seed picker, mod browser, tracker and

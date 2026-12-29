@@ -17,6 +17,15 @@ add_executable(dusk_seed ${RANDOMIZER_GENERATOR_SOURCES})
 target_link_libraries(dusk_seed PRIVATE yaml-cpp::yaml-cpp base64pp fmt::fmt randomizer_embeds)
 ''')
 
+    # The three-word hash excludes the generator version. Never overwrite a
+    # previous release's seed.dat and logs when regenerating the same request.
+    generator = tree / 'generator/randomizer.cpp'
+    source = generator.read_text()
+    folder = ' / "seeds" / this->_config.GetHash()'
+    if source.count(folder) != 1:
+        raise ValueError('Unexpected generator seed output path')
+    generator.write_text(source.replace(folder, ' / "seeds" / "v" RANDOMIZER_VERSION / this->_config.GetHash()'))
+
     # Pull just the on-disc record declarations, using the SDK's real big-endian
     # scalar/vector wrappers, not the actor manager and its game dependencies.
     actor = (sdk / 'include/f_op/f_op_actor_mng.h').read_text()

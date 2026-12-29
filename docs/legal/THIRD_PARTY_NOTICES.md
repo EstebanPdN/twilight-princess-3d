@@ -19,6 +19,7 @@ content or to every third-party file in this tree.
 ## Optional randomizer
 
 [Twilit Realm lists Dusklight Randomizer v1.0.5 as MIT](https://twilitrealm.dev/mods/dev.twilitrealm.randomizer/).
+That listing is for the older release, not the v1.0.6 source bundled with Dusklight v2.0.4.
 The [source repository's license notice remains unresolved](https://github.com/TwilitRealm/dusklight-randomizer/issues/100).
 The separate checkout is a build input, not a CC0 contribution to this repository.
 Both the seed generator and the game contain randomizer code and data even though this repository

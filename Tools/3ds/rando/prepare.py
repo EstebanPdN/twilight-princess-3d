@@ -1,4 +1,4 @@
-"""Prepare the external v1.0.5 runtime inside a private ARM build directory."""
+"""Prepare the external randomizer runtime inside a private ARM build directory."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -47,8 +47,8 @@ def runtime(src, out, sdk):
 
 
 def prepare(src, sdk, path, out, game):
-    require_revision(src, '275ed8740969f9f418d187f3a333f558cd399874')
-    require_revision(sdk, 'b245c6bef8b4a370afb2453104a585dd41c97676')
+    require_revision(src, '1f24e81303536db4b77f49d057a8ec1f11162000')
+    require_revision(sdk, 'cc279a3f3098c91caedced0031e3462bdfa2373b')
     target = out / 'src'
     target.mkdir(parents=True, exist_ok=True)
     for file in ('randomizer_context.hpp', 'flags.cpp', 'flags.h', 'item_ids.h', 'item.hpp',
