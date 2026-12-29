@@ -31,7 +31,11 @@ namespace layout {
 constexpr float W = CANVAS_W, H = CANVAS_H;
 constexpr float TOPBAR_H = 28, TABS_H = 44, CORNER = 84, GAP = 6;
 constexpr float WX0 = 96, WX1 = W - 96, WY0 = 32, WY1 = H - TABS_H - 4;
-constexpr float TAB_W = (WX1 - WX0 - 6) / 3, TAB_TOP = H - TABS_H;
+constexpr float TAB_TOP = H - TABS_H;
+inline float tabWidth(const Ui& ui) { return (WX1 - WX0 + 3) / ui.tabCount() - 3; }
+constexpr float PAD_Y = (WY0 + WY1) / 2, PAD_RADIUS = 112, TARGET_RADIUS = 54;
+inline float padCenter(const Ui& ui) { return ui.touchLayout == 1 ? WX1 - 136 : WX0 + 136; }
+inline float targetCenter(const Ui& ui) { return ui.touchLayout == 1 ? WX0 + 72 : WX1 - 72; }
 // Corners: 0 transform (TL), 1 slot I (TR), 2 Z (BL), 3 slot II (BR)
 constexpr float CORNER_X[4] = {GAP, W - GAP - CORNER, GAP, W - GAP - CORNER};
 constexpr float CORNER_Y[4] = {TOPBAR_H + GAP, TOPBAR_H + GAP, H - GAP - CORNER, H - GAP - CORNER};

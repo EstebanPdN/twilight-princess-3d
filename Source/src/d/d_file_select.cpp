@@ -27,6 +27,9 @@
 #include <cstring>
 
 #include "helpers/platform_features.h"
+#if defined(DUSK_TARGET_3DS) && defined(__3DS__)
+#include "d_file_select_3ds.inc"
+#endif
 #if TARGET_PC
 #include "dusk/game_clock.h"
 #include "dusk/version.hpp"
@@ -371,6 +374,37 @@ static DataSelProcFunc DataSelProc[] = {
 void dFile_select_c::_move() {
     DUSK_DESKTOP_ONLY(mNameMoveRequested = false);
 #if defined(DUSK_TARGET_3DS)
+#if defined(__3DS__)
+    if (saveTools.state != SaveMenu::closed) {
+        if (saveTools.state == SaveMenu::saving) {
+            const int status = mDoMemCd_SaveSync();
+            if (status) saveTools.finish(status == 1);
+        } else if (saveTools.state == SaveMenu::result) {
+            if (mDoCPd_c::getTrigA(PAD_1) || mDoCPd_c::getTrigB(PAD_1)) {
+                mSelIcon->setAlphaRate(0.0f);
+                displayInit(); // reload even on failure; never play the uncommitted buffer
+            }
+        } else {
+            stick->checkTrigger();
+            const SaveMenu::Input keys = {
+                int(stick->checkDownTrigger() || mDoCPd_c::getTrigDown(PAD_1)) -
+                    int(stick->checkUpTrigger() || mDoCPd_c::getTrigUp(PAD_1)),
+                int(stick->checkRightTrigger() || mDoCPd_c::getTrigRight(PAD_1)) -
+                    int(stick->checkLeftTrigger() || mDoCPd_c::getTrigLeft(PAD_1)),
+                !!mDoCPd_c::getTrigR(PAD_1) - !!mDoCPd_c::getTrigL(PAD_1),
+                !!mDoCPd_c::getTrigA(PAD_1), !!mDoCPd_c::getTrigB(PAD_1), !!mDoCPd_c::getTrigX(PAD_1)
+            };
+            if (saveTools.move(keys, (u8*)mSaveData, !mIsNoData[mSelectNum] && !mIsDataNew[mSelectNum])) {
+                if (saveTools.action == SaveMenu::clear) {
+                    std::memset(mSaveData, 0, sizeof mSaveData);
+                    setInitSaveData();
+                }
+                dataSave();
+            }
+        }
+        return;
+    }
+#endif
     // Observe the original state machine without forcing menu or save state.
     static unsigned previousState = ~0u, diagnosticFrames;
     const unsigned nativeState = (unsigned(mDataSelProc) << 8) | mCardCheckProc;
@@ -983,6 +1017,12 @@ bool dFile_select_c::pointerYesNoSelect(bool errorSelect) {
 
 // handles switching between quest logs
 void dFile_select_c::dataSelect() {
+#if defined(DUSK_TARGET_3DS) && defined(__3DS__)
+    if (mSelectNum < SAVEDATA_NUM && mDoCPd_c::getTrigX(PAD_1) && allowSaveTools()) {
+        saveTools.open(mSelectNum);
+        return;
+    }
+#endif
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
     if (pointerDataSelect()) {
         return;
@@ -3953,6 +3993,9 @@ void dFile_select_c::setWakuAnm() {
 }
 
 void dFile_select_c::displayInit() {
+#if defined(DUSK_TARGET_3DS) && defined(__3DS__)
+    saveTools.close();
+#endif
     // The game may have left the card with an error, or with an answer that nobody took.
     IF_DUSK(g_mDoMemCd_control.command_attach());
     field_0x03b1 = 0;
@@ -4673,6 +4716,9 @@ void dFile_select_c::_draw() {
 
 #if PLATFORM_GCN
 #if TARGET_PC
+#if defined(DUSK_TARGET_3DS) && defined(__3DS__)
+        showSaveTools = mDataSelProc == DATASELPROC_DATA_SELECT && mSelectNum < SAVEDATA_NUM && allowSaveTools();
+#endif
         dComIfGd_set2DOpaTop(&mFadeDlst);
 #else
         mpFadePict->draw(mDoGph_gInf_c::getMinXF(), mDoGph_gInf_c::getMinYF(),
@@ -4725,6 +4771,9 @@ void dDlst_FileSel3m_c::draw() {
 
 #ifdef TARGET_PC
 void dDlst_FileSelFade_c::draw() {
+#if defined(DUSK_TARGET_3DS) && defined(__3DS__)
+    drawSaveTools();
+#endif
     mpPict->draw(mDoGph_gInf_c::getMinXF(), mDoGph_gInf_c::getMinYF(),
                  mDoGph_gInf_c::getWidthF(), mDoGph_gInf_c::getHeightF(), false, false, false);
 }

@@ -19,6 +19,8 @@
 #include "d/actor/d_a_hozelda.h"
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "dusk/achievements.h"
+#elif defined(DUSK_TARGET_3DS)
+#include "../../../platforms/3ds/runtime/achievements.hpp"
 #endif
 
 int daArrow_c::createHeap() {
@@ -95,10 +97,14 @@ void daArrow_c::atHitCallBack(dCcD_GObjInf* i_atObjInf, fopAc_ac_c* i_tgActor, d
         if (dist_to_hitpos < field_0x998) {
             field_0x998 = dist_to_hitpos;
             mHitAcID = fopAcM_GetID(i_tgActor);
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
             if (fopAcM_GetGroup(i_tgActor) == fopAc_ENEMY_e &&
                 current.pos.abs(mStartPos) > 10000.0f) {
+#if defined(DUSK_TARGET_3DS)
+                dusk::achievements::signals.arrow = true;
+#else
                 dusk::AchievementSystem::get().signal("arrow_hit_100m");
+#endif
             }
 #endif
             if (mArrowType == 1) {

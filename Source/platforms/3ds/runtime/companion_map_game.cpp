@@ -1,4 +1,5 @@
 #include "companion_map_list.hpp"
+#include "player_options.hpp"
 #include "companion_pages.hpp"
 #include "companion_switch_watch.hpp"
 #include <3ds.h>
@@ -176,7 +177,7 @@ struct MapLook {
     std::int32_t stayColor, stayWidth;  // the one drawn as Link's, -1 none
     std::uint32_t doors;
     std::int32_t floor;
-    std::uint8_t mode, disp, pad[2];
+    std::uint8_t mode, disp, shadow, pad;
 };
 static_assert(sizeof(MapLook) == 52, "MapLook must stay free of padding");
 // One map the view belongs to: the stage, the floor shown and, for single-room
@@ -810,12 +811,14 @@ void roomBits(std::uint32_t out[4]) {
 }
 // The look `s` comes to, worked out again only when the state moved.
 const MapLook& lookOf(const MapState& s, const dMap_c* map) {
-    if (gM.lookValid && std::memcmp(&s, &gM.state, sizeof(s)) == 0) {
+    const bool shadow = map && native::prefs::current.mapBackground;
+    if (gM.lookValid && gM.look.shadow == shadow && std::memcmp(&s, &gM.state, sizeof(s)) == 0) {
         return gM.look;
     }
     MapLook k = {};
     k.mode = s.mode;
     k.disp = s.disp;
+    k.shadow = shadow;
     k.floor = s.floor;
     readRooms(s, map, k);
     forEachDoor(s, [&k](float x, float z, float angle, std::uint8_t index) {
@@ -980,7 +983,7 @@ void listField(MapList& list, const MapLook& look, const MapState& s, const dMap
     // The soft dark outline under the paths (isDrawOutSideTrim): up to four
     // passes along the kind-2 outlines, wide and faint to narrow and dark.
     const int disp = look.disp;
-    if (disp == 0 || disp == 2 || disp == 3 || disp == 4 || disp == 5) {
+    if (look.shadow && (disp == 0 || disp == 2 || disp == 3 || disp == 4 || disp == 5)) {
         const int base[MAP_BANDS] = {s16(res->field_0x1b0), s16(res->field_0x1b2), s16(res->field_0x1b4),
                                      s16(res->field_0x1b6)};
         list.bands = std::clamp<int>(s16(res->field_0x1ae), 0, MAP_BANDS);
@@ -1013,6 +1016,7 @@ void addFieldIcons(const dMap_c* map, const MapState& f, MapSnapshot& n, const F
             ic.x = x;
             ic.z = z;
             ic.kind = std::uint8_t(MAP_PATTERN + spec.pattern);
+            ic.hq = spec.pattern >= 2 && native::prefs::current.hqMarkers;
             ic.size = ICON_TEXELS[spec.group];
             ic.color = spec.group == 0 && data->getRoomNo() != f.stay ? 128 : spec.color;
         }

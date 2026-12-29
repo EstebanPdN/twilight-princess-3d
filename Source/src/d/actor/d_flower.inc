@@ -1719,8 +1719,9 @@ void dFlower_packet_c::update() {
 
             if (mDoLib_clipper::clip(j3dSys.getViewMtx(), sp28, 260.0f)
 #if defined(DUSK_TARGET_3DS)
-                || dNativeLod::foliageDrawOpacity(j3dSys.getViewMtx(), sp28, i, false,
-                                                   &data_p->mDrawOpacity, clipEnd) == 0
+                || (!dusk::native::prefs::longDrawRange() &&
+                    dNativeLod::foliageDrawOpacity(j3dSys.getViewMtx(), sp28, i, false,
+                                                   &data_p->mDrawOpacity, clipEnd) == 0)
 #endif
             ) {
                 cLib_onBit<u8>(data_p->m_state, 4);
@@ -1729,6 +1730,7 @@ void dFlower_packet_c::update() {
                 cLib_offBit<u8>(data_p->m_state, 4);
 
 #if defined(DUSK_TARGET_3DS)
+                if (dusk::native::prefs::longDrawRange()) data_p->mDrawOpacity = 255;
                 makeSway(var_r29[data_p->field_0x01], swayMade[data_p->field_0x01]);
 #endif
                 MtxPtr temp_r28 = var_r29[data_p->field_0x01].m_animMtx;

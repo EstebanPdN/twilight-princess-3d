@@ -1,5 +1,6 @@
 #include <dolphin/card.h>
 #include "../runtime/tour_card.hpp"
+#include "../runtime/player_options.hpp"
 #include "../runtime/aram_profile.hpp"
 #include "../runtime/ram_cuts.hpp"
 #include <dolphin/ar.h>
@@ -288,6 +289,17 @@ int main(int argc,char** argv){
         // The other version of the game has a save of its own. An old file that belongs to this one is not for it.
         const auto usa=containerBytes(),backup=fileBytes(backupPath);
         writeBytes(oldPath,another);
+        // A run must not see the ordinary card, even after an interrupted
+        // write, and formatting it must leave all normal saves untouched.
+        dusk::native::prefs::speedrunActive=true;
+        constexpr char run[]="sdmc:/3ds/zeldatp/USA/Card A/01-GZ2E-gczelda2-speedrun.gci";
+        mount("GZ2E");assert(loaded()==CARD_RESULT_NOFILE&&save(7)==CARD_RESULT_READY);
+        assert(CARDOpen(0,"gczelda2",&file)==CARD_RESULT_READY);
+        assert(CARDWrite(&file,&last,1,0x7fff)==CARD_RESULT_READY);
+        writeBytes(run,{1,2,3});
+        mount("GZ2E");assert(loaded()==7&&CARDFormat(0)==CARD_RESULT_READY);
+        assert(fileBytes(oldPath)==another&&containerBytes()==usa&&fileBytes(backupPath)==backup);
+        dusk::native::prefs::speedrunActive=false;
         mount("GZ2P");assert(loaded()==CARD_RESULT_NOFILE&&save(5)==CARD_RESULT_READY&&save(6)==CARD_RESULT_READY);
         assert(CARDFormat(0)==CARD_RESULT_READY&&fileBytes(oldPath)==another&&std::remove(oldPath)==0);
         containerPath=usaPath;assert(containerBytes()==usa&&fileBytes(backupPath)==backup);

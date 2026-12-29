@@ -10,6 +10,9 @@
 
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "d/d_native_actor_fade.h"
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/player_options.hpp"
+#endif
 
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
 #include "JSystem/JHostIO/JORServer.h"
@@ -1058,6 +1061,7 @@ static s32 fopAcM_lodCullingCheck(fopAc_ac_c const* i_actor) {
 }
 
 bool fopAcM_nativeLodTiny(fopAc_ac_c const* i_actor) {
+    if (dusk::native::prefs::longDrawRange()) return false;
     if (dNativeLod::config().actorPixels <= 0.0f || fopAcM_GetGroup(i_actor) == fopAc_NPC_e ||
         i_actor == dComIfGp_getPlayer(0) ||
         i_actor == (fopAc_ac_c*)dComIfGp_getHorseActor() || dComIfGp_event_runCheck() ||
@@ -1069,6 +1073,7 @@ bool fopAcM_nativeLodTiny(fopAc_ac_c const* i_actor) {
 }
 
 u8 fopAcM_nativeLodOpacity(fopAc_ac_c const* i_actor) {
+    if (dusk::native::prefs::longDrawRange()) return 255;
     const dNativeLod::Config& cfg = dNativeLod::config();
     if ((cfg.actorFade == 0.f && cfg.actorPixels <= 0.f && cfg.actorFar >= 1.e9f) ||
         i_actor == dComIfGp_getPlayer(0) ||
@@ -1137,6 +1142,15 @@ u8 fopAcM_nativeLodOpacity(fopAc_ac_c const* i_actor) {
 }
 #endif
 
+// NODRAW is also a simulation input. Keep the camera frustum and scene
+// far plane; remove only the extra actor-specific distance cutoff.
+static bool useActorFar(const fopAc_ac_c* actor) {
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::native::prefs::longDrawRange()) return false;
+#endif
+    return fopAcM_getCullSizeFar(actor) > 0.0f;
+}
+
 s32 fopAcM_cullingCheck(fopAc_ac_c const* i_actor) {
     MtxP mtx_p;
 #if AVOID_UB
@@ -1159,7 +1173,7 @@ s32 fopAcM_cullingCheck(fopAc_ac_c const* i_actor) {
 
     if (fopAcM_CULLSIZE_IS_BOX(fopAcM_GetCullSize(i_actor))) {
         if (fopAcM_GetCullSize(i_actor) == fopAc_CULLBOX_CUSTOM_e) {
-            if (fopAcM_getCullSizeFar(i_actor) > 0.0f) {
+            if (useActorFar(i_actor)) {
                 mDoLib_clipper::changeFar(cullsize_far * mDoLib_clipper::getFar());
                 u32 ret =
                     mDoLib_clipper::clip(mtx_p, &i_actor->cull.box.max, &i_actor->cull.box.min);
@@ -1172,7 +1186,7 @@ s32 fopAcM_cullingCheck(fopAc_ac_c const* i_actor) {
 
         cull_box* box = &l_cullSizeBox[fopAcM_CULLSIZE_IDX(fopAcM_GetCullSize(i_actor))];
 
-        if (fopAcM_getCullSizeFar(i_actor) > 0.0f) {
+        if (useActorFar(i_actor)) {
             mDoLib_clipper::changeFar(cullsize_far * mDoLib_clipper::getFar());
             u32 ret = mDoLib_clipper::clip(mtx_p, &box->max, &box->min);
             mDoLib_clipper::resetFar();
@@ -1183,7 +1197,7 @@ s32 fopAcM_cullingCheck(fopAc_ac_c const* i_actor) {
     }
 
     if (fopAcM_GetCullSize(i_actor) == fopAc_CULLSPHERE_CUSTOM_e) {
-        if (fopAcM_getCullSizeFar(i_actor) > 0.0f) {
+        if (useActorFar(i_actor)) {
             mDoLib_clipper::changeFar(cullsize_far * mDoLib_clipper::getFar());
             u32 ret = mDoLib_clipper::clip(mtx_p, fopAcM_getCullSizeSphereCenter(i_actor),
                                            fopAcM_getCullSizeSphereR(i_actor));
@@ -1197,7 +1211,7 @@ s32 fopAcM_cullingCheck(fopAc_ac_c const* i_actor) {
 
     cull_sphere* sphere = &l_cullSizeSphere[fopAcM_CULLSIZE_Q_IDX(fopAcM_GetCullSize(i_actor))];
 
-    if (fopAcM_getCullSizeFar(i_actor) > 0.0f) {
+    if (useActorFar(i_actor)) {
         mDoLib_clipper::changeFar(cullsize_far * mDoLib_clipper::getFar());
         u32 ret = mDoLib_clipper::clip(mtx_p, sphere->center, sphere->radius);
         mDoLib_clipper::resetFar();
@@ -1236,7 +1250,7 @@ s32 fopAcM_cullingCheckView(fopAc_ac_c const* i_actor, MtxP i_view, mDoLib_logic
 
     if (fopAcM_CULLSIZE_IS_BOX(fopAcM_GetCullSize(i_actor))) {
         if (fopAcM_GetCullSize(i_actor) == fopAc_CULLBOX_CUSTOM_e) {
-            if (fopAcM_getCullSizeFar(i_actor) > 0.0f) {
+            if (useActorFar(i_actor)) {
                 i_clipper.changeFar(cullsize_far * mDoLib_clipper::getFar());
                 u32 ret =
                     i_clipper.clip(mtx_p, &i_actor->cull.box.max, &i_actor->cull.box.min);
@@ -1249,7 +1263,7 @@ s32 fopAcM_cullingCheckView(fopAc_ac_c const* i_actor, MtxP i_view, mDoLib_logic
 
         cull_box* box = &l_cullSizeBox[fopAcM_CULLSIZE_IDX(fopAcM_GetCullSize(i_actor))];
 
-        if (fopAcM_getCullSizeFar(i_actor) > 0.0f) {
+        if (useActorFar(i_actor)) {
             i_clipper.changeFar(cullsize_far * mDoLib_clipper::getFar());
             u32 ret = i_clipper.clip(mtx_p, &box->max, &box->min);
             i_clipper.resetFar();
@@ -1260,7 +1274,7 @@ s32 fopAcM_cullingCheckView(fopAc_ac_c const* i_actor, MtxP i_view, mDoLib_logic
     }
 
     if (fopAcM_GetCullSize(i_actor) == fopAc_CULLSPHERE_CUSTOM_e) {
-        if (fopAcM_getCullSizeFar(i_actor) > 0.0f) {
+        if (useActorFar(i_actor)) {
             i_clipper.changeFar(cullsize_far * mDoLib_clipper::getFar());
             u32 ret = i_clipper.clip(mtx_p, fopAcM_getCullSizeSphereCenter(i_actor),
                                            fopAcM_getCullSizeSphereR(i_actor));
@@ -1274,7 +1288,7 @@ s32 fopAcM_cullingCheckView(fopAc_ac_c const* i_actor, MtxP i_view, mDoLib_logic
 
     cull_sphere* sphere = &l_cullSizeSphere[fopAcM_CULLSIZE_Q_IDX(fopAcM_GetCullSize(i_actor))];
 
-    if (fopAcM_getCullSizeFar(i_actor) > 0.0f) {
+    if (useActorFar(i_actor)) {
         i_clipper.changeFar(cullsize_far * mDoLib_clipper::getFar());
         u32 ret = i_clipper.clip(mtx_p, sphere->center, sphere->radius);
         i_clipper.resetFar();

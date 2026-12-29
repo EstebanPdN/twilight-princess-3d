@@ -18,7 +18,9 @@
 #include "d/d_meter2.h"
 #include "../../../platforms/3ds/runtime/companion_bridge.hpp"
 #include "../../../platforms/3ds/runtime/companion_game_hooks.hpp"
+#include "../../../platforms/3ds/runtime/practice.hpp"
 #include "../../../platforms/3ds/runtime/gyro_aim.hpp"
+#include "../../../platforms/3ds/runtime/touch_camera.hpp"
 #endif
 #if defined(DUSK_PICA_GAME_DRAW)
 #include "d/d_native_fx.h"
@@ -18356,7 +18358,10 @@ int daAlink_c::execute() {
     }
 
     BOOL isTrigDebugMoveInput = FALSE;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::native::practice::moveActive && daPy_getPlayerActorClass() == this && !checkEventRun()) {
+        isTrigDebugMoveInput = TRUE;
+#elif TARGET_PC
     if (dusk::getTransientSettings().moveLinkActive && daPy_getPlayerActorClass() == this) {
         isTrigDebugMoveInput = TRUE;
 #elif DEBUG
@@ -18371,7 +18376,7 @@ int daAlink_c::execute() {
 
     if (l_debugMode) {
 #endif
-#if (TARGET_PC && !defined(DUSK_TARGET_3DS)) || DEBUG
+#if TARGET_PC || DEBUG
         if (checkModeFlg(0x400) && !checkBoardRide() && !checkSpinnerRide()) {
             if (checkCanoeRide()) {
                 setSyncCanoePos();
@@ -18380,7 +18385,9 @@ int daAlink_c::execute() {
             }
         } else {
             f32 moveSpeed;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+            if (dusk::native::practice::moveBoost) {
+#elif TARGET_PC
             if (mDoCPd_c::getHoldZ(PAD_1)) {
 #else
             if (mDoCPd_c::getHoldLockR(PAD_1)) {
@@ -18390,7 +18397,7 @@ int daAlink_c::execute() {
                 moveSpeed = 50.0f;
             }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
             f32 cStickY = mDoCPd_c::getSubStickY(PAD_1);
             if (cStickY > 0.3f || cStickY < -0.3f) {
                 current.pos.y += moveSpeed * cStickY;
@@ -18908,7 +18915,9 @@ int daAlink_c::execute() {
             if (checkDeadHP()) {
                 eventInfo.offCondition(fopAcCnd_NOEXEC_e);
             } else
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+            if (!isTrigDebugMoveInput)
+#elif TARGET_PC
             if (!dusk::getTransientSettings().moveLinkActive)
 #elif DEBUG
             if (!l_debugMode)

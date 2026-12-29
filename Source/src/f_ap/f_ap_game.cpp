@@ -36,6 +36,7 @@
 #if defined(DUSK_TARGET_3DS)
 #include "d/d_meter2_info.h"
 #include "../../platforms/3ds/runtime/companion_bridge.hpp"
+#include "../../platforms/3ds/runtime/achievements.hpp"
 #endif
 
 fapGm_HIO_c::fapGm_HIO_c() {
@@ -865,6 +866,8 @@ void fapGm_Execute() {
     }
     dusk::AchievementSystem::get().tick();
     dusk::menu_pointer::end_game_frame();
+#elif defined(DUSK_TARGET_3DS)
+    dusk::achievements::tick();
 #endif
 }
 

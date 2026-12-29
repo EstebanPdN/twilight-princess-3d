@@ -164,6 +164,9 @@ void mDoMemCd_Ctrl_c::main() {
         case COMM_RESTORE_e:
             restore();
             break;
+#if defined(DUSK_TARGET_3DS)
+        case COMM_AUTOSAVE_e:
+#endif
         case COMM_STORE_e:
             store();
             break;
@@ -311,6 +314,12 @@ void mDoMemCd_Ctrl_c::save(void* i_buffer, u32 i_size, u32 i_position) {
 
 #if !PLATFORM_SHIELD
 void mDoMemCd_Ctrl_c::store() {
+#if defined(DUSK_TARGET_3DS)
+    if (mRunningCommand == COMM_AUTOSAVE_e) {
+        storeAutoSave();
+        return;
+    }
+#endif
     CARDFileInfo file;
     s32 ret;
     field_0x1fc8 = 0;

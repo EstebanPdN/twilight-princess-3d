@@ -8,6 +8,9 @@
 #include "m_Do/m_Do_graphic.h"
 #include "d/d_com_inf_game.h"
 #include "d/actor/d_a_ni.h"
+#if defined(DUSK_TARGET_3DS)
+#include "../../../platforms/3ds/runtime/achievements.hpp"
+#endif
 #include "d/actor/d_a_npc_moir.h"
 #include "d/actor/d_a_player.h"
 #include "SSystem/SComponent/c_math.h"
@@ -1819,6 +1822,9 @@ static int daNi_Execute(ni_class* i_this) {
     message(i_this);
 
     if (i_this->mAction == ACTION_PLAY_e) {
+#if defined(DUSK_TARGET_3DS)
+        dusk::achievements::signals.cucco = true;
+#endif
         play_camera(i_this);
     }
 

@@ -1,5 +1,6 @@
 #include "companion_pages.hpp"
 #include "companion_map_list.hpp"
+#include "map_markers.hpp"
 #include "companion_tiles.hpp"
 #include "companion_widgets.hpp"
 #include <algorithm>
@@ -571,7 +572,7 @@ void blitRaster(const MapSnapshot& m, float sqX, const Lut& lut) {
 
 // One of the game's 4-level field markers (drawTreasure's CI rule: level 1 is
 // index 0, level L >= 2 is color + 4L), upright, side in canvas units.
-void patternIcon(float cu, float cv, float side, int pattern, int color, const Lut& lut) {
+void patternIcon(float cu, float cv, float side, int pattern, int color, bool hq, const Lut& lut) {
     if (pattern < 0 || pattern >= MAP_PATTERNS || !gPatternW[pattern].load(std::memory_order_acquire) || side <= 0) {
         return;
     }
@@ -579,7 +580,7 @@ void patternIcon(float cu, float cv, float side, int pattern, int color, const L
     const std::uint8_t* lv = gPatterns + pattern * 256;
     const float k = scale(), x0 = cu - side * 0.5f, y0 = cv - side * 0.5f;
     if (noteMap(x0, y0, x0 + side, y0 + side,
-                mixHash(gPatternHash, {2.0f, cu, cv, side, float(pattern), float(color)}))) {
+                mixHash(gPatternHash, {2.0f, cu, cv, side, float(pattern), float(color), float(hq)}))) {
         return;
     }
     const PxRect r = clipPx(x0, y0, x0 + side, y0 + side);
@@ -593,7 +594,8 @@ void patternIcon(float cu, float cv, float side, int pattern, int color, const L
                 if (u < 0 || v < 0 || u >= 1 || v >= 1) {
                     continue;
                 }
-                const int level = lv[int(v * float(ph)) * pw + int(u * float(pw))];
+                const int level = hq ? native::mapMarkerLevel(pattern, int(u * 64), int(v * 64))
+                                     : lv[int(v * float(ph)) * pw + int(u * float(pw))];
                 if (!level) {
                     continue;
                 }
@@ -779,7 +781,7 @@ void fieldOverlays(const MapSnapshot& m, float sqX, const Lut& lut) {
             const MapIcon& ic = m.icons[i];
             if (ic.kind >= MAP_PATTERN) {
                 patternIcon(toU(m, sqX, ic.x), toV(m, ic.z), float(ic.size) * m.texelUnits, ic.kind - MAP_PATTERN,
-                            ic.color, lut);
+                            ic.color, ic.hq, lut);
             }
         }
     };

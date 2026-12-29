@@ -342,6 +342,73 @@ static void CheckMix(std::mt19937& random, int rate, int subframes) {
     CHECK(pcmDiffer * 100 <= samples);
 }
 
+static void CheckHeadphones() {
+    RenderRate = 32000;
+    DspFixedMix = false;
+    MasterVolume = PrevMasterVolume = 1.0f;
+    std::vector<JASDsp::TChannel> table(DSP_CHANNELS);
+    JASDsp::CH_BUF = table.data();
+    for (bool automatic : {false, true}) {
+        const auto render = [&](bool headphones, u8 depth) {
+            std::mt19937 random(42);
+            StartVoice(0, {.adpcm=false, .autoMixer=automatic, .busLeft=6000, .busRight=6000}, random);
+            table[0].mAutoMixerPanDolby |= depth;
+            EnableHrtf = headphones;
+            OutputSubframe out{};
+            DspRender(out);
+            return out;
+        };
+        const auto stereo = render(false, 127);
+        CHECK(render(true, 0).channels == stereo.channels);
+        const auto rear = render(true, 127);
+        CHECK(rear.channels[0] != stereo.channels[0] && rear.channels[1] != stereo.channels[1]);
+        CHECK(rear.channels[0] != rear.channels[1]);
+        CHECK(render(false, 127).channels == stereo.channels);
+    }
+    std::puts("PASS: headphone processing changes rear but not front voices on both stereo paths");
+}
+
+static void CheckReverb(std::mt19937& random) {
+    RenderRate = 32000;
+    DspFixedMix = true;
+    MasterVolume = PrevMasterVolume = 1.0f;
+    std::vector<JASDsp::TChannel> table(DSP_CHANNELS);
+    JASDsp::CH_BUF = table.data();
+    auto& voice = table[0];
+    const auto tailEnergy = [] {
+        float energy = 0;
+        for (int i = 0; i < 40; ++i) {
+            OutputSubframe out{};
+            DspRender(out);
+            for (int c = 0; c < 2; ++c)
+                for (float sample : out.channels[c]) energy += sample * sample;
+        }
+        return energy;
+    };
+    for (bool automatic : {false, true}) {
+        SetEnableReverb(true);
+        // A single subframe ends before the first echo. Both JAS send
+        // formats should produce a tail after the dry voice has stopped.
+        StartVoice(0, {.adpcm=false, .autoMixer=automatic, .busLeft=6000, .busRight=6000}, random);
+        if (automatic) voice.mAutoMixerFxMix = 127 << 8;
+        else voice.mOutputChannels[2] = {0x0DC0, 6000, 6000, 0};
+        OutputSubframe dry{};
+        DspRender(dry);
+        voice.mIsActive = 0;
+        CHECK(tailEnergy() > 0.0001f);
+
+        SetEnableReverb(false);
+        CHECK(tailEnergy() == 0);
+        SetEnableReverb(true);
+        // Run the delay lines with silent input to expose any frozen tail.
+        StartVoice(0, {.volume=0, .initVolume=0}, random);
+        voice.mAutoMixerFxMix = 127 << 8;
+        CHECK(tailEnergy() == 0);
+        SetEnableReverb(false);
+    }
+    std::puts("PASS: 32 kHz stereo bus and auto-mixer reverb tails, cleared on disable");
+}
+
 // The minigame's voices (dump 018): pitch at 48 kHz, volumes (0 = silent), biquad.
 struct DumpVoice { u16 pitch48; u16 left, right; bool biquad; };
 static const DumpVoice kMinigame[] = {
@@ -403,6 +470,8 @@ int main(int argc, char** argv) {
         CheckDecoder(random);
         CheckMix(random, 32000, 6000);
         CheckMix(random, 48000, 3000);
+        CheckReverb(random);
+        CheckHeadphones();
         return 0;
     }
     if (mode == "benchmark") {

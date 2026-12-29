@@ -195,6 +195,10 @@
 #include "d/actor/d_a_midna.h"
 #include "SSystem/SComponent/c_math.h"
 #include "m_Do/m_Do_Reset.h"
+#include "m_Do/m_Do_MemCard.h"
+#include "d/d_meter2_info.h"
+#include "companion_bridge.hpp"
+#include "practice.hpp"
 #include "dusk/audio/DuskAudioSystem.h"
 #include "helpers/gx_helper.h"
 #include "JSystem/JKernel/JKRSolidHeap.h"
@@ -1773,6 +1777,52 @@ int duskNativeSceneExit=-1;
 const void* duskNativeSceneCaller=nullptr;
 }
 namespace {
+static void practiceInput(const dusk::native::NativeInputFrame& pad, bool available) {
+    using namespace dusk::native;
+    using namespace dusk::native::practice;
+    if (!(pad.held & nativeSelect) && !moveActive && !flyActive && !resetAt && rate == 30 && markRoom < 0) {
+        consumed &= pad.held;
+        return;
+    }
+
+    auto* player = static_cast<daAlink_c*>(dComIfGp_getLinkPlayer());
+    const bool playable = available && player && (flyActive || dusk::companion::playerHasControl()) &&
+        !mDoRst::isReset() && !mDoRst::isShutdown() && !dComIfGp_isPauseFlag() &&
+        !dMeter2Info_getWindowStatus() && !dMeter2Info_getItemExplainWindowStatus() &&
+        !dComIfGp_event_runCheck() && !dComIfGp_isEnableNextStage() &&
+        !fopOvlpM_IsDoingReq() && !transitionHeld() && !transitionWarming();
+    const int room = dComIfGp_roomControl_getStayNo();
+    static cXyz saved;
+    static s16 angle;
+    if (markRoom != room) markRoom = -1;
+    bool cardIdle = false;
+    if (playable && dusk::options::enableResetKeybind && (pad.held & nativeB)) {
+        OSLockMutex(&g_mDoMemCd_control.mMutex);
+        cardIdle = mDoMemCd_isCardCommNone();
+        OSUnlockMutex(&g_mDoMemCd_control.mMutex);
+    }
+    switch (input(pad.held, pad.down, playable, cardIdle, cardIdle ? OSGetTime() : 0)) {
+    case Action::mark:
+        saved = player->current.pos;
+        angle = player->shape_angle.y;
+        markRoom = room;
+        break;
+    case Action::recall:
+        if (markRoom >= 0) {
+            player->setPlayerPosAndAngle(&saved, angle, TRUE);
+            player->mNormalSpeed = 0;
+        }
+        break;
+    case Action::stopTimer: timer.stop(OSGetNativeTime(), OSGetTime()); break;
+    case Action::clearTimer: timer = {}; break;
+    case Action::reset:
+        // Use the game's normal reset path; it waits for outstanding card I/O.
+        JUTGamePad::C3ButtonReset::sResetSwitchPushing = true;
+        break;
+    case Action::none: break;
+    }
+}
+
 // The pace of the logic ticks (runtime/logic_pace.hpp).
 dusk::native::LogicPace logicPace{.frequency=dusk::native::nativeTickFrequency};
 dusk::native::RefreshClock refreshClock;
@@ -2325,6 +2375,10 @@ int runOriginalGame(){
         dusk::native::primitive_bench::run();
     }
 #endif
+    // mDoMch_Create starts the card thread. Select its save before it can
+    // mount or migrate anything; the GPU guard is read later during startup.
+    if(prefs::load(native_effects::shadows,!options.present("gyro-off.txt"),false))
+        OSReport("Native options: options.cfg created with the defaults\n");
     OSReport("Original native startup: machine\n");
     const auto machineBegin = svcGetSystemTick();
     if(!mDoMch_Create())fatal("Original machine initialization failed");
@@ -2705,8 +2759,7 @@ int runOriginalGame(){
     initializeGpuCanary();
     const auto telemetryReady = svcGetSystemTick();
     // Preserve the safety limit from a previous model-shadow failure.
-    if(prefs::load(native_effects::shadows,!options.present("gyro-off.txt"),gpuCanaryShadowRefused()))
-        OSReport("Native options: options.cfg created with the defaults\n");
+    prefs::applyShadowGuard(gpuCanaryShadowRefused());
     native_effects::shadows=prefs::current.shadows;
     if(prefs::shadowLimit==1)OSReport("Native shadows: guarded (maximum: simple)\n");
     OSReport("Native shadows: %d (%s)\n",native_effects::shadows,native_effects::shadows>1?"blobs and model shadows":
@@ -3066,7 +3119,15 @@ int runOriginalGame(){
             // The game's display wait (JFWDisplay::beginRender) is the single
             // pacing point of a frame. Wait here only if the previous iteration
             // never reached it, so an unpaced state cannot spin.
-            const bool lockPicture=!opening&&picturePace.enabled()&&daPy_getPlayerActorClass()&&!transitionHeld()&&!transitionWarming();
+            const auto priorRate = practice::rate;
+            practiceInput(physical, !opening && !resetTiming && !devConsoleOwnsPad() &&
+                          !applicationDumpInputSuppressed() && !movie::playing());
+            if (priorRate != practice::rate) {
+                dusk::game_clock::set_sim_rate(practice::rate);
+                logicPace.reset();
+            }
+            const bool variableRate = practice::rate != 30;
+            const bool lockPicture=!variableRate&&!opening&&picturePace.enabled()&&daPy_getPlayerActorClass()&&!transitionHeld()&&!transitionWarming();
             setFramePresentationPaced(lockPicture);
             const bool painted=(lockPicture||!stackedWaits)&&consumeFramePaced();
             if(!lockPicture&&!painted)VIWaitForRetrace();
@@ -3084,9 +3145,9 @@ int runOriginalGame(){
             // A picture never starts before its tick (logic_pace.hpp, I-PACE-1):
             // after a picture shorter than one tick, wait for the tick boundary.
             const auto pacedAt=[&]{
-                const bool timer=logicPace.timer||movie::playing();
+                const bool timer=variableRate||logicPace.timer||movie::playing();
                 const unsigned interval=frameRetraceInterval();
-                if(timer)logicPace.measure(nativeTickFrequency,nativeTickFrequency/30);
+                if(timer)logicPace.measure(nativeTickFrequency,variableRate ? nativeTickFrequency*4/30 : nativeTickFrequency/30);
                 else logicPace.measure(60,interval);
                 const auto clock=[&]{return timer?gxProfileTick():
                     refreshClock.picture(VIGetRetraceCount(),painted,framePaintRetrace(),interval);};
@@ -3099,7 +3160,10 @@ int runOriginalGame(){
                 }
                 return now;
             };
-            const unsigned ticks=lockPicture?logicPace.locked(picturePace.begin(C3D_FrameCounter(0),gxProfileTick())):
+            // Turbo takes the existing four-tick budget. Measuring 120 Hz debt
+            // instead would mark a 15 FPS frame stale and slow it to one tick.
+            const unsigned ticks=practice::rate > 30 ? logicPace.locked(LogicPace::maxTicks) :
+                lockPicture?logicPace.locked(picturePace.begin(C3D_FrameCounter(0),gxProfileTick())):
                 transitionWarming()?1:realSpeed?logicPace.due(pacedAt()):1;
             duskNativePaintTicks=float(previousTicks);duskNativeDrawTicks=drawEveryTick?1.0f:float(ticks);
             const auto timing=dusk::game_clock::advance();
@@ -3107,7 +3171,9 @@ int runOriginalGame(){
 #if defined(DUSK_PICA_GAME_DRAW)
             // The original scheduler still owns every gameplay tick. The
             // additional render uses only camera history and completed lists.
-            presentation::classic=prefs::current.classic;
+            // Fit the whole J2D layout, cursor and Link model to the same viewport.
+            presentation::classic=prefs::current.classic || (prefs::current.classicMenus &&
+                (dComIfGp_isPauseFlag() || (!daPy_getPlayerActorClass() && fpcM_SearchByName(fpcNm_NAME_SCENE_e))));
             // Two eyes already draw every picture twice: 60 FPS is for 2D only.
             presentation::unlocked=(opening || prefs::current.unlocked) && !stereo::sliderUp();
             const bool freeRate=presentation::unlocked && !lockPicture && realSpeed &&

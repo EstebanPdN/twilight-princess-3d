@@ -10,6 +10,9 @@
 #include "JSystem/JAudio2/JAISeq.h"
 #include "Z2AudioLib/SpotName.h"
 #include "os_report.h"
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/player_options.hpp"
+#endif
 
 #if TARGET_PC
 #include "dusk/audio.h"
@@ -1570,20 +1573,32 @@ void Z2SeqMgr::processBgmFramework() {
         base_vol *= field_0x00_debug;
     }
 #endif
+#if defined(DUSK_TARGET_3DS)
+    // Apply preferences below the sequence/stream masters so game fades and
+    // recording mode still win. mFanfareMute ducks the *other* three handles.
+    const auto& mix = dusk::native::prefs::current;
+    const f32 mainGain = mix.mainMusic * 0.01f;
+    const f32 subGain = mix.subMusic * 0.01f;
+    if (mFanfareHandle) {
+        mFanfareHandle->getAuxiliary().moveVolume(mix.fanfare * 0.01f, 0);
+    }
+#else
+    constexpr f32 mainGain = 1.0f, subGain = 1.0f;
+#endif
     if (mMainBgmHandle) {
         f32 volume = 1.0f;
         if (getMainBgmID() != Z2BGM_GAME_OVER) {
             volume = base_vol * mMainBgmMaster.get() * mSceneBgm.get() * mStreamBgmMaster.get() * field_0x84.get() * field_0xa4.get();
         }
-        mMainBgmHandle->getAuxiliary().moveVolume(volume, 0);
+        mMainBgmHandle->getAuxiliary().moveVolume(volume * mainGain, 0);
     }
 
     if (mSubBgmHandle) {
-        mSubBgmHandle->getAuxiliary().moveVolume(base_vol * mSubBgmMaster.get() * mStreamBgmMaster.get(), 0);
+        mSubBgmHandle->getAuxiliary().moveVolume(base_vol * mSubBgmMaster.get() * mStreamBgmMaster.get() * subGain, 0);
     }
 
     if (mStreamBgmHandle) {
-        mStreamBgmHandle->getAuxiliary().moveVolume(base_vol * mMainBgmMaster.get() * mSceneBgm.get(), 0);
+        mStreamBgmHandle->getAuxiliary().moveVolume(base_vol * mMainBgmMaster.get() * mSceneBgm.get() * mainGain, 0);
     }
 
     setWindStoneVol(1.0f, 30);

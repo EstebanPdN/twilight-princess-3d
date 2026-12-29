@@ -11,8 +11,10 @@ struct Option {
     const char* label[5];
     const char* choices[5]{}; // null for the translated Off/On pair
 
-    operator unsigned() const { return native::prefs::current.gameplay[slot]; }
+    bool locked() const { return native::prefs::restricted(slot) && native::prefs::speedrunActive; }
+    operator unsigned() const { return locked() ? 0 : native::prefs::current.gameplay[slot]; }
     void adjust(int direction) const {
+        if (locked()) return;
         auto& value = native::prefs::current.gameplay[slot];
         const int count = native::prefs::choiceCount(slot);
         value = (value + direction + count) % count;

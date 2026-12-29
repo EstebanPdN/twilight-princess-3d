@@ -420,9 +420,8 @@ public:
     /* 0xC4 */ u8 mAlphaDpad;
 
 #if TARGET_PC
-    J2DTextBox* mpPoeCountPane;
-    J2DPicture* mpPoeCountIcon;
-    u8 mSelectRegionNo;
+    dMenuMapCommon_c::PoeCounter mPoeCount;
+    u8 mSelectRegionNo = 0xFF;
 #endif
  };
 

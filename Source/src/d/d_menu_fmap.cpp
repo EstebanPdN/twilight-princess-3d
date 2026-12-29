@@ -579,15 +579,17 @@ void dMenu_Fmap_c::_move() {
     }
 #endif
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
     u8 region = mpDraw2DBack->getSelectRegion();
-    if (region != 0xFF && mpDraw2DBack->isShowRegion(region)) {
+    if (region != 0xFF && !mpDraw2DBack->isShowRegion(region)) {
+        region = 0xFF;
+    }
+    if (region != mpDraw2DTop->mSelectRegionNo) {
         mpDraw2DTop->mSelectRegionNo = region;
-    } else {
-        mpDraw2DTop->mSelectRegionNo = 0xFF;
+        DUSK_ORIGINAL_ONLY(mpDraw2DTop->mPoeCount.updateRegion(region));
     }
 
-    captureRenderState();
+    DUSK_DESKTOP_ONLY(captureRenderState());
 #endif
 }
 

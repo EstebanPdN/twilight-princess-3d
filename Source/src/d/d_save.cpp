@@ -35,6 +35,7 @@
 #include "dusk/version.hpp"
 #include "helpers/string.hpp"
 #if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/autosave.hpp"
 #include "../../platforms/3ds/runtime/save_repair.hpp"
 #endif
 
@@ -1555,6 +1556,10 @@ void dSv_turnRestart_c::set(const cXyz& i_position, s16 i_angleY, s8 param_3, u3
 }
 
 void dSv_info_c::init() {
+#if defined(DUSK_TARGET_3DS)
+    dusk::native::autosave::playing = false;
+    dusk::native::autosave::result = 0;
+#endif
     mSavedata.init();
     mMemory.init();
     initDan(-1);

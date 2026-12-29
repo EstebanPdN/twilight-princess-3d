@@ -19,7 +19,7 @@ constexpr int ITEM_BOSS_KEY = 0x26, ITEM_KANTERA = 0x48, ITEM_M_BEETLE = 0xC0, I
 constexpr int ICON_MIDNA = 0x100;
 constexpr int INV_SLOTS = 24;
 
-enum class Page : std::uint8_t { collection, map, items };
+enum class Page : std::uint8_t { collection, map, items, camera };
 enum class Meter : std::uint8_t { none, oxygen, oil };
 enum class Context : std::uint8_t { none, info, back, home, warp, floor };
 enum class LeftPage : std::uint8_t { context, place, progress };
@@ -42,7 +42,11 @@ struct ButtonState {
 struct Ui {
     Page page = Page::map, prevPage = Page::map;
     float pageT = 1;          // page grow: 0 -> 1
-    float tabRaise[3] = {0, 8, 0};
+    float tabRaise[4] = {0, 8, 0, 0};
+    unsigned touchLayout = 0;
+    int tabCount() const { return touchLayout ? 4 : 3; }
+    bool targetHeld = false;
+    float padX = 0, padY = 0;
     int selSlot = -1;         // ITEMS: selected inventory slot
     int dragSlot = -1;        // ITEMS: slot under a drag
     bool dragging = false;
@@ -65,7 +69,9 @@ struct Ui {
 struct Snapshot {
     // Header
     float fps = 0;
+    std::uint8_t fpsCorner = 0;
     char release[32] = "";
+    char gyro[24] = "";
     Meter meter = Meter::none;
     float meterFrac = 0;
     bool meterLow = false;

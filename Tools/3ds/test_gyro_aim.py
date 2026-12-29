@@ -23,7 +23,6 @@ def wiring():
     needed = [(pad, 'gyroAimScan(!benchmarkZone&&!devConsoleOwnsPad()&&!applicationDumpInputSuppressed());', 'picture scan'),
               (ctru, 'tracker.addBatch(rates,count,float(seconds),accel);', 'ring batch'),
               (ctru, 'tracker.beginPicture();', 'picture start'),
-              (link, 'if(dusk::native::gyroAimTake(gyro_yaw,gyro_pitch)){', 'aim helper'),
               (link, 'shape_angle.y=shape_angle.y+cM_rad2s(gyro_yaw*gyro_scale);', 'yaw'),
               (link, 'sp8=sp8+cM_rad2s(gyro_pitch*gyro_scale);', 'pitch'),
               (link, 'sp8=mBodyAngle.x-(var_f31*cM_scos(mStickAngle));', 'Circle Pad up and down inverted')]

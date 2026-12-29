@@ -16,6 +16,9 @@
 #include "m_Do/m_Do_MemCardRWmng.h"
 #include "os_report.h"
 #include "../runtime/card_batch.hpp"
+#include "../runtime/autosave.hpp"
+#include "../runtime/practice.hpp"
+#include <cassert>
 #include "../runtime/tour_card.hpp"
 #include <algorithm>
 #include <array>
@@ -145,7 +148,10 @@ struct mDoCPd_c {
     static bool getTrigStart(int) { return false; }
 };
 struct mDoRst {
-    static bool isReset() { return false; }
+    static inline bool reset, shutdown, returning;
+    static bool isReset() { return reset; }
+    static bool isShutdown() { return shutdown; }
+    static bool isReturnToMenu() { return returning; }
     static void onReset() { throw Leaves{}; }
     static void onShutdown() { throw Leaves{}; }
 };
@@ -199,7 +205,7 @@ void* mDoExt_getJ2dHeap() { return nullptr; }
 constexpr int logSize = SAVEDATA_SIZE, QUEST_LOG_SIZE = SAVEDATA_SIZE;
 constexpr int playedLog = 7; // what the player has in the game
 struct dSv_save_c {
-    u8 bytes[logSize];
+    u8 bytes[0x958]; // the game's payload; the rest of each log is reserved
     dSv_save_c& getPlayer() { return *this; }
     dSv_save_c& getPlayerStatusB() { return *this; }
     OSTime getDateIpl() { return OSSecondsToTicks(OSTime(bytes[0])); }
@@ -208,7 +214,8 @@ int playing;
 u8 dataNum, newFile, noFile;
 void dComIfGs_init() { dataNum = newFile = noFile = 0; }
 void dComIfGp_itemDataInit() {}
-void* dComIfGp_getStageStagInfo() { return nullptr; }
+bool haveInfo = true;
+void* dComIfGp_getStageStagInfo() { return haveInfo ? &playing : nullptr; }
 int dStage_stagInfo_GetSaveTbl(void*) { return 0; }
 void dComIfGs_putSave(int) {}
 void dComIfGs_setMemoryToCard(u8* logs, int number) { std::memset(logs + number * logSize, playing, logSize); }
@@ -257,6 +264,19 @@ static void mDoMemCdRWm_BuildHeader(mDoMemCdRWm_HeaderData* header) { std::memse
 mDoMemCd_Ctrl_c g_mDoMemCd_control;
 #include "memcard_layout.inc"
 #include "memcard_methods.inc"
+struct Link {
+    bool cargo, canoe;
+    bool checkCargoCarry() const { return cargo; }
+    bool checkCanoeRide() const { return canoe; }
+} player;
+bool hasPlayer = true, event, peek, nextStage;
+const char* stageName = "D_MN01";
+Link* daAlink_getAlinkActorClass() { return hasPlayer ? &player : nullptr; }
+const char* dComIfGp_getStartStageName() { return stageName; }
+bool dComIfGp_event_runCheck() { return event; }
+bool fopOvlpM_IsPeek() { return peek; }
+bool dComIfGp_isEnableNextStage() { return nextStage; }
+#include "autosave.inc"
 namespace menu {
 #define printf NO_SOUND
 #include "save_menu.inc"
@@ -756,9 +776,158 @@ Bytes spoilt(Bytes bytes, int log, bool both) {
 }
 int answerTo(int) { return patient(); }
 
+static void autoSaveCases(const Bytes& save, const Bytes& before) {
+    wrong = nullptr; // container() seeded the card without a player command.
+    namespace autosave = dusk::native::autosave;
+    using Controller = mDoMemCd_Ctrl_c;
+    auto& control = g_mDoMemCd_control;
+    auto& enabled = dusk::native::prefs::current.autoSave;
+    const auto snapshot = [](Save original, int slot, int value) {
+        std::memset(&original.logs[slot * logSize], value, sizeof(dSv_save_c));
+        mDoMemCdRWm_SetCheckSumGameData(original.logs.data(), slot);
+        return original;
+    };
+    const auto original = saveOf(1, 2, 3);
+    const auto updated = snapshot(original, 1, playedLog);
+    const auto mount = [&](const Bytes& primary) {
+        faults[0] = faults[1] = {};
+        insert({"autosave", {{"gci", primary}, {"gci.backup", before}}}, ~0u);
+        turnOn();
+        cardThread();
+        dusk::native::selectAutoSaveCard();
+        autosave::playing = true;
+        autosave::manual = autosave::areaHandled = false;
+        autosave::result = 0;
+        playing = playedLog;
+        dataNum = 1;
+        calls = 0;
+    };
+    const auto blocked = [&] {
+        const auto command = control.mCardCommand;
+        autosave::trigger();
+        assert(control.mCardCommand == command && !calls && !autosave::result);
+    };
+    mount(save);
+    enabled = 0;
+    blocked();
+    enabled = 1;
+    for (bool* flag : {&mDoRst::reset, &mDoRst::returning, &mDoRst::shutdown, &dusk::IsShuttingDown,
+                       &autosave::manual, &player.cargo, &player.canoe, &hasPlayer, &haveInfo,
+                       &autosave::playing, &control.mInitialized, &dusk::native::prefs::speedrunActive,
+                       &dusk::native::practice::moveActive, &dusk::native::practice::flyActive}) {
+        *flag = !*flag;
+        blocked();
+        *flag = !*flag;
+    }
+    noFile = 1;
+    blocked();
+    noFile = 0;
+    dataNum = SAVEDATA_NUM;
+    blocked();
+    dataNum = 1;
+    for (const char* stage : {"F_SP102", "F_SP112"}) { stageName = stage; blocked(); }
+    stageName = "D_MN01";
+    control.mRunningCommand = Controller::COMM_RESTORE_e;
+    blocked();
+    control.mRunningCommand = Controller::COMM_NONE_e;
+    control.mCardCommand = Controller::COMM_STORE_e;
+    blocked();
+    control.mCardCommand = Controller::COMM_NONE_e;
+    for (int state = 0; state <= Controller::CARD_STATE_13_e; ++state) {
+        if (state == Controller::CARD_STATE_READY_e) continue;
+        control.mCardState = state;
+        blocked();
+    }
+    control.mCardState = Controller::CARD_STATE_READY_e;
+    for (bool* flag : {&event, &peek, &mDoRst::reset, &nextStage}) {
+        *flag = true;
+        autosave::enterArea();
+        assert(control.isCardCommNone());
+        *flag = false;
+    }
+    autosave::enterArea();
+    assert(!control.isCardCommNone());
+    // The snapshot, not a later frame, must win even if a second door opens.
+    playing = 8;
+    dataNum = 2;
+    autosave::trigger();
+    cardThread();
+    assert(read() == updated && autosave::result == 1);
+    assert(card.at(path("gci.backup"))->bytes == save);
+    const auto first = card.at(path("gci"))->bytes;
+    assert(!std::memcmp(first.data() + newStart + 0x4000, first.data() + newStart + 0x6000, SECTOR_SIZE));
+    autosave::enterArea();
+    assert(control.isCardCommNone());
+    event = true; // the door itself is an event
+    autosave::trigger();
+    cardThread();
+    event = false;
+    assert(read() == snapshot(updated, 2, 8) && card.at(path("gci.backup"))->bytes == first);
+
+    // Manual attach takes priority over a queued auto command; no result gets stolen.
+    mount(save);
+    autosave::trigger();
+    ask({Way::menu, 0});
+    play();
+    assert(done && !wrong && read() == saveOf(playedLog, 2, 3) && !autosave::result);
+
+    auto version = save, foreignCard = save, badStatus = save;
+    version[newStart + 0x4004] = 99;
+    foreignCard[3] = 'P';
+    badStatus[7] = 0;
+    for (const auto& bad : {version, foreignCard, badStatus, spoilt(save, 0, true), spoilt(save, 1, true),
+                           cutAt(save, save.size() - 1)}) {
+        mount(bad);
+        autosave::trigger();
+        cardThread();
+        assert(autosave::result != 1 && card.at(path("gci"))->bytes == bad);
+        assert(card.at(path("gci.backup"))->bytes == before);
+    }
+    mount(spoilt(save, 0, false));
+    autosave::trigger();
+    cardThread();
+    assert(autosave::result == 1 && read() == updated);
+
+    // A replaced file cannot be signed over, even if a menu remounts it and cancels.
+    for (bool remount : {false, true}) {
+        mount(save);
+        card.at(path("gci"))->bytes = before;
+        if (remount) { control.command_attach(); cardThread(); }
+        autosave::trigger();
+        cardThread();
+        assert(autosave::result != 1 && card.at(path("gci"))->bytes == before);
+    }
+    // Fail each SD operation, including loss of power in the middle of a write.
+    mount(save);
+    autosave::trigger();
+    cardThread();
+    const unsigned total = calls;
+    assert(total && autosave::result == 1);
+    for (unsigned at = 1; at <= total; ++at) for (auto kind : everyFault) {
+        mount(save);
+        faults[0] = {at, kind};
+        autosave::trigger();
+        try { cardThread(); } catch (const PowerCut&) {}
+        const auto left = read();
+        assert(left == original || left == updated);
+        if (autosave::result == 1) assert(left == updated);
+    }
+    mount(save);
+    autosave::trigger();
+    dusk::native::useTourCard();
+    cardThread();
+    assert(autosave::result != 1 && card.size() == 2 && card.at(path("gci"))->bytes == save);
+    std::printf("PASS autosave: ownership, triggers, restrictions, slot copies and %u SD fault cases\n",
+                total * unsigned(std::size(everyFault)));
+}
+
 // With a number it only runs that starting state, so that several can run at the same time; "count" says how many there are.
 int main(int count, char** arguments) {
     const auto save = container(saveOf(1, 2, 3)), before = container(saveOf(4, 2, 3)), fresh = container(saveOf(1, 2, 0));
+    if (count > 1 && !std::strcmp(arguments[1], "autosave")) {
+        autoSaveCases(save, before);
+        return 0;
+    }
     const auto oldSave = oldFile(save), oldBefore = oldFile(before);
     Bytes later = oldSave, foreign = save, begun = save, oldBegun = oldSave;
     later[8] = 2; // the version of the container

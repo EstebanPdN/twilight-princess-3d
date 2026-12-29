@@ -19,6 +19,7 @@
 #include "../native/snapshot_layout.hpp"
 #endif
 #include "dev_console.hpp"
+#include "practice.hpp"
 #include "camera_buffer.hpp"
 #include "camera_timeline.hpp"
 #include "measurement_rows.hpp"
@@ -4667,7 +4668,7 @@ void updateDevConsoleInput(std::uint32_t held,std::uint32_t down){
         }
         return;
     }
-    selectHeld=(held&KEY_SELECT)!=0;
+    selectHeld=(held&KEY_SELECT)!=0 && !practice::usesSelect();
     const bool chord=(held&(KEY_START|KEY_SELECT))==(KEY_START|KEY_SELECT);
     if(chord&&!chordLatched){
         chordLatched=true;

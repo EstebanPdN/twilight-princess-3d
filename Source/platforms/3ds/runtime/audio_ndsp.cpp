@@ -380,8 +380,10 @@ std::uint64_t fill(ndspWaveBuf& wave,FillTiming* timing=nullptr){
         // channel table and ChannelAux, which only this thread touches
         // (updateDSP runs here too; no game thread writes JASDsp::CH_BUF), and
         // wave memory, whose loads never took this lock. Its mixer settings
-        // are written before the worker starts (reverb, HRTF, channels) or
-        // copied here (MasterVolume).
+        // are written before the worker starts (channels) or copied here.
+        // JAS needs the headphone mode before computing positional sends.
+        const unsigned outputMix = dusk::native::prefs::mix.load(std::memory_order_relaxed);
+        EnableHrtf = (outputMix & 1024) != 0;
         std::span<const f32> extra;
         const auto waitStart=svcGetSystemTick();
         {
@@ -405,6 +407,7 @@ std::uint64_t fill(ndspWaveBuf& wave,FillTiming* timing=nullptr){
         }
         const auto renderStart=svcGetSystemTick();
         MasterVolume=pendingMasterVolume.load(std::memory_order_relaxed);
+        SetEnableReverb((outputMix & 512) != 0);
         OutputSubframe mixed{};DspRender(mixed);
         const auto renderEnd=svcGetSystemTick();render+=renderEnd-renderStart;
         // nativePcm16((mixed + extra) * gain) for every sample: the product
@@ -413,7 +416,6 @@ std::uint64_t fill(ndspWaveBuf& wave,FillTiming* timing=nullptr){
         // clamp and of a finiteness test per sample cost more than the mix
         // of a voice; a nonfinite sample still makes the subframe's sum
         // nonfinite and stops the game as before.
-        const unsigned outputMix = dusk::native::prefs::mix.load(std::memory_order_relaxed);
         const float scale=dusk::native::nativeDspMixerLevel()*32768.0f*((outputMix & 255)/100.f);
         float sum=0;
         auto* out=pcm+at*DSP_SUBFRAME_SIZE*2;
@@ -659,9 +661,6 @@ void dusk::audio::Shutdown(){
     ndspAvailable=false;outputState.store(dusk::native::AudioOutputState::uninitialized,std::memory_order_release);
 }
 void dusk::audio::SetPaused(bool value){paused.store(value,std::memory_order_release);if(outputState.load(std::memory_order_acquire)==dusk::native::AudioOutputState::ndsp)ndspChnSetPaused(0,value);}
-// Reverb stays off on 3DS (cleared before the worker starts). Nothing else
-// writes the flags the voice render reads outside the JAS lock.
-void dusk::audio::SetEnableReverb(bool){}
 // Applied by the mixer before its next subframe render (see fill).
 void dusk::audio::SetMasterVolume(f32 value){pendingMasterVolume.store(std::clamp(value,0.0f,1.0f),std::memory_order_relaxed);}
 void dusk::audio::Reinitialize(){if(!workerStarted)Initialize();}

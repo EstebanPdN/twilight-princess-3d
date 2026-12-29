@@ -32,8 +32,10 @@
 
 #define SHOW_TV_SETTINGS_SCREEN (this->mShowTvSettingsScreen)
 #elif defined(DUSK_TARGET_3DS)
-// The LCD has no TV calibration controls. Aspect ratio is in Options.
-#define SHOW_TV_SETTINGS_SCREEN (0)
+#include "../../platforms/3ds/runtime/practice.hpp"
+#include "../../platforms/3ds/runtime/autosave.hpp"
+#include "../../platforms/3ds/runtime/player_options.hpp"
+#define SHOW_TV_SETTINGS_SCREEN (dusk::native::prefs::current.tvCheck)
 #else
 #define SHOW_TV_SETTINGS_SCREEN (1)
 #endif
@@ -323,6 +325,11 @@ void dScnName_c::FileSelectMainNormal() {
 
     switch(dFs_c->isSelectEnd()) {
     case 1:
+#if defined(DUSK_TARGET_3DS)
+        // With the TV check enabled the final confirmation comes later.
+        if (!SHOW_TV_SETTINGS_SCREEN && dusk::native::prefs::speedrunActive)
+            dusk::native::practice::timer.start(OSGetNativeTime(), OSGetTime());
+#endif
         if (SHOW_TV_SETTINGS_SCREEN) {
             mWaitTimer = 15;
             mDoGph_gInf_c::setFadeColor(*(JUtility::TColor*)&g_blackColor);
@@ -373,6 +380,10 @@ void dScnName_c::brightCheck() {
     mBrightCheck->_move();
 
     if (mBrightCheck->isEnd()) {
+#if defined(DUSK_TARGET_3DS)
+        if (dusk::native::prefs::speedrunActive)
+            dusk::native::practice::timer.start(OSGetNativeTime(), OSGetTime());
+#endif
         doPreLoadSetup();
     }
 }
@@ -430,7 +441,10 @@ void dScnName_c::changeGameScene() {
         dComIfGs_resetDan();
         dComIfGs_setRestartRoomParam(0);
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+        dusk::native::selectAutoSaveCard();
+        dusk::native::autosave::playing = true;
+#elif TARGET_PC
         toggleAutoSave(true);
 #endif
     }

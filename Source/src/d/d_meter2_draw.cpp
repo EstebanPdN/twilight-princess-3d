@@ -72,6 +72,16 @@ f32 dGetUserHudScale() {
     return std::clamp(dusk::getSettings().game.hudScale.getValue(), 0.5f, 2.0f);
 }
 
+}  // namespace
+#include "d_meter2_draw_vdt.inc"
+#endif
+
+#if TARGET_PC
+namespace {
+#if defined(DUSK_TARGET_3DS)
+f32 dGetUserHudScale() { return dusk::native::prefs::current.hudFactor(); }
+#endif
+
 // The screen corner each HUD group is anchored to. A pane scales around its own origin,
 // so without correction it drifts away from the screen edge; this names the corner that
 // must stay put.
@@ -92,9 +102,6 @@ void dAnchorHudScale(CPaneMgr* i_pane, HudCorner i_corner, f32* io_x, f32* io_y,
     *io_y += dirY * i_pane->getInitSizeY() * half;
 }
 }  // namespace
-
-#include "d_meter2_draw_vdt.inc"
-
 #endif
 
 #if defined(DUSK_TARGET_3DS)
@@ -742,7 +749,7 @@ void dMeter2Draw_c::init() {
 }
 
 void dMeter2Draw_c::exec(u32 i_status) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
     // n_all keeps the vanilla scale. Scaling the root pane shrinks every child toward
     // its centred origin; per-child scaling in each drawXxx() path keeps each HUD group
     // anchored to its own pane origin and also pulls it toward the screen corner.
@@ -758,7 +765,7 @@ void dMeter2Draw_c::exec(u32 i_status) {
         mpParent->setAlphaRate(g_drawHIO.mParentAlpha);
     }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
     if (i_status & 0x1000000) {
         f32 ringPosX = g_drawHIO.mRingHUDButtonsPosX;
         f32 ringPosY = g_drawHIO.mRingHUDButtonsPosY;
@@ -777,6 +784,13 @@ void dMeter2Draw_c::exec(u32 i_status) {
     } else {
         f32 mainPosX = g_drawHIO.mMainHUDButtonsPosX;
         f32 mainPosY = g_drawHIO.mMainHUDButtonsPosY;
+#if defined(DUSK_TARGET_3DS)
+        // The companion layout measures the actual A/B cluster, not its parent box.
+        if (dusk::companion::hudOnLowerScreen()) {
+            mainPosX += sCornerDX;
+            mainPosY += sCornerDY;
+        } else
+#endif
         dAnchorHudScale(mpButtonParent, HudCorner::TopRight, &mainPosX, &mainPosY);
         if (mButtonsPosX != mainPosX || mButtonsPosY != mainPosY) {
             mButtonsPosX = mainPosX;
@@ -805,9 +819,8 @@ void dMeter2Draw_c::exec(u32 i_status) {
             mpButtonParent->scale(g_drawHIO.mRingHUDButtonsScale, g_drawHIO.mRingHUDButtonsScale);
         }
     } else {
-        const bool corner = dusk::companion::hudOnLowerScreen();
-        const f32 mainPosX = g_drawHIO.mMainHUDButtonsPosX + (corner ? sCornerDX : 0.0f);
-        const f32 mainPosY = g_drawHIO.mMainHUDButtonsPosY + (corner ? sCornerDY : 0.0f);
+        const f32 mainPosX = g_drawHIO.mMainHUDButtonsPosX;
+        const f32 mainPosY = g_drawHIO.mMainHUDButtonsPosY;
         if (mButtonsPosX != mainPosX || mButtonsPosY != mainPosY) {
             mButtonsPosX = mainPosX;
             mButtonsPosY = mainPosY;
@@ -880,7 +893,7 @@ void dMeter2Draw_c::draw() {
         if (mpItemXY[i] != NULL) {
             for (int j = 0; j < 3; j++) {
                 f32 temp_f30 = mItemParams[i].num_scale * 16.0f;
-                DUSK_DESKTOP_ONLY(temp_f30 *= dGetUserHudScale());
+                IF_DUSK(temp_f30 *= dGetUserHudScale());
 
                 Vec vtx0 = mpItemXY[i]->getPanePtr()->getGlbVtx(0);
                 Vec vtx3 = mpItemXY[i]->getPanePtr()->getGlbVtx(3);
@@ -1101,9 +1114,11 @@ void dMeter2Draw_c::drawScreenWithCompanionPartition(J2DGrafContext* i_graf) {
 
 // See sCornerDX. The panes' global vertices are the ones this draw computed.
 void dMeter2Draw_c::measureCompanionCorner() {
-    static unsigned measuredAspect = ~0u;
-    if (measuredAspect != dusk::native::prefs::current.classic) {
-        measuredAspect = dusk::native::prefs::current.classic;
+    static unsigned measuredLayout = ~0u;
+    const auto& prefs = dusk::native::prefs::current;
+    const unsigned layout = prefs.hudScale * 2 + prefs.classic;
+    if (measuredLayout != layout) {
+        measuredLayout = layout;
         sCornerStable = sCornerTries = 0;
     }
     if (sCornerStable >= 2 || sCornerTries >= 24 || mButtonsPosX != g_drawHIO.mMainHUDButtonsPosX + sCornerDX ||
@@ -1433,6 +1448,9 @@ void dMeter2Draw_c::initLightDrop() {
     mpLightDropParent->setAlphaRate(0.0f);
     field_0x6fc = 0.0f;
     mLightDropVesselScale = g_drawHIO.mLightDrop.mVesselScale;
+#if defined(DUSK_TARGET_3DS)
+    mLightDropVesselScale *= dGetUserHudScale();
+#endif
     field_0x6f8 = 1.0f;
 
     for (int i = 0; i < 3; i++) {
@@ -1445,7 +1463,7 @@ void dMeter2Draw_c::initLightDrop() {
 
     drawLightDrop(dComIfGs_getLightDropNum(dComIfGp_getStartStageDarkArea()),
                   dComIfGp_getNeedLightDropNum(), g_drawHIO.mLightDrop.mVesselPosX,
-                  g_drawHIO.mLightDrop.mVesselPosY, g_drawHIO.mLightDrop.mVesselScale,
+                  g_drawHIO.mLightDrop.mVesselPosY, mLightDropVesselScale,
                   g_drawHIO.mLightDrop.mVesselAlpha[0], 0);
     setAlphaLightDropChange(true);
 }
@@ -2065,7 +2083,7 @@ void dMeter2Draw_c::drawLife(s16 i_maxLife, s16 i_life, f32 i_posX, f32 i_posY) 
         }
     }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
     const f32 lifeParentScale = g_drawHIO.mLifeParentScale * dGetUserHudScale();
     mpLifeParent->scale(lifeParentScale, lifeParentScale);
 #else
@@ -2080,7 +2098,7 @@ void dMeter2Draw_c::drawLife(s16 i_maxLife, s16 i_life, f32 i_posX, f32 i_posY) 
         mpBigHeart->scale(g_drawHIO.mBigHeartScale, g_drawHIO.mBigHeartScale);
     }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
     f32 lifePosX = i_posX;
     f32 lifePosY = i_posY;
     // The heart row sits inset from its box's left edge, so use a partial horizontal pull
@@ -2214,7 +2232,7 @@ void dMeter2Draw_c::drawKanteraScreen(u8 i_meterType) {
     mpMagicMeter->resize(field_0x584[i_meterType], field_0x590[i_meterType]);
     mpMagicFrameR->move(field_0x59c[i_meterType], field_0x5a8[i_meterType]);
     mpMagicBase->resize(field_0x5b4[i_meterType], field_0x5c0[i_meterType]);
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
     const f32 magicUserScale = dGetUserHudScale();
     mpMagicParent->scale(field_0x5cc[i_meterType] * magicUserScale,
                          field_0x5d8[i_meterType] * magicUserScale);
@@ -2524,7 +2542,7 @@ void dMeter2Draw_c::drawLightDrop(u8 i_num, u8 i_needNum, f32 i_posX, f32 i_posY
     mLightDropVesselScale = i_vesselScale;
     mpLightDropParent->scale(mLightDropVesselScale * field_0x6f8 DUSK_DESKTOP_ONLY(* dGetUserHudScale()),
                              mLightDropVesselScale * field_0x6f8 DUSK_DESKTOP_ONLY(* dGetUserHudScale()));
-    DUSK_DESKTOP_ONLY(dAnchorHudScale(mpLightDropParent, HudCorner::TopRight, &i_posX, &i_posY));
+    IF_DUSK(dAnchorHudScale(mpLightDropParent, HudCorner::TopRight, &i_posX, &i_posY));
     mpLightDropParent->paneTrans(i_posX, i_posY);
     DUSK_DESKTOP_BLOCK_END
 }
@@ -2681,7 +2699,7 @@ void dMeter2Draw_c::drawRupee(s16 i_rupeeNum) {
     static_cast<J2DPicture*>(mpRupeeTexture[0][0]->getPanePtr())->changeTexture(timg, 0);
     static_cast<J2DPicture*>(mpRupeeTexture[0][1]->getPanePtr())->changeTexture(timg, 0);
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
     const f32 rupeeKeyUserScale = dGetUserHudScale();
     const f32 rupeeKeyScale = g_drawHIO.mRupeeKeyScale * field_0x718 * rupeeKeyUserScale;
     mpRupeeKeyParent->scale(rupeeKeyScale, rupeeKeyScale);
@@ -2825,7 +2843,7 @@ void dMeter2Draw_c::drawKey(s16 i_keyNum) {
         }
     }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
     const f32 keyScale = g_drawHIO.mKeyScale * dGetUserHudScale();
     mpKeyParent->scale(keyScale, keyScale);
 
@@ -3335,11 +3353,11 @@ f32 dMeter2Draw_c::getButtonCrossParentInitTransY() {
 
 void dMeter2Draw_c::drawButtonCross(f32 i_posX, f32 i_posY) {
     DUSK_DESKTOP_BLOCK(!isExecuting())
-    mpButtonCrossParent->scale(g_drawHIO.mButtonCrossScale DUSK_DESKTOP_ONLY(* dGetUserHudScale()),
-                               g_drawHIO.mButtonCrossScale DUSK_DESKTOP_ONLY(* dGetUserHudScale()));
+    mpButtonCrossParent->scale(g_drawHIO.mButtonCrossScale IF_DUSK(* dGetUserHudScale()),
+                               g_drawHIO.mButtonCrossScale IF_DUSK(* dGetUserHudScale()));
     mpTextI->scale(g_drawHIO.mButtonCrossTextScale, g_drawHIO.mButtonCrossTextScale);
     mpTextM->scale(g_drawHIO.mButtonCrossTextScale, g_drawHIO.mButtonCrossTextScale);
-    DUSK_DESKTOP_ONLY(dAnchorHudScale(mpButtonCrossParent, HudCorner::BottomLeft, &i_posX, &i_posY));
+    IF_DUSK(dAnchorHudScale(mpButtonCrossParent, HudCorner::BottomLeft, &i_posX, &i_posY));
     mpButtonCrossParent->paneTrans(i_posX, i_posY);
     DUSK_DESKTOP_BLOCK_END
 }
@@ -4385,7 +4403,7 @@ void dMeter2Draw_c::drawKanteraMeter(u8 i_button, f32 i_alphaRate) {
     Vec vtx0 = pane->getPanePtr()->getGlbVtx(0);
     Vec vtx3 = pane->getPanePtr()->getGlbVtx(3);
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
     const f32 oilUserScale = dGetUserHudScale();
     mpKanteraMeter[i_button]->setPos(((vtx0.x + vtx3.x) * 0.5f) + 9.0f * oilUserScale + sp10[i_button],
                                      vtx3.y + sp8[i_button]);

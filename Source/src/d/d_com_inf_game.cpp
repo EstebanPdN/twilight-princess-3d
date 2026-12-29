@@ -26,6 +26,7 @@
 #include <cstring>
 #if defined(DUSK_TARGET_3DS)
 #include "helpers/native_effects.h"
+#include "../../platforms/3ds/runtime/player_options.hpp"
 #include "d/d_native_lod.h"
 #include "f_op/f_op_actor_mng.h"
 #if defined(DUSK_3DS_TITLE_MOVIE)
@@ -6798,10 +6799,10 @@ void dComIfGd_setListCursor() {
 #endif
 
 void dComIfGd_drawXluListInvisible() {
-#if !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::native::prefs::current.waterRefraction)
+#else
     ZoneScoped;
-#endif
-#if !defined(DUSK_TARGET_3DS)
     if (!dusk::getSettings().game.disableWaterRefraction)
 #endif
     {
@@ -6810,10 +6811,10 @@ void dComIfGd_drawXluListInvisible() {
 }
 
 void dComIfGd_drawOpaListInvisible() {
-#if !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::native::prefs::current.waterRefraction)
+#else
     ZoneScoped;
-#endif
-#if !defined(DUSK_TARGET_3DS)
     if (!dusk::getSettings().game.disableWaterRefraction)
 #endif
     {

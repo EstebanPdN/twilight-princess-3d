@@ -17,6 +17,9 @@
 #include "dusk/achievements.h"
 #include "dusk/settings.h"
 #include "d/actor/d_a_alink.h"
+#elif defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/achievements.hpp"
+#include "d/actor/d_a_alink.h"
 #endif
 
 static int plCutLRC[58] = {
@@ -446,12 +449,20 @@ fopAc_ac_c* cc_at_check(fopAc_ac_c* i_enemy, dCcU_AtInfo* i_AtInfo) {
         if (i_AtInfo->mAttackPower != 0 && i_enemy->health <= 0) {
             i_AtInfo->mHitStatus = 2;
             i_enemy->health = 0;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
             if (fopAcM_GetGroup(i_enemy) == fopAc_ENEMY_e) {
+#if defined(DUSK_TARGET_3DS)
+                dusk::achievements::signals.kill = true;
+#else
                 dusk::AchievementSystem::get().signal("enemy_killed");
+#endif
                 const auto* link = static_cast<const daAlink_c*>(daPy_getPlayerActorClass());
                 if (link != nullptr && link->mProcID == daAlink_c::PROC_CUT_FINISH && link->mIsRollstab) {
+#if defined(DUSK_TARGET_3DS)
+                    ++dusk::achievements::signals.rollstabKills;
+#else
                     dusk::AchievementSystem::get().signal("rollstab_kill");
+#endif
                 }
             }
 #endif

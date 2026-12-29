@@ -787,8 +787,45 @@ Image collectTiltScroll(const Image& src) {
     return out;
 }
 
+static void drawAwards(const CollectSnapshot& c) {
+    const auto& progress = c.awards;
+    int unlocked = 0;
+    for (int i = 0; i < achievements::count; ++i) unlocked += progress.done(i);
+    char title[48];
+    std::snprintf(title, sizeof(title), "Achievements %d/%d", unlocked, int(achievements::count));
+    drawText(title, X0 + 8, TOP + 21, TEXT_M, TEXT_ACCENT);
+    char page[16];
+    std::snprintf(page, sizeof(page), "%d/%d", c.awardPage + 1, AWARD_PAGES);
+    drawText(c.awardSaveError ? "SD error" : page, X1 - 8, TOP + 20, TEXT_S,
+             c.awardSaveError ? TEXT_WARN : TEXT_MAIN, alignRight);
+    for (int row = 0; row < AWARD_ROWS; ++row) {
+        const int i = c.awardPage * AWARD_ROWS + row;
+        if (i >= achievements::count) break;
+        const auto& award = achievements::catalog[i];
+        const float y = TOP + 32 + 53 * row;
+        fillChamfer(X0 + 4, y, X1 - 4, y + 49, 5, CELL_FILL);
+        textFit(award.name, X0 + 12, y + 21, TEXT_M, X1 - X0 - 100, progress.done(i) ? TEXT_ACCENT : TEXT_MAIN);
+        char status[16];
+        std::snprintf(status, sizeof(status), "%d/%d", progress.value[i], award.goal);
+        drawText(progress.done(i) ? "Done" : award.goal == 1 ? "Locked" : status,
+                 X1 - 12, y + 20, TEXT_S, progress.done(i) ? CELL_SEL : TEXT_DIM, alignRight);
+        textFit(award.hint, X0 + 12, y + 41, TEXT_S, X1 - X0 - 24, TEXT_MAIN);
+    }
+    const auto button = [](float x, float end, const char* label) {
+        beveledButton(x + 3, AWARD_NAV, end - 3, Y1, true);
+        drawText(label, (x + end) / 2, AWARD_NAV + 28, TEXT_S, TEXT_MAIN, alignCenter);
+    };
+    button(X0, X0 + AWARD_BUTTON, "< Prev");
+    button(X0 + AWARD_BUTTON, X1 - AWARD_BUTTON, progress.alerts ? "Alerts: On" : "Alerts: Off");
+    button(X1 - AWARD_BUTTON, X1, "Next >");
+}
+
 void drawCollectionPage(const Snapshot& s) {
     const CollectSnapshot& c = s.collect;
+    if (c.awardPage >= 0) {
+        drawAwards(c);
+        return;
+    }
     if (c.view == COLLECT_OVERVIEW || c.view > COLLECT_MAIL) {
         drawOverview(s, X0, TOP, X1, Y1);
         return;
@@ -820,12 +857,12 @@ void drawCollectionPage(const Snapshot& s) {
     setClip(clip[0], clip[1], clip[2], clip[3]);
 }
 
-// The context tab: nothing on the overview; "< COLLECTION" goes home from any depth.
 Context collectContext(const Snapshot& s, bool& clickable) {
-    clickable = s.collect.view != COLLECT_OVERVIEW;
-    return clickable ? Context::home : Context::none;
+    clickable = true;
+    return s.collect.view == COLLECT_OVERVIEW && s.collect.awardPage < 0 ? Context::info : Context::home;
 }
-// "< COLLECTION" needs 108 units at 8 px and the plate holds 80: name the destination.
-const char* collectContextLabel(const Snapshot& s) { return s.collect.view != COLLECT_OVERVIEW ? "< Overview" : nullptr; }
+const char* collectContextLabel(const Snapshot& s) {
+    return s.collect.view == COLLECT_OVERVIEW && s.collect.awardPage < 0 ? "Awards" : "< Overview";
+}
 
 }  // namespace dusk::companion

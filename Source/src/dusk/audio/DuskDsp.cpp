@@ -33,7 +33,7 @@ using namespace dusk::audio;
 ChannelAuxData dusk::audio::ChannelAux[DSP_CHANNELS] = {};
 
 static revmodel SharedReverb;
-static bool ReverbHasTail = false;
+static int ReverbSamplesLeft = 0;
 
 static bool sDumpWasActive = false;
 static FILE* sChannelDumpFiles[DSP_CHANNELS] = {};
@@ -64,9 +64,6 @@ bool dusk::audio::EnableHrtf = false;
 f32 dusk::audio::HrtfGain = 0.5f;
 u8 dusk::audio::OutChannelCount = 0;
 
-// 3dB at 5kHz.
-static constexpr f32 HRTF_LP_K      = (SampleRate == 48000) ? 0.6267f : 0.75f;
-static constexpr f32 HRTF_ALLPASS_G = (SampleRate == 48000) ? 0.448f : 0.3f;
 // Front never drops below (1 - HRTF_EXTRACT_MAX).
 static constexpr f32 HRTF_EXTRACT_MAX = 0.6f;
 
@@ -882,6 +879,7 @@ static void AccumulateReverbInput(
 }
 
 void dusk::audio::DspInit() {
+    ReverbSamplesLeft = 0;
     SharedReverb.setwet(1.0f);
     SharedReverb.setdry(0.0f);
     SharedReverb.setroomsize(0.5f);
@@ -891,11 +889,18 @@ void dusk::audio::DspInit() {
     SharedReverb.mute();
 }
 
-// One subframe of every voice into `subframe`. `direct`: plain stereo with
-// no reverb, surround bus or per-voice dump (the 3DS): each voice is added
-// straight to the two output channels. Otherwise it is rendered into a
-// cleared eight-channel buffer first (2.5 KB) and that buffer is added: the
-// same sums, at twice the memory traffic per voice.
+#if defined(DUSK_TARGET_3DS)
+// Mixer thread only, at a subframe boundary. Clear delayed sound rather
+// than freezing it until the player enables reverb again.
+void dusk::audio::SetEnableReverb(bool value) {
+    if (EnableReverb && !value) {
+        SharedReverb.mute();
+        ReverbSamplesLeft = 0;
+    }
+    EnableReverb = value;
+}
+#endif
+
 static void SyncChannelDumpFiles() {
     if (DumpAudio != sDumpWasActive) {
         sDumpWasActive = DumpAudio;
@@ -907,6 +912,8 @@ static void SyncChannelDumpFiles() {
     }
 }
 
+// Direct stereo adds voices straight to the output unless the reverb needs
+// their panned samples, avoiding a cleared eight-channel buffer per voice.
 static void RenderSubframe(OutputSubframe& subframe, bool direct) {
     ZoneScoped;
     SyncChannelDumpFiles();
@@ -948,7 +955,22 @@ static void RenderSubframe(OutputSubframe& subframe, bool direct) {
             RenderChannel(voice, aux, monoBuf);
         }
 
-        if (direct) {
+        // Regular JAS stereo voices send to FX buses 3/4, not the auto
+        // mixer's FX field (which can still contain a previous voice's send).
+        if (EnableReverb && !voice.mAutoMixerBeenSet) {
+            for (const auto& bus : voice.mOutputChannels) {
+                if (!bus.mTargetVolume || (bus.mBusConnect != 0x0DC0 && bus.mBusConnect != 0x0E20)) {
+                    continue;
+                }
+                auto& input = bus.mBusConnect == 0x0DC0 ? reverbInputL : reverbInputR;
+                const f32 gain = VolumeFromU16(bus.mTargetVolume) * (127.0f / 600.0f);
+                ApplyVolumeAdd(input, monoBuf, gain, gain);
+                anyReverbInput = true;
+            }
+        }
+        const bool autoSend = EnableReverb && voice.mAutoMixerBeenSet && (voice.mAutoMixerFxMix >> 8);
+        const bool spatial = EnableHrtf && (voice.mAutoMixerPanDolby & 0xFF);
+        if (direct && !autoSend && !spatial) {
             ApplyPanning(voice, aux, monoBuf, subframe, true);
             continue;
         }
@@ -956,37 +978,29 @@ static void RenderSubframe(OutputSubframe& subframe, bool direct) {
         OutputSubframe buf = {};
         ApplyPanning(voice, aux, monoBuf, buf);
 
-        if (EnableReverb) {
-            // scale the input to the reverb rather than using wet/dry on the output.
-            // this way the reverb's internal buffers accumulate energy proportional to mAutoMixerFxMix,
-            // so any tail always decays at the correct level regardless of mAutoMixerFxMix changes
-            // prevents transients when the next sound starts playing with a different reverb level
-            // 600.0f was pulled out of my ass and just sounds good enough for console
-            f32 inputGain = (voice.mAutoMixerFxMix >> 8) / 600.0f;
-            if (inputGain > 0) {
-                anyReverbInput = true;
-                if (OutChannelCount > 2) {
-                    OutputSubframe downmix;
-                    DownmixSurroundToStereo(buf, downmix);
-                    AccumulateReverbInput(reverbInputL, reverbInputR, downmix.channels[0], downmix.channels[1], inputGain);
-                } else {
-                    AccumulateReverbInput(reverbInputL, reverbInputR, buf.channels[0], buf.channels[1], inputGain);
-                }
+        if (autoSend) {
+            // Scale the input, not the return: tails retain their original level.
+            const f32 inputGain = (voice.mAutoMixerFxMix >> 8) / 600.0f;
+            anyReverbInput = true;
+            if (OutChannelCount > 2) {
+                OutputSubframe downmix;
+                DownmixSurroundToStereo(buf, downmix);
+                AccumulateReverbInput(reverbInputL, reverbInputR, downmix.channels[0], downmix.channels[1], inputGain);
+            } else {
+                AccumulateReverbInput(reverbInputL, reverbInputR, buf.channels[0], buf.channels[1], inputGain);
             }
         }
 
-        if (EnableHrtf && voice.mAutoMixerBeenSet) {
-            f32 dolby = (voice.mAutoMixerPanDolby & 0xFF) / 127.0f;
-            if (dolby > 0.0f) {
-                anySurroundInput = true;
-                f32 extract = dolby * HRTF_EXTRACT_MAX;
-                f32 frontScale = 1.0f - extract;
-                for (int j = 0; j < DSP_SUBFRAME_SIZE; j++) {
-                    f32 mono = (buf.channels[0][j] + buf.channels[1][j]) * 0.5f;
-                    surroundBus[j] += mono * extract;
-                    buf.channels[0][j] *= frontScale;
-                    buf.channels[1][j] *= frontScale;
-                }
+        if (spatial) {
+            anySurroundInput = true;
+            const f32 dolby = (voice.mAutoMixerPanDolby & 0xFF) / 127.0f;
+            const f32 extract = dolby * HRTF_EXTRACT_MAX;
+            const f32 frontScale = 1.0f - extract;
+            for (int j = 0; j < DSP_SUBFRAME_SIZE; j++) {
+                f32 mono = (buf.channels[0][j] + buf.channels[1][j]) * 0.5f;
+                surroundBus[j] += mono * extract;
+                buf.channels[0][j] *= frontScale;
+                buf.channels[1][j] *= frontScale;
             }
         }
 
@@ -1002,7 +1016,7 @@ static void RenderSubframe(OutputSubframe& subframe, bool direct) {
         MixOutputSubframe(subframe, buf);
     }
 
-    if (EnableReverb && (anyReverbInput || ReverbHasTail)) {
+    if (EnableReverb && (anyReverbInput || ReverbSamplesLeft > 0)) {
         // Equivalent to -80 dBFS: rms = 1e-4, rms^2 = 1e-8, sumSq = 2 * N * 1e-8
         constexpr f32 REVERB_ENERGY_EPSILON = 2.0f * DSP_SUBFRAME_SIZE * 1e-8f;
         f32 wetEnergy = 0.0f;
@@ -1022,11 +1036,16 @@ static void RenderSubframe(OutputSubframe& subframe, bool direct) {
                 DSP_SUBFRAME_SIZE, 1, 1.0f
             );
         }
-        ReverbHasTail = wetEnergy >= REVERB_ENERGY_EPSILON;
+        // Short effects can end before even the first delayed sample arrives.
+        // Keep processing through at least the longest comb delay.
+        ReverbSamplesLeft = anyReverbInput || wetEnergy >= REVERB_ENERGY_EPSILON
+                                ? combtuningR8 : ReverbSamplesLeft - DSP_SUBFRAME_SIZE;
     }
 
     if (EnableHrtf && anySurroundInput) {
         // Two-pole LPF: -12 dB/oct above 3 kHz
+        const f32 HRTF_LP_K = RenderRate == 48000 ? 0.6267f : 0.75f;
+        const f32 HRTF_ALLPASS_G = RenderRate == 48000 ? 0.448f : 0.3f;
         for (int j = 0; j < DSP_SUBFRAME_SIZE; j++) {
             sHrtfLp1 = (1.0f - HRTF_LP_K) * sHrtfLp1 + HRTF_LP_K * surroundBus[j];
             sHrtfLp2 = (1.0f - HRTF_LP_K) * sHrtfLp2 + HRTF_LP_K * sHrtfLp1;
@@ -1315,9 +1334,13 @@ static void RestoreMixerState(const MixerState& state) {
 }
 
 void dusk::audio::DspRender(OutputSubframe& subframe) {
-    const bool direct = !DspPlainMix && OutChannelCount == 2 && !EnableReverb && !EnableHrtf && !DumpAudio;
-    const bool fixed = direct && DspFixedMix;
-    if (!direct || !DspVerifyMix) {
+    if (!EnableHrtf) {
+        sHrtfLp1 = sHrtfLp2 = sHrtfApIn1 = sHrtfApOut1 = 0.0f;
+    }
+    const bool direct = !DspPlainMix && OutChannelCount == 2 && !DumpAudio;
+    const bool plain = direct && !EnableReverb && !EnableHrtf;
+    const bool fixed = plain && DspFixedMix;
+    if (!plain || !DspVerifyMix) {
         if (fixed) {
             RenderSubframeFixed(subframe);
         } else {

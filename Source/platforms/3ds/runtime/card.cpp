@@ -1,5 +1,7 @@
 #include <dolphin/card.h>
 #include "card_batch.hpp"
+#include "player_options.hpp"
+#include "save_archive.hpp"
 #include "tour_card.hpp"
 #include <algorithm>
 #include <atomic>
@@ -52,6 +54,7 @@ std::array<char,2> makerId{};
 enum class Mirror {unknown,absent,present,broken,foreign,unreadable};
 Mirror state=Mirror::unknown;Header header{};std::vector<unsigned char> body;
 std::size_t known{}; // identity of the save on the card that the mirror was read from, or was last written to
+std::size_t playingCard{}; // bound by file selection or a successful manual save
 bool collecting{},changed{}; // a CardBatch is open; it holds changes the card does not have
 void forget(){state=Mirror::unknown;body.clear();changed=false;}
 struct Mutex {OSMutex m;Mutex(){OSInitMutex(&m);}};
@@ -192,8 +195,12 @@ bool writeFile(const char* name,Bytes all){
     }
     return false;
 }
+// The internal GameCube filename stays unchanged. Neither alternate card
+// may import, rename or format the player's pre-GCI saves.
+bool normalCard(){return root==normalRoot&&!dusk::native::prefs::speedrunActive;}
 std::string gciName(const char* suffix=""){
-    return folder()+"/Card A/"+std::string(makerId.data(),makerId.size())+'-'+std::string(gameId.data(),gameId.size())+'-'+cardFileName+".gci"+suffix;
+    const char* ending=root==normalRoot&&dusk::native::prefs::speedrunActive?"-speedrun.gci":".gci";
+    return folder()+"/Card A/"+std::string(makerId.data(),makerId.size())+'-'+std::string(gameId.data(),gameId.size())+'-'+cardFileName+ending+suffix;
 }
 std::string fileName(Place place){
     if(!isOld(place))return gciName(place.kind==Kind::save?"":".backup");
@@ -261,7 +268,7 @@ bool setFolderAside(int folder){
 Container findSave(){
     Container none;bool damaged=false;
     for(const auto place:everyPlace){
-        if(isOld(place)&&root==tourRoot)break;
+        if(isOld(place)&&!normalCard())break;
         auto c=readSteady(fileName(place).c_str(),place);
         if(isOld(place)&&c.foreign())continue;
         if(c.usable()||(place==theSave&&c.foreign())){
@@ -283,7 +290,7 @@ Container findSave(){
 // they have to be there now, or the card does not answer. An empty one is taken away again.
 bool hidesSave(const Container& save){
     for(const auto place:everyPlace){
-        if((save.usable()&&place==save.place)||(isOld(place)&&root==tourRoot))break;
+        if((save.usable()&&place==save.place)||(isOld(place)&&!normalCard()))break;
         const auto name=fileName(place);
         bool empty=false;
         if(!isOld(place)){
@@ -301,8 +308,9 @@ bool hidesSave(const Container& save){
     return false;
 }
 // After a failure nothing in memory is trusted: the next access looks at the card again.
-s32 replaceFile(const Header& h,const Bytes& data){
-    const auto save=findSave();
+s32 replaceFile(const Header& h,const Bytes& data,bool automatic=false){
+    // Only an explicit save can migrate a legacy file or replace a damaged/missing primary.
+    const auto save=automatic?readSteady(fileName(theSave).c_str(),theSave):findSave();
     const bool inPlace=save.usable()&&save.place==theSave;
     const char* failed{};
     // A card that comes and goes can hide a save, and show an older one or none as the game looks. A change is
@@ -361,18 +369,88 @@ s32 mirror(){
 }
 bool owner(const CARDFileInfo* f){return mounted&&f&&f->chan==0&&f->fileNo==0;}
 }
+
+namespace dusk::native::archive {
+namespace {
+std::string archiveName(int slot) {
+    char suffix[24];
+    if (slot == inbox) return gciName(".tools/import.gci");
+    std::snprintf(suffix, sizeof suffix, ".tools/%02d.gci", slot);
+    return gciName(suffix);
+}
+bool ready() {
+    return mounted && !collecting && state == Mirror::present && known && root != tourRoot;
+}
+// An ordinary GCI has no seed identifier. Never offer a loose import for a run.
+bool vanilla() {
+    return !std::strcmp(root, "sdmc:/3ds/zeldatp") && gciName().ends_with("-gczelda2.gci");
+}
+}
+bool acceptsImports() {
+    Guard guard;
+    return ready() && vanilla();
+}
+Snapshot read(int slot) {
+    Guard guard;
+    if (!ready() || slot < active || slot > count || (slot == inbox && !vanilla())) return {};
+    auto c = slot == active ? findSave() : readSteady(archiveName(slot).c_str(), theSave);
+    if (!c.usable() || c.foreign() || (slot == active && identity(c) != known)) return {};
+    return {std::move(c.data), c.h.stat.time};
+}
+int create(const Snapshot& current) {
+    Guard guard;
+    if (!ready() || current.time != header.stat.time || current.data != body ||
+        !directory(gciName(".tools").c_str())) return 0;
+    for (int slot = 1; slot <= count; ++slot) {
+        const auto name = archiveName(slot);
+        // An SD read can wrongly say a file is missing. Open without truncation
+        // and check its length on the very handle we will write through.
+        auto* f = openFile(name.c_str(), "ab");
+        if (!f) return 0;
+        const long size = std::fseek(f, 0, SEEK_END) == 0 ? std::ftell(f) : -1;
+        if (size != 0) {
+            if (std::fclose(f) != 0 || size < 0) return 0;
+            continue;
+        }
+        const auto bytes = image(header, body);
+        const bool written = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size() &&
+                             fsync(fileno(f)) == 0;
+        return std::fclose(f) == 0 && written && holds(name.c_str(), bytes) ? slot : 0;
+    }
+    return 0;
+}
+bool erase(int slot, const Snapshot& preview) {
+    Guard guard;
+    if (!ready() || slot < 1 || slot > count) return false;
+    const auto name = archiveName(slot);
+    const auto c = readSteady(name.c_str(), theSave);
+    return c.usable() && !c.foreign() && c.h.stat.time == preview.time &&
+           c.data == preview.data && std::remove(name.c_str()) == 0;
+}
+} // namespace dusk::native::archive
 namespace dusk::native {
 void useTourCard(){tourCardRequested.store(true,std::memory_order_relaxed);}
 bool takeOlderSaveLoaded(){return olderSaveLoaded.load(std::memory_order_relaxed)&&olderSaveLoaded.exchange(false,std::memory_order_relaxed);}
+void selectAutoSaveCard(){
+    Guard guard;
+    playingCard=state==Mirror::present&&normalCard()?known:0;
+}
+bool CardBatch::beginAutoSave(){
+    Guard guard;
+    automatic=mounted&&normalCard()&&state==Mirror::present&&playingCard&&known==playingCard;
+    return automatic;
+}
 CardBatch::CardBatch(){Guard guard;collecting=true;changed=false;}
 CardBatch::~CardBatch(){Guard guard;collecting=false;if(changed){changed=false;state=Mirror::unknown;}}
 s32 CardBatch::commit(){
     Guard guard;
     // Nothing collected: the card was changed for the tour's one in between.
-    if(!changed)return CARD_RESULT_IOERROR;
+    if(!changed||(automatic&&(!normalCard()||known!=playingCard)))return CARD_RESULT_IOERROR;
     changed=false;
     header.stat.time=now();
-    return replaceFile(header,body);
+    const auto result=replaceFile(header,body,automatic);
+    if(automatic&&result==CARD_RESULT_READY)playingCard=known;
+    return result;
 }
 }
 extern "C" {
@@ -391,7 +469,7 @@ s32 CARDFormat(s32 channel){Guard guard;if(channel!=0||!mounted)return CARD_RESU
     if(state!=Mirror::absent){
         // The copies go first: the next start would take one for the save.
         state=Mirror::unknown;
-        if(root!=tourRoot)for(int folder=int(std::size(oldFolders));folder--;)if(!setFolderAside(folder))return CARD_RESULT_IOERROR;
+        if(normalCard())for(int folder=int(std::size(oldFolders));folder--;)if(!setFolderAside(folder))return CARD_RESULT_IOERROR;
         for(const auto place:{theBackup,theSave}){
             const auto name=fileName(place);const auto old=readFile(name.c_str(),place);
             if(old.exists&&!(old.status==CARD_RESULT_NOFILE?std::remove(name.c_str())==0:renameFile(name.c_str(),gciName(".formatted").c_str())))return CARD_RESULT_IOERROR;

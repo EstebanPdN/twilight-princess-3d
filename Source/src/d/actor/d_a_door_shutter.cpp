@@ -16,6 +16,7 @@
 #include "SSystem/SComponent/c_math.h"
 #if defined(DUSK_TARGET_3DS)
 #include "d/d_native_logic.h"
+#include "../../../platforms/3ds/runtime/autosave.hpp"
 #endif
 #include <cstdio>
 #include <cstring>
@@ -575,7 +576,9 @@ int daDoor20_c::openEnd(int param_1) {
         break;
     }
 
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
+    #if defined(DUSK_TARGET_3DS)
+    dusk::native::autosave::trigger();
+    #elif TARGET_PC
     triggerAutoSave();
     #endif
 

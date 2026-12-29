@@ -25,6 +25,9 @@ public:
         COMM_FORMAT_e,
         COMM_ATTACH_e,
         COMM_DETACH_e,
+#if defined(DUSK_TARGET_3DS)
+        COMM_AUTOSAVE_e,
+#endif
 
         #if PLATFORM_WII || PLATFORM_SHIELD
         COMM_RESTORE_NAND_e,
@@ -141,6 +144,12 @@ public:
     bool mInitialized;
     std::string mFileName;
     s32 mRunningCommand;  // taken from mCardCommand by the card thread, COMM_NONE_e when it is done
+#if defined(DUSK_TARGET_3DS)
+    // Never share a pending snapshot or completion status with a menu command.
+    u8 mAutoSaveData[SAVEDATA_SIZE];
+    u8 mAutoSaveSlot;
+    void storeAutoSave();
+#endif
 #endif
 
 };  // Size: 0x2000

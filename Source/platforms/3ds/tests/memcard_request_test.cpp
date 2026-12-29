@@ -112,6 +112,12 @@ dusk::native::CardBatch::CardBatch() { step(); }
 dusk::native::CardBatch::~CardBatch() { step(); }
 s32 dusk::native::CardBatch::commit() { step(); return CARD_RESULT_READY; }
 
+// A background write may be preempted by the menu's attach at any of these
+// steps. Like the SD worker it owns neither the menu's buffer nor its result.
+void mDoMemCd_Ctrl_c::storeAutoSave() {
+    for (int i = 0; i < 8; ++i) step();
+}
+
 #include "memcard_methods.inc"
 mDoMemCd_Ctrl_c g_mDoMemCd_control;
 
@@ -186,12 +192,12 @@ void play() {
 
 int main() {
     unsigned runs = 0, failed = 0;
-    for (; runs < 2 * 40 * 40; ++runs) {
+    for (; runs < 2 * 2 * 40 * 40; ++runs) {
         playerThinks = runs % 2;
         firstSleep = runs / 2 % 40 + 1;
-        laterSleeps = runs / 80 + 1;
+        laterSleeps = runs / 80 % 40 + 1;
         auto& control = g_mDoMemCd_control;
-        control.mCardCommand = mDoMemCd_Ctrl_c::COMM_NONE_e;
+        control.mCardCommand = runs < 2 * 40 * 40 ? mDoMemCd_Ctrl_c::COMM_NONE_e : mDoMemCd_Ctrl_c::COMM_AUTOSAVE_e;
         control.mCardState = mDoMemCd_Ctrl_c::CARD_STATE_NO_CARD_e;
         control.field_0x1fc8 = 0;
         control.mInitialized = true;

@@ -3,6 +3,11 @@
  * JUTGamePad Wrapper and Conversion
  */
 
+#if defined(DUSK_TARGET_3DS) && defined(DUSK_GAME_STARTUP)
+#include "../../platforms/3ds/runtime/action_bindings.hpp"
+#include "helpers/gameplay_options.h"
+#include "d/d_meter2_info.h"
+#endif
 #include "m_Do/m_Do_controller_pad.h"
 #include "JSystem/JAWExtSystem/JAWExtSystem.h"
 #include "SSystem/SComponent/c_lib.h"
@@ -142,6 +147,16 @@ void mDoCPd_c::read() {
     }
 
 #if defined(DUSK_TARGET_3DS)
+#if defined(DUSK_GAME_STARTUP)
+    {
+        using namespace dusk::native;
+        auto& pad = m_cpadInfo[0];
+        const bool playable = (actions.keys & (nativeZL | nativeZR | nativeLeft | nativeRight | nativeUp | nativeDown)) &&
+            pad.mGamepadErrorFlags == PAD_ERR_NONE && dusk::options::inGameplay() && !dComIfGp_isPauseFlag() &&
+            !dMeter2Info_getWindowStatus() && !dMeter2Info_getItemExplainWindowStatus() && !dComIfGp_event_runCheck();
+        actions.update(prefs::current, playable, pad.mButtonFlags, pad.mPressedButtonFlags);
+    }
+#endif
     // Lower-screen companion presses, after the 3DS-to-GameCube mapping so the
     // physical buttons cannot overwrite them: the X/Y circle holds X or Y,
     // the Midna portrait gives one frame of a real Z.

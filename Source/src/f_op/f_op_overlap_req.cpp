@@ -6,6 +6,10 @@
 #include "SSystem/SComponent/c_request.h"
 #include "f_op/f_op_overlap_req.h"
 #include "f_pc/f_pc_manager.h"
+#if defined(DUSK_TARGET_3DS)
+#include <dolphin/os.h>
+#include "../../platforms/3ds/runtime/practice.hpp"
+#endif
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "dusk/game_mode.hpp"
@@ -22,7 +26,9 @@ static int fopOvlpReq_phase_Done(overlap_request_class* i_overlapReq) {
         i_overlapReq->field_0x8 = 0;
         i_overlapReq->field_0xc = 0;
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+        if (dusk::native::practice::timer.running) dusk::native::practice::timer.load(false, OSGetTime());
+#elif TARGET_PC
         if (dusk::speedrun::isActive()) {
             if (dusk::speedrun::g_speedrunInfo.m_isRunStarted) {
                 dusk::speedrun::g_speedrunInfo.m_isPauseIGT = false;
@@ -107,7 +113,9 @@ static int fopOvlpReq_phase_Create(overlap_request_class* i_overlapReq) {
     i_overlapReq->request_id =
         fpcM_Create(i_overlapReq->procname, NULL, NULL);
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::native::practice::timer.running) dusk::native::practice::timer.load(true, OSGetTime());
+#elif TARGET_PC
     if (dusk::speedrun::isActive() && dusk::speedrun::g_speedrunInfo.m_isRunStarted) {
         dusk::speedrun::g_speedrunInfo.m_isPauseIGT = true;
         dusk::speedrun::g_speedrunInfo.m_loadStartTimestamp = OSGetTime();

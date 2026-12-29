@@ -1,10 +1,12 @@
 #include "player_options.hpp"
 #include "gpu_canary.hpp"
 #include "pad_mapping.hpp"
+#include "practice.hpp"
 #if defined(DUSK_GAME_DIAGNOSTICS)
 #include "replay_pad.hpp"
 #endif
 #ifdef DUSK_GAME_STARTUP
+#include "action_bindings.hpp"
 #include "application_dump_ctru.hpp"
 #include "benchmark_capture.hpp"
 #include "benchmark_input.hpp"
@@ -13,6 +15,7 @@
 #endif
 #include "developer_script.hpp"
 #include "gyro_aim.hpp"
+#include "touch_camera.hpp"
 #include "fishing_stick.hpp"
 #include <dolphin/os.h>
 #include <3ds/types.h>
@@ -25,6 +28,7 @@ namespace {
 using namespace dusk::native;
 static_assert(nativeA == KEY_A && nativeB == KEY_B && nativeStart == KEY_START);
 static_assert(nativeX == KEY_X && nativeY == KEY_Y);
+static_assert(nativeSelect == KEY_SELECT);
 static_assert(nativeRight == KEY_DRIGHT && nativeLeft == KEY_DLEFT);
 static_assert(nativeUp == KEY_DUP && nativeDown == KEY_DDOWN);
 static_assert(nativeL == KEY_L && nativeR == KEY_R);
@@ -176,7 +180,10 @@ extern "C" u32 PADRead(PADStatus* status) {
     const auto& input=dusk::native::nativeGameInput();
     circle={input.circleX,input.circleY};
     cstick={input.cstickX,input.cstickY};
-    u32 keys=input.held;
+    u32 keys=input.held & ~practice::consumed;
+    if (practice::flyActive) {
+        keys=0; circle={}; cstick={};
+    }
 #else
     hidCircleRead(&circle);
     irrstCstickRead(&cstick);
@@ -188,7 +195,23 @@ extern "C" u32 PADRead(PADStatus* status) {
     circlePosition rod=cstick;
     cstick.dx = s16(options.axis(-int(cstick.dx),1));
     cstick.dy = s16(options.axis(cstick.dy,2));
+#ifdef DUSK_GAME_STARTUP
+    // Inject before JUT computes edges and shoulder pressure, and before
+    // scripts or the developer console can claim the pad. Keep the rod physical.
+    const auto& touch = dusk::native::touchCamera;
+    if (!practice::flyActive && !practice::moveActive && !practice::resetAt) {
+        if (touch.target.held) keys |= KEY_L;
+        if (touch.stickX || touch.stickY) {
+            cstick.dx = s16(touch.stickX);
+            cstick.dy = s16(touch.stickY);
+        }
+    }
+#endif
     const circlePosition view=cstick;
+#ifdef DUSK_GAME_STARTUP
+    // Exclude developer scripts and any keys already taken by a shortcut.
+    dusk::native::actions.keys = keys;
+#endif
     dusk::native::applyScriptedInput(keys, circle.dx, circle.dy);
     dusk::native::applyScriptedCstick(cstick.dx, cstick.dy);
 #ifdef DUSK_GAME_STARTUP
@@ -197,12 +220,15 @@ extern "C" u32 PADRead(PADStatus* status) {
 #endif
 #ifdef DUSK_GAME_STARTUP
     if(dusk::native::applicationDumpInputSuppressed()){
+        dusk::native::actions.keys = 0;
         keys=0;circle={};cstick={};
     }
     // The developer console or its automatic test owns the pad: the game
     // receives only the test's scripted input.
-    if(dusk::native::devConsoleOwnsPad())
+    if(dusk::native::devConsoleOwnsPad()) {
+        dusk::native::actions.keys = 0;
         dusk::native::devConsoleVirtualPad(keys,circle.dx,circle.dy,cstick.dx,cstick.dy);
+    }
 #endif
     // The rod takes the C-Stick itself, or what a script or a test put in its place.
     if(cstick.dx!=view.dx||cstick.dy!=view.dy)rod=cstick;

@@ -8,6 +8,7 @@ own revision.
 | Component | Upstream revision | Local path and scope |
 | --- | --- | --- |
 | [Dusklight](https://github.com/TwilitRealm/dusklight/tree/422d7bb1b6c8d973cccf8b3d0b226a57ac3cc8c7) | `v2.0.1`, `422d7bb1b6c8d973cccf8b3d0b226a57ac3cc8c7` | `Source/`; game, engine and SDK files the 3DS build uses, with the ARM/native/shared changes |
+| [Dusklight practice tools](https://github.com/TwilitRealm/dusklight/tree/b245c6bef8b4a370afb2453104a585dd41c97676) | `v2.0.2`, `b245c6bef8b4a370afb2453104a585dd41c97676` | Speedrun rules and clocks, Move Link, teleport, flycam and shortcuts adapted for the native game and controls |
 | [Aurora](https://github.com/encounter/aurora/tree/d0933b745abe0eb9815bedcea8047575da18698d) | `d0933b745abe0eb9815bedcea8047575da18698d` | `Source/extern/aurora/`; the parts the 3DS build uses, with the 3DS adaptations |
 | [Borealis](https://github.com/encounter/borealis/tree/0bdba6c50a46409c4862474c72b4a3a631fbe0ec) | `0bdba6c50a46409c4862474c72b4a3a631fbe0ec` | Not kept: desktop UI dependency |
 | [Dusklight cosmetics](https://github.com/TwilitRealm/dusklight-cosmetics/tree/fd93491089fa95441789244f2b2fd22a451ecbcc) | `fd93491089fa95441789244f2b2fd22a451ecbcc` | Not kept: desktop mod |
@@ -26,7 +27,16 @@ game, JSystem, the SDK and Aurora stay in their original files, behind `DUSK_TAR
 The layout of the lower screen follows [Dusklight Dual-Screen](https://github.com/igawa6/dusklight)
 by igawa6 (CC0).
 
+The 50 local achievements follow [Dusklight v2.0.4](https://github.com/TwilitRealm/dusklight/blob/v2.0.4/src/dusk/achievements.cpp)
+(CC0), with a native lower-screen view and storage separate from game saves.
+
 ## References
+
+The native Save tools use the game data structures and menu controls in this
+port. The [Dusklight save manager](https://github.com/TwilitRealm/dusklight/blob/b245c6bef8b4a370afb2453104a585dd41c97676/src/dusk/save_manager.cpp)
+and [save editor](https://github.com/TwilitRealm/dusklight/blob/b245c6bef8b4a370afb2453104a585dd41c97676/src/dusk/imgui/ImGuiSaveEditor.cpp)
+were the references for the file actions, fields and quest flags. The desktop UI
+and its dependencies are not included.
 
 [Melee 3DS](https://github.com/2gifts/melee-3ds/tree/81cd9f05de43435c9cc71972c16862234c616749)
 was read to learn how another large GameCube port is organised. None of its code (GPLv3) is

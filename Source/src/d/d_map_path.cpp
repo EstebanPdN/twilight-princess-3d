@@ -59,6 +59,8 @@ aurora::Vec2<u16> map_render_size_for(u16 width, u16 height) {
 
 #if defined(DUSK_PICA_GAME_DRAW)
 #include "../../platforms/3ds/native/game_draw_api.hpp"
+#include "../../platforms/3ds/runtime/map_markers.hpp"
+#include "../../platforms/3ds/runtime/player_options.hpp"
 #if defined(DUSK_GAME_DIAGNOSTICS)
 #include "../../platforms/3ds/runtime/map_span.hpp"
 #include "../../platforms/3ds/runtime/map_base.hpp"
@@ -109,6 +111,7 @@ struct MapShade {
     MapShadeMode mode;
     u8 c0, c1, c2;
     const ResTIMG* texture;
+    int marker = 0;
 };
 
 MapPlane* mapPlaneOf(const u8* image) {
@@ -213,7 +216,8 @@ void mapShade(u8* target, const MapShade& s, f32 u, f32 v) {
         *target = s.c0;
         return;
     }
-    const int t = mapTexel(s.texture, u, v);
+    const int t = s.marker ? 17 * dusk::native::mapMarkerLevel(s.marker,
+        std::clamp(int(u * 64), 0, 63), std::clamp(int(v * 64), 0, 63)) : mapTexel(s.texture, u, v);
     if (t <= 0) {
         return;  // Alpha (TEXA) compare GREATER 0.
     }
@@ -334,7 +338,7 @@ struct MapCache {
     void replay(const base::Triangle& t)const{
         MapShade shade{MAP_DIRECT,t.color,0,0,nullptr};
         if(!t.uv){paintMapTriangle(t.x,t.y,nullptr,nullptr,shade);return;}
-        shade={MAP_DECORATION,0,t.color,0,texture};
+        shade={MAP_DECORATION,0,t.color,0,texture,t.reserved};
         float u[3],v[3];
         for(unsigned i=0;i<3;++i){u[i]=float((t.uv>>i)&1);v[i]=float((t.uv>>(i+3))&1);}
         paintMapTriangle(t.x,t.y,u,v,shade);
@@ -360,7 +364,7 @@ struct MapCache {
                (texture&&texture!=icon))return decline();
             texture=icon;
             cache->texture(reinterpret_cast<const u8*>(icon)+s32(icon->imageOffset));
-            t.color=shade.c1;t.uv=128;
+            t.color=shade.c1;t.uv=128;t.reserved=shade.marker;
             for(unsigned i=0;i<3;++i){
                 if((u[i]!=0.f&&u[i]!=1.f)||(v[i]!=0.f&&v[i]!=1.f))return decline();
                 t.uv|=u8((unsigned(u[i])<<i)|(unsigned(v[i])<<(i+3)));
@@ -530,7 +534,8 @@ void dMapNative::texturedQuad(const f32 xy[4][2], const u8 uv[8], int texture, u
         u[i] = uv[i * 2];
         v[i] = uv[i * 2 + 1];
     }
-    const MapShade s = {MAP_COMPARE, 0, c1, c2, s_mapIcons[texture]};
+    const int marker = texture >= 2 && dusk::native::prefs::current.hqMarkers ? texture : 0;
+    const MapShade s = {MAP_COMPARE, 0, c1, c2, s_mapIcons[texture], marker};
     mapRasterQuad(x, y, u, v, s);
 }
 #endif
@@ -1152,7 +1157,8 @@ void dRenderingFDAmap_c::renderingDecoration(dDrawPath_c::line_class const* p_li
                 mapSegment(ax, ay, bx, by, width, lineColor.r);
             }
         }
-        const MapShade point = {MAP_DECORATION, 0, u8(lineColor.r - 4), 0, s_mapIcons[6]};
+        const MapShade point = {MAP_DECORATION, 0, u8(lineColor.r - 4), 0, s_mapIcons[6],
+                                dusk::native::prefs::current.hqMarkers ? 6 : 0};
         for (int i = 0; i < count; i++) {
             f32 x, y;
             if (mapPosition(data[i], x, y)) {

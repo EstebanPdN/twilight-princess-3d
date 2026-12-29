@@ -69,7 +69,8 @@ inline void DspRender(OutputSubframe& out){
 }
 struct ChannelAuxData {u32 resetCount{};};inline ChannelAuxData ChannelAux[DSP_CHANNELS];
 void Initialize();void Shutdown();void SetPaused(bool);void Reinitialize();
-void SetEnableReverb(bool);void SetMasterVolume(f32);u32 GetResetCount(int);f32 VolumeFromU16(u16);
+inline void SetEnableReverb(bool value){EnableReverb=value;}
+void SetMasterVolume(f32);u32 GetResetCount(int);f32 VolumeFromU16(u16);
 }
 inline constexpr int NDSP_WBUF_FREE=0,NDSP_WBUF_QUEUED=1,NDSP_WBUF_DONE=3;
 inline constexpr int NDSP_OUTPUT_STEREO=1,NDSP_INTERP_LINEAR=1,NDSP_FORMAT_STEREO_PCM16=1;

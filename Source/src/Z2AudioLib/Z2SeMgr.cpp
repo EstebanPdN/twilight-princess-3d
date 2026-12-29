@@ -9,6 +9,9 @@
 #include "Z2AudioLib/Z2Param.h"
 #include "Z2AudioLib/Z2SeqMgr.h"
 #include "JSystem/J3DU/J3DUD.h"
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/player_options.hpp"
+#endif
 
 Z2SeMgr::Z2SeMgr() : JASGlobalInstance(true), mSoundHandles(mSoundHandle, 24) {
     field_0x3c0 = 0;
@@ -915,6 +918,11 @@ void Z2SeMgr::setMultiTriggerSE(u32 soundID, Vec* posPtr, s8 reverb) {
 }
 
 void Z2SeMgr::processSeFramework() {
+#if defined(DUSK_TARGET_3DS)
+    // The SE master scales every category, including already playing sounds,
+    // without replacing the individual pause/dialogue fades.
+    Z2GetSoundMgr()->getSeMgr()->getParams()->moveVolume(dusk::native::prefs::current.effects * 0.01f, 0);
+#endif
     if (Z2GetSceneMgr()->isSceneExist() && mCrowdSize != 0) {
         seStartLevel(Z2SE_ENV_PEOPLE_CROWD, NULL, 0, 0, 1.0f, 1.0f, -1.0f, -1.0f, 0);
     }

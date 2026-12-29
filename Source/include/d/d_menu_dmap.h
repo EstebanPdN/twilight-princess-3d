@@ -180,8 +180,7 @@ public:
     /* 0xDD9 */ u8 field_0xdd9;
     /* 0xDDA */ u8 field_0xdda;
 #if TARGET_PC
-    J2DTextBox* mpPoeCountPane;
-    J2DPicture* mpPoeCountIcon;
+    PoeCounter mPoeCount;
 #endif
 };
 

@@ -49,6 +49,10 @@
 #endif
 #if defined(DUSK_TARGET_3DS)
 #include "../../platforms/3ds/runtime/game_startup.hpp"
+#include "../../platforms/3ds/runtime/autosave.hpp"
+#include "../../platforms/3ds/runtime/practice.hpp"
+#include "dusk/main.h"
+#include "m_Do/m_Do_MemCard.h"
 #include "d/d_native_logic.h"
 #include "d/d_tick_profile.h"
 #include "f_pc/f_pc_layer.h"
@@ -777,7 +781,51 @@ static u8 lbl_8074CAE4;
 static u32 l_sceneChangeStartTick;
 #endif
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+void dusk::native::autosave::trigger() {
+    if (!playing || manual || !prefs::current.autoSave || !practice::allowAutosave() ||
+        mDoRst::isReset() || mDoRst::isShutdown() || mDoRst::isReturnToMenu() ||
+        dusk::IsShuttingDown || dComIfGs_getNoFile()) {
+        return;
+    }
+
+    auto* player = daAlink_getAlinkActorClass();
+    auto* info = dComIfGp_getStageStagInfo();
+    const char* stage = dComIfGp_getStartStageName();
+    const u8 slot = dComIfGs_getDataNum();
+    if (!player || player->checkCargoCarry() || player->checkCanoeRide() || !info ||
+        slot >= SAVEDATA_NUM || !strcmp(stage, "F_SP102") || !strcmp(stage, "F_SP112")) {
+        return;
+    }
+
+    auto& card = g_mDoMemCd_control;
+    if (!card.mInitialized) {
+        return;
+    }
+    OSLockMutex(&card.mMutex);
+    if (!card.isCardCommNone() || card.mCardState != mDoMemCd_Ctrl_c::CARD_STATE_READY_e) {
+        OSUnlockMutex(&card.mMutex);
+        return;
+    }
+
+    // Snapshot on the game thread, before the player or scene can change.
+    // The card thread never consumes or publishes a menu's load/save result.
+    dComIfGs_putSave(dStage_stagInfo_GetSaveTbl(info));
+    dComIfGs_setMemoryToCard(card.mAutoSaveData, 0);
+    card.mAutoSaveSlot = slot;
+    card.mCardCommand = mDoMemCd_Ctrl_c::COMM_AUTOSAVE_e;
+    OSUnlockMutex(&card.mMutex);
+    OSSignalCond(&card.mCond);
+}
+
+void dusk::native::autosave::enterArea() {
+    if (!areaHandled && !dComIfGp_event_runCheck() && !fopOvlpM_IsPeek() &&
+        !mDoRst::isReset() && !dComIfGp_isEnableNextStage()) {
+        areaHandled = true;
+        trigger();
+    }
+}
+#elif TARGET_PC
 static BOOL autoSaved;
 #endif
 
@@ -823,7 +871,9 @@ static int dScnPly_Execute(dScnPly_c* i_this) {
         }
     }
 
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
+    #if defined(DUSK_TARGET_3DS)
+    dusk::native::autosave::enterArea();
+    #elif TARGET_PC
     if (!dComIfGp_event_runCheck() && !fopOvlpM_IsPeek() && !dComIfG_resetToOpening(i_this) &&
         !dComIfGp_isEnableNextStage() && autoSaved == FALSE)
     {
@@ -1735,7 +1785,9 @@ static int dScnPly_Create(scene_class* i_this) {
     dScnPly_c* a_this = (dScnPly_c*)i_this;
     int phase_state = dComLbG_PhaseHandler(&a_this->field_0x1c4, l_method, a_this);
 
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
+    #if defined(DUSK_TARGET_3DS)
+    dusk::native::autosave::areaHandled = false;
+    #elif TARGET_PC
     autoSaved = FALSE;
     #endif
 

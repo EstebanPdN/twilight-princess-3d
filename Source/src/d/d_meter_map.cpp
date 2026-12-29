@@ -8,8 +8,11 @@
 #include "d/d_meter_map.h"
 #include "helpers/platform_features.h"
 #if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/action_bindings.hpp"
 #include "../../platforms/3ds/runtime/companion_bridge.hpp"
 #include "../../platforms/3ds/runtime/minimap_visibility.hpp"
+#include "../../platforms/3ds/runtime/player_options.hpp"
+static f32 dGetUserHudScale() { return dusk::native::prefs::current.hudFactor(); }
 
 // The PC resource/class ABI keeps this offset as f32. Apply the original
 // s16 stepping to a checked local value; never reinterpret a float as s16.
@@ -357,7 +360,7 @@ f32 dMeterMap_c::getMapDispEdgeTop() {
               mMap->getTexelPerCm() * (mMap->getPackZ() + -mMap->getPackPlusZ()) -
               mMap->getTopEdgePlus();
     }
-    f32 rv = getMapDispEdgeBottomY_Layout() - tmp DUSK_DESKTOP_ONLY(* dGetUserHudScale());
+    f32 rv = getMapDispEdgeBottomY_Layout() - tmp IF_DUSK(* dGetUserHudScale());
     return rv;
 }
 
@@ -382,6 +385,9 @@ s16 dMeterMap_c::getDispPosOutSide_OffsetX() {
         offset += (mMap->getRightEdgePlus() + (mMap->getTexelPerCm() * mMap->getPackPlusZ()));
     }
     dvar3 += offset;
+#if defined(DUSK_TARGET_3DS)
+    dvar3 -= (mSizeW - offset) * (dGetUserHudScale() - 1.0f);
+#endif
     return dvar3 - getMapDispEdgeLeftX_Layout();
 }
 
@@ -725,7 +731,7 @@ void dMeterMap_c::draw() {
         pPalette->dataUploaded();
         #endif
 
-        #if TARGET_PC && !defined(DUSK_TARGET_3DS)
+        #if TARGET_PC
 
         // Scale the minimap with the user HUD scale and shift down so its bottom-left
         // corner stays anchored to the same screen position as at scale 1.0.
@@ -834,21 +840,21 @@ void dMeterMap_c::ctrlShowMap() {
             }
 
         }
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        else if (!isEventRunCheck() &&
+#if TARGET_PC
+        else if (DUSK_DESKTOP_ORIGINAL(dusk::getActionBindTrig(dusk::ActionBinds::OPEN_MAP_SCREEN, PAD_1),
+                                       dusk::native::actions.map) && !isEventRunCheck() &&
                  (dMeter2Info_getMapStatus() == 0 || dMeter2Info_getMapStatus() == 1) &&
-                 !dMeter2Info_isSub2DStatus(1) && (isFmapScreen() || isDmapScreen()) &&
-                 dusk::getActionBindTrig(dusk::ActionBinds::OPEN_MAP_SCREEN, PAD_1))
+                 !dMeter2Info_isSub2DStatus(1) && (isFmapScreen() || isDmapScreen()))
         {
             dMeter2Info_setMapStatus(2);
             dMeter2Info_setMapKeyDirection(0x400);
             Z2GetAudioMgr()->seStart(Z2SE_SY_MAP_OPEN_S, NULL, 0, 0, 1.0f, 1.0f, -1.0f,
                                         -1.0f, 0);
             dMeter2Info_set2DVibration();
-        } else if (!isEventRunCheck() &&
-                   (dMeter2Info_getMapStatus() == 0 || dMeter2Info_getMapStatus() == 1) &&
-                   isEnableDispMapAndMapDispSizeTypeNo() &&
-                   dusk::getActionBindTrig(dusk::ActionBinds::TOGGLE_MINIMAP, PAD_1))
+        } else if (DUSK_DESKTOP_ORIGINAL(dusk::getActionBindTrig(dusk::ActionBinds::TOGGLE_MINIMAP, PAD_1),
+                                         dusk::native::actions.minimap && !dusk::companion::hudOnLowerScreen()) &&
+                   !isEventRunCheck() && (dMeter2Info_getMapStatus() == 0 || dMeter2Info_getMapStatus() == 1) &&
+                   isEnableDispMapAndMapDispSizeTypeNo())
         {
             if (isDispPosInsideFlg()) {
                 setDispPosOutsideFlg_SE_On();
@@ -960,11 +966,12 @@ void dMeterMap_c::meter_map_move(u32 param_0) {
             }
             dMeter2Info_resetPauseStatus();
         }
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
-        else if (!dComIfGp_event_runCheck() && !dMsgObject_isTalkNowCheck() &&
+#if TARGET_PC
+        else if (DUSK_DESKTOP_ORIGINAL(dusk::getActionBindTrig(dusk::ActionBinds::OPEN_MAP_SCREEN, PAD_1),
+                                       dusk::native::actions.map) &&
+                 !dComIfGp_event_runCheck() && !dMsgObject_isTalkNowCheck() &&
                  (dMeter2Info_getMapStatus() == 0 || dMeter2Info_getMapStatus() == 1) &&
-                 !dMeter2Info_isSub2DStatus(1) && (isFmapScreen() || isDmapScreen()) &&
-                 dusk::getActionBindTrig(dusk::ActionBinds::OPEN_MAP_SCREEN, PAD_1))
+                 !dMeter2Info_isSub2DStatus(1) && (isFmapScreen() || isDmapScreen()))
         {
             dMeter2Info_setMapStatus(2);
             dMeter2Info_setMapKeyDirection(0x400);

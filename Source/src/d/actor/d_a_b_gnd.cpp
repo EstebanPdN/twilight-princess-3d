@@ -22,6 +22,8 @@
 #include "dusk/achievements.h"
 #include "dusk/interp/frame_interpolation.h"
 #include "dusk/settings.h"
+#elif defined(DUSK_TARGET_3DS)
+#include "../../../platforms/3ds/runtime/achievements.hpp"
 #endif
 
 class daB_GND_HIO_c : public JORReflexible {
@@ -1252,6 +1254,8 @@ static void b_gnd_g_wait(b_gnd_class* i_this) {
             i_this->field_0xc44[0] = 10;
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
             dusk::AchievementSystem::get().signal("ganondorf_fishing_rod");
+#elif defined(DUSK_TARGET_3DS)
+            dusk::achievements::signals.fishing = true;
 #endif
         }
     } else if (i_this->mMoveMode == 5) {
@@ -2122,6 +2126,10 @@ static void damage_check(b_gnd_class* i_this) {
                     return;
                 }
 
+#if defined(DUSK_TARGET_3DS)
+                // The knockdown is also a hit: the second half of an autospin.
+                dusk::achievements::signals.hit = true;
+#endif
                 if (i_this->field_0x1e09 != 0) {
                     hit_down = TRUE;
                 }
@@ -2180,6 +2188,9 @@ static void damage_check(b_gnd_class* i_this) {
                     dScnPly_c::setPauseTimer(7);
                     a_this->health = 100;
                     DUSK_DESKTOP_ONLY(dusk::AchievementSystem::get().signal("ganondorf_knocked_down"));
+#if defined(DUSK_TARGET_3DS)
+                    dusk::achievements::signals.knockdown = true;
+#endif
                 }
                 break;
             }

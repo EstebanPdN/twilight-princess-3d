@@ -238,9 +238,9 @@ public:
     /* 0x404 */ u8 field_0x404[4];
     /* 0x408 */ u8 field_0x408[4];
 #if defined(DUSK_TARGET_3DS)
-    enum Page : u8 { graphics, sound, controls, gameplay };
+    static constexpr u8 graphics = 0;
     u8 page = graphics;
-    u8 lastRow[gameplay + 13]{}; // 40 gameplay slots and 24 cheats, five per page
+    u8 lastRow[32]{};
     u8 selection = 0, repeat = 0;
     bool writeError = false;
     void nativeMove();

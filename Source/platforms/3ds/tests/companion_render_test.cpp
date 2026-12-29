@@ -563,6 +563,38 @@ int main(int argc,char**) {
     lower::freeImage(old);
     drawDashboard(s);
     assert(screen()==warmed);
+    // Awards and the temporary banner must both restore the overview when
+    // dismissed, including on a partial tile repaint.
+    s.collect.awardPage=0;
+    drawDashboard(s);
+    assert(screen()!=warmed);
+    s.collect.awardPage=-1;
+    s.collect.awardToast=dusk::achievements::all_poes;
+    drawDashboard(s);
+    assert(screen()!=warmed);
+    s.collect.awardToast=-1;
+    drawDashboard(s);
+    assert(screen()==warmed);
+    // Both touch layouts: moving the C pad and latching L must repaint the
+    // control on its actual hit target, not the old position or the other side.
+    s.ui.page = Page::camera;
+    for (unsigned side : {1u, 2u}) {
+        s.ui.touchLayout = side;
+        s.ui.targetHeld = false;
+        s.ui.padX = 0;
+        drawDashboard(s);
+        const auto idle = screen();
+        const int row = int(PAD_Y / PIXEL) * 320;
+        const int l = row + int(targetCenter(s.ui) / PIXEL);
+        const int c = row + int(padCenter(s.ui) / PIXEL);
+        s.ui.targetHeld = true;
+        drawDashboard(s);
+        assert(lower::pixels()[l] != idle[l] && lower::pixels()[c] == idle[c]);
+        s.ui.padX = 70;
+        drawDashboard(s);
+        const int moved = c + int(s.ui.padX / PIXEL);
+        assert(lower::pixels()[c] != idle[c] && lower::pixels()[moved] == idle[c]);
+    }
 #if defined(DUSK_TEST_MAP_TILES)
     mapListCells();
     mapPaths();

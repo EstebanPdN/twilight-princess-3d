@@ -200,14 +200,14 @@ BOOL daAlink_c::setBodyAngleToCamera() {
 #endif
 
 #if defined(DUSK_TARGET_3DS)
-        // Gyroscope aiming (the PC port's hook above, fed by the console's
-        // own motion sensor): the rotation since the last tick turns the aim
-        // one to one, after the circle pad and before the shared limits. The
-        // aim follows the console: tilted up, it goes up.
+        // Sensor and touch turns share the zoom scale and the game's aim limits.
+        // Both supply unmirrored yaw: mirror the combined turn once, not each source.
         {
             f32 gyro_yaw = 0.f;
             f32 gyro_pitch = 0.f;
-            if (dusk::native::gyroAimTake(gyro_yaw, gyro_pitch)) {
+            dusk::native::gyroAimTake(gyro_yaw, gyro_pitch);
+            dusk::native::touchCamera.addAim(gyro_yaw, gyro_pitch);
+            if (gyro_yaw != 0.f || gyro_pitch != 0.f) {
                 f32 gyro_scale = 1.0f;
                 if (checkWolfEyeUp()) {
                     gyro_scale *= 0.6f;

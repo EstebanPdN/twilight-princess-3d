@@ -20,6 +20,7 @@ void comb::setbuffer(float *buf, int size)
 
 void comb::mute()
 {
+	filterstore = 0;
 	for (int i=0; i<bufsize; i++)
 		buffer[i]=0;
 }

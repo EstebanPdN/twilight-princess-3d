@@ -17,6 +17,7 @@
 #endif
 #if defined(DUSK_TARGET_3DS)
 #include "../../../platforms/3ds/runtime/texture_resources.hpp"
+#include "../../../platforms/3ds/runtime/player_options.hpp"
 #include "../../../platforms/3ds/runtime/gx_stream.hpp"
 #include "../../../platforms/3ds/runtime/gx_state.hpp"
 #include "../../../platforms/3ds/runtime/gx_leaf_wire.hpp"

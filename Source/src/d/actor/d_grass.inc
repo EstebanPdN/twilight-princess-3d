@@ -1675,13 +1675,17 @@ void dGrass_packet_c::update() {
             sp1C.set(data_p->m_pos.x, data_p->m_pos.y + 260.0f, data_p->m_pos.z);
             if (mDoLib_clipper::clip(j3dSys.getViewMtx(), sp1C, 260.0f)
 #if defined(DUSK_TARGET_3DS)
-                || dNativeLod::foliageDrawOpacity(j3dSys.getViewMtx(), sp1C, i, true,
-                                                   &data_p->mDrawOpacity, clipEnd) == 0
+                || (!dusk::native::prefs::longDrawRange() &&
+                    dNativeLod::foliageDrawOpacity(j3dSys.getViewMtx(), sp1C, i, true,
+                                                   &data_p->mDrawOpacity, clipEnd) == 0)
 #endif
             ) {
                 cLib_onBit<u8>(data_p->field_0x01, 2);
             } else {
                 cLib_offBit<u8>(data_p->field_0x01, 2);
+#if defined(DUSK_TARGET_3DS)
+                if (dusk::native::prefs::longDrawRange()) data_p->mDrawOpacity = 255;
+#endif
 
                 if (data_p->field_0x02 >= 0) {
 #if defined(DUSK_TARGET_3DS)

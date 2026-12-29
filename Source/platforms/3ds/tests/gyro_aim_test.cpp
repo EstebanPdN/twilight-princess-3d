@@ -128,6 +128,38 @@ int main() {
         t.take(y, x);
         near(y / degree, 45.0, 0.01, "step clamp");
     }
+    {
+        Tracker t;
+        t.setAim(50, 200, 1, 0, 0);
+        run(t, {10, 20, 0}, flat, 0.5, yaw, pitch);
+        near(yaw / degree, -5, 0.1, "yaw gain and inversion");
+        near(pitch / degree, 10, 0.2, "independent pitch gain");
+        t.setAim(100, 100, 2, 0, 10);
+        run(t, {6, -5, 0}, flat, 0.5, yaw, pitch);
+        near(yaw / degree, 0, 0, "deadband rejects a slow yaw independently");
+        near(pitch / degree, -3, 0.1, "pitch inversion above deadband");
+    }
+    {
+        Tracker t;
+        t.setAim(100, 100, 0, 100, 0);
+        const Rate impulse{0, 100, 0}, still{};
+        float y, x;
+        t.addBatch(&impulse, 1, 0.01f, flat);
+        t.take(y, x);
+        near(y / degree, 0.05, 0.001, "smoothing reduces a single spike");
+        t.beginPicture();
+        t.addBatch(&still, 1, 0.01f, flat);
+        t.take(y, x);
+        near(y / degree, 0.0475, 0.001, "smoothing carries across pictures");
+        for (bool gap : {false, true}) {
+            t.beginPicture();
+            t.addBatch(&impulse, 1, 0.01f, flat);
+            if (gap) t.gap();
+            else t.beginPicture();
+            t.addBatch(&still, 1, 0.01f, flat);
+            expect(!t.take(y, x), "no residual turn after a gap or an untaken picture", y, 0);
+        }
+    }
     // Pictures of a console that `at` describes: true rates and gravity per
     // time, plus the sensor's zero rate and noise.
     const auto play = [](Tracker& t, double from, double seconds, Rate zero, double noise, auto at, double& yaw, double& pitch) {

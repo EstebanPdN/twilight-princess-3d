@@ -4132,7 +4132,11 @@ int daAlink_c::procGanonFinishInit() {
     field_0x37c8 = current.pos;
     onEndResetFlg1(ERFLG1_SHIELD_BACKBONE);
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::native::practice::timer.running) {
+        dusk::native::practice::timer.stop(OSGetNativeTime(), OSGetTime());
+    }
+#elif TARGET_PC
     if (dusk::speedrun::isActive()) {
         if (dusk::speedrun::g_speedrunInfo.m_isRunStarted) {
             dusk::speedrun::g_speedrunInfo.stopRun();

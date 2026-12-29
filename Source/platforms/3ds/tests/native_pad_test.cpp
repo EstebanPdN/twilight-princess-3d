@@ -1,6 +1,7 @@
 // Synthetic HID samples only. The original JUT owner, clamp, JKR arena and
 // synchronization execute on host; pad_native.cpp is separately ARM/GUI tested.
 #include "../runtime/pad_mapping.hpp"
+#include "../runtime/action_bindings.hpp"
 #include "../runtime/pad_bootstrap.hpp"
 #include "../runtime/bootstrap.hpp"
 #include "../runtime/clock.hpp"
@@ -103,6 +104,39 @@ int main() {
     assert(!JUTGamePad::C3ButtonReset::sResetOccurred);
     updateNativePad();
     assert(JUTGamePad::C3ButtonReset::sResetOccurred);
+    // JUT has one Z bit. Binding one shoulder must not swallow a press of
+    // the other, and a second tick of the same picture isn't another press.
+    ActionBindings bindings;
+    prefs::Settings settings;
+    auto readButtons = [&](u32 keys, bool playable = true) {
+        sample.held = keys;
+        updateNativePad();
+        auto tick = nativePadSnapshot();
+        bindings.keys = keys;
+        bindings.update(settings, playable, tick.held, tick.pressed);
+        return tick;
+    };
+    assert(readButtons(nativeZL).pressed & PAD_TRIGGER_Z);
+    readButtons(0);
+    settings.firstPersonButton = 1;
+    assert(!readButtons(nativeZL).pressed && bindings.firstPerson);
+    assert(readButtons(nativeZL | nativeZR).pressed == PAD_TRIGGER_Z && !bindings.firstPerson);
+    assert(!readButtons(nativeZL | nativeZR).pressed);
+    readButtons(0);
+    settings.midnaButton = 3;
+    settings.mapButton = 4;
+    settings.minimapButton = 5;
+    settings.pauseButton = 2;
+    assert(settings.bindingsValid());
+    assert(readButtons(nativeLeft).pressed == PAD_TRIGGER_Z);
+    assert(readButtons(nativeRight).pressed == 0 && bindings.map);
+    assert(readButtons(nativeUp).pressed == 0 && bindings.minimap && !bindings.map);
+    assert(readButtons(nativeDown).pressed == PAD_BUTTON_DOWN && !bindings.minimap);
+    assert(readButtons(nativeZR).pressed == PAD_BUTTON_START);
+    assert(readButtons(nativeStart).pressed == PAD_BUTTON_START);
+    assert(readButtons(nativeRight, false).pressed == PAD_BUTTON_RIGHT && !bindings.map);
+    assert(readButtons(nativeRight).pressed == 0 && !bindings.map);
+    assert(readButtons(nativeSelect | nativeUp).pressed == PAD_BUTTON_UP && !bindings.minimap);
     assert(kernelStats().healthy && kernelStats().free == heap.free);
     std::puts("PASS: original JUT read/edges/stick/trigger/disconnect/reset over mapped native samples; no per-tick heap allocations; physical HID unverified");
 }

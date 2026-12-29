@@ -1,5 +1,7 @@
 #include "beta_screen.hpp"
 #include "card_batch.hpp"
+#include "autosave.hpp"
+#include "companion_pages.hpp"
 #include "title_screen.hpp"
 #include "title_prompt.hpp"
 #include "companion_game.hpp"
@@ -401,7 +403,14 @@ void updateBetaScreen(float,int){
     }
     // While the companion owns the lower screen it paints it; the crest comes
     // back (repainted in full) as soon as it lets go.
-    if(dusk::companion::companionOwnsLowerScreen()){shownLevel=-1;return;}
+    if(dusk::companion::companionOwnsLowerScreen()){
+        if(autosave::result.load(std::memory_order_relaxed)){
+            const int result=autosave::result.exchange(0,std::memory_order_relaxed);
+            dusk::companion::companionMessage(result>0?"Autosaved":"Autosave failed",45,result<0);
+        }
+        shownLevel=-1;
+        return;
+    }
     takePrompt();
     // Black until the title starts; afterwards the crest stays, darker after the title.
     const Mode wanted=titleScreenActive()?Mode::title:shown==Mode::black?Mode::black:Mode::play;

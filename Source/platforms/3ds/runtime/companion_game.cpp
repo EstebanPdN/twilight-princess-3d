@@ -4,7 +4,11 @@
 // draws it (companion_view.cpp) only when something changed.
 #include "presentation.hpp"
 #include "player_options.hpp"
+#include "action_bindings.hpp"
+#include "practice.hpp"
 #include "companion_game.hpp"
+#include "gyro_aim.hpp"
+#include "touch_camera.hpp"
 #include "companion_words.hpp"
 #include "companion_tiles.hpp"
 #include "companion_brightness.hpp"
@@ -436,6 +440,7 @@ struct Touch {
     bool releaseReq = false;
     bool leftSwipe = false;
     bool pageTouch = false;  // a MAP/COLLECTION gesture owns this touch
+    bool camera = false, target = false;
 } gTouch;
 
 void sound(u32 id) { mDoAud_seStartMenu(id); }
@@ -700,15 +705,25 @@ void touchDown(float x, float y) {
         contextTap();
         return;
     }
-    for (int i = 0; i < 3; ++i) {
-        const float tx = WX0 + float(i) * (TAB_W + 3);
-        if (inRect(x, y, tx, TAB_TOP - 8, tx + TAB_W, H)) {
+    const float width = tabWidth(gState.ui);
+    for (int i = 0; i < gState.ui.tabCount(); ++i) {
+        const float tx = WX0 + float(i) * (width + 3);
+        if (inRect(x, y, tx, TAB_TOP - 8, tx + width, H)) {
             setPage(Page(i));
             return;
         }
     }
     if (inRect(x, y, 0, INFO_Y0, 90, INFO_Y1)) {
         gTouch.leftSwipe = true;
+        return;
+    }
+    if (gState.ui.page == Page::camera) {
+        const auto hit = [&](float center, float radius) {
+            const float dx = x - center, dy = y - PAD_Y;
+            return dx * dx + dy * dy <= radius * radius;
+        };
+        gTouch.target = hit(targetCenter(gState.ui), TARGET_RADIUS);
+        gTouch.camera = hit(padCenter(gState.ui), PAD_RADIUS);
         return;
     }
     if (gState.ui.page == Page::map && inRect(x, y, WX0, WY0, WX1, WY1)) {
@@ -807,8 +822,23 @@ void touchUp(float x, float y) {
     }
 }
 
-void readTouch() {
-    const auto& in = dusk::native::nativeGameInput();
+void readTouch(bool blocked) {
+    auto& ui = gState.ui;
+    auto& pad = native::touchCamera;
+    const auto& options = native::prefs::current;
+    const auto& in = native::nativeGameInput();
+    ui.touchLayout = options.touchControls ? options.touchLayout : 0;
+    if (!ui.touchLayout && ui.page == Page::camera) setPage(Page::map);
+    if (!options.touchControls || native::practice::flyActive || native::practice::moveActive ||
+        native::practice::resetAt) {
+        endHold();
+        gTouch = {};
+        pad = {};
+        ui.dragSlot = ui.hotTarget = ui.selSlot = -1;
+        ui.dragging = ui.targetHeld = false;
+        ui.leftDrag = ui.padX = ui.padY = 0;
+        return;
+    }
     const bool down = (in.held & KEY_TOUCH) != 0;
     const float x = float(in.touchX) / K, y = float(in.touchY) / K;
     if (down && !gTouch.wasDown) {
@@ -820,6 +850,27 @@ void readTouch() {
     } else if (gTouch.wasDown) {
         touchUp(gTouch.x, gTouch.y);
     }
+    if (blocked || ui.page != Page::camera) {
+        pad = {};
+        gTouch.camera = gTouch.target = false;
+        ui.padX = ui.padY = 0;
+    } else {
+        if (!down) gTouch.camera = gTouch.target = false;
+        auto* player = link();
+        const bool locked = player && (player->checkAttentionLock() || player->checkEnemyAttentionLock());
+        pad.target.update(options.touchTargeting, gTouch.target, locked, unsigned(svcGetSystemTick() / (SYSCLOCK_ARM11 / 1000)));
+        const float dx = gTouch.camera && gTouch.wasDown ? x - gTouch.x : 0;
+        const float dy = gTouch.camera && gTouch.wasDown ? y - gTouch.y : 0;
+        ui.padX = gTouch.camera ? x - gTouch.downX : 0;
+        ui.padY = gTouch.camera ? y - gTouch.downY : 0;
+        const float reach = std::sqrt(ui.padX * ui.padX + ui.padY * ui.padY);
+        if (reach > 78) {
+            ui.padX *= 78 / reach;
+            ui.padY *= 78 / reach;
+        }
+        pad.move(ui.padX, ui.padY, dx, dy, options.touchCameraX, options.touchCameraY);
+    }
+    ui.targetHeld = pad.target.held;
     if (down) {
         gTouch.x = x;
         gTouch.y = y;
@@ -830,7 +881,14 @@ void readTouch() {
 // ------------------------------------------------------------ per-frame
 // Once per game frame before the game runs (bridge beginFrame): synthetic holds.
 void beginFrameHook() {
-    const bool blocked = anyMenuOpen() || dMeter2Info_getItemExplainWindowStatus() != 0 || dComIfGp_event_runCheck();
+    const bool blocked = anyMenuOpen() || dMeter2Info_getItemExplainWindowStatus() != 0 || dComIfGp_event_runCheck() ||
+                         native::practice::flyActive || native::practice::moveActive || native::practice::resetAt;
+    // The companion replaces the top-screen minimap. Toggle its map tab
+    // instead, returning to the previous tab (Items on first use).
+    if (!blocked && lowerHud && !gTouch.wasDown && native::actions.minimap) {
+        const Page back = gState.ui.prevPage == Page::collection ? Page::collection : Page::items;
+        setPage(gState.ui.page == Page::map ? back : Page::map);
+    }
     if (gTouch.holdButton >= 0) {
         if (blocked) {
             endHold();
@@ -880,9 +938,10 @@ void readButtons(dMeter2Draw_c* md) {
 void readState() {
     dMeter2Draw_c* md = meterDraw();
     gState.live = md != nullptr;
+    const u64 now = svcGetSystemTick();
     {
         static u64 lastFps = 0;
-        const u64 now = svcGetSystemTick();
+        gState.fpsCorner = native::prefs::current.fpsCorner;
         if (now - lastFps > SYSCLOCK_ARM11 / 2) {
             float fps = 0;
             int speed = 0;
@@ -893,6 +952,20 @@ void readState() {
             lastFps = now;
         }
     }
+    if (native::practice::resetAt) {
+        std::snprintf(gState.release, sizeof(gState.release), "RESET: HOLD 2s");
+    } else if (native::prefs::speedrunActive) {
+        const auto& timer = native::practice::timer;
+        // Alternate instead of covering the oil/oxygen gauge with a second clock.
+        const bool real = native::prefs::current.gameplay[30] && (now / (3ULL * SYSCLOCK_ARM11)) % 2;
+        const auto elapsed = real ? timer.rta(OSGetNativeTime()) : timer.igt(OSGetTime());
+        const unsigned cs = unsigned(elapsed / (native::dolphinTickFrequency / 100));
+        std::snprintf(gState.release, sizeof(gState.release), "%s %02u:%02u:%02u.%02u",
+                      real ? "RTA" : "IGT", cs / 360000, cs / 6000 % 60, cs / 100 % 60, cs % 100);
+    } else if (native::practice::flyActive || native::practice::moveActive) {
+        std::snprintf(gState.release, sizeof(gState.release), "%s",
+                      native::practice::flyActive ? "FLYCAM  SEL+X" : "MOVE  SEL+Y");
+    } else
     // The release in capitals and the room being played (stage code and
     // room number), so a player can name the exact place from the screen.
     {
@@ -902,6 +975,16 @@ void readState() {
             std::snprintf(gState.release, sizeof(gState.release), "%s  %.8s R%d", dusk::native::releaseNameUpper(), stage, room);
         else
             std::snprintf(gState.release, sizeof(gState.release), "%s", dusk::native::releaseNameUpper());
+    }
+    gState.gyro[0] = '\0';
+    if (native::prefs::current.showInputViewerGyro) {
+        native::gyro::Rate rate;
+        if (native::gyroLatest(rate)) {
+            std::snprintf(gState.gyro, sizeof(gState.gyro), "X%d Y%d Z%d",
+                          int(std::round(rate.x)), int(std::round(rate.y)), int(std::round(rate.z)));
+        } else {
+            std::strcpy(gState.gyro, "X-- Y-- Z--");
+        }
     }
     readButtons(md);
     // Meter: oxygen first, then lantern oil (companion.cpp:288-369).
@@ -1010,7 +1093,7 @@ void readState() {
 
 void animate() {
     Ui& ui = gState.ui;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < ui.tabCount(); ++i) {
         const float target = int(ui.page) == i ? 8.0f : 0.0f;
         ui.tabRaise[i] += (target - ui.tabRaise[i]) * 0.23f;
         if (std::fabs(target - ui.tabRaise[i]) < 0.1f) ui.tabRaise[i] = target;
@@ -1118,6 +1201,8 @@ bool companionFrame(bool sceneChanging, bool cameraBlocked) {
             LightLock_Unlock(&gPresentLock);
             collectLeaveGameplay(gState);
             lowerHud = false;
+            native::touchCamera = {};
+            gTouch = {};
             endHold();
             gState.ui.selSlot = -1;
             gState.ui.dragging = false;
@@ -1160,9 +1245,13 @@ bool companionFrame(bool sceneChanging, bool cameraBlocked) {
         gState.ui.rupeeShown = dComIfGs_getRupee();
     }
     if (ready) {
-        readTouch();
+        readTouch(transition || cinematic || paused || dMeter2Info_getItemExplainWindowStatus() != 0);
         readState();
         animate();
+        auto& c = gState.collect;
+        achievements::snapshot(c.awards, c.awardSaveError, c.awardToast,
+            level == CompanionBrightness::bright && !gTouch.wasDown &&
+            !(gState.ui.page == Page::collection && c.awardPage >= 0));
         if (level == CompanionBrightness::bright && gState.ui.messageFrames <= 0) {
             gLeftOut.show([](const char* line) { setMessage(line, LEFT_OUT_FRAMES, true); });
         }
@@ -1175,6 +1264,7 @@ bool companionFrame(bool sceneChanging, bool cameraBlocked) {
         }
     } else {
         gTouch = Touch{};
+        native::touchCamera = {};
         endHold();
     }
     if (changed || acquiring) {
@@ -1193,6 +1283,8 @@ void holdLowerScreen() {
     }
     LightLock_Lock(&gPresentLock);
     gScreenHeld = true;
+    native::touchCamera = {};
+    gTouch.camera = gTouch.target = false;
 }
 void releaseLowerScreen() {
     if (!gScreenHeld) {

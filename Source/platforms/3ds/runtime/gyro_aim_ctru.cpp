@@ -23,6 +23,8 @@ extern "C" void OSReport(const char*, ...);
 namespace dusk::native {
 namespace {
 gyro::Tracker tracker;
+gyro::Rate lastRate;
+bool rateValid{};
 bool enabled{}, primed{};
 u32 lastIndex{};
 u64 lastWall{};
@@ -97,6 +99,12 @@ void gyroAimStart(bool on) {
              usable ? "used" : stored ? "out of range" : "unavailable", zero[0], zero[1], zero[2]);
 }
 
+bool gyroLatest(gyro::Rate& sample) {
+    if (!rateValid) return false;
+    sample = lastRate;
+    return true;
+}
+
 void gyroAimScan(bool gameOwnsPad) {
     tracker.beginPicture();
     if (!enabled) return;
@@ -121,6 +129,7 @@ void gyroAimScan(bool gameOwnsPad) {
     if (!count) {
         // No new gyroscope entry for about two seconds: ask HID again (after
         // HOME or sleep the sensors may have been switched off).
+        if (idlePictures >= 5) rateValid = false;
         if (++idlePictures >= 60) {
             idlePictures = 0;
             if (reenables < 8) {
@@ -142,6 +151,7 @@ void gyroAimScan(bool gameOwnsPad) {
     // (loading, HOME, a long picture) may have wrapped it, so it is dropped.
     if (away > 0.25) {
         tracker.addBatch(nullptr, 0, 0.0f, accel);
+        rateValid = false;
         tracker.gap();
         return;
     }
@@ -151,6 +161,10 @@ void gyroAimScan(bool gameOwnsPad) {
         readEntry(gyroBase, (index - count + k) & 31u, raw);
         rates[k - 1] = {float(raw[0]) / rawPerDps, float(raw[1]) / rawPerDps, float(raw[2]) / rawPerDps};
     }
+    lastRate = rates[count - 1];
+    rateValid = true;
+    const auto& s = prefs::current;
+    tracker.setAim(s.gyro, s.gyroY, s.gyroInvert, s.gyroSmoothing, s.gyroDeadband);
     tracker.addBatch(rates, count, float(seconds), accel);
     if (!gameOwnsPad) tracker.drop();
     batchSamples += count;
@@ -172,16 +186,9 @@ void gyroAimScan(bool gameOwnsPad) {
 
 bool gyroAimTake(float& yawLeft, float& pitchDown) {
     yawLeft = pitchDown = 0.0f;
-    if (!enabled) return false;
+    if (!enabled || !prefs::current.aim) return false;
     static bool announced;
     const bool moved = tracker.take(yawLeft, pitchDown);
-    if (!prefs::current.aim) {
-        yawLeft = pitchDown = 0.f;
-        return false;
-    }
-    const float gain = prefs::current.gyro / 100.f;
-    yawLeft *= gain;
-    pitchDown *= gain;
     if (moved && !announced) {
         announced = true;
         OSReport("Native gyro aim: first aim movement from the gyroscope (yaw %.4f pitch %.4f rad)\n", double(yawLeft),

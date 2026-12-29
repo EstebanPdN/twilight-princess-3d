@@ -7,7 +7,15 @@
 #include "global.h"
 
 #if TARGET_PC
+#include "JSystem/J2DGraph/J2DTextBox.h"
 #include "dusk/interp/user_interface.h"
+#include "m_Do/m_Do_graphic.h"
+#include <cstdio>
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/player_options.hpp"
+#else
+#include "dusk/settings.h"
+#endif
 #endif
 
 struct map_icon_size_t {
@@ -851,38 +859,117 @@ static constexpr struct {
     {"R_SP160", 0x1F, 3, 0x9},
 };
 
-void dMenuMapCommon_c::getDmapPoeCount(const std::string& stageName, int& nowCount, int& totalCount) {
-    nowCount = 0;
-    totalCount = 0;
+namespace {
+struct PoeCount {
+    int collected = 0;
+    int total = 0;
+};
 
-    for (const auto& i : l_poeInfo) {
-        if (stageName == i.stagename) {
-            if (dStage_stagInfo_GetSaveTbl(dComIfGp_getStageStagInfo()) == i.save_id) {
-                nowCount += dComIfGs_isSwitch(i.switch_no, -1);
-            } else {
-                nowCount += dComIfGs_isSaveSwitch(i.save_id, i.switch_no);
-            }
-            totalCount++;
+constexpr bool inArea(const auto& poe, u8 region) { return poe.region_id == region; }
+constexpr bool inArea(const auto& poe, std::string_view stage) { return poe.stagename == stage; }
+
+constexpr PoeCount countPoes(auto area, int liveTable, auto liveSwitch, auto savedSwitch) {
+    PoeCount count;
+    for (const auto& poe : l_poeInfo) {
+        if (!inArea(poe, area)) {
+            continue;
         }
+        ++count.total;
+        count.collected += poe.save_id == liveTable ? liveSwitch(poe.switch_no)
+                                                    : savedSwitch(poe.save_id, poe.switch_no);
+    }
+    return count;
+}
+
+// A field region can span multiple save tables. The active table supersedes its
+// saved copy; an unselected region (0xFF) must never match the dungeon rows (-1).
+static_assert([] {
+    constexpr auto live = [](int sw) { return sw == 0x49; };
+    constexpr auto saved = [](int table, int sw) { return table == 6 && sw == 0x33; };
+    constexpr auto region = countPoes(u8(3), 4, live, saved);
+    constexpr auto dungeon = countPoes(std::string_view("D_MN10"), 0x13,
+                                        [](int sw) { return sw == 0x20; }, saved);
+    return region.collected == 2 && region.total == 19 && dungeon.collected == 1 && dungeon.total == 4
+        && countPoes(u8(0xFF), 4, live, saved).total == 0;
+}());
+
+bool poeCountEnabled() {
+#if defined(DUSK_TARGET_3DS)
+    return dusk::native::prefs::current.enhancedMapMenus && dComIfGs_isEventBit(dSv_event_flag_c::F_0456);
+#else
+    return dusk::getSettings().game.enhancedMapMenus && dComIfGs_isEventBit(dSv_event_flag_c::F_0456);
+#endif
+}
+
+void updatePoeText(J2DTextBox* pane, auto area) {
+    auto text = pane->getStringPtr();
+    if (!text.buffer) {
+        return;
+    }
+#if !defined(DUSK_TARGET_3DS)
+    if (!poeCountEnabled()) {
+        text.buffer[0] = '\0';
+        return;
+    }
+#endif
+    const auto count = countPoes(area, dStage_stagInfo_GetSaveTbl(dComIfGp_getStageStagInfo()),
+                                 [](int sw) { return dComIfGs_isSwitch(sw, -1); },
+                                 [](int table, int sw) { return dComIfGs_isSaveSwitch(table, sw); });
+    if (count.total == 0) {
+        text.buffer[0] = '\0';
+    } else {
+        std::snprintf(text.buffer, text.size, "%d/%d", count.collected, count.total);
+    }
+}
+}
+
+void dMenuMapCommon_c::PoeCounter::init() {
+#if defined(DUSK_TARGET_3DS)
+    // The native options and save switches can't change while the map is open.
+    if (!poeCountEnabled()) {
+        return;
+    }
+#endif
+    mpText = JKR_NEW J2DTextBox();
+    if (mpText) {
+        mpText->setFontSize(15.0f, 15.0f);
+        mpText->setFont(mDoExt_getMesgFont());
+        mpText->setString(sizeof("60/60"), "");
+        mpIcon = JKR_NEW J2DPicture((ResTIMG*)JKRGetNameResource("ni_item_icon_pou.bti", dComIfGp_getItemIconArchive()));
     }
 }
 
-void dMenuMapCommon_c::getFmapPoeCount(const int regionNo, int& nowCount, int& totalCount) {
-    nowCount = 0;
-    totalCount = 0;
+dMenuMapCommon_c::PoeCounter::~PoeCounter() {
+    JKR_DELETE(mpIcon);
+    JKR_DELETE(mpText);
+}
 
-    if (regionNo < 0)
-        return;
-
-    for (const auto& i : l_poeInfo) {
-        if (regionNo == i.region_id) {
-            if (dStage_stagInfo_GetSaveTbl(dComIfGp_getStageStagInfo()) == i.save_id) {
-                nowCount += dComIfGs_isSwitch(i.switch_no, -1);
-            } else {
-                nowCount += dComIfGs_isSaveSwitch(i.save_id, i.switch_no);
-            }
-            totalCount++;
-        }
+void dMenuMapCommon_c::PoeCounter::updateDungeon() {
+    if (mpText) {
+        updatePoeText(mpText, std::string_view(dComIfGp_getStartStageName()));
     }
+}
+
+void dMenuMapCommon_c::PoeCounter::updateRegion(u8 region) {
+    if (mpText) {
+        updatePoeText(mpText, region);
+    }
+}
+
+void dMenuMapCommon_c::PoeCounter::draw(f32 x, f32 y) {
+    const char* text = mpText ? mpText->getStringPtr().buffer : nullptr;
+    if (!text || !*text) {
+        return;
+    }
+    constexpr f32 size = 48.0f * 0.8f;
+    if (mpIcon) {
+        mpIcon->draw(x - 35.0f, y - 25.0f, size, size, false, false, false);
+    }
+    mpText->setCharColor(0x000000FF);
+    mpText->setGradColor(0x000000FF);
+    mpText->draw(x + 1, y + 1, FB_WIDTH, HBIND_LEFT);
+    mpText->setCharColor(0xC8C8C8FF);
+    mpText->setGradColor(0xC8C8C8FF);
+    mpText->draw(x, y, FB_WIDTH, HBIND_LEFT);
 }
 #endif

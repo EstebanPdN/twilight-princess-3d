@@ -1,4 +1,5 @@
 #pragma once
+#include "achievements.hpp"
 #include <cstdint>
 
 // COLLECTION page: the state carried in the Snapshot (plain data, memcmp-compared
@@ -97,6 +98,10 @@ struct CollectSnapshot {
     char readerTitle[48] = "";
     char readerCorner[32] = "";
     char body[COLLECT_BODY_MAX] = "";
+    achievements::Progress awards;
+    std::int8_t awardPage = -1;
+    int awardToast = -1;
+    bool awardSaveError = false;
 };
 
 // ---- Geometry (logical canvas units), shared by drawing and touch.
@@ -104,6 +109,8 @@ namespace collect {
 // The page rect (layout::PAGE_X0.. in companion_view.hpp; checked there).
 constexpr float X0 = 100, Y0 = 40, X1 = 597.333f - 96 - 2, Y1 = 392;
 constexpr float TOP = Y0 + 4;  // overview and section content start here
+constexpr int AWARD_ROWS = 5, AWARD_PAGES = (achievements::count + AWARD_ROWS - 1) / AWARD_ROWS;
+constexpr float AWARD_NAV = Y1 - 46, AWARD_BUTTON = 108;
 
 // Overview (companion_collect.cpp:308-333)
 constexpr float GEAR_S = 50, GEAR_GAP = 9, GEAR_PAD = 16;

@@ -42,6 +42,7 @@
 #include "m_Do/m_Do_mtx.h"
 
 #if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/player_options.hpp"
 // These checks must also run in Release, before naming or using a failed heap.
 [[noreturn]] static void collectHeapFailure(JKRHeap* heap, const char* resource, u32 size,
                                          int alignment) {
@@ -2863,8 +2864,12 @@ void dMenu_Collect3D_c::_move(u8 param_0, u8 param_1) {
     }
     toItem3Dpos(linkPos.x, posY, posZ, &itemPos);
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::native::prefs::current.dollRotation) {
+#else
     if (dusk::getSettings().game.enableLinkDollRotation) {
+#endif
         const f32 angle = mDoCPd_c::getSubStickX3D(PAD_1) * 2048;
         ANGLE_ADD(mLinkAngle, angle);
     } else

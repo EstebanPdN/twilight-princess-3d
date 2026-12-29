@@ -58,12 +58,20 @@ class Tracker {
 public:
     explicit Tracker(const Tuning& tuning = {}) : tune(tuning) {}
 
+    void setAim(unsigned yaw, unsigned pitch, unsigned invert, unsigned smoothing, unsigned deadband) {
+        yawGain = yaw * (invert & 1 ? -0.01f : 0.01f);
+        pitchGain = pitch * (invert & 2 ? -0.01f : 0.01f);
+        alpha = 1.f - smoothing * 0.0095f;
+        // Dusklight specifies hundredths of a radian per second; HID uses deg/s.
+        threshold = deadband * (0.01f / 0.0174532925f);
+    }
+
     // Once per picture, before addBatch: motion that no aim tick took since
     // the previous picture is dropped, so rotating the console outside the
     // aim modes (or while the camera still moves into first person) never
     // makes the aim jump later.
     void beginPicture() {
-        if (!taken) pendingYaw = pendingPitch = 0.0f;
+        if (!taken) drop();
         taken = false;
     }
 
@@ -92,6 +100,15 @@ public:
                 // The real vertical is opposite to gravity.
                 yawLeft = -(wx * gravityUnit[0] + wy * gravityUnit[1] + wz * gravityUnit[2]);
             }
+            // Filter player-space rates, never the samples used for bias learning.
+            if (alpha < 1.f) {
+                smoothYaw += alpha * (yawLeft - smoothYaw);
+                smoothPitch += alpha * (pitchDown - smoothPitch);
+                yawLeft = smoothYaw;
+                pitchDown = smoothPitch;
+            }
+            if (std::fabs(yawLeft) < threshold) yawLeft = 0.f;
+            if (std::fabs(pitchDown) < threshold) pitchDown = 0.f;
             const float speed = std::sqrt(yawLeft * yawLeft + pitchDown * pitchDown);
             if (speed < tune.tightenDps) {
                 const float keep = speed / tune.tightenDps;
@@ -117,14 +134,14 @@ public:
     }
 
     // Drop what is pending (test input owns the pad, the dump screen is up).
-    void drop() { pendingYaw = pendingPitch = 0.0f; }
+    void drop() { pendingYaw = pendingPitch = smoothYaw = smoothPitch = 0.0f; }
 
     // The rotation since the previous take, in radians: yaw positive turns
     // left, pitch positive tilts the aim down (the game's mBodyAngle.x sign).
     bool take(float& yawLeft, float& pitchDown) {
         taken = true;
-        yawLeft = clampStep(pendingYaw);
-        pitchDown = clampStep(pendingPitch);
+        yawLeft = clampStep(pendingYaw) * yawGain;
+        pitchDown = clampStep(pendingPitch) * pitchGain;
         pendingYaw = pendingPitch = 0.0f;
         return yawLeft != 0.0f || pitchDown != 0.0f;
     }
@@ -219,6 +236,8 @@ private:
     Window rest{}, tilt{};
     unsigned restRun{};
     float pendingYaw{}, pendingPitch{};
+    float yawGain = 1.f, pitchGain = 1.f, alpha = 1.f, threshold{};
+    float smoothYaw{}, smoothPitch{};
     bool taken{};
     unsigned learnedBatches{}, tiltUpdates{};
 };
@@ -227,6 +246,7 @@ private:
 
 namespace dusk::native {
 // gyro_aim_ctru.cpp. Game thread only.
+bool gyroLatest(gyro::Rate& sample);  // most recent HID reading, degrees per second
 void gyroAimStart(bool enabled);       // once at boot, separate from the user aim toggle
 void gyroAimScan(bool gameOwnsPad);    // once per picture, after the HID scan
 bool gyroAimTake(float& yawLeft, float& pitchDown);  // aim helper, once per tick

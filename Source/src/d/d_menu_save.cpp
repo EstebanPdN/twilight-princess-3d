@@ -25,7 +25,9 @@
 #include "m_Do/m_Do_controller_pad.h"
 #include "m_Do/m_Do_graphic.h"
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/autosave.hpp"
+#elif TARGET_PC
 #include "dusk/game_clock.h"
 #include "dusk/interp/user_interface.h"
 #include "dusk/menu_pointer.h"
@@ -141,6 +143,10 @@ dMenu_save_c::dMenu_save_c() {
 }
 
 void dMenu_save_c::_create() {
+#if defined(DUSK_TARGET_3DS)
+    // The menu owns its loaded logs even while waiting for a button.
+    dusk::native::autosave::manual = true;
+#endif
     stick = JKR_NEW STControl(2, 2, 1, 1, 0.9f, 0.5f, 0, 0x2000);
 
     if (mUseType == TYPE_DEFAULT || mUseType == TYPE_WHITE_EVENT || mUseType == TYPE_BLACK_EVENT) {
@@ -596,6 +602,9 @@ int dMenu_save_c::_close() {
 }
 
 void dMenu_save_c::_delete() {
+#if defined(DUSK_TARGET_3DS)
+    dusk::native::autosave::manual = false;
+#endif
     JKR_DELETE(stick);
 
     if (mpScrnExplain != NULL) {
@@ -1483,6 +1492,9 @@ void dMenu_save_c::memCardDataSaveWait2() {
         mDoAud_seStart(Z2SE_SY_FILE_SAVE_OK, NULL, 0, 0);
         dComIfGs_setDataNum(mSelectedFile);
         dComIfGs_setNoFile(0);
+#if defined(DUSK_TARGET_3DS)
+        dusk::native::selectAutoSaveCard();
+#endif
 
         if (mUseType == TYPE_WHITE_EVENT || mUseType == TYPE_BLACK_EVENT) {
             headerTxtSet(0x530);  // Saved.

@@ -96,6 +96,7 @@ static void publishNativeSceneCamera(const Mtx44 projection, const view_port_cla
 #if defined(DUSK_TARGET_3DS)
 #include "../../platforms/3ds/runtime/gx_copy_images.hpp"
 #include "../../platforms/3ds/runtime/screen_effects.hpp"
+#include "../../platforms/3ds/runtime/player_options.hpp"
 #if defined(DUSK_PICA_GAME_DRAW)
 #include "../../platforms/3ds/runtime/native_bloom.hpp"
 #endif
@@ -1327,7 +1328,7 @@ static void drawDepth2(view_class* param_0, view_port_class* param_1, int param_
 
 #if defined(DUSK_TARGET_3DS)
             // The rest is one native pass (native_depth_of_field.hpp).
-            if (l_tevColor0.a > -255 && dusk::native_effects::depthOfField) {
+            if (l_tevColor0.a > -255 && dusk::native_effects::depthOfField && dusk::native::prefs::current.depthOfField) {
                 dusk::native::BloomSettings settings;
                 settings.focus.shift = l_tevColor0.a;
                 settings.focus.nearSide = g_env_light.mDemoAttentionPoint < 0.0f;
@@ -1917,7 +1918,9 @@ void mDoGph_gInf_c::bloom_c::draw2() {
 static void drawNativeBloom(dusk::native::BloomPart part) {
     using dusk::native::BloomPart;
     const mDoGph_gInf_c::bloom_c& bloom = *mDoGph_gInf_c::getBloom();
-    const bool filters = (bloom.mEnable || bloom.mMonoColor.a != 0) && dusk::native_effects::bloom != 0;
+    const auto& prefs = dusk::native::prefs::current;
+    const bool glow = bloom.mEnable && prefs.bloom && prefs.bloomStrength;
+    const bool filters = (glow || bloom.mMonoColor.a != 0) && dusk::native_effects::bloom != 0;
     const dusk::native_effects::Haze haze = dusk::native_effects::haze;
     dusk::native_effects::haze = {};
     if (filters || haze.alpha != 0) {
@@ -1931,14 +1934,14 @@ static void drawNativeBloom(dusk::native::BloomPart part) {
         }
         settings.hazePhase = hazePhase;
         linesBetweenBars(*dComIfGp_getWindow(0)->getViewPort(), settings.top, settings.bottom);
-        settings.glow = filters && bloom.mEnable;
+        settings.glow = filters && glow;
         if (filters) {
             settings.mono = {bloom.mMonoColor.r, bloom.mMonoColor.g, bloom.mMonoColor.b, bloom.mMonoColor.a};
         }
         settings.point = bloom.mPoint;
         settings.blurSize = bloom.mBlureSize;
         settings.blurRatio = bloom.mBlureRatio;
-        settings.classic = settings.glow && dusk::native_effects::bloom == 2;
+        settings.classic = settings.glow && (prefs.bloom == 2 || dusk::native_effects::bloom == 2);
 #if defined(DUSK_GAME_DIAGNOSTICS)
         settings.folded = settings.glow && dusk::native_effects::bloom == 3;
         settings.narrow = settings.glow && dusk::native_effects::bloom == 4;
@@ -1952,6 +1955,11 @@ static void drawNativeBloom(dusk::native::BloomPart part) {
         }
         settings.mode = bloom.mMode;
         settings.blend = {bloom.mBlendColor.r, bloom.mBlendColor.g, bloom.mBlendColor.b, bloom.mBlendColor.a};
+        // Scale the light, not the underlying frame or the monochrome/haze passes.
+        if (settings.glow && prefs.bloomStrength != 100) {
+            for (unsigned i = 0; i < 3; ++i)
+                settings.blend[i] = (settings.blend[i] * prefs.bloomStrength + 50) / 100;
+        }
 #if defined(DUSK_PICA_GAME_DRAW)
         const bool drawn = dusk::native::drawBloom(settings);
 #else
@@ -2603,6 +2611,7 @@ bool nativeHudChangeBegin() {
     // The companion's partition (d_meter2_draw.cpp drawScreenWithCompanionPartition,
     // d_meter_map.cpp): the top screen leaves out the panes the lower screen shows.
     nativeHudWords[n++] = dusk::companion::hudOnLowerScreen();
+    nativeHudWords[n++] = dusk::native::prefs::current.hudScale;
     // Read by the meter's draw itself (d_meter2_draw.cpp: the sparkles, the
     // oxygen meter's colour and animation).
     nativeHudWords[n++] = dComIfGp_isPauseFlag();

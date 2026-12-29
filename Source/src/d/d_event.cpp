@@ -1,6 +1,9 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 
 #include "d/d_event.h"
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/practice.hpp"
+#endif
 #include "d/actor/d_a_alink.h"
 #include "d/d_demo.h"
 #include "d/d_msg_object.h"
@@ -64,6 +67,11 @@ s32 dEvt_control_c::orderOld(u16 type, u16 prio, u16 flag, u16 hind, void* reque
 
 s32 dEvt_control_c::order(u16 type, u16 prio, u16 flag, u16 hind, void* requestActor,
                           void* targetActor, s16 id, u8 mapToolId) {
+#if defined(DUSK_TARGET_3DS)
+    // Decline new orders while flying. Never clear an already accepted
+    // request or overwrite the event state when the camera is released.
+    if (dusk::native::practice::lockEvents()) return 0;
+#endif
     if (!(flag & 0x400) && mapToolId != 0xFF) {
         int roomNo = dComIfGp_roomControl_getStayNo();
         dStage_MapEvent_dt_c* data = searchMapEventData(mapToolId, roomNo);
@@ -1136,6 +1144,9 @@ int dEvt_control_c::Step() {
 }
 
 int dEvt_control_c::moveApproval(void* param_0) {
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::native::practice::lockEvents()) return 0;
+#endif
     fopAc_ac_c* actor = (fopAc_ac_c*)param_0;
     if (fopAcM_CheckStatus(actor, fopAcStts_NOPAUSE_e)) {
         return 2;

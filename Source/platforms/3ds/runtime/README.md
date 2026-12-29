@@ -15,7 +15,7 @@ calls the console's services, so a test can put something else in its place.
 | `data.twilight` and disc files | `data_file`, `data_contiguous`, `disc`, `disc_reader`, `disc_read_ahead`, `disc_wait`, `dvd_provider` ([format](DATA_FILE_FORMAT.md)) |
 | Buttons, sticks, gyroscope | `pad_*`, `gyro_aim*` |
 | Sound | `audio_ndsp`, `audio_control`, `aram`, `jas_critical_section` |
-| Saves | `card`, `save_repair`, `durable_file*` |
+| Saves | `card`, `save_archive`, `save_editor`, `save_tools`, `save_repair`, `durable_file*` |
 | Threads and cores | `os_thread`, `os_sync`, `thread_backend*`, `primitives*`, `side_job*`, `core_probe*` |
 | Time and pace | `os_time`, `clock`, `logic_pace`, `game_clock_native`, `refresh_lock`, `video_*` |
 | Memory | `os_arena`, `native_heap_partition`, `memory_budget`, `memory_peaks*`, `linear_heap_ctru` |

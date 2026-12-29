@@ -235,6 +235,7 @@ void closeReader(CollectSnapshot& c) {
 // Straight back to the overview, no animation (damage, leaving the game).
 void closeAll(CollectSnapshot& c) {
     closeReader(c);
+    c.awardPage = -1;
     c.view = COLLECT_OVERVIEW;
     c.zoomT = 1;
     c.zoomClosing = false;
@@ -668,7 +669,7 @@ void readCollection(Snapshot& s) {
     // Taking a hit yanks the page back to the overview (companion.cpp:1136-1165).
     const int life = dComIfGs_getLife();
     if (gPrevLife >= 0 && life < gPrevLife && s.ui.page == Page::collection &&
-        (c.view != COLLECT_OVERVIEW || c.reader >= 0)) {
+        (c.view != COLLECT_OVERVIEW || c.reader >= 0 || c.awardPage >= 0)) {
         closeAll(c);
     }
     gPrevLife = life;
@@ -709,6 +710,15 @@ bool collectTouchDown(Snapshot& s, float x, float y) {
     gGesture = {};
     gGesture.cand = -1;
     c.pressRow = -1;
+    if (c.awardPage >= 0) {
+        if (inRect(x, y, X0, AWARD_NAV, X1, Y1)) {
+            if (x < X0 + AWARD_BUTTON) c.awardPage = (c.awardPage + AWARD_PAGES - 1) % AWARD_PAGES;
+            else if (x > X1 - AWARD_BUTTON) c.awardPage = (c.awardPage + 1) % AWARD_PAGES;
+            else achievements::toggleAlerts();
+            companionSound(Z2SE_SY_CURSOR_ITEM);
+        }
+        return true;
+    }
     if (c.view == COLLECT_OVERVIEW) {
         return overviewTouch(c, x, y);
     }
@@ -774,6 +784,7 @@ void collectTouchUp(Snapshot& s, float, float) {
     // A still tap on a row opens its entry, popping out of the row.
     closeReader(c);
     c.reader = std::int8_t(g.cand);
+    if (c.view == COLLECT_MAIL) achievements::signals.letter = true;
     std::memcpy(c.readerFrom, g.candRect, sizeof(c.readerFrom));
     c.readerT = 0;
     companionSound(Z2SE_SY_CURSOR_OK);
@@ -784,7 +795,8 @@ void collectTouchUp(Snapshot& s, float, float) {
 void collectContextTap(Snapshot& s) {
     CollectSnapshot& c = s.collect;
     if (c.view == COLLECT_OVERVIEW) {
-        companionSound(Z2SE_SYS_ERROR);
+        c.awardPage = c.awardPage < 0 ? 0 : -1;
+        companionSound(c.awardPage < 0 ? Z2SE_SY_CURSOR_CANCEL : Z2SE_SY_CURSOR_OK);
         return;
     }
     closeReader(c);

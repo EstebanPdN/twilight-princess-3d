@@ -61,6 +61,9 @@ def generate(source, work):
     controller = (source / 'src/m_Do/m_Do_MemCard.cpp').read_text()
     (work / 'memcard_methods.inc').write_text(
         controller_methods(controller, [name for name in CONTROLLER if name in controller]))
+    play = (source / 'src/d/d_s_play.cpp').read_text()
+    (work / 'autosave.inc').write_text('\n'.join(
+        method(play, 'void dusk::native::autosave::' + name + '()') for name in ('trigger', 'enterArea')))
 
 
 def every_state(program):
@@ -82,6 +85,7 @@ def main():
     parser.add_argument('--compiler', default=os.environ.get('CXX', 'clang++'))
     parser.add_argument('--source', type=Path, default=ROOT / 'Source', help='another Source tree to test')
     parser.add_argument('--keep', type=Path, help='leave the generated sources and the program here')
+    parser.add_argument('--autosave', action='store_true', help='only the opt-in background save cases')
     parser.add_argument('--program', type=Path, help='only run this program, once for each of its starting states (card_commit_test.cpp)')
     args = parser.parse_args()
     if args.program:
@@ -98,6 +102,9 @@ def main():
                         '-DTARGET_PC=1', '-DDUSK_TARGET_3DS=1', '-DVERSION=0', f'-DCARD_SOURCE="{card}"',
                         *['-I' + str(path) for path in includes], str(FIXTURE), '-o', str(work / 'save-path')],
                        check=True, timeout=300)
+        autosave = subprocess.run([str(work / 'save-path'), 'autosave'], timeout=30)
+        if args.autosave or autosave.returncode:
+            return autosave.returncode
         return every_state(work / 'save-path')
 
 

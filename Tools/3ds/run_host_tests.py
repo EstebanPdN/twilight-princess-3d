@@ -58,6 +58,7 @@ SINGLE = '''
 # The others: name, the test file, more sources, flags, arguments. 'LOG' stands for a source
 # with the console's log functions, 'TMP' for a fresh folder.
 FIXTURES = [(name, name, [], PLAIN, []) for name in SINGLE] + [
+    ('achievements', 'achievements', ['runtime/dump_io.cpp'], CHECKED, ['TMP']),
     ('benchmark_capture', 'benchmark_capture', ['LOG', *TELEMETRY], PLAIN, []),
     ('billboards', 'billboards', ['native/contracts.cpp'], PLAIN, []),
     ('case_memory', 'case_memory', [], PLAIN + DIAGNOSTICS, []),
@@ -80,6 +81,8 @@ FIXTURES = [(name, name, [], PLAIN, []) for name in SINGLE] + [
     ('particle_burst', 'particle_burst', ['../../libs/JSystem/src/JParticle/JPADynamicsBlock.cpp',
                                           '../../libs/JSystem/src/JMath/JMATrigonometric.cpp'], ENGINE, []),
     ('player_options', 'player_options', [], CHECKED, ['TMP']),
+    ('controls_page', 'controls_page', [], CHECKED + ['-I', SOURCE / 'include'], ['TMP']),
+    ('practice', 'practice', [], CHECKED + ['-DTARGET_PC=1', '-I', SOURCE / 'extern/aurora/include'], []),
     ('player_defaults', 'player_defaults', [], PLAIN + PLAYER, []),
     ('player_defaults, test build', 'player_defaults', [], PLAIN + PLAYER + DIAGNOSTICS, []),
     ('projected_particle', 'projected_particle', ['native/contracts.cpp'], PLAIN, []),
@@ -201,6 +204,17 @@ def main():
         log = folder / 'log.txt'
         if name in fixtures:
             test, more, flags, arguments = fixtures[name]
+            if test == 'controls_page':
+                # Mirror CMake's enabled option set for the real native menu.
+                headers = sorted((SOURCE / 'include/helpers/options').glob('*.h'))
+                (folder / 'gameplay_menu.inc').write_text(
+                    '#include "helpers/gameplay_option.h"\n' +
+                    ''.join(f'#include "helpers/options/{h.name}"\n' for h in headers) +
+                    f'constexpr dusk::options::Pages<{len(headers)}> gameplayMenu('
+                    f'std::array<dusk::options::Option, {len(headers)}>{{' +
+                    ''.join(f'dusk::options::{h.stem},' for h in headers) + '});\n'
+                    'static_assert(gameplayMenu.valid());\n')
+                flags = [*flags, '-I', folder]
             program = folder / 'program'
             code = run([compiler, *flags, PORT / f'tests/{test}_test.cpp',
                         *(report if x == 'LOG' else PORT / x for x in more), '-o', program], log, environment)

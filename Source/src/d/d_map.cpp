@@ -5,6 +5,9 @@
 
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "helpers/native_texobj.h"
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/player_options.hpp"
+#endif
 #include "helpers/platform_features.h"
 
 #include "d/d_map.h"
@@ -569,7 +572,9 @@ void renderingAmap_c::rendering(dDrawPath_c::poly_class const* i_poly) {
 bool renderingAmap_c::isDrawOutSideTrim() {
     bool rt = false;
 
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
+    #if defined(DUSK_TARGET_3DS)
+    if (!dusk::native::prefs::current.mapBackground) return false;
+    #elif TARGET_PC
     if (!dusk::getSettings().game.enableMapBackground) {
         return 0;
     }

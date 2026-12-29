@@ -1,5 +1,7 @@
 #if defined(DUSK_TARGET_3DS)
-#include "../../platforms/3ds/runtime/player_options.hpp"
+#include "../../platforms/3ds/runtime/action_bindings.hpp"
+#include "../../platforms/3ds/runtime/practice.hpp"
+#include "../../platforms/3ds/runtime/benchmark_input.hpp"
 #endif
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "d/d_native_lod.h"
@@ -285,11 +287,17 @@ inline static f32 playerMaxSpeed() {
 }  // namespace
 
 dCamera_c::dCamera_c(camera_class* i_camera) : mCamParam(0) {
+#if defined(DUSK_TARGET_3DS)
+    mDebugFlyCam.initialized = false;
+#endif
     initialize(i_camera, get_player_actor(i_camera), get_camera_id(i_camera),
                get_controller_id(i_camera));
 }
 
 dCamera_c::~dCamera_c() {
+#if defined(DUSK_TARGET_3DS)
+    if (mDebugFlyCam.initialized) deactivateDebugFlyCam();
+#endif
     if (!daPy_py_c::checkPeepEndSceneChange()) {
         dComIfGs_getTurnRestart().setCameraCtr(mCenter);
         dComIfGs_getTurnRestart().setCameraEye(mEye);
@@ -919,10 +927,25 @@ void dCamera_c::updatePad() {
             mGear = 0;
         }
 
+#if defined(DUSK_TARGET_3DS)
+        const bool stickSubject = mPadID != PAD_1 || !dusk::native::prefs::current.firstPersonButton;
+        if (!stickSubject && dusk::native::actions.firstPerson) {
+            // Use the same camera requests as C-up/down, including the stage
+            // restriction on entering first person. Keep normal zoom available.
+            if (mGear == -1 && mCurMode == 4) {
+                mGear = 0;
+                setComStat(0x2000);
+            } else if (mGear != -1 && sp6B) {
+                mGear = 0;
+                setComStat(0x1000);
+            }
+        }
+#else
+        const bool stickSubject = true IF_CAMERA_DESKTOP(&& !dusk::isActionBound(dusk::ActionBinds::FIRST_PERSON_CAMERA, mPadID));
+#endif
         if (mPadInfo.mCStick.mLastPosY < -mCamSetup.mCStick.SwTHH()) {
             if (mCStickYState != -1) {
-                // Don't use regular first person trigger if custom mapping is set
-                if (mGear == -1 && mCurMode == 4 IF_CAMERA_DESKTOP(&& !dusk::isActionBound(dusk::ActionBinds::FIRST_PERSON_CAMERA, mPadID))) {
+                if (mGear == -1 && mCurMode == 4 && stickSubject) {
                     mGear = 0;
                     setComStat(0x2000);
                 } else if (mGear == 0 && sp6C) {
@@ -933,8 +956,7 @@ void dCamera_c::updatePad() {
             mCStickYState = -1;
         } else if (mPadInfo.mCStick.mLastPosY > mCamSetup.mCStick.SwTHH()) {
             if (mCStickYState != 1) {
-                // Don't use regular first person trigger if custom mapping is set
-                if (mGear == 0 && sp6B IF_CAMERA_DESKTOP(&& !dusk::isActionBound(dusk::ActionBinds::FIRST_PERSON_CAMERA, mPadID))) {
+                if (mGear == 0 && sp6B && stickSubject) {
                     setComStat(0x1000);
                 } else if (mGear == 1) {
                     mGear = 0;
@@ -1086,7 +1108,13 @@ void dCamera_c::debugDrawInit() {
 
 bool dCamera_c::Run() {
     DUSK_TICK_PROFILE(tick_profile, "cam.run");
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+    if ((dusk::native::practice::flyActive || mDebugFlyCam.initialized) && executeDebugFlyCam()) {
+        mFrameCounter++;
+        mTicks++;
+        return true;
+    }
+#elif TARGET_PC
     ResetView();
     if (dusk::isCameraDetached()) {
         mFrameCounter++;
@@ -1567,7 +1595,9 @@ void dCamera_c::CalcTrimSize() {
         OS_REPORT("%06d: camera: trim: keep\n", mFrameCounter);
     }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+    if (dusk::native::prefs::current.hideBars(dComIfGp_event_runCheck())) mTrimHeight = 0.0f;
+#elif TARGET_PC
     if (dusk::isLetterboxingDisabled(dComIfGp_event_runCheck())) {
         mTrimHeight = 0.0f;
     }
@@ -7538,12 +7568,13 @@ bool dCamera_c::test2Camera(s32 param_0) {
     return false;
 }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
 static constexpr f32 FLYCAM_SPEED = 0.5f;
 static constexpr f32 FLYCAM_FAST_SPEED = 4.0f;
 static constexpr f32 FLYCAM_ROTATION_SPEED = 0.002f;
 static constexpr f32 FLYCAM_TRIGGER_DEADZONE = 20.0f;
 static constexpr s16 FLYCAM_ROLL_SPEED = 256;
+#if !defined(DUSK_TARGET_3DS)
 static ImVec2 sFlyCamLastMousePos = {-1.f, -1.f};
 
 static constexpr f32 TOUCH_CAMERA_CSTICK_EXIT_THRESHOLD = 0.05f;
@@ -7555,7 +7586,17 @@ bool dCamera_c::isAimActive() {
            dComIfGp_checkCameraAttentionStatus(link->field_0x317c, 0x10);
 }
 
+#endif
+
 bool dCamera_c::executeDebugFlyCam() {
+#if defined(DUSK_TARGET_3DS)
+    using namespace dusk::native;
+    if (dComIfGp_event_runCheck() || dComIfGp_isPauseFlag()) practice::flyActive = false;
+    if (!practice::flyActive) {
+        if (mDebugFlyCam.initialized) deactivateDebugFlyCam();
+        return false;
+    }
+#else
     if (!dusk::getSettings().game.debugFlyCam) {
         if (mDebugFlyCam.initialized) {
             deactivateDebugFlyCam();
@@ -7573,6 +7614,7 @@ bool dCamera_c::executeDebugFlyCam() {
         dusk::getSettings().game.debugFlyCam.setValue(false);
         return false;
     }
+#endif
 
     if (!mDebugFlyCam.initialized) {
         mDebugFlyCam.savedCenter = mCenter;
@@ -7590,6 +7632,24 @@ bool dCamera_c::executeDebugFlyCam() {
         mDebugFlyCam.initialized = true;
     }
 
+#if defined(DUSK_TARGET_3DS)
+    // PADRead keeps the camera's physical controls out of gameplay. Use the
+    // same dead zone and inversion as the native pad, even when time runs.
+    const auto& pad = nativeGameInput();
+    const auto buttons = pad.held & ~practice::consumed;
+    const auto axis = [](int value, float scale) {
+        return std::abs(value) <= 19 ? 0.f : std::clamp(value, -156, 156) * (scale / 156.f);
+    };
+    const auto& prefs = dusk::native::prefs::current;
+    const float stickX = axis(pad.circleX, prefs.gameplay[37] ? -72.f : 72.f);
+    const float stickY = axis(pad.circleY, 72.f);
+    const float cStickX = axis(prefs.axis(pad.cstickX, 1), 59.f);
+    const float cStickY = axis(prefs.axis(pad.cstickY, 2), 59.f);
+    const float trigL = buttons & nativeL ? 150.f : 0.f;
+    const float trigR = buttons & nativeR ? 150.f : 0.f;
+    const float rollInput = int(bool(buttons & nativeX)) - int(bool(buttons & nativeY));
+    const bool fast = buttons & (nativeZL | nativeZR);
+#else
     if (dusk::getSettings().game.debugFlyCamLockEvents) {
         event->mEventStatus = 1;
         dComIfGp_getEventManager().setCameraPlay(1);
@@ -7651,6 +7711,7 @@ bool dCamera_c::executeDebugFlyCam() {
     if (dusk::getSettings().game.enableMirrorMode) {
         stickX *= -1.0f;
     }
+#endif
 
     f32 verticalDisp = 0.0f;
     if (trigR >= FLYCAM_TRIGGER_DEADZONE) {
@@ -7678,7 +7739,11 @@ bool dCamera_c::executeDebugFlyCam() {
     mBank = mBank + static_cast<s16>(rollInput * FLYCAM_ROLL_SPEED * (fast ? FLYCAM_FAST_SPEED / FLYCAM_SPEED : 1.f));
     Reset(mCenter, mEye);
 
+#if defined(DUSK_TARGET_3DS)
+    const f32 yawInput = prefs.gameplay[37] ? -cStickX : cStickX;
+#else
     f32 yawInput = dusk::getSettings().game.invertCameraXAxis ? cStickX : -cStickX;
+#endif
     mDebugFlyCam.yaw += yawInput * FLYCAM_ROTATION_SPEED;
     mDebugFlyCam.yaw = fmodf(mDebugFlyCam.yaw + 2.0f * (f32)M_PI, 2.0f * (f32)M_PI);
 
@@ -7692,14 +7757,18 @@ bool dCamera_c::executeDebugFlyCam() {
 void dCamera_c::deactivateDebugFlyCam() {
     Reset(mDebugFlyCam.savedCenter, mDebugFlyCam.savedEye, mDebugFlyCam.savedFovy, mDebugFlyCam.savedBank.Val());
 
+#if !defined(DUSK_TARGET_3DS)
     dEvt_control_c* event = dComIfGp_getEvent();
     if (event != nullptr && event->mEventStatus != 0) {
         event->mEventStatus = 0;
     }
     dComIfGp_getEventManager().setCameraPlay(0);
+#endif
     mDebugFlyCam.initialized = false;
 }
+#endif
 
+#if TARGET_PC && !defined(DUSK_TARGET_3DS)
 bool dCamera_c::freeCamera() {
     f32 touchYawDp = 0.0f;
     f32 touchPitchDp = 0.0f;

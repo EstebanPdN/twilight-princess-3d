@@ -62,7 +62,8 @@ struct MapIcon {
     std::uint8_t kind = 0;       // MapIconKind
     std::uint8_t color = 0;      // pattern kinds: first palette index (level L draws color + 4L, level 1 black)
     std::uint8_t size = 0;       // pattern kinds: side in game map texels
-    std::uint8_t pad[3] = {};
+    bool hq = false;
+    std::uint8_t pad[2] = {};
 };
 static_assert(sizeof(MapIcon) == 16, "MapIcon must stay free of padding");
 

@@ -14,6 +14,8 @@
 #include "f_op/f_op_camera_mng.h"
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
 #include "dusk/achievements.h"
+#elif defined(DUSK_TARGET_3DS)
+#include "../../../platforms/3ds/runtime/achievements.hpp"
 #endif
 
 class daE_TH_HIO_c : public JORReflexible {
@@ -558,9 +560,13 @@ static void damage_check(e_th_class* i_this) {
                 dComIfGs_onOneZoneSwitch(3, -1);
 
                 if (i_this->health <= 0) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
                     if (prevHealth == i_this->field_0x560) {
+#if defined(DUSK_TARGET_3DS)
+                        dusk::achievements::signals.darkhammer = true;
+#else
                         dusk::AchievementSystem::get().signal("dark_hammer_one_hit");
+#endif
                     }
 #endif
                     i_this->mAction = ACTION_END;

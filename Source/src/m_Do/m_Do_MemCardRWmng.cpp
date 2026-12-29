@@ -15,6 +15,7 @@
 
 #if defined(DUSK_TARGET_3DS)
 #include "../../platforms/3ds/runtime/card_batch.hpp"
+#include "../../platforms/3ds/runtime/autosave.hpp"
 #endif
 
 #if VERSION == VERSION_GCN_JPN
@@ -37,7 +38,33 @@ struct data_s {
 
 static u8 sTmpBuf[SECTOR_SIZE * 2];
 
+#if defined(DUSK_TARGET_3DS)
+// Unlike normal startup recovery, the save manager must not pick one side of
+// a damaged or ambiguous import. Dusklight writes the two sector words in
+// host byte order; the original GameCube wrote them big-endian.
+u8* mDoMemCdRWm_CheckedLogs(u8* payload, u32 size) {
+    static_assert(sizeof(data_s) == SECTOR_SIZE);
+    if (size != CARD_FILE_SIZE) return nullptr;
+    auto* first = reinterpret_cast<data_s*>(payload + 0x4000);
+    auto* second = reinterpret_cast<data_s*>(payload + 0x6000);
+    if (memcmp(first->data, second->data, SAVEFILE_SIZE) != 0) return nullptr;
+    for (auto* copy : {first, second}) {
+        const u32 check = mDoMemCdRWm_CalcCheckSum(copy, sizeof(data_s) - 4);
+        if (copy->data_version == SAVEDATA_VERSION) {
+            if (copy->checksum != check) return nullptr;
+        } else if (be32(copy->data_version) != SAVEDATA_VERSION || be32(copy->checksum) != check) {
+            return nullptr;
+        }
+    }
+    for (int i = 0; i < SAVEDATA_NUM; ++i)
+        if (!mDoMemCdRWm_TestCheckSumGameData(first->data + SAVEDATA_SIZE * i)) return nullptr;
+    return first->data;
+}
+#endif
+
 #if !PLATFORM_SHIELD
+static s32 writeCardLogs(CARDFileInfo* file, data_s* tmp_data);
+
 s32 mDoMemCdRWm_Store(CARDFileInfo* file, void* data, u32 length) {
     mDoMemCdRWm_BuildHeader((mDoMemCdRWm_HeaderData*)sTmpBuf);
 
@@ -73,10 +100,23 @@ s32 mDoMemCdRWm_Store(CARDFileInfo* file, void* data, u32 length) {
     memcpy(tmp_data->data, data, length);
     tmp_data->unk_0x0 = 0;
 
+    ret = writeCardLogs(file, tmp_data);
+    if (ret != CARD_RESULT_READY) {
+        return ret;
+    }
+#if TARGET_PC
+    return mDoMemCdRWm_SetCardStat(file);
+#else
+    mDoMemCdRWm_SetCardStat(file);
+    return ret;
+#endif
+}
+
+static s32 writeCardLogs(CARDFileInfo* file, data_s* tmp_data) {
     u32 checksum = mDoMemCdRWm_CalcCheckSum(tmp_data, sizeof(data_s) - 4);
     tmp_data->checksum = checksum;
 
-    ret = CARDWrite(file, sTmpBuf, SECTOR_SIZE, 0x4000);
+    s32 ret = CARDWrite(file, sTmpBuf, SECTOR_SIZE, 0x4000);
     if (ret != CARD_RESULT_READY) {
         return ret;
     }
@@ -104,17 +144,10 @@ s32 mDoMemCdRWm_Store(CARDFileInfo* file, void* data, u32 length) {
         return CARD_RESULT_IOERROR;
     }
 
-#if TARGET_PC
-    return mDoMemCdRWm_SetCardStat(file);
-#else
-    mDoMemCdRWm_SetCardStat(file);
-    return ret;
-#endif
+    return CARD_RESULT_READY;
 }
 
-s32 mDoMemCdRWm_Restore(CARDFileInfo* file, void* data, u32 length) {
-    BOOL rewrite = FALSE;
-
+static s32 readCardLogs(CARDFileInfo* file, BOOL& rewrite, bool strict) {
     data_s* saves = (data_s*)sTmpBuf;
     data_s* backup_saves = (data_s*)(sTmpBuf + SECTOR_SIZE);
 
@@ -123,32 +156,24 @@ s32 mDoMemCdRWm_Restore(CARDFileInfo* file, void* data, u32 length) {
         return ret;
     }
 
-    BOOL save1_valid = mDoMemCdRWm_TestCheckSumGameData(&saves->data[SAVEDATA_SIZE * 0]);
-    BOOL save2_valid = mDoMemCdRWm_TestCheckSumGameData(&saves->data[SAVEDATA_SIZE * 1]);
-    BOOL save3_valid = mDoMemCdRWm_TestCheckSumGameData(&saves->data[SAVEDATA_SIZE * 2]);
-
     ret = CARDRead(file, backup_saves, SECTOR_SIZE, 0x6000);
     if (ret != CARD_RESULT_READY) {
         return ret;
     }
 
-    BOOL backup1_valid = mDoMemCdRWm_TestCheckSumGameData(&backup_saves->data[SAVEDATA_SIZE * 0]);
-    BOOL backup2_valid = mDoMemCdRWm_TestCheckSumGameData(&backup_saves->data[SAVEDATA_SIZE * 1]);
-    BOOL backup3_valid = mDoMemCdRWm_TestCheckSumGameData(&backup_saves->data[SAVEDATA_SIZE * 2]);
-
-    if (!save1_valid && backup1_valid) {
-        memcpy(&saves->data[SAVEDATA_SIZE * 0], &backup_saves->data[SAVEDATA_SIZE * 0], SAVEDATA_SIZE);
-        rewrite = TRUE;
-    }
-
-    if (!save2_valid && backup2_valid) {
-        memcpy(&saves->data[SAVEDATA_SIZE * 1], &backup_saves->data[SAVEDATA_SIZE * 1], SAVEDATA_SIZE);
-        rewrite = TRUE;
-    }
-
-    if (!save3_valid && backup3_valid) {
-        memcpy(&saves->data[SAVEDATA_SIZE * 2], &backup_saves->data[SAVEDATA_SIZE * 2], SAVEDATA_SIZE);
-        rewrite = TRUE;
+    for (int i = 0; i < SAVEDATA_NUM; ++i) {
+        u8* log = saves->data + SAVEDATA_SIZE * i;
+        u8* backup = backup_saves->data + SAVEDATA_SIZE * i;
+        if (mDoMemCdRWm_TestCheckSumGameData(log)) {
+            continue;
+        }
+        if (mDoMemCdRWm_TestCheckSumGameData(backup)) {
+            memcpy(log, backup, SAVEDATA_SIZE);
+            rewrite = TRUE;
+        } else if (strict) {
+            // Only the file menu may decide what to do with a lost log.
+            return CARD_RESULT_BROKEN;
+        }
     }
 
     BOOL valid;
@@ -157,13 +182,47 @@ s32 mDoMemCdRWm_Restore(CARDFileInfo* file, void* data, u32 length) {
         return ret;
     }
 
-    if (!valid) {
-        return CARD_RESULT_FATAL_ERROR;
+    return valid ? CARD_RESULT_READY : CARD_RESULT_FATAL_ERROR;
+}
+
+#if defined(DUSK_TARGET_3DS)
+void mDoMemCd_Ctrl_c::storeAutoSave() {
+    dusk::native::CardBatch batch;
+    CARDFileInfo file;
+    if (!batch.beginAutoSave() || CARDOpen(mChannel, getFileName(), &file) != CARD_RESULT_READY) {
+        dusk::native::autosave::result = -1;
+        return;
     }
 
+    // Work on the existing sectors. Keep the banner, unrelated logs and reserved
+    // bytes; never run Restore's separate repair write or touch live game state.
+    BOOL repair = FALSE;
+    bool saved = false;
+    auto* saves = (data_s*)sTmpBuf;
+    if (file.length == CARD_FILE_SIZE && readCardLogs(&file, repair, true) == CARD_RESULT_READY &&
+        (saves->data_version == SAVEDATA_VERSION || be32(u32(saves->data_version)) == SAVEDATA_VERSION))
+    {
+        memcpy(saves->data + SAVEDATA_SIZE * mAutoSaveSlot, mAutoSaveData, sizeof(dSv_save_c));
+        mDoMemCdRWm_SetCheckSumGameData(saves->data, mAutoSaveSlot);
+        saved = writeCardLogs(&file, saves) == CARD_RESULT_READY && batch.commit() == CARD_RESULT_READY;
+    }
+    CARDClose(&file);
+    dusk::native::autosave::result = saved ? 1 : -1;
+}
+#endif
+
+s32 mDoMemCdRWm_Restore(CARDFileInfo* file, void* data, u32 length) {
+    BOOL rewrite = FALSE;
+    s32 ret = readCardLogs(file, rewrite, false);
+    if (ret != CARD_RESULT_READY) {
+        return ret;
+    }
+    data_s* saves = (data_s*)sTmpBuf;
     if (rewrite) {
 #if defined(DUSK_TARGET_3DS)
         // The repaired save is in memory: a card that does not take it now gets it with the next save.
+        const u32 check = mDoMemCdRWm_CalcCheckSum(saves, sizeof(data_s) - 4);
+        saves->checksum = be32(saves->data_version) == SAVEDATA_VERSION ? be32(check) : check;
         dusk::native::CardBatch batch;
         if (CARDWrite(file, saves, SECTOR_SIZE, 0x4000) == CARD_RESULT_READY &&
             CARDWrite(file, saves, SECTOR_SIZE, 0x6000) == CARD_RESULT_READY)

@@ -172,21 +172,34 @@ void backdrop() {
     tileImage(gAssets.block, 0, 0, W, H, 0, 0, 172, 172, hex(0x1B1B1AFF), hex(0x605D57FF));
 }
 
+void fpsCounter(const Snapshot& s) {
+    if (s.fps < 0) return;
+    char fps[16];
+    std::snprintf(fps, sizeof(fps), "%d FPS", int(s.fps + 0.5f));
+    const Rgba color = s.fps >= 28 ? rgba(150, 214, 120) : s.fps >= 20 ? rgba(244, 186, 84) : rgba(224, 80, 64);
+    if (s.fpsCorner < 2) {
+        drawText(fps, s.fpsCorner ? W - 6 : 8, 20, TEXT_S, color, s.fpsCorner ? alignRight : alignLeft);
+    } else {
+        // Share the lower button's label strip; never cover the item or its ammo.
+        const float x = CORNER_X[s.fpsCorner] + CORNER - 6;
+        drawText(fps, x, CORNER_Y[s.fpsCorner] + 19, TEXT_S, color, alignRight);
+    }
+}
+
 void topBar(const Snapshot& s) {
     fillRect(0, 0, W, TOPBAR_H, rgba(11, 10, 8, 170));
     lineRule(0, 25, W, 5, 150, TRANSPARENT, hex(0xA89C74FF));
-    // A negative rate hides the counter without changing telemetry.
-    char fps[16];
-    std::snprintf(fps, sizeof(fps), "%d FPS", int(s.fps + 0.5f));
-    const Rgba fpsColor = s.fps >= 28 ? rgba(150, 214, 120) : s.fps >= 20 ? rgba(244, 186, 84) : rgba(224, 80, 64);
-    if (s.fps >= 0) drawText(fps, 8, 20, TEXT_S, fpsColor);
-    // The release being played, where the companion shows the battery.
-    drawText(s.release, W - 6, 20, TEXT_S, TEXT_DIM, alignRight);
-    if (s.meter == Meter::none) {
-        return;
+    const float releaseX = s.fps >= 0 && s.fpsCorner == 1 ? W - 86 : W - 6;
+    float laneX0 = s.fps >= 0 && s.fpsCorner == 1 && s.gyro[0] ? 8 : WX0;
+    if (s.gyro[0]) {
+        drawText(s.gyro, laneX0, 20, TEXT_S, TEXT_ACCENT);
+        laneX0 += textWidth(s.gyro, TEXT_S) + 10;
     }
-    // Oxygen or lantern oil (companion.cpp:288-369), shortened to clear the release name.
-    const float laneX0 = WX0, laneX1 = std::min(WX1, W - 6 - textWidth(s.release, TEXT_S) - 10);
+    // Reserve space for a short meter even with the gyro and a long stage name.
+    const float labelWidth = releaseX - laneX0 - (s.meter == Meter::none ? 10 : 100);
+    drawFit(s.release, releaseX, 20, labelWidth, TEXT_DIM, alignRight);
+    if (s.meter == Meter::none) return;
+    const float laneX1 = std::min(WX1, releaseX - std::min(labelWidth, textWidth(s.release, TEXT_S)) - 10);
     float x0 = laneX0;
     const float cy = 14, barH = 14;
     if (s.meter == Meter::oil) {
@@ -214,7 +227,7 @@ void windowOrnaments() {
     }
 }
 
-const char* const TAB_NAME[3] = {"COLLECTION", "MAP", "ITEMS"};
+const char* const TAB_NAME[] = {"COLLECTION", "MAP", "ITEMS", "C + L"};
 
 void tabs(const Snapshot& s) {
     const float bedY0 = TAB_TOP - 8;
@@ -227,16 +240,14 @@ void tabs(const Snapshot& s) {
         drawImage(gAssets.flourish, WX0 + 3, y, WX0 + 3 + kw, y + kh, TRANSPARENT, hex(0xB6A886FF), 210.0f / 255.0f,
                   mirrorY);
     }
-    float size = TEXT_S;
-    for (int i = 0; i < 3; ++i) {
-        size = std::min(size, fittedTextSize(TEXT_S, TEXT_S, TAB_W - 12, TAB_NAME[i]));
-    }
-    for (int i = 0; i < 3; ++i) {
+    const float width = tabWidth(s.ui);
+    for (int i = 0; i < s.ui.tabCount(); ++i) {
         const bool active = int(s.ui.page) == i;
-        const float x = WX0 + float(i) * (TAB_W + 3), ty0 = TAB_TOP + 4 - s.ui.tabRaise[i];
-        chamferPlate(x, ty0, x + TAB_W, H + 8, 10, active, 1 | 2);
-        beveledBorder(x, ty0, x + TAB_W, H + 8, active, 1 | 2);
-        drawText(TAB_NAME[i], x + TAB_W * 0.5f, (ty0 + H - 6) * 0.5f + 5, size, active ? TEXT_TAB_ACTIVE : TEXT_DIM,
+        const float size = fittedTextSize(TEXT_S, 11.f, width - 10, TAB_NAME[i]);
+        const float x = WX0 + float(i) * (width + 3), ty0 = TAB_TOP + 4 - s.ui.tabRaise[i];
+        chamferPlate(x, ty0, x + width, H + 8, 10, active, 1 | 2);
+        beveledBorder(x, ty0, x + width, H + 8, active, 1 | 2);
+        drawText(TAB_NAME[i], x + width * 0.5f, (ty0 + H - 6) * 0.5f + 5, size, active ? TEXT_TAB_ACTIVE : TEXT_DIM,
                  alignCenter);
     }
 }
@@ -271,7 +282,7 @@ void slotCorner(const Snapshot& s, int i) {  // i 0 = I, 1 = II
                          TEXT_MAIN, alignCenter);
             }
         } else {
-            cornerLabel("Poe", x0, y0, false);
+            if (s.fps < 0 || s.fpsCorner != 3) cornerLabel("Poe", x0, y0, false);
             const float w = 32 + 4 + hudNumberWidth(s.poeCount, 17);
             const float gx = (x0 + x1 - w) * 0.5f, cy = (y0 + y1) * 0.5f + 4;
             icon(ITEM_POU_SPIRIT, gx, cy - 16, 32);
@@ -636,6 +647,17 @@ void page(const Snapshot& s, Page p) {
         break;
     case Page::map: drawMapPage(s); break;
     case Page::collection: drawCollectionPage(s); break;
+    case Page::camera: {
+        const float x = padCenter(s.ui), l = targetCenter(s.ui);
+        fillDisc(l, PAD_Y, TARGET_RADIUS, s.ui.targetHeld ? CELL_SEL : COL_SIDE_RULE);
+        drawRing(l, PAD_Y, TARGET_RADIUS, 3, RIM_GOLD);
+        drawText("L", l, PAD_Y + 8, TEXT_M, s.ui.targetHeld ? TEXT_TAB_ACTIVE : TEXT_MAIN, alignCenter);
+        drawRing(x, PAD_Y, PAD_RADIUS, 3, RIM_GOLD);
+        drawRing(x, PAD_Y, 78, 2, COL_FRAME);
+        fillDisc(x + s.ui.padX, PAD_Y + s.ui.padY, 32, CELL_SEL);
+        drawText("C", x + s.ui.padX, PAD_Y + s.ui.padY + 8, TEXT_M, TEXT_TAB_ACTIVE, alignCenter);
+        break;
+    }
     }
 }
 
@@ -742,6 +764,7 @@ void dashboard(const Snapshot& s, bool timed) {
     slotCorner(s, 1);
     transformCorner(s);
     zCorner(s);
+    fpsCounter(s);
     mark(3);
     rupeeBox(s);
     contextTab(s);
@@ -758,6 +781,13 @@ void dashboard(const Snapshot& s, bool timed) {
         drawMapOverlay(s);
     }
     dragGhost(s);
+    if (s.collect.awardToast >= 0) {
+        char notice[64];
+        std::snprintf(notice, sizeof(notice), "Unlocked: %s", achievements::catalog[s.collect.awardToast].name);
+        fillChamfer(WX0 + 6, WY0 + 5, WX1 - 6, WY0 + 43, 8, COL_WINDOW);
+        drawChamferFrame(WX0 + 6, WY0 + 5, WX1 - 6, WY0 + 43, 8, 2, RIM_GOLD);
+        drawFit(notice, W / 2, WY0 + 29, WX1 - WX0 - 32, TEXT_ACCENT, alignCenter);
+    }
     mark(7);
 }
 }  // namespace

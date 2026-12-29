@@ -25,6 +25,8 @@
 #include "dusk/interp/user_interface.h"
 #include "dusk/menu_pointer.h"
 #include "dusk/ui/touch_controls.hpp"
+#else
+#include "../../platforms/3ds/runtime/achievements.hpp"
 #endif
 #include "dusk/version.hpp"
 #include "../../platforms/3ds/runtime/companion_bridge.hpp"
@@ -609,6 +611,8 @@ void dMenu_Letter_c::read_open_init() {
 
     #if TARGET_PC && !defined(DUSK_TARGET_3DS)
         dusk::AchievementSystem::get().signal("open_letter");
+    #elif defined(DUSK_TARGET_3DS)
+        dusk::achievements::signals.letter = true;
     #endif
 }
 

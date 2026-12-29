@@ -15,7 +15,10 @@
 #include "d/d_pane_class.h"
 #include "dusk/version.hpp"
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/player_options.hpp"
+#include "d/d_com_inf_game.h"
+#elif TARGET_PC
 #include "dusk/settings.h"
 #endif
 
@@ -26,7 +29,13 @@ dMsgScrnPlace_c::dMsgScrnPlace_c() {
     init();
 
     dCamera_c* camera = dCam_getBody();
-    if ((camera->mTrimSize && dCam_getBody()->mTrimSize != 4) DUSK_DESKTOP_ONLY(&& !dusk::isLetterboxingDisabled(dComIfGp_event_runCheck()))) {
+    bool trimmed = camera->mTrimSize && camera->mTrimSize != 4;
+#if defined(DUSK_TARGET_3DS)
+    trimmed = trimmed && !dusk::native::prefs::current.hideBars(dComIfGp_event_runCheck());
+#elif TARGET_PC
+    trimmed = trimmed && !dusk::isLetterboxingDisabled(dComIfGp_event_runCheck());
+#endif
+    if (trimmed) {
         mScaleX = g_MsgObject_HIO_c.mStageTitleCharPosY;
         mScaleY = g_MsgObject_HIO_c.mStageTitleBasePosY;
     } else {

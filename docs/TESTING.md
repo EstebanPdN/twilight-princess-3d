@@ -45,7 +45,7 @@ that passes with the fault in place would prove nothing.
 | Conversion of the disc | `test_data_twilight.py`, `test_cooked_model.py`, `test_j3d_native_geometry.py`, `test_j3d_native_materials.py` |
 | Faster game logic, same result | `test_repeated_work.py`, `test_native_logic.py`, `test_logic_rows.py` |
 | Threads and the drawing queue | `test_first_use_threads.py`, `test_pace_threads.py`, `test_thread_wakes.py` |
-| Saves and SD errors | `test_save_path.py`, `test_disc_wait.py`, `test_missing_model.py` |
+| Saves and SD errors | `test_save_path.py`, `test_save_tools.py`, `test_disc_wait.py`, `test_missing_model.py` |
 | Sound | `test_audio_mixer.py`, `test_audio_pcm.py` |
 | A stopped GPU or a frozen game | `test_gpu_canary.py`, `test_freeze_last_resort.py` |
 

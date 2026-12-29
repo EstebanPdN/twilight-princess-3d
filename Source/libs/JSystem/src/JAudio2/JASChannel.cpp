@@ -1,7 +1,7 @@
 #include "JSystem/JSystem.h" // IWYU pragma: keep
 
 #include "JSystem/JAudio2/JASChannel.h"
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
 #include "dusk/audio/DuskDsp.hpp"
 #endif
 #include "JSystem/JAudio2/JASAiCtrl.h"
@@ -177,6 +177,11 @@ void JASChannel::updateEffectorParam(JASDsp::TChannel* i_channel, u16* i_mixerVo
     f32 pan = 0.5f;
     f32 dolby = 0.0f;
     u32 effectiveOutputMode = JASDriver::getOutputMode();
+#if defined(DUSK_TARGET_3DS)
+    // Headphone spatialization needs the front/back coordinate even though
+    // the final NDSP output is stereo. Leave the console output mode alone.
+    if (dusk::audio::EnableHrtf) effectiveOutputMode = JAS_OUTPUT_SURROUND;
+#endif
     switch (effectiveOutputMode) {
     case JAS_OUTPUT_MONO:
         break;
@@ -204,6 +209,11 @@ void JASChannel::updateEffectorParam(JASDsp::TChannel* i_channel, u16* i_mixerVo
     if (isDolbyMode()) {
         updateAutoMixer(i_channel, volume, pan, fxmix, dolby);
     } else {
+#if defined(DUSK_TARGET_3DS)
+        // The regular stereo buses don't carry this coordinate. Use the
+        // same low byte as setAutoMixer, without switching panning modes.
+        if (dusk::audio::EnableHrtf) i_channel->mAutoMixerPanDolby = u8(dolby * 127.5f);
+#endif
         updateMixer(volume, pan, fxmix, dolby, i_mixerVolume);
     }
 }

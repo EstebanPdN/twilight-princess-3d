@@ -8,6 +8,9 @@
 #include "d/d_demo.h"
 #include "Z2AudioLib/SpotName.h"
 #include "os_report.h"
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/player_options.hpp"
+#endif
 
 static f32 cPitchDown = 0.8909f;
 
@@ -563,6 +566,12 @@ void Z2WolfHowlMgr::startWindStoneSound(s8 curveID, Vec* pos) {
     if (mWindStoneHandle) {
         mWindStoneHandle->fadeIn(0);
         mWindStoneHandle->stop(30);
+#if defined(DUSK_TARGET_3DS)
+        // The stone and its guide are secondary sequences started outside Z2SeqMgr.
+        const f32 gain = dusk::native::prefs::current.subMusic * 0.01f;
+#else
+        constexpr f32 gain = 1.0f;
+#endif
 
         if (Z2GetLink()->getLinkState() == 1) {
             f32 linkDist = sqrtf(VECSquareDistance(pos, Z2GetLink()->getCurrentPos()));
@@ -575,9 +584,9 @@ void Z2WolfHowlMgr::startWindStoneSound(s8 curveID, Vec* pos) {
             }
 
             Z2GetSeqMgr()->setWindStoneVol(volume, 0);
-            mWindStoneHandle->getAuxiliary().moveVolume(0.4f, 0);
+            mWindStoneHandle->getAuxiliary().moveVolume(0.4f * gain, 0);
         } else {
-            mWindStoneHandle->getAuxiliary().moveVolume(0.04f, 0);
+            mWindStoneHandle->getAuxiliary().moveVolume(0.04f * gain, 0);
         }
     }
 }
@@ -590,6 +599,9 @@ int Z2WolfHowlMgr::startGuideMelody(bool startSound) {
     }
 
     if (mGuideHandle) {
+#if defined(DUSK_TARGET_3DS)
+        mGuideHandle->getAuxiliary().moveVolume(dusk::native::prefs::current.subMusic * 0.01f, 0);
+#endif
         mGuideHandle->fadeIn(0);
         mGuideHandle->stop(30);
         return mGuideHandle->getCount();

@@ -11,6 +11,7 @@
 #if defined(DUSK_TARGET_3DS)
 #include "helpers/gameplay_options.h"
 #include "../../platforms/3ds/runtime/player_options.hpp"
+#include "../../platforms/3ds/runtime/practice.hpp"
 #endif
 #include "JSystem/JKernel/JKRExpHeap.h"
 #include "d/d_camera.h"
@@ -34,6 +35,7 @@
 #endif
 #if defined(DUSK_TARGET_3DS)
 #include "../../platforms/3ds/runtime/companion_bridge.hpp"
+static f32 dGetUserHudScale() { return dusk::native::prefs::current.hudFactor(); }
 #endif
 
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
@@ -405,7 +407,9 @@ int dMeter2_c::_execute() {
 }
 
 int dMeter2_c::_draw() {
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
+    #if defined(DUSK_TARGET_3DS)
+    if (dusk::native::practice::flyActive) return 1;
+    #elif TARGET_PC
     if (dusk::getSettings().game.recordingMode || dusk::getSettings().game.minimalHUD ||
         dusk::getSettings().game.debugFlyCam)
     {
@@ -790,7 +794,7 @@ void dMeter2_c::moveLife() {
         draw_life = true;
     }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
     const f32 lifeGaugeScale = g_drawHIO.mLifeParentScale * dGetUserHudScale();
 #else
     const f32 lifeGaugeScale = g_drawHIO.mLifeParentScale;
@@ -1138,6 +1142,11 @@ void dMeter2_c::moveLightDrop() {
         }
     }
 
+#if defined(DUSK_TARGET_3DS)
+    // Include the setting in the animation target so a menu change refreshes
+    // the vessel even when its drop count and position haven't changed.
+    scale *= dGetUserHudScale();
+#endif
     if (mVesselScale != scale) {
         cLib_addCalc2(&mVesselScale, scale, 0.2f, 1.0f);
         draw_lightdrop = true;
@@ -1237,7 +1246,7 @@ void dMeter2_c::moveRupee() {
         }
     }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
     const f32 rupeeKeyScale = g_drawHIO.mRupeeKeyScale * dGetUserHudScale();
 #else
     const f32 rupeeKeyScale = g_drawHIO.mRupeeKeyScale;
@@ -1341,7 +1350,7 @@ void dMeter2_c::moveKey() {
         }
     }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
     const f32 keyScale = g_drawHIO.mKeyScale * dGetUserHudScale();
 #else
     const f32 keyScale = g_drawHIO.mKeyScale;
@@ -2316,7 +2325,7 @@ void dMeter2_c::moveButtonCross() {
         draw_cross = true;
     }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if TARGET_PC
     const f32 buttonCrossScale = g_drawHIO.mButtonCrossScale * dGetUserHudScale();
 #else
     const f32 buttonCrossScale = g_drawHIO.mButtonCrossScale;

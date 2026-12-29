@@ -4,6 +4,7 @@
 #include <types.h>
 
 class J2DPicture;
+class J2DTextBox;
 class JKRArchive;
 class dSelect_cursor_c;
 
@@ -77,8 +78,18 @@ public:
 #endif
 
 #if TARGET_PC
-    static void getDmapPoeCount(const std::string& stageName, int& nowCount, int& totalCount);
-    static void getFmapPoeCount(const int regionNo, int& nowCount, int& totalCount);
+    class PoeCounter {
+    public:
+        ~PoeCounter();
+        void init();
+        void updateDungeon();
+        void updateRegion(u8 region);
+        void draw(f32 x, f32 y);
+
+    private:
+        J2DTextBox* mpText = nullptr;
+        J2DPicture* mpIcon = nullptr;
+    };
 #endif
 
     struct Stage_c {
