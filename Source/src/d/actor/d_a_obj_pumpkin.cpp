@@ -311,6 +311,13 @@ int daObj_Pumpkin_c::Execute() {
                 current.angle = home.angle;
                 shape_angle = home.angle;
                 scale.setall(0.0f);
+#if defined(DUSK_TARGET_3DS)
+                // Regrowth skips CrrPos. Anchor the blob to the planting bed, not the impact plane.
+                cXyz ground = current.pos;
+                ground.y += 50.0f;
+                mGndChk.SetPos(&ground);
+                field_0xB60 = dComIfG_Bgsp().GroundCross(&mGndChk);
+#endif
             } else {
                 fopAcM_delete(this);
             }
