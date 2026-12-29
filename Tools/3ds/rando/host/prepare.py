@@ -13,7 +13,11 @@ def prepare(tree, sdk):
     upstream = build.read_text()
     build.write_text(section(upstream, '# Generator dependencies', 'set(RANDOMIZER_SOURCES') +
                      section(upstream, '# Embed the generator', '# Versioning') + '''
-add_executable(dusk_seed ${RANDOMIZER_GENERATOR_SOURCES})
+if(DUSK_RANDO_INTEGRATED)
+    add_library(dusk_seed STATIC ${RANDOMIZER_GENERATOR_SOURCES})
+else()
+    add_executable(dusk_seed ${RANDOMIZER_GENERATOR_SOURCES})
+endif()
 target_link_libraries(dusk_seed PRIVATE yaml-cpp::yaml-cpp base64pp fmt::fmt randomizer_embeds)
 ''')
 

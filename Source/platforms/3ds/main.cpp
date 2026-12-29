@@ -585,8 +585,7 @@ int main() {
     gfxInitDefault(); gfxSet3D(false); consoleInit(GFX_BOTTOM, nullptr); graphicsReady = true;
     if (!supported) fatal("New Nintendo 3DS is required");
 #if defined(DUSK_RANDO_ON_DEVICE)
-    if (!dusk::rando::loadSelection())
-        fatal("No valid seed selected.\nOpen Dusklight Seeds to generate\nor select a run.");
+    dusk::rando::restoreMode();
 #endif
 #ifdef DUSK_GAME_STARTUP
     startBetaScreen();

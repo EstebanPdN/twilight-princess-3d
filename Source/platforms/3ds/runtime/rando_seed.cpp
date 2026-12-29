@@ -12,12 +12,64 @@
 
 namespace {
 dusk::rando::storage::Bytes seedBytes;
+bool randomizerMode;
+constexpr char modePath[] = "sdmc:/3ds/zeldatp/randomizer/mode.txt";
+
+void writeMode(const char* value) {
+    auto* f = std::fopen(modePath, "wb");
+    if (!f) return;
+    std::fputs(value, f);
+    std::fputs("\n", f);
+    std::fclose(f);
+}
+void clearSelection() {
+    dusk::rando::leaveFile();
+    randomizer_GetContext() = RandomizerContext{};
+    seedBytes.clear();
+}
 }
 bool dusk::rando::loadSelection() {
-    const auto id = storage::selected();
-    if (!storage::load(id, seedBytes)) return false;
+    return selectRun(storage::selected().c_str());
+}
+bool dusk::rando::selectRun(const char* selectedId) {
+    const std::string id = selectedId ? selectedId : "";
+    if (!storage::validId(id)) return false;
+    storage::Bytes bytes;
+    if (!storage::load(id, bytes) || bytes.size() < 2) return false;
+    clearSelection();
+    seedBytes = std::move(bytes);
     selectCard(id.c_str());
+    randomizerMode = true;
+    writeMode(id.c_str());
     return true;
+}
+bool dusk::rando::reloadSelection() {
+    return selectRun(storage::selected().c_str());
+}
+void dusk::rando::useVanilla() {
+    clearSelection();
+    randomizerMode = false;
+    selectCard(nullptr);
+    writeMode("vanilla");
+}
+bool dusk::rando::restoreMode() {
+    char mode[24]{};
+    auto* f = std::fopen(modePath, "rb");
+    if (f) {
+        const auto n = std::fread(mode, 1, sizeof(mode) - 1, f);
+        std::fclose(f);
+        mode[n] = 0;
+        if (std::strncmp(mode, "vanilla", 7) == 0) {
+            useVanilla();
+            return true;
+        }
+    }
+    if (reloadSelection()) return true;
+    useVanilla();
+    return true;
+}
+bool dusk::rando::selected() {
+    return randomizerMode;
 }
 #else
 namespace {
@@ -25,6 +77,7 @@ constexpr u8 seedBytes[] = {
 #include "seed.inc"
 };
 }
+bool dusk::rando::selected() { return true; }
 #endif
 
 namespace {

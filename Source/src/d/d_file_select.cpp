@@ -30,6 +30,10 @@
 #if defined(DUSK_RANDO)
 #include "helpers/rando.h"
 #endif
+#if defined(DUSK_RANDO_INTEGRATED)
+#include "helpers/rando_host.h"
+#include <malloc.h>
+#endif
 #if TARGET_PC
 #include "dusk/game_clock.h"
 #include "dusk/version.hpp"
@@ -305,6 +309,9 @@ void dFile_select_c::_create() {
     screenSetYesNo();
     screenSetDetail();
     displayInit();
+#if defined(DUSK_RANDO_INTEGRATED)
+    randoUiCreate();
+#endif
 }
 
 typedef void (dFile_select_c::*DataSelProcFunc)(void);
@@ -385,6 +392,10 @@ void dFile_select_c::_move() {
                  double(mHeaderTxtPane[0]->getAlphaTimer()), double(mHeaderTxtPane[1]->getAlphaTimer()));
         previousState = nativeState;
     }
+#endif
+
+#if defined(DUSK_RANDO_INTEGRATED)
+    if (randoUiMove()) return;
 #endif
 
     #if DEBUG
@@ -6507,3 +6518,7 @@ void dFile_select3D_c::calcViewMtx(Mtx param_0) {
     cXyz pos2(0.0f, 1.0f, 0.0f);
     cMtx_lookAt(param_0, &pos1, &cXyz::Zero, &pos2, 0);
 }
+
+#if defined(DUSK_RANDO_INTEGRATED)
+#include "d_file_select_rando.inc"
+#endif

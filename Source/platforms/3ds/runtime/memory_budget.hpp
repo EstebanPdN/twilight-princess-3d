@@ -62,6 +62,12 @@ static_assert(gameFor(Split::control)-gameFor(Split::balanced)==
 inline constexpr std::uint32_t libcHeapBytes = 73 * MiB;
 #elif defined(DUSK_PGO_USE)
 inline constexpr std::uint32_t libcHeapBytes = 74 * MiB;
+#elif defined(DUSK_RANDO_INTEGRATED)
+// The in-game generator runs after the arena and ARAM are committed. The
+// ordinary 24 MiB linear heap stays; the generator takes the unused tail of
+// the application region and the optional cutscene prefetch. Keep at least
+// 256 KiB of the region free (the packager's reserve).
+inline constexpr std::uint32_t libcHeapBytes = 79 * MiB;
 #else
 inline constexpr std::uint32_t libcHeapBytes = 75 * MiB;
 #endif
@@ -84,7 +90,14 @@ inline constexpr std::uint32_t libcHeapBytes = 75 * MiB;
 inline constexpr std::uint32_t readAheadBytes = 0;
 inline constexpr std::uint32_t linearHeapBytes = 18 * MiB;
 #else
+#if defined(DUSK_RANDO_INTEGRATED)
+// The in-game generator runs from the libc heap while the game is at file
+// select; all optional model prefetch is given to it (the ordinary 24 MiB
+// linear budget is unchanged).
+inline constexpr std::uint32_t readAheadBytes = 0;
+#else
 inline constexpr std::uint32_t readAheadBytes = 5 * MiB;
+#endif
 inline constexpr std::uint32_t linearHeapBytes = 24 * MiB + readAheadBytes;
 #endif
 

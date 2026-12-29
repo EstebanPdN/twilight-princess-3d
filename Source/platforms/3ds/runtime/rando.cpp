@@ -39,6 +39,7 @@ bool active() { return playing; }
 const char* seedName() { return randomizer_GetContext().mHash.c_str(); }
 
 void loadFile() {
+    if (!selected()) return;
     auto& context = randomizer_GetContext();
     // Each boot has one immutable seed. Keep its maps across file changes; the
     // official state and live item tables, unlike the seed, belong to a file.
@@ -55,6 +56,7 @@ void loadFile() {
 }
 
 void newFile() {
+    if (!selected()) return;
     loadFile();
     setAncientDocumentNum(0);
     randomizer::session::setupRandomizerFile();

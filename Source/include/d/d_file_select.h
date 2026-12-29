@@ -369,6 +369,11 @@ public:
     void screenSetDetail();
     void setWakuAnm();
     void displayInit();
+#if defined(DUSK_RANDO_INTEGRATED)
+    void randoUiCreate();
+    bool randoUiMove();
+    void randoUiReloadCard();
+#endif
     void setSaveData();
     void headerTxtSet(u16, u8, u8);
     bool headerTxtChangeAnm();
