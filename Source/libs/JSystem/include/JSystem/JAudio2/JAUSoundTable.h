@@ -28,7 +28,7 @@
 #define SOUND_TYPEID_STREAM       0x70
 
 /**
- * Sound is a streamed music file. Stopped automatically on scene change by Z2SceneMgr.cpp
+ * Streamed music that can continue across scene changes, as in the intro and credits.
  */
 #define SOUND_TYPEID_STREAM_ALT   0x71
 
