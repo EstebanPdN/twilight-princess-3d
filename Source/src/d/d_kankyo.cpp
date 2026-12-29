@@ -12038,6 +12038,13 @@ void dKy_bg_MAxx_proc(void* bg_model_p) {
                                     cXyz spE4(spFC.x, -1000.0f, spFC.z);
                                     cMtx_lookAt(sp178, &spE4, &spFC, 0);
                                     cMtx_concat(sp1A8, sp178, sp178);
+#if defined(DUSK_PICA_GAME_DRAW)
+                                    // With the lantern off, the narrow mask projects Faron's world
+                                    // offsets beyond the renderer's 2^20 limit. Bring Q (~1000)
+                                    // near one without changing S/Q or T/Q.
+                                    constexpr f32 scale = 1.0f / 1024.0f;
+                                    MTXScaleApply(sp178, sp178, scale, scale, scale);
+#endif
                                     tex_mtx_inf->setEffectMtx(sp178);
                                 }
                             }
