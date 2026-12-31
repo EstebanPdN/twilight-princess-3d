@@ -1,6 +1,18 @@
 <h1 align="center">Twilight Princess 3D</h1>
 
 <p align="center">
+  <a href="https://github.com/EstebanPdN/twilight-princess-3d/releases"><img src="https://img.shields.io/github/v/release/EstebanPdN/twilight-princess-3d?include_prereleases&amp;sort=date&amp;display_name=tag&amp;label=release&amp;color=207451" alt="Newest release including prereleases" height="22"></a>
+  <a href="docs/COMPATIBILITY.md"><img src="https://img.shields.io/badge/dynamic/xml?url=https%3A%2F%2Festebanpdn.github.io%2Fforge-store.html&amp;query=%28%2F%2F%2A%5B%40data-store-repo%3D%27EstebanPdN%2Ftwilight-princess-3d%27%5D%2F%2F%2A%5B%40class%3D%27store-chip+is-console%27%5D%29%5B1%5D&amp;label=platform&amp;color=466982" alt="3DS compatibility in the Forge catalog" height="22"></a>
+  <a href="https://github.com/EstebanPdN/twilight-princess-3d/releases"><img src="https://img.shields.io/github/downloads/EstebanPdN/twilight-princess-3d/total?label=downloads&amp;color=29698A" alt="Downloads of all GitHub release assets, including checksums and QR codes" height="22"></a>
+  <a href="LICENSE.md"><img src="https://img.shields.io/github/license/EstebanPdN/twilight-princess-3d?label=base%20license" alt="Base license. See third-party notices for other components." height="22"></a>
+  <a href="https://github.com/EstebanPdN/twilight-princess-3d"><img src="https://img.shields.io/github/stars/EstebanPdN/twilight-princess-3d?style=flat&amp;color=a56c19&amp;label=stars" alt="GitHub stars" height="22"></a>
+</p>
+
+<p align="center">
+  <img width="1200" alt="Twilight Princess 3D on a New Nintendo 3DS XL: Link rides Epona across Hyrule Field, with the map on the lower screen" src="docs/images/showcase-rounded.webp">
+</p>
+
+<p align="center">
   <strong>All of Hyrule, on two screens and in 3D.</strong><br>
   Twilight Princess, adapted for New Nintendo 3DS.
 </p>
@@ -16,22 +28,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/EstebanPdN/twilight-princess-3d/releases/latest"><img src="docs/badges/version.svg" alt="Stable: v1.1" height="22"></a>
-  <a href="docs/COMPATIBILITY.md"><img src="docs/badges/platform.svg" alt="Platform: New Nintendo 3DS" height="22"></a>
-  <a href="#performance"><img src="docs/badges/speed.svg" alt="Speed: up to 60 FPS" height="22"></a>
-  <a href="docs/legal/THIRD_PARTY_NOTICES.md"><img src="docs/badges/license.svg" alt="Component-specific licenses" height="22"></a>
+  <a href="https://estebanpdn.github.io/"><img src="docs/images/website.svg" alt="Website" width="142" height="46"></a>
+  <a href="https://estebanpdn.github.io/discord"><img src="docs/images/discord-official.svg" alt="Join Discord" width="166" height="46"></a>
+  <a href="https://www.youtube.com/@EstebansForge"><img src="https://raw.githubusercontent.com/EstebanPdN/CitroGX/1954162cdf331aaa0b5793b4b95fcc43497b8c1d/docs/images/youtube.svg" alt="YouTube" width="142" height="46"></a>
+  <a href="https://www.patreon.com/c/EstebanPdN"><img src="docs/images/patreon.svg" alt="Support on Patreon" width="216" height="46"></a>
 </p>
 
-<p align="center">
-  <img width="1200" alt="Twilight Princess 3D on a New Nintendo 3DS XL: Link rides Epona across Hyrule Field, with the map on the lower screen" src="docs/images/showcase-rounded.webp">
-</p>
-
-<p align="center">
-  <a href="https://estebanpdn.github.io/twilight-princess-3d.html"><img src="docs/images/website.svg" alt="Visit Esteban’s Forge" width="142" height="46"></a>
-  <a href="https://discord.com/servers/esteban-s-forge-1533248895663210506"><img src="docs/images/discord-official.svg" alt="Join our Discord community" width="166" height="46"></a>
-  <!-- <a href="https://ko-fi.com/estebanpdn"><img src="docs/images/kofi.svg" alt="Support EstebanPdN on Ko-fi" width="190" height="46"></a> -->
-  <a href="https://www.patreon.com/c/EstebanPdN"><img src="docs/images/patreon.svg" alt="Support EstebanPdN on Patreon" width="216" height="46"></a>
-</p>
+<!-- <a href="https://ko-fi.com/estebanpdn"><img src="docs/images/kofi.svg" alt="Support EstebanPdN on Ko-fi" width="190" height="46"></a> -->
 
 *The Legend of Zelda: Twilight Princess*, the GameCube game, running natively on New Nintendo 3DS. The public betas were called DuskLight 3DS.
 
@@ -109,6 +112,16 @@ The 3D was off. With the slider at the top, the three places tested so far (Ordo
 <a id="installation"></a>
 
 ## Download and installation
+
+<p align="center">
+  <a href="https://github.com/EstebanPdN/twilight-princess-3d/releases/tag/v1.2"><strong>Stable v1.2</strong></a> · <a href="https://github.com/EstebanPdN/twilight-princess-3d/releases/latest">Latest stable release</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/EstebanPdN/twilight-princess-3d/releases/download/v1.2/Twilight-Princess-3D-v1.2.cia"><img src="docs/images/download-cia.svg" alt="Download CIA (v1.2)" width="210" height="46"></a>
+</p>
+
+[Project page on Esteban’s Forge](https://estebanpdn.github.io/twilight-princess-3d.html)
 
 You need:
 
@@ -233,13 +246,13 @@ No disc image, extracted Nintendo game assets, save data, or firmware is distrib
 
 ## Community and bug reports
 
-[Join the project Discord](https://discord.com/servers/esteban-s-forge-1533248895663210506) for updates, testing, suggestions and support. Use [GitHub issues](https://github.com/EstebanPdN/twilight-princess-3d/issues) for reproducible reports, including your version, console model and steps to reproduce the problem.
+[Join the project Discord](https://estebanpdn.github.io/discord) for updates, testing, suggestions and support. Use [GitHub issues](https://github.com/EstebanPdN/twilight-princess-3d/issues) for reproducible reports, including your version, console model and steps to reproduce the problem.
 
 ---
 
 <p align="center">
   <a href="https://estebanpdn.github.io/">Esteban’s Forge</a> ·
-  <a href="https://discord.com/servers/esteban-s-forge-1533248895663210506">Discord</a> ·
+  <a href="https://estebanpdn.github.io/discord">Discord</a> ·
   <a href="#documentation">Documentation</a> ·
   <a href="docs/legal/THIRD_PARTY_NOTICES.md">License and notices</a><br>
   <sub>An independent fan project. Game names and content belong to their respective owners.</sub>
