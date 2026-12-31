@@ -216,6 +216,25 @@ if(NOT DUSK_NATIVE_ONLY)
     # The GX entry points and the bootstrap's J2D probes (translator side).
     target_sources(dusk_native_kernel PRIVATE gx_api.cpp j2d_probe.cpp j2d_picture_probe.cpp)
 endif()
+# Each gameplay option carries its own label and stable save slot. Include
+# only options present in this build, without runtime registration or I/O.
+file(GLOB gameplay_options CONFIGURE_DEPENDS "${DUSK_ROOT}/include/helpers/options/*.h")
+set(option_headers "#include \"helpers/gameplay_option.h\"\n")
+set(option_rows "")
+foreach(header IN LISTS gameplay_options)
+    get_filename_component(key "${header}" NAME_WE)
+    string(APPEND option_headers "#include \"helpers/options/${key}.h\"\n")
+    string(APPEND option_rows "    dusk::options::${key},\n")
+endforeach()
+list(LENGTH gameplay_options option_count)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gameplay_menu.inc" CONTENT
+    "${option_headers}namespace {
+constexpr dusk::options::Pages<${option_count}> gameplayMenu(std::array<dusk::options::Option, ${option_count}>{
+${option_rows}});
+static_assert(gameplayMenu.valid());
+}
+")
+target_include_directories(dusk_native_kernel PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(dusk_native_kernel PRIVATE
     "${DUSK_ROOT}/include" "${DUSK_ROOT}/libs/JSystem/include"
     "${DUSK_ROOT}/extern/aurora/include" "${DUSK_ROOT}/extern/aurora/include/dolphin"
