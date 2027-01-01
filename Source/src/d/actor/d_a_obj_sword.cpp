@@ -42,7 +42,7 @@ cPhs_Step daObjSword_c::create() {
         return cPhs_ERROR_e;
     }
 
-    cPhs_Step phase = dComIfG_resLoad(&mPhase, dItem_data::getFieldArc(m_itemNo));
+    cPhs_Step phase = dComIfG_resLoad(&mPhase, DUSK_RANDO_FIELD_ARC(m_itemNo));
     if (phase == cPhs_COMPLEATE_e) {
         if (!fopAcM_entrySolidHeap(this, CheckFieldItemCreateHeap, 0x4000)) {
             return cPhs_ERROR_e;
@@ -122,7 +122,7 @@ int daObjSword_c::draw() {
 }
 
 int daObjSword_c::_delete() {
-    DeleteBase(dItem_data::getFieldArc(m_itemNo));
+    DeleteBase(DUSK_RANDO_FIELD_ARC(m_itemNo));
     return 1;
 }
 

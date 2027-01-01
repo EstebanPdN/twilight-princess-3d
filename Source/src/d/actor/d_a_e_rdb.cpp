@@ -1255,7 +1255,7 @@ static void demo_camera(e_rdb_class* i_this) {
             }
 
             if (iVar1 != 0) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
                 const auto itemCheck = dusk::mods::item_check_commit(
                     ITEM_CHECK_BULBLIN_KEY, dItemNo_SMALL_KEY_e, &i_this->enemy);
                 if (itemCheck.itemNo == dItemNo_NONE_e) {

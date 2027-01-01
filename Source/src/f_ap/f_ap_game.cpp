@@ -1,4 +1,7 @@
 #include "f_ap/f_ap_game.h"
+#if defined(DUSK_RANDO)
+#include "helpers/rando.h"
+#endif
 #include "SSystem/SComponent/c_counter.h"
 #include "f_op/f_op_camera_mng.h"
 #include "f_op/f_op_draw_tag.h"
@@ -856,6 +859,9 @@ void fapGm_Execute() {
     cCt_Counter(0);
 #if TARGET_PC
     dComIfGp_particle_calcMenu();
+#endif
+#if defined(DUSK_RANDO)
+    dusk::rando::tick();
 #endif
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
     const dusk::gamemode::GameMode* gameMode =

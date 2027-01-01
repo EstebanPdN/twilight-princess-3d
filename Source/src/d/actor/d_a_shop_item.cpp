@@ -103,7 +103,7 @@ const char* daShopItem_c::getShopArcname() {
         return NULL;
     }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
     if (m_itemNo != dItemNo_NONE_e && mItemGiveOriginalNo == dItemNo_NONE_e) {
         mItemGiveOriginalNo = m_itemNo;
         mItemGiveTag = dusk::mods::item_give_tag_shop(mItemGiveOriginalNo);

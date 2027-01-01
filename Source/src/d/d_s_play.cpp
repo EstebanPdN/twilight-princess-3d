@@ -781,6 +781,132 @@ static u32 l_sceneChangeStartTick;
 static BOOL autoSaved;
 #endif
 
+#if defined(DUSK_RANDO)
+namespace dusk::mods {
+namespace {
+struct PendingItem {
+    ItemCheckResult check;
+    ItemGiveMode mode;
+    bool deferred;
+};
+// Only the sword cutscene yields two demos together. Allow silent rewards to
+// wait behind them without retaining any actor pointers through transitions.
+PendingItem pending[8];
+unsigned count;
+bool dispatched, spawned;
+
+void popItem() {
+    --count;
+    for (unsigned i = 0; i < count; ++i) {
+        pending[i] = pending[i + 1];
+    }
+    dispatched = spawned = false;
+}
+
+bool canGive(daAlink_c* link) {
+    switch (link->mProcID) {
+    case daAlink_c::PROC_WAIT:
+    case daAlink_c::PROC_TIRED_WAIT:
+    case daAlink_c::PROC_MOVE:
+    case daAlink_c::PROC_ATN_MOVE:
+    case daAlink_c::PROC_WOLF_WAIT:
+    case daAlink_c::PROC_WOLF_TIRED_WAIT:
+    case daAlink_c::PROC_WOLF_MOVE:
+    case daAlink_c::PROC_WOLF_ATN_AC_MOVE:
+        break;
+    default:
+        return false;
+    }
+    int item;
+    return !link->checkEventRun() && !link->mMsgFlow.getEventId(&item);
+}
+
+void updateGives() {
+    if (!count) {
+        return;
+    }
+    if (!rando::active()) {
+        item_give_queue_clear();
+        return;
+    }
+    auto* link = daAlink_getAlinkActorClass();
+    const bool force = pending[0].mode == ItemGiveMode::ForcedDemo && !dispatched;
+    if (!link || (!force && !canGive(link))) {
+        return;
+    }
+    while (count) {
+        auto& next = pending[0];
+        auto& check = next.check;
+        if (next.deferred) {
+            check = item_check_commit(check.tag, check.itemNo, nullptr);
+            next.deferred = false;
+        }
+        if (check.itemNo == dItemNo_NONE_e) {
+            item_check_complete(check, nullptr);
+        } else if (next.mode == ItemGiveMode::Silent) {
+            execItemGet(check.itemNo, check.tag, nullptr);
+        } else {
+            // procCoGetItemInit takes the tag; execItemGet retires it only once
+            // the demo succeeds. A cancelled event leaves it pending.
+            dispatched = true;
+            spawned = false;
+            dComIfGp_event_setGtItm(check.itemNo);
+            // Only procCoGetItemInit may enter PROC_GET_ITEM: it returns early if already there.
+            const s16 id = dComIfGp_getEventManager().getEventIdx(link, "DEFAULT_GETITEM", 0xff);
+            fopAcM_orderChangeEventId(link, id, 1, 0xffff);
+            return;
+        }
+    }
+}
+
+void enqueue(PendingItem item) {
+    for (unsigned i = 0; i < count; ++i) {
+        if (pending[i].check.tag == item.check.tag) {
+            return;
+        }
+    }
+    if (count == ARRAY_SIZEU(pending)) {
+        OSPanic(__FILE__, __LINE__, "Randomizer item queue full");
+        return;
+    }
+    pending[count++] = item;
+    if (item.mode == ItemGiveMode::ForcedDemo && !dispatched) {
+        updateGives();
+    }
+}
+} // namespace
+
+void item_check_enqueue(ItemCheckResult check, ItemGiveMode mode) {
+    enqueue({check, mode, false});
+}
+
+void item_check_enqueue_deferred(const char* name, u8 vanilla) {
+    enqueue({{item_give_tag(name), vanilla}, ItemGiveMode::Demo, true});
+}
+
+void item_give_queue_clear() {
+    count = 0;
+    dispatched = spawned = false;
+}
+
+bool item_give_queue_dispatching() { return dispatched && !spawned; }
+
+u32 item_give_queue_take_tag() {
+    if (!item_give_queue_dispatching()) {
+        return 0;
+    }
+    spawned = true;
+    return pending[0].check.tag;
+}
+
+void item_give_queue_finish(u32 tag) {
+    if (count && pending[0].check.tag == tag) {
+        popItem();
+    }
+}
+} // namespace dusk::mods
+#endif
+
 static int dScnPly_Execute(dScnPly_c* i_this) {
     #if DEBUG
     fapGm_HIO_c::startCpuTimer();
@@ -823,7 +949,11 @@ static int dScnPly_Execute(dScnPly_c* i_this) {
         }
     }
 
-    #if TARGET_PC && !defined(DUSK_TARGET_3DS)
+    #if defined(DUSK_RANDO)
+    if (!fopOvlpM_IsPeek() && !dComIfGp_isEnableNextStage()) {
+        dusk::mods::updateGives();
+    }
+    #elif TARGET_PC && !defined(DUSK_TARGET_3DS)
     if (!dComIfGp_event_runCheck() && !fopOvlpM_IsPeek() && !dComIfG_resetToOpening(i_this) &&
         !dComIfGp_isEnableNextStage() && autoSaved == FALSE)
     {
@@ -1288,14 +1418,17 @@ static int phase_1(dScnPly_c* i_this) {
         dComIfGp_getStartStagePoint() == 23 && dComIfGp_getStartStageLayer() == 12)
 #endif
     {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
+#if defined(DUSK_RANDO)
+        const u32 iliaMemoryTag = dusk::mods::item_give_tag(ITEM_CHECK_ILIA_MEMORY);
+#endif
         const auto itemCheck =
             dusk::mods::item_check_commit(iliaMemoryTag, dItemNo_HORSE_FLUTE_e, nullptr);
         if (itemCheck.itemNo == dItemNo_HORSE_FLUTE_e) {
 #endif
             dComIfGs_onItemFirstBit(dItemNo_HORSE_FLUTE_e);
             dComIfGs_setItem(SLOT_21, dItemNo_HORSE_FLUTE_e);
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
             dusk::mods::item_check_complete(itemCheck, nullptr);
         } else if (itemCheck.itemNo == dItemNo_NONE_e) {
             dusk::mods::item_check_complete(itemCheck, nullptr);

@@ -182,7 +182,7 @@ void daItem_c::CreateInit() {
     initBaseMtx();
     animPlay(1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f);
 
-    if (DUSK_DESKTOP_ORIGINAL(mOriginalItemNo, m_itemNo) == dItemNo_BOOMERANG_e) {
+    if (DUSK_CHECK_ORIGINAL(mOriginalItemNo, m_itemNo) == dItemNo_BOOMERANG_e) {
         itemGetNextExecute();
     } else if ((m_itemNo == dItemNo_ORANGE_RUPEE_e || m_itemNo == dItemNo_SILVER_RUPEE_e) &&
                mSparkleEmtr.getEmitter() == NULL)
@@ -240,7 +240,7 @@ int daItem_c::_daItem_create() {
         shape_angle.z = 0;
         shape_angle.x = 0;
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
         const u32 params = fopAcM_GetParam(this);
         mOriginalItemNo = params & 0xFF;
         mItemGiveTag = dusk::mods::item_give_tag_freestanding(daItem_prm::getItemBitNo(this));
@@ -511,7 +511,7 @@ void daItem_c::procInitGetDemoEvent() {
     fopAcM_orderItemEvent(this, 0, 0);
     eventInfo.onCondition(dEvtCnd_CANGETITEM_e);
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
     const u8 displayItemNo = m_itemNo;
     const auto itemCheck = dusk::mods::item_check_commit(mItemGiveTag, mOriginalItemNo, this);
     m_itemNo = itemCheck.itemNo;
@@ -521,7 +521,7 @@ void daItem_c::procInitGetDemoEvent() {
     m_item_id = fopAcM_createItemForTrBoxDemo(
         &current.pos, m_itemNo, -1, fopAcM_GetRoomNo(this), NULL, NULL IF_DUSK_ARG(mItemGiveTag));
     JUT_ASSERT(0, m_item_id != fpcM_ERROR_PROCESS_ID_e);
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
     m_itemNo = displayItemNo;
 #endif
 
@@ -535,7 +535,7 @@ void daItem_c::procWaitGetDemoEvent() {
             dComIfGp_event_setItemPartnerId(m_item_id);
         }
     } else {
-        if (DUSK_DESKTOP_ORIGINAL(mOriginalItemNo, m_itemNo) == dItemNo_BOOMERANG_e) {
+        if (DUSK_CHECK_ORIGINAL(mOriginalItemNo, m_itemNo) == dItemNo_BOOMERANG_e) {
             fopAcM_orderItemEvent(this, 0, 0);
             eventInfo.onCondition(dEvtCnd_CANGETITEM_e);
             return;
@@ -551,7 +551,7 @@ void daItem_c::procWaitGetDemoEvent() {
 
             procInitSimpleGetDemo();
             itemGet();
-            if (!haveItem DUSK_DESKTOP_ONLY(&&(!mItemOverridden || (m_itemNo >= dItemNo_GREEN_RUPEE_e &&
+            if (!haveItem DUSK_CHECK_ONLY(&&(!mItemOverridden || (m_itemNo >= dItemNo_GREEN_RUPEE_e &&
                                                              m_itemNo <= dItemNo_SILVER_RUPEE_e))))
             {
                 dComIfGs_offItemFirstBit(m_itemNo);
@@ -759,7 +759,7 @@ void daItem_c::mode_wait() {
         mAcch.SetGrndNone();
     }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
     if (mOriginalItemNo == dItemNo_BOOMERANG_e) {
         itemActionForBoomerang();
     } else {
@@ -779,7 +779,7 @@ void daItem_c::mode_wait() {
         case dItemNo_BOOMERANG_e:
             // The boomerang check is already handled above, so if we got here, it's guaranteed to be
             // an override. Fallthrough to the rupee action
-#if !TARGET_PC || defined(DUSK_TARGET_3DS)
+#if !DUSK_ITEM_CHECKS
             itemActionForBoomerang();
             break;
 #endif
@@ -794,7 +794,7 @@ void daItem_c::mode_wait() {
             itemActionForRupee();
             break;
         }
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
     }
 #endif
 
@@ -852,7 +852,7 @@ void daItem_c::itemGetNextExecute() {
         setFlag(FLAG_INIT_GET_ITEM_e);
         BOOL haveItem = false;
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
         // Always call demo event for the original boomerang check
         if (mOriginalItemNo == dItemNo_BOOMERANG_e) {
             procInitGetDemoEvent();
@@ -898,7 +898,7 @@ void daItem_c::itemGetNextExecute() {
                 procInitGetDemoEvent();
                 break;
             default:
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
                 if (mItemOverridden) {
                     procInitGetDemoEvent();
                     break;
@@ -907,7 +907,7 @@ void daItem_c::itemGetNextExecute() {
                 // "[daItem_c] Get process not defined[%d]\n"
                 OS_REPORT_ERROR("[daItem_c]ゲット処理が定義されていません[%d]\n", m_itemNo);
             }
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
         }
 #endif
 
@@ -920,7 +920,7 @@ void daItem_c::itemGetNextExecute() {
 }
 
 void daItem_c::itemGet() {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
     const u8 displayItemNo = m_itemNo;
     const auto itemCheck = dusk::mods::item_check_commit(mItemGiveTag, mOriginalItemNo, this);
     m_itemNo = itemCheck.itemNo;
@@ -961,7 +961,7 @@ void daItem_c::itemGet() {
         execItemGet(m_itemNo IF_DUSK_ARG(mItemGiveTag) IF_DUSK_ARG(this));
         break;
     case dItemNo_BOOMERANG_e:
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
         if (mItemOverridden) {
             mDoAud_seStart(Z2SE_CONSUMP_ITEM_GET, NULL, 0, 0);
             execItemGet(m_itemNo, mItemGiveTag, this);
@@ -976,8 +976,11 @@ void daItem_c::itemGet() {
     case dItemNo_PACHINKO_SHOT_e:
         mDoAud_seStart(Z2SE_CONSUMP_ITEM_GET, NULL, 0, 0);
         execItemGet(m_itemNo IF_DUSK_ARG(mItemGiveTag) IF_DUSK_ARG(this));
+#if defined(DUSK_RANDO)
+        break;
+#endif
     default:
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
         if (mItemOverridden) {
             mDoAud_seStart(Z2SE_CONSUMP_ITEM_GET, NULL, 0, 0);
             execItemGet(m_itemNo, mItemGiveTag, this);
@@ -988,7 +991,7 @@ void daItem_c::itemGet() {
         OS_REPORT_ERROR("[daItem_c]ゲット処理が定義されていません[%d]\n", m_itemNo);
         break;
     }
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
     m_itemNo = displayItemNo;
 #endif
 }
@@ -1297,7 +1300,7 @@ void daItem_c::initSpeed(BOOL i_noTypeChk) {
     u8 type = daItem_prm::getType(this);
 
     if (!i_noTypeChk) {
-        if (type == TYPE_WAIT_e || type == TYPE_BOOM_HIT_e || DUSK_DESKTOP_ORIGINAL(mOriginalItemNo, m_itemNo) == dItemNo_BOOMERANG_e) {
+        if (type == TYPE_WAIT_e || type == TYPE_BOOM_HIT_e || DUSK_CHECK_ORIGINAL(mOriginalItemNo, m_itemNo) == dItemNo_BOOMERANG_e) {
             y_speed = 0.0f;
             speedf = 0.0f;
         } else if (type == TYPE_LAUNCH_NO_RND_e || type == TYPE_FIXED_PLACE_e) {

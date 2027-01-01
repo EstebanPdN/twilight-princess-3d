@@ -6,11 +6,16 @@ root=Path(__file__).resolve().parents[2];src=root/'Source'
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',required=True,type=Path);p.add_argument('--suite',choices=['pixels','storage'],action='append');a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
 common=['clang++','-std=c++20','-DTARGET_PC=1','-DDUSK_TARGET_3DS=1','-I'+str(src/'extern/aurora/include'),'-O1','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer']
 suites={'pixels':['gx_framebuffer.cpp','gx_copy_pixels.cpp','texture_gx.cpp','gx_pica_math.cpp'],'storage':['card.cpp','aram.cpp']}
+suites['storage-rando']=suites['storage']
+suites['storage-device']=suites['storage']+['../native/game_source.cpp']
 rec={'origin':'Host ASan/UBSan actual implementation; no GPU/NDSP/New3DS acceptance','status':'running','suites':{}}
 for name,units in suites.items():
-    if a.suite and name not in a.suite:continue
+    if a.suite and name.partition('-')[0] not in a.suite:continue
     paths=[src/'platforms/3ds/runtime'/u for u in units]+[src/'platforms/3ds/tests'/('framebuffer_copy_test.cpp' if name=='pixels' else 'card_aram_test.cpp')]
-    dest=out/name;dest.mkdir();cmd=common+(['-D__3DS__'] if name=='pixels' else [])+[str(x) for x in paths]+['-o',str(dest/'test')]
+    defines={'pixels':['-D__3DS__'],'storage-rando':['-DDUSK_RANDO=1','-DDUSK_RANDO_ID="0123456789abcdef"']}
+    defines['storage-device']=['-DDUSK_RANDO=1','-DDUSK_RANDO_ON_DEVICE=1','-I'+str(src/'include'),
+                               '-ffunction-sections','-Wl,--gc-sections']
+    dest=out/name;dest.mkdir();cmd=common+defines.get(name,[])+[str(x) for x in paths]+['-o',str(dest/'test')]
     headers=[src/'platforms/3ds/tests/gx_copy_reference.hpp',src/'platforms/3ds/runtime/gx_copy_pixels.hpp',src/'platforms/3ds/runtime/gx_profile.hpp'] if name=='pixels' else []
     case={'commands':[cmd],'sha256':{str(x.relative_to(root)):hashlib.sha256(x.read_bytes()).hexdigest() for x in [*paths,*headers,Path(__file__).resolve()]}}
     try:

@@ -1140,7 +1140,7 @@ static void e_po_dead(e_po_class* i_this) {
             // The desktop counts this soul in item_func_POU_SPIRIT, which the
             // 3DS build leaves out (desktop item checks): the original counts
             // it here (I-BUILD-3, check_original_only_sites.py).
-#if !TARGET_PC || defined(DUSK_TARGET_3DS)
+#if !DUSK_ITEM_CHECKS
             dComIfGs_addPohSpiritNum();
 #if !PLATFORM_SHIELD
             if (dComIfGs_getPohSpiritNum() == 0x14) {
@@ -1275,7 +1275,7 @@ static void e_po_dead(e_po_class* i_this) {
             }
         } else {
             if (i_this->field_0x75C == -1) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
                 const auto itemCheck = dusk::mods::item_check_commit(
                     dusk::mods::item_give_tag_poe(i_this->BitSW), dItemNo_POU_SPIRIT_e, a_this);
                 if (itemCheck.itemNo == dItemNo_NONE_e) {

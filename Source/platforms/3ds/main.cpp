@@ -1,4 +1,7 @@
 #include "runtime/durable_file.hpp"
+#if defined(DUSK_RANDO_ON_DEVICE)
+#include "helpers/rando.h"
+#endif
 #include "runtime/freeze_guard.hpp"
 #if !defined(DUSK_PICA_GAME_DRAW)
 #include "runtime/copy_lifecycle_probe.hpp"
@@ -581,6 +584,10 @@ int main() {
     }
     gfxInitDefault(); gfxSet3D(false); consoleInit(GFX_BOTTOM, nullptr); graphicsReady = true;
     if (!supported) fatal("New Nintendo 3DS is required");
+#if defined(DUSK_RANDO_ON_DEVICE)
+    if (!dusk::rando::loadSelection())
+        fatal("No valid seed selected.\nOpen Dusklight Seeds to generate\nor select a run.");
+#endif
 #ifdef DUSK_GAME_STARTUP
     startBetaScreen();
 #endif

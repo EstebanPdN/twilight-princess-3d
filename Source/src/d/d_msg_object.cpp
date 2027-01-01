@@ -2,6 +2,9 @@
 #include "d/dolzel.h" // IWYU pragma: keep
 #include "helpers/platform_features.h"
 #include "helpers/native_message_language.h"
+#if defined(DUSK_RANDO)
+#include "helpers/rando_messages.h"
+#endif
 #if TARGET_PC
 #include "dusk/version.hpp"
 #endif
@@ -830,7 +833,7 @@ void dMsgObject_c::setMessageIndex(u32 revoIndex, u32 i_selectMsgID, bool param_
 
     JMSMesgInfo_c* pMsg = (JMSMesgInfo_c*)((char*)mpMsgDt + 0x20);
     u8* iVar2 = (u8*)pMsg + pMsg->header.size;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     const void* customEntry = NULL;
     const char* customText = NULL;
     u16 customGroup = 0;
@@ -844,7 +847,7 @@ void dMsgObject_c::setMessageIndex(u32 revoIndex, u32 i_selectMsgID, bool param_
 #endif
     u32 msg_id = getMessageIndex(revoIndex);
     dComIfGp_setMesgCameraAttrInfo(pMsg->entries[msg_id].camera_attr);
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     }
     const auto setSelectionMessage = [&] {
         const void* selectionEntry = NULL;
@@ -875,7 +878,7 @@ void dMsgObject_c::setMessageIndex(u32 revoIndex, u32 i_selectMsgID, bool param_
 #endif
     if (mSelectMessageID == 1000) {
         mpRefer->setSelMsgPtr(NULL);
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     } else {
         setSelectionMessage();
     }
@@ -916,7 +919,7 @@ void dMsgObject_c::setMessageIndexDemo(u32 revoMsgIndex, bool param_2) {
     mpRefer->setPageNum(field_0x172);
     JMSMesgInfo_c* info_header_p = (JMSMesgInfo_c*)((char*)mpMsgDt + 0x20);
     JMSMesgInfo_c* reg_25 = (JMSMesgInfo_c*)((char*) info_header_p + info_header_p->header.size);
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     const void* customEntry = NULL;
     const char* customText = NULL;
     u16 customGroup = 0;
@@ -930,7 +933,7 @@ void dMsgObject_c::setMessageIndexDemo(u32 revoMsgIndex, bool param_2) {
 #endif
     int ind = getMessageIndex(revoMsgIndex);
     dComIfGp_setMesgCameraAttrInfo(info_header_p->entries[ind].camera_attr);
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     }
 #endif
     mpRefer->setSelMsgPtr(NULL);
@@ -958,7 +961,9 @@ u32 dMsgObject_c::getMessageIndex(u32 param_0) {
 }
 
 u32 dMsgObject_c::getRevoMessageIndex(u32 param_1) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO)
+    return dusk::mods::item_check_message(param_1 > 5000 ? s_groupID : 0, param_1);
+#elif TARGET_PC && !defined(DUSK_TARGET_3DS)
     const u16 sourceGroup = param_1 > 5000 ? static_cast<u16>(s_groupID) : 0;
     param_1 = dusk::mods::item_check_message(sourceGroup, param_1);
 
@@ -1031,7 +1036,7 @@ u32 dMsgObject_c::getMessageIDAlways(u32 param_0) {
 }
 
 s16 dMsgObject_c::getMessageGroup(u32 param_0) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     u16 customGroup = 0;
     if (param_0 <= 0xffff &&
         dusk::flow::custom_message_group(static_cast<u16>(param_0), customGroup))
@@ -2052,7 +2057,7 @@ void dMsgObject_c::readMessageGroupLocal(mDoDvdThd_mountXArchive_c** p_arcMount)
 
 void dMsgObject_c::changeFlowGroupLocal(s32 param_0) {
     mFlowChk = 1;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     changeGroup(param_0 >= 3000 && param_0 < dusk::flow::kCustomNodeMin ? (s16)0 : s_groupID);
 #else
     changeGroup(param_0 >= 3000 ? (s16)0 : s_groupID);
@@ -2088,7 +2093,7 @@ void dMsgObject_c::changeGroupLocal(s16 param_1) {
         if (mCurrentGroupID >= 0) {
             field_0x124->parse(mpMsgDt, 0x80);
         }
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
         dusk::flow::bind_resource(mpMsgDt, static_cast<u16>(param_1));
 #endif
         mCurrentGroupID = param_1;

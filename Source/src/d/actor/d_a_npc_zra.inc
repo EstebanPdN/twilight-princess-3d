@@ -2609,7 +2609,7 @@ BOOL daNpc_zrA_c::ECut_thanksBlast(int i_staffID) {
         case 31: {
             int item_id = 0;
             if (mFlow.getEventId(&item_id) == 1) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
                 const char* itemCheckName = nullptr;
                 u32 itemGiveTag = 0;
                 if (item_id == dItemNo_BOMB_IN_BAG_e) {
@@ -2625,7 +2625,7 @@ BOOL daNpc_zrA_c::ECut_thanksBlast(int i_staffID) {
                 }
 #endif
                 mItemID = fopAcM_createItemForPresentDemo(&current.pos, item_id, 0, -1, -1, NULL,
-                    NULL IF_DUSK_ARG(DUSK_DESKTOP_ORIGINAL(itemGiveTag, 0)));
+                    NULL IF_DUSK_ARG(DUSK_CHECK_ORIGINAL(itemGiveTag, 0)));
             }
             field_0x9eb = true;
             break;

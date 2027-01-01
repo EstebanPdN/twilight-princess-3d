@@ -1,5 +1,10 @@
 #include <dolphin/card.h>
 #include "../runtime/tour_card.hpp"
+#if defined(DUSK_RANDO_ON_DEVICE)
+#include "helpers/rando.h"
+#include "../runtime/rando_storage.hpp"
+#define DUSK_RANDO_ID "ba7816bf8f01cfea"
+#endif
 #include "../runtime/aram_profile.hpp"
 #include "../runtime/ram_cuts.hpp"
 #include <dolphin/ar.h>
@@ -27,7 +32,12 @@ namespace dusk::native{void* aramMemory(u32 address,u32 length);} // helpers/dis
 void completed(uintptr_t p){auto* request=reinterpret_cast<ARQRequest*>(p);assert(request->length==32);callbackRan=true;}
 namespace {
 // Where Dusklight keeps the save of each version of the game. The test goes from one to the other.
-constexpr char usaPath[]="sdmc:/3ds/zeldatp/USA/Card A/01-GZ2E-gczelda2.gci",palPath[]="sdmc:/3ds/zeldatp/EUR/Card A/01-GZ2P-gczelda2.gci";
+#if defined(DUSK_RANDO)
+#define CARD_TEST_ROOT "sdmc:/3ds/zeldatp/randomizer/" DUSK_RANDO_ID
+#else
+#define CARD_TEST_ROOT "sdmc:/3ds/zeldatp"
+#endif
+constexpr char usaPath[]=CARD_TEST_ROOT "/USA/Card A/01-GZ2E-gczelda2.gci",palPath[]=CARD_TEST_ROOT "/EUR/Card A/01-GZ2P-gczelda2.gci";
 constexpr char folderPath[]="sdmc:/3ds/zeldatp/USA/Card A";
 const char* containerPath=usaPath;
 constexpr char backupPath[]="sdmc:/3ds/zeldatp/USA/Card A/01-GZ2E-gczelda2.gci.backup";
@@ -112,6 +122,29 @@ int main(int argc,char** argv){
     }
     // Only this test's working directory is touched; no user/game save input.
     assert(mkdir("sdmc:",0777)==0);assert(mkdir("sdmc:/3ds",0777)==0);
+#if defined(DUSK_RANDO_ON_DEVICE)
+    namespace runs = dusk::rando::storage;
+    assert(mkdir("sdmc:/3ds/zeldatp",0777)==0 && mkdir(runs::root,0777)==0);
+    assert(mkdir(CARD_TEST_ROOT,0777)==0);
+    assert(runs::selected().empty());
+    for(const std::string line:{"../0000000000000\n", DUSK_RANDO_ID, DUSK_RANDO_ID "\nextra"}){
+        writeBytes(runs::active,{line.begin(),line.end()});
+        assert(runs::selected().empty());
+    }
+    const std::string line=DUSK_RANDO_ID "\n";
+    writeBytes(runs::active,{line.begin(),line.end()});
+    const auto id=runs::selected();
+    assert(id==DUSK_RANDO_ID);
+    runs::Bytes data;
+    assert(!runs::load(id,data));
+    writeBytes(CARD_TEST_ROOT "/run.bin",{'a','b'});
+    assert(!runs::load(id,data));
+    writeBytes(CARD_TEST_ROOT "/run.bin",{'a','b','c'});
+    assert(runs::load(id,data) && data==runs::Bytes({'a','b','c'}));
+    dusk::rando::selectCard(id.c_str());
+    // Changing active.txt while playing must not redirect an open game's saves.
+    writeBytes(runs::active,{'x'});
+#endif
     for(const char* game:{"GZ2E","GZ2P"}){
     containerPath=!std::strcmp(game,"GZ2E")?usaPath:palPath;
     const auto formatted=std::string(containerPath)+".formatted",backup=std::string(containerPath)+".backup";
@@ -221,6 +254,33 @@ int main(int argc,char** argv){
         return opened!=CARD_RESULT_READY?opened:CARDRead(&file,&value,1,0x7fff)==CARD_RESULT_READY?s32(value):-100;
     };
     assert(mkdir("sdmc:/3ds/zeldatp/saves",0777)==0);
+#if defined(DUSK_RANDO)
+    // Leave valid saves in both vanilla formats. Neither can seed an empty
+    // randomized card, or be moved aside by format or by backup recovery.
+    mount("GZ2E");assert(save(1)==CARD_RESULT_READY);
+    const auto original=containerBytes(),legacy=oldBytes(original);
+    assert(CARDFormat(0)==CARD_RESULT_READY);
+    assert(mkdir("sdmc:/3ds/zeldatp/USA",0777)==0&&mkdir(folderPath,0777)==0);
+    constexpr char vanilla[]="sdmc:/3ds/zeldatp/USA/Card A/01-GZ2E-gczelda2.gci";
+    writeBytes(vanilla,original);writeBytes(backupPath,original);writeBytes(oldPath,legacy);
+    mount("GZ2E");assert(loaded()==CARD_RESULT_NOFILE&&save(2)==CARD_RESULT_READY);
+    const auto seeded=containerBytes();
+    CARDFileInfo opened{};unsigned char last=3;
+    assert(CARDOpen(0,"gczelda2",&opened)==CARD_RESULT_READY);
+    assert(CARDWrite(&opened,&last,1,0x7fff)==CARD_RESULT_READY);
+    assert(fileBytes(CARD_TEST_ROOT "/USA/Card A/01-GZ2E-gczelda2.gci.backup")==seeded);
+    mount("GZ2P");assert(loaded()==CARD_RESULT_NOFILE&&save(4)==CARD_RESULT_READY);
+    assert(std::remove(usaPath)==0);
+    mount("GZ2E");assert(loaded()==2&&CARDFormat(0)==CARD_RESULT_READY);
+    mount("GZ2P");assert(loaded()==4);
+    dusk::native::useTourCard();
+    assert(loaded()==CARD_RESULT_NOFILE&&save(5)==CARD_RESULT_READY);
+    assert(fileBytes(CARD_TEST_ROOT "/tour-card/EUR/Card A/01-GZ2P-gczelda2.gci").back()==5);
+    assert(fileBytes(palPath).back()==4&&fileBytes(vanilla)==original&&fileBytes(backupPath)==original);
+    assert(fileBytes(oldPath)==legacy&&!exists(keptPath));
+    std::puts("Seed card ignores vanilla GCI and legacy saves across replacement, recovery, format and tour");
+    return 0;
+#endif
     // Alpha 0 leftovers: a created but never written container (blank status,
     // zero body) and the .pending of its failed first write are no save, so the
     // game offers to create one again.

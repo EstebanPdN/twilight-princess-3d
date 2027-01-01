@@ -3046,14 +3046,19 @@ static void lure_heart(dmg_rod_class* i_this) {
             if (obj_life != NULL) {
                 fopAcM_delete(obj_life);
                 fopAcM_onItem(obj_life, 0x80);
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
                 const auto itemCheck = dusk::mods::item_check_commit(
                     ITEM_CHECK_FISHING_HEART_PIECE, dItemNo_KAKERA_HEART_e, actor);
+#if defined(DUSK_RANDO)
+                // The lure_heart hook suppresses heart pieces until the message is over.
+                dusk::mods::item_check_enqueue(itemCheck, dusk::mods::ItemGiveMode::Silent);
+#else
                 if (itemCheck.itemNo == dItemNo_KAKERA_HEART_e) {
                     execItemGet(dItemNo_KAKERA_HEART_e, itemCheck.tag, actor);
                 } else if (itemCheck.itemNo == dItemNo_NONE_e) {
                     dusk::mods::item_check_complete(itemCheck, actor);
                 }
+#endif
 #else
                 execItemGet(dItemNo_KAKERA_HEART_e);
 #endif
@@ -4191,12 +4196,18 @@ static void uki_catch(dmg_rod_class* i_this) {
             } else if (mgfish->mCaughtType == MG_CATCH_BIN) {
                 i_this->msgflow.init(actor, 0x139A, 0, NULL);
                 dComIfGs_onEventBit(dSv_event_flag_c::saveBitLabels[468]);
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
                 const auto itemCheck = dusk::mods::item_check_commit(
                     ITEM_CHECK_FISHING_BOTTLE, dItemNo_EMPTY_BOTTLE_e, actor);
+#if defined(DUSK_RANDO)
+                // The fishing hook suppresses setEmptyBottle until uki_catch returns.
+                // Grant even a vanilla bottle through the queue, which completes it after delivery.
+                dusk::mods::item_check_enqueue(itemCheck, dusk::mods::ItemGiveMode::Silent);
+#else
                 if (itemCheck.itemNo == dItemNo_EMPTY_BOTTLE_e) {
                     dComIfGs_setEmptyBottle();
                 }
+#endif
 #else
                 dComIfGs_setEmptyBottle();
 #endif

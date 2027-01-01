@@ -120,9 +120,13 @@ int daItemShield_c::create() {
     if (getSwBit() == 0xff) {
         OS_REPORT("[43;30m木の盾：スイッチビット指定がありません！\n\x1b[m");
     }
-    int rv = dComIfG_resLoad(&mPhase, dItem_data::getFieldArc(m_itemNo));
+    int rv = dComIfG_resLoad(&mPhase, DUSK_RANDO_FIELD_ARC(m_itemNo));
     if (rv == cPhs_COMPLEATE_e) {
+#if defined(DUSK_RANDO)
+        if (!fopAcM_entrySolidHeap(this, CheckFieldItemCreateHeap, 0x4000)) {
+#else
         if (fopAcM_entrySolidHeap(this, CheckFieldItemCreateHeap, 0x820) == 0) {
+#endif
             return cPhs_ERROR_e;
         } 
         if (!Create()) {
@@ -340,7 +344,7 @@ int daItemShield_c::draw() {
 }
 
 int daItemShield_c::_delete() {
-    daItemBase_c::DeleteBase(dItem_data::getFieldArc(m_itemNo));
+    daItemBase_c::DeleteBase(DUSK_RANDO_FIELD_ARC(m_itemNo));
     return 1;
 }
 

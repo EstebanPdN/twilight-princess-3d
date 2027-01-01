@@ -99,7 +99,15 @@ int daObjLife_c::Create() {
     field_0x94c = 0.7f;
     mRotateSpeed = 7000;
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
+#if defined(DUSK_RANDO)
+    if (const auto* append = fopAcM_GetAppend(this); append &&
+        (append->bossSpeedF != 0.0f || append->bossSpeedY != 0.0f)) {
+        mOverrideHover = false;
+        speedF = append->bossSpeedF;
+        speed.y = append->bossSpeedY;
+    }
+#else
     // Restore speeds that were skipped if created from a boss with create instead of fastCreate
     auto bossItemSpeeds = dusk::mods::get_boss_item_actor_speeds();
     if (bossItemSpeeds.f != 0.f || bossItemSpeeds.y != 0.f) {
@@ -108,6 +116,7 @@ int daObjLife_c::Create() {
         speed.y = bossItemSpeeds.y;
         dusk::mods::set_boss_item_actor_speeds(0.f, 0.f);
     }
+#endif
 
     if (mOverrideHover) {
         fopAcM_SetGravity(this, 0.0f);
@@ -157,7 +166,7 @@ int daObjLife_c::create() {
         home.angle.x = home.angle.z = 0;
         current.angle.x = current.angle.z = 0;
         shape_angle.x = shape_angle.z = 0;
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
         const u32 params = fopAcM_GetParam(this);
         const u8 parameterItemNo = params & 0xFF;
         if (mItemGiveOriginalNo == dItemNo_NONE_e) {
@@ -182,9 +191,13 @@ int daObjLife_c::create() {
             }
         } else {
             mOriginalItemNo = mItemGiveOriginalNo;
+#if defined(DUSK_RANDO)
+            setDisplayItemNo(dusk::mods::item_display(mItemGiveTag, parameterItemNo));
+#else
             setDisplayItemNo(
                 dusk::mods::item_check_resolve(mItemGiveTag, parameterItemNo, this)
                     .display_item);
+#endif
             mItemOverridden = parameterItemNo != mOriginalItemNo;
         }
         mOverrideHover =
@@ -205,7 +218,7 @@ int daObjLife_c::create() {
         return cPhs_ERROR_e;
     }
 
-    if (m_itemNo == dItemNo_UTAWA_HEART_e && dComIfGs_isStageLife() DUSK_DESKTOP_ONLY(&&!mItemOverridden)) {
+    if (m_itemNo == dItemNo_UTAWA_HEART_e && dComIfGs_isStageLife() DUSK_CHECK_ONLY(&&!mItemOverridden)) {
         return cPhs_ERROR_e;
     }
 
@@ -361,7 +374,7 @@ int daObjLife_c::initActionOrderGetDemo() {
     fopAcM_orderItemEvent(this, 0, 0);
     eventInfo.onCondition(dEvtCnd_CANGETITEM_e);
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
     const u8 displayItemNo = m_itemNo;
     const auto itemCheck = dusk::mods::item_check_commit(mItemGiveTag, mOriginalItemNo, this);
     m_itemNo = itemCheck.itemNo;
@@ -371,7 +384,7 @@ int daObjLife_c::initActionOrderGetDemo() {
     mItemId = fopAcM_createItemForTrBoxDemo(
         &current.pos, m_itemNo, -1, fopAcM_GetRoomNo(this), NULL, NULL IF_DUSK_ARG(mItemGiveTag));
     JUT_ASSERT(699, mItemId != fpcM_ERROR_PROCESS_ID_e);
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
     m_itemNo = displayItemNo;
 #endif
 

@@ -462,9 +462,13 @@ int daDitem_c::create() {
 
     m_itemNo = daDitem_prm::getNo(this);
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
+#if defined(DUSK_RANDO)
+    const u8 displayItem = dusk::mods::item_display(mItemGiveTag, m_itemNo);
+#else
     const auto [item, displayItem, _] = dusk::mods::item_check_resolve(mItemGiveTag, m_itemNo, this);
     m_itemNo = item;
+#endif
     setDisplayItemNo(displayItem);
     const char* arc_name = dItem_data::getArcName(displayItem);
     s16 bmd_name = dItem_data::getBmdName(displayItem);
@@ -484,9 +488,14 @@ int daDitem_c::create() {
             OS_REPORT_ERROR("ゲット用モデルのアーカイブ名がありません！[%d]\n", m_itemNo);
         }
 
+#if defined(DUSK_RANDO)
+        // A missing model must not change the reward stored in the actor.
+        setDisplayItemNo(dItemNo_GREEN_RUPEE_e);
+#else
         m_itemNo = dItemNo_GREEN_RUPEE_e;
 #if TARGET_PC
         setDisplayItemNo(dItemNo_NONE_e);
+#endif
 #endif
     }
 

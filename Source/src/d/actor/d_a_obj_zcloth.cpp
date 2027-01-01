@@ -33,9 +33,13 @@ int daObjZCloth_c::create() {
     fopAcM_ct(this, daObjZCloth_c);
     m_itemNo = 0x31;
     DUSK_ITEM_CHECK_PREVIEW("zora_armor", m_itemNo, this);
-    int phase = dComIfG_resLoad(&mPhase, dItem_data::getFieldArc(m_itemNo));
+    int phase = dComIfG_resLoad(&mPhase, DUSK_RANDO_FIELD_ARC(m_itemNo));
     if (phase == cPhs_COMPLEATE_e) {
+#if defined(DUSK_RANDO)
+        if (!fopAcM_entrySolidHeap(this, CheckFieldItemCreateHeap, 0x4000)) {
+#else
         if (!fopAcM_entrySolidHeap(this, (heapCallbackFunc)CheckFieldItemCreateHeap, 0x2fb0)) {
+#endif
             return cPhs_ERROR_e;
         }
         else if (!Create()) {
@@ -56,7 +60,7 @@ int daObjZCloth_c::draw() {
 }
 
 int daObjZCloth_c::_delete() {
-    dComIfG_resDelete(&mPhase, dItem_data::getFieldArc(m_itemNo)); 
+    dComIfG_resDelete(&mPhase, DUSK_RANDO_FIELD_ARC(m_itemNo)); 
     return 1;
 }  
 

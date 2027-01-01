@@ -959,7 +959,7 @@ int daNpc_Pouya_c::cutHaveFavorToAsk(int param_0) {
                 switch (evt_id) {
                 case 1:
                     if (mItemPartnerId == fpcM_ERROR_PROCESS_ID_e) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
                         const char* itemCheckName = nullptr;
                         u32 itemGiveTag = 0;
                         if (local_64 == dItemNo_DROP_BOTTLE_e) {
@@ -975,7 +975,7 @@ int daNpc_Pouya_c::cutHaveFavorToAsk(int param_0) {
                         }
 #endif
                         mItemPartnerId = fopAcM_createItemForPresentDemo(&current.pos, local_64, 0,
-                            -1, -1, 0, 0 IF_DUSK_ARG(DUSK_DESKTOP_ORIGINAL(itemGiveTag, 0)));
+                            -1, -1, 0, 0 IF_DUSK_ARG(DUSK_CHECK_ORIGINAL(itemGiveTag, 0)));
                     }
                     if (fopAcM_IsExecuting(mItemPartnerId)) {
                         field_0xfce = 1;

@@ -174,7 +174,7 @@ struct TProcessor {
     }
     void on_character(int iCharacter) { do_character(iCharacter); }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     const char* on_message_limited(u16 u16Index) const;
 #else
     const char* on_message_limited(u16 u16Index) const {
@@ -199,7 +199,7 @@ struct TProcessor {
         return 1;
     }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if defined(DUSK_RANDO) || (TARGET_PC && !defined(DUSK_TARGET_3DS))
     void* getMessageEntry_messageCode(u16 u16Code, u16 u16Index) const;
     const char* getMessageText_messageCode(u16 u16Code, u16 u16Index) const;
 #else

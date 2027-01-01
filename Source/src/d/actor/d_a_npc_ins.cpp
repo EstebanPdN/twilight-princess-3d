@@ -1493,7 +1493,7 @@ int daNpcIns_c::talk(void* param_1) {
                         OS_REPORT("会話終了時 イベントID=%d アイテムNo=%d\n", eventID, itemNo);
 
                         if (eventID == 1) {
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
                             u32 itemGiveTag = 0;
                             if (s_givenInsectId != dItemNo_NONE_e) {
                                 const auto itemCheck = dusk::mods::item_check_commit(
@@ -1505,7 +1505,7 @@ int daNpcIns_c::talk(void* param_1) {
                             }
 #endif
                             mItemID = fopAcM_createItemForPresentDemo(&current.pos, itemNo, 0, -1,
-                                -1, NULL, NULL IF_DUSK_ARG(DUSK_DESKTOP_ORIGINAL(itemGiveTag, 0)));
+                                -1, NULL, NULL IF_DUSK_ARG(DUSK_CHECK_ORIGINAL(itemGiveTag, 0)));
 
                             if (mItemID != fpcM_ERROR_PROCESS_ID_e) {
                                 daPy_getPlayerActorClass()->cancelOriginalDemo();

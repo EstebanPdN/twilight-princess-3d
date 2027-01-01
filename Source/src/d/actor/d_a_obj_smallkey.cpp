@@ -156,7 +156,7 @@ int daKey_c::create() {
         mIsPrmInit = TRUE;
     }
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
     mItemGiveTag = dusk::mods::item_give_tag_freestanding(getSaveBitNo());
     const auto [item, displayItem, _] =
         dusk::mods::item_check_resolve(mItemGiveTag, dItemNo_SMALL_KEY_e, this);
@@ -164,7 +164,12 @@ int daKey_c::create() {
     if (m_itemNo == dItemNo_NONE_e) {
         // Keep the pickup visible until the empty check is collected.
         m_itemNo = dItemNo_SMALL_KEY_e;
+#if defined(DUSK_RANDO)
+        // Deletion must unload this same archive after m_itemNo becomes NONE.
+        setDisplayItemNo(dItemNo_SMALL_KEY_e);
+#else
         setDisplayItemNo(dItemNo_NONE_e);
+#endif
     } else {
         setDisplayItemNo(displayItem);
     }
@@ -344,7 +349,7 @@ int daKey_c::initActionOrderGetDemo() {
     hide();
     effectStop();
 
-#if TARGET_PC && !defined(DUSK_TARGET_3DS)
+#if DUSK_ITEM_CHECKS
     const auto itemCheck =
         dusk::mods::item_check_commit(mItemGiveTag, dItemNo_SMALL_KEY_e, this);
     m_itemNo = itemCheck.itemNo;
@@ -363,7 +368,7 @@ int daKey_c::initActionOrderGetDemo() {
 
     mItemId = fopAcM_createItemForTrBoxDemo(
         &current.pos, m_itemNo, -1, fopAcM_GetRoomNo(this), NULL,
-        NULL IF_DUSK_ARG(DUSK_DESKTOP_ORIGINAL(itemCheck.tag, 0)));
+        NULL IF_DUSK_ARG(DUSK_CHECK_ORIGINAL(itemCheck.tag, 0)));
     JUT_ASSERT(699, mItemId != fpcM_ERROR_PROCESS_ID_e);
 
     setStatus(STATUS_ORDER_GET_DEMO_e);

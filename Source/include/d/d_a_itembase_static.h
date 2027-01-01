@@ -12,4 +12,10 @@ int CheckItemCreateHeap(fopAc_ac_c* i_this);
 const char* dItem_fieldModelArc(u8 itemNo);
 #endif
 
+#if defined(DUSK_RANDO)
+#define DUSK_RANDO_FIELD_ARC(item) dItem_fieldModelArc(item)
+#else
+#define DUSK_RANDO_FIELD_ARC(item) dItem_data::getFieldArc(item)
+#endif
+
 #endif /* D_A_D_A_ITEMBASE_STATIC_H */
