@@ -240,6 +240,9 @@ void dMsgScrnKanban_c::draw() {
         return;
     }
 #endif
+#if defined(DUSK_TARGET_3DS)
+    const dMsgScrnShape_c shape(true);
+#endif
     J2DGrafContext* grafContext = dComIfGp_getCurrentGrafPort();
     grafContext->setup2D();
     mpScreen->draw(0.0f, 0.0f, grafContext);

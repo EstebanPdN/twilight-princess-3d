@@ -17,6 +17,7 @@ struct dMsgScrnTalk_c : public dMsgScrnBase_c {
     void resetSpiritLetters();
 #if defined(DUSK_TARGET_3DS)
     void hudReplayStep();
+    bool keepsShape() { return true; }
 #endif
     void arwAnimeInit();
     void arwAnimeMove();

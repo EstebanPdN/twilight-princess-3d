@@ -1,6 +1,7 @@
 #ifndef MSG_SCRN_D_MSG_SCRN_BASE_H
 #define MSG_SCRN_D_MSG_SCRN_BASE_H
 
+#include "JSystem/J2DGraph/J2DOrthoGraph.h"
 #include "JSystem/J2DGraph/J2DTextBox.h"
 #include "d/d_drawlist.h"
 
@@ -40,6 +41,9 @@ public:
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
     virtual void presentAnims();
     virtual bool isSelectAnimeActive() { return false; }
+#endif
+#if defined(DUSK_TARGET_3DS)
+    virtual bool keepsShape() { return false; }  // dMsgScrnShape_c
 #endif
 
     f32 getSelTextBoxPosX(int idx) { return mSelTextBoxPosX[idx]; }
@@ -100,5 +104,23 @@ public:
     /* 0xBC */ f32 mCharAlphaRate;
     /* 0xC0 */ u16 mMsgID;
 };
+
+#if defined(DUSK_TARGET_3DS)
+// The 608 x 448 units of the game fill the whole upper screen, so a 5:3 picture
+// shows a window and its text a quarter wider than they were made. While one of
+// these lives, 760 units fit across instead, about the same centre, and what is
+// drawn has its 4:3 shape. Nothing changes in the 4:3 picture.
+class dMsgScrnShape_c {
+public:
+    explicit dMsgScrnShape_c(bool i_keep);
+    ~dMsgScrnShape_c();
+
+private:
+    void setOrtho(const JGeometry::TBox2<f32>& i_ortho);
+
+    J2DOrthoGraph* mpGraf;
+    JGeometry::TBox2<f32> mOrtho;
+};
+#endif
 
 #endif /* MSG_SCRN_D_MSG_SCRN_BASE_H */

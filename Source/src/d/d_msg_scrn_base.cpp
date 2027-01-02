@@ -12,6 +12,36 @@
 #include "dusk/settings.h"
 #endif
 
+#if defined(DUSK_TARGET_3DS)
+#include "../../platforms/3ds/runtime/presentation.hpp"
+#if defined(DUSK_PICA_GAME_DRAW)
+#include "JSystem/J2DGraph/J2DNative.h"
+#endif
+
+dMsgScrnShape_c::dMsgScrnShape_c(bool i_keep) {
+    mpGraf = i_keep && !dusk::native::presentation::classic ? (J2DOrthoGraph*)dComIfGp_getCurrentGrafPort() : NULL;
+    if (mpGraf != NULL) {
+        mOrtho = *mpGraf->getOrtho();
+        const f32 side = mOrtho.getWidth() * (1.25f - 1.0f) * 0.5f;  // (5 / 3) / (4 / 3)
+        setOrtho(JGeometry::TBox2<f32>(mOrtho.i.x - side, mOrtho.i.y, mOrtho.f.x + side, mOrtho.f.y));
+    }
+}
+
+dMsgScrnShape_c::~dMsgScrnShape_c() {
+    if (mpGraf != NULL) {
+        setOrtho(mOrtho);
+    }
+}
+
+void dMsgScrnShape_c::setOrtho(const JGeometry::TBox2<f32>& i_ortho) {
+#if defined(DUSK_PICA_GAME_DRAW)
+    j2dnative::endRun();  // Letters not sent yet belong to the old box
+#endif
+    mpGraf->setOrtho(i_ortho, 100000.0f, -100000.0f);  // The depth of the 2D lists, m_Do_graphic.cpp
+    mpGraf->setPort();
+}
+#endif
+
 dMsgScrnBase_c::dMsgScrnBase_c() {
     init();
 }
@@ -87,6 +117,9 @@ void dMsgScrnBase_c::draw() {
     if (dusk::getSettings().game.recordingMode) {
         return;
     }
+#endif
+#if defined(DUSK_TARGET_3DS)
+    const dMsgScrnShape_c shape(keepsShape());
 #endif
     J2DGrafContext* ctx = dComIfGp_getCurrentGrafPort();
 

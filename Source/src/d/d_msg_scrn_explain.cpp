@@ -381,6 +381,10 @@ void dMsgScrnExplain_c::draw(J2DOrthoGraph* i_graf) {
         mpBackTex->draw(0.0f, 0.0f, FB_WIDTH_BASE, FB_HEIGHT_BASE, false, false, false);
     }
 
+#if defined(DUSK_TARGET_3DS)
+    // 2 and 3 are lines of the save menu's own picture, without a window.
+    const dMsgScrnShape_c shape(field_0x66 != 2 && field_0x66 != 3);
+#endif
     if (field_0x66 != 2 && field_0x66 != 3) {
         mpScreen->draw(0.0f, 0.0f, (J2DGrafContext*)i_graf);
     }

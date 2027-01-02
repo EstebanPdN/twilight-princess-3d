@@ -16,6 +16,9 @@ struct dMsgScrnItem_c : public dMsgScrnBase_c {
 #if TARGET_PC && !defined(DUSK_TARGET_3DS)
     void presentAnims();
 #endif
+#if defined(DUSK_TARGET_3DS)
+    bool keepsShape() { return true; }
+#endif
     void arwAnimeInit();
     void arwAnimeMove();
     void dotAnimeInit();

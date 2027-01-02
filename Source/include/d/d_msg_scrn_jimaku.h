@@ -16,6 +16,9 @@ public:
     virtual void fukiAlpha(f32);
     virtual void fukiTrans(f32, f32);
     virtual void fontAlpha(f32);
+#if defined(DUSK_TARGET_3DS)
+    virtual bool keepsShape() { return true; }
+#endif
 
     /* 0xC4 */ dMsgScrnLight_c* mpLight_c;
     /* 0xC8 */ JKRExpHeap* heap;
